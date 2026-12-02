@@ -1,0 +1,219 @@
+(function (global) {
+  'use strict';
+
+  var Solari = (global.Solari = global.Solari || {});
+  var selectedDateKey = null;
+
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function getGreeting(nowMs, tz) {
+    var mins = Solari.Time.getMinutesSinceMidnightInZone(nowMs, tz);
+    if (mins < 720) return 'Good morning';
+    if (mins < 1080) return 'Good afternoon';
+    return 'Good evening';
+  }
+
+  function buildMonthDays(year, monthIdx) {
+    var firstDay = new Date(Date.UTC(year, monthIdx, 1, 12, 0, 0));
+    var startWeekday = firstDay.getUTCDay();
+    var daysInMonth = new Date(Date.UTC(year, monthIdx + 1, 0, 12, 0, 0)).getUTCDate();
+    var cells = [];
+    for (var b = 0; b < startWeekday; b++) cells.push(null);
+    for (var d = 1; d <= daysInMonth; d++) {
+      var dk = year + '-' + String(monthIdx + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+      cells.push({ day: d, dateKey: dk });
+    }
+    return cells;
+  }
+
+  function renderHome(state) {
+    var emp = Solari.Store.getActiveEmployee();
+    var now = Solari.Time.now();
+    var tz = state.selectedTimezone || 'Asia/Manila';
+    var todayKey = Solari.Time.getDateKeyInZone(now, tz);
+    if (!selectedDateKey) selectedDateKey = todayKey;
+
+    var openShift = Solari.Store.getOpenShift(emp.id);
+    var ptoBal = Solari.Time.computePtoBalance(emp, state.ptoRequests);
+    var canPostAnnouncement = Solari.Store.hasPermission('post_announcements');
+
+    // 4 multi-timezone clocks
+    var clocksHtml = (Solari.Data.HOME_CLOCK_ZONES || []).map(function (z) {
+      return '<div class="home-clock-tile" data-home-tz="' + esc(z.id) + '">' +
+        '<div class="home-clock-code">' + esc(z.code) + ' · ' + esc(z.label) + '</div>' +
+        '<div class="home-clock-time tabular" data-home-clock-time="' + esc(z.id) + '">' +
+          esc(Solari.Time.formatTimeInZone(now, z.id, true)) +
+        '</div>' +
+        '<div class="home-clock-date" data-home-clock-date="' + esc(z.id) + '">' +
+          esc(Solari.Time.formatDateInZone(now, z.id)) +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    // Calendar data
+    var ymParts = todayKey.split('-').map(Number);
+    var calCells = buildMonthDays(ymParts[0], ymParts[1] - 1);
+    var monthTitle = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' })
+      .format(new Date(Date.UTC(ymParts[0], ymParts[1] - 1, 1, 12, 0, 0)));
+
+    var mySchedules = (state.schedules || []).filter(function (s) { return s.employeeId === emp.id; });
+    var eventByDate = {};
+    mySchedules.forEach(function (s) {
+      eventByDate[s.dateKey] = eventByDate[s.dateKey] || [];
+      eventByDate[s.dateKey].push(s);
+    });
+
+    var calDaysHtml = calCells.map(function (cell) {
+      if (!cell) return '<div></div>';
+      var cls = 'mini-cal-day';
+      if (cell.dateKey === todayKey) cls += ' today';
+      if (cell.dateKey === selectedDateKey) cls += ' selected';
+      if (eventByDate[cell.dateKey] || Solari.Time.isDateOnApprovedPto(state.ptoRequests, emp.id, cell.dateKey)) {
+        cls += ' has-event';
+      }
+      return '<button type="button" class="' + cls + '" data-action="home-cal-day" data-date-key="' + esc(cell.dateKey) + '">' + cell.day + '</button>';
+    }).join('');
+
+    var agendaItems = mySchedules.filter(function (s) { return s.dateKey === selectedDateKey; });
+    var isSelectedPto = Solari.Time.isDateOnApprovedPto(state.ptoRequests, emp.id, selectedDateKey);
+    var agendaHtml = '';
+    if (isSelectedPto) {
+      agendaHtml += '<div style="padding:8px 10px; border-radius:8px; background:var(--violet-soft); color:var(--violet); font-size:12.5px; font-weight:600; margin-bottom:6px;">Approved Paid Time Off (PTO)</div>';
+    }
+    if (agendaItems.length) {
+      agendaHtml += agendaItems.map(function (ev) {
+        return '<div style="display:flex; justify-content:space-between; gap:8px; padding:8px 10px; border:1px solid var(--border); border-radius:8px; margin-bottom:6px; font-size:12.5px;">' +
+          '<div><strong>' + esc(ev.workflow) + '</strong><div style="color:var(--text-muted); font-size:11.5px;">' + esc(ev.kind) + ' · ' + esc(ev.timezone) + '</div></div>' +
+          '<div class="tabular" style="font-weight:600;">' + esc(ev.start) + '–' + esc(ev.end) + '</div>' +
+        '</div>';
+      }).join('');
+    } else if (!isSelectedPto) {
+      agendaHtml += '<div style="color:var(--text-muted); font-size:12.5px; padding:8px 0;">No scheduled shifts or meetings on ' + esc(selectedDateKey) + '.</div>';
+    }
+
+    // PTO Credits card
+    var ptoRowsHtml = Solari.Data.PTO_TYPES.map(function (pt) {
+      var b = ptoBal[pt.id];
+      var pct = b.total > 0 ? Math.min(100, Math.round((b.remaining / b.total) * 100)) : 0;
+      return '<div style="margin-bottom:10px;">' +
+        '<div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;">' +
+          '<strong>' + esc(pt.label) + '</strong>' +
+          '<span class="tabular"><strong>' + b.remaining + 'h</strong> avail / ' + b.total + 'h accrued (' + b.used + 'h used)</span>' +
+        '</div>' +
+        '<div class="progress-track"><div class="progress-fill violet" style="width:' + pct + '%"></div></div>' +
+      '</div>';
+    }).join('');
+
+    // Announcements
+    var annList = (state.announcements || []).slice().sort(function (a, b) {
+      return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+    });
+    var annHtml = annList.map(function (ann) {
+      return '<div style="padding:12px; border:1px solid var(--border); border-radius:10px; background:var(--surface-subtle);">' +
+        '<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; margin-bottom:4px;">' +
+          '<span class="status-pill ' + (ann.pinned ? 'status-billable' : 'status-out') + '" style="font-size:11px;">' +
+            (ann.pinned ? 'Pinned · ' : '') + esc(ann.category) +
+          '</span>' +
+          '<span class="tabular" style="font-size:11.5px; color:var(--text-muted);">' + esc(ann.dateKey) + '</span>' +
+        '</div>' +
+        '<div style="font-weight:700; font-size:13.5px;">' + esc(ann.title) + '</div>' +
+        '<div style="font-size:12.5px; color:var(--text-secondary); margin-top:3px;">' + esc(ann.body) + '</div>' +
+        '<div style="font-size:11.5px; color:var(--text-muted); margin-top:6px;">Posted by ' + esc(ann.author) + '</div>' +
+      '</div>';
+    }).join('') || '<div class="empty-state">No announcements posted yet.</div>';
+
+    // Client Tools Quick-Links
+    var toolsHtml = (state.clientTools || []).map(function (t) {
+      return '<a class="tool-tile" href="' + esc(t.url) + '" target="_blank" rel="noopener noreferrer">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">' +
+          '<strong style="font-size:13px;">' + esc(t.name) + '</strong>' +
+          '<span class="status-pill status-billable" style="padding:1px 7px; font-size:10.5px;">' + esc(t.tag) + '</span>' +
+        '</div>' +
+        '<div style="font-size:12px; color:var(--text-muted);">' + esc(t.desc) + '</div>' +
+      '</a>';
+    }).join('') || '<div class="empty-state" style="grid-column:1 / -1;">No client tools configured yet.</div>';
+
+    return '' +
+      '<div class="home-hero-card">' +
+        '<div class="home-hero-top">' +
+          '<div>' +
+            '<h1 style="margin:0; font-size:22px; font-weight:700;">' + esc(getGreeting(now, tz)) + ', ' + esc(emp.firstName || emp.name) + '</h1>' +
+            '<p style="margin:4px 0 0; color:#e0e7ff; font-size:13px;">' + esc(emp.role) + ' · ' + esc(emp.department) + ' (' + esc(emp.location) + ', ' + esc(emp.country) + ')</p>' +
+          '</div>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+            (openShift
+              ? '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="wfm-timeclock">Active Shift · Open Timeclock</button>'
+              : '<button type="button" class="btn btn-emerald btn-sm" data-action="open-clockin-modal">Clock In &amp; Select Context</button>') +
+          '</div>' +
+        '</div>' +
+        '<div class="home-clocks-grid">' + clocksHtml + '</div>' +
+      '</div>' +
+
+      '<div class="grid-main">' +
+        '<div style="display:flex; flex-direction:column; gap:18px;">' +
+          '<div class="card">' +
+            '<div class="card-header">' +
+              '<h2 class="card-title">Announcement Board</h2>' +
+              (canPostAnnouncement ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-announcement-modal">+ Post Memo</button>' : '') +
+            '</div>' +
+            '<div style="display:flex; flex-direction:column; gap:10px;">' + annHtml + '</div>' +
+          '</div>' +
+
+          '<div class="card">' +
+            '<div class="card-header">' +
+              '<h2 class="card-title">Client Tools Quick-Links</h2>' +
+              '<span style="font-size:12px; color:var(--text-muted);">Portals &amp; Playbooks</span>' +
+            '</div>' +
+            '<div class="tools-grid">' + toolsHtml + '</div>' +
+          '</div>' +
+        '</div>' +
+
+        '<div style="display:flex; flex-direction:column; gap:18px;">' +
+          '<div class="card">' +
+            '<div class="card-header">' +
+              '<h2 class="card-title">Schedule Calendar · ' + esc(monthTitle) + '</h2>' +
+              '<button type="button" class="btn-ghost btn-xs" data-view-jump="wfm-schedules">Full Roster →</button>' +
+            '</div>' +
+            '<div class="mini-cal-grid">' +
+              '<div class="mini-cal-head">Su</div><div class="mini-cal-head">Mo</div><div class="mini-cal-head">Tu</div>' +
+              '<div class="mini-cal-head">We</div><div class="mini-cal-head">Th</div><div class="mini-cal-head">Fr</div><div class="mini-cal-head">Sa</div>' +
+              calDaysHtml +
+            '</div>' +
+            '<div class="field-label" style="margin-bottom:6px;">Agenda for ' + esc(selectedDateKey) + '</div>' +
+            agendaHtml +
+          '</div>' +
+
+          '<div class="card">' +
+            '<div class="card-header">' +
+              '<h2 class="card-title">PTO Credits</h2>' +
+              '<button type="button" class="btn btn-primary btn-xs" data-action="open-pto-modal">+ Request Leave</button>' +
+            '</div>' +
+            ptoRowsHtml +
+          '</div>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function updateTicks() {
+    var now = Solari.Time.now();
+    (Solari.Data.HOME_CLOCK_ZONES || []).forEach(function (z) {
+      var tEl = document.querySelector('[data-home-clock-time="' + z.id + '"]');
+      var dEl = document.querySelector('[data-home-clock-date="' + z.id + '"]');
+      if (tEl) tEl.textContent = Solari.Time.formatTimeInZone(now, z.id, true);
+      if (dEl) dEl.textContent = Solari.Time.formatDateInZone(now, z.id);
+    });
+  }
+
+  Solari.Views = Solari.Views || {};
+  Solari.Views.Home = {
+    render: renderHome,
+    updateTicks: updateTicks,
+    selectDate: function (dk) { selectedDateKey = dk; }
+  };
+})(window);

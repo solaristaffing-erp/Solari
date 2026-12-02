@@ -1,0 +1,238 @@
+/* QA Environment Overrides & Test Bench Styles */
+.qa-env-bar {
+  background: #1e1b4b;
+  color: #e0e7ff;
+  padding: 8px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-bottom: 2px solid #f59e0b;
+  position: sticky;
+  top: 0;
+  z-index: 70;
+}
+
+.qa-mode .sidebar {
+  top: 45px;
+  height: calc(100vh - 45px);
+}
+
+.qa-mode .topbar {
+  top: 45px;
+}
+
+.qa-env-left,
+.qa-env-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.qa-env-badge {
+  background: #f59e0b;
+  color: #111827;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.qa-env-info {
+  font-size: 12px;
+  color: #c7d2fe;
+}
+
+.qa-env-info code {
+  background: rgba(255, 255, 255, 0.12);
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: #fff;
+}
+
+.qa-clock-pill {
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
+.qa-clock-pill.shifted {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+}
+
+.qa-bar-btn {
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.qa-bar-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.qa-bar-btn.primary {
+  background: #4f46e5;
+  border-color: #818cf8;
+}
+
+.qa-bar-btn.primary:hover {
+  background: #4338ca;
+}
+
+.qa-bar-link {
+  color: #a5b4fc;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  margin-left: 4px;
+}
+
+.qa-bar-link:hover {
+  color: #fff;
+  text-decoration: underline;
+}
+
+.qa-brand-mark {
+  background: linear-gradient(135deg, #d97706, #f59e0b);
+}
+
+.qa-tag {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #fef3c7;
+  color: #92400e;
+  vertical-align: middle;
+  margin-left: 4px;
+}
+
+.qa-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.qa-preset-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  background: var(--surface-subtle);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.qa-preset-card:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.qa-preset-title {
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.qa-preset-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.qa-test-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.qa-test-row:last-child {
+  border-bottom: 0;
+}
+
+.qa-badge-pass {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  border: 1px solid var(--emerald-border);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.qa-badge-fail {
+  background: var(--rose-soft);
+  color: var(--rose);
+  border: 1px solid var(--rose-border);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.qa-json-box {
+  width: 100%;
+  min-height: 220px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #0f172a;
+  color: #e2e8f0;
+  resize: vertical;
+}
+
+.qa-log-list {
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+}
+
+.qa-log-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.qa-log-item:last-child {
+  border-bottom: 0;
+}
+
+@media (max-width: 820px) {
+  .qa-preset-grid {
+    grid-template-columns: 1fr;
+  }
+  .qa-mode .sidebar {
+    top: 0;
+    height: 100vh;
+  }
+  .qa-mode .topbar {
+    top: 0;
+  }
+}

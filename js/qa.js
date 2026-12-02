@@ -1,0 +1,682 @@
+(function (global) {
+  'use strict';
+
+  var Solari = (global.Solari = global.Solari || {});
+  var actionLog = [];
+  var lastSuiteRun = null;
+
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function updateQaClockPill() {
+    var pill = document.getElementById('qa-clock-status');
+    if (!pill) return;
+    var offset = Solari.Time.getClockOffsetMs();
+    var tz = Solari.Store.getState().selectedTimezone;
+    if (offset === 0) {
+      pill.textContent = 'Clock: Real Time';
+      pill.classList.remove('shifted');
+    } else {
+      var hrs = (offset / 3600000).toFixed(1);
+      var sign = offset >= 0 ? '+' : '';
+      pill.textContent = 'Simulated (' + sign + hrs + 'h): ' +
+        Solari.Time.getDateKeyInZone(Solari.Time.now(), tz) + ' ' +
+        Solari.Time.formatTimeInZone(Solari.Time.now(), tz, false);
+      pill.classList.add('shifted');
+    }
+  }
+
+  function shiftTimeByMs(deltaMs, label) {
+    var prevTz = Solari.Store.getState().selectedTimezone;
+    var prevDayKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), prevTz);
+
+    Solari.Time.setClockOffsetMs(Solari.Time.getClockOffsetMs() + deltaMs);
+
+    var newDayKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), prevTz);
+    // If simulated time crossed into a new day and auto-notify is enabled, trigger previous-day alert
+    var state = Solari.Store.getState();
+    if (newDayKey !== prevDayKey && state.autoNotifyOnOpen) {
+      Solari.Store.ensurePreviousDayNotificationForEmployee(state.activeEmployeeId, false);
+      Solari.Store.save();
+    }
+
+    updateQaClockPill();
+    Solari.UI.renderAll();
+    Solari.UI.showToast(label || 'QA simulated clock updated.');
+  }
+
+  function jumpToZonedTime(dayOffsetFromToday, timeStr, label) {
+    var tz = Solari.Store.getState().selectedTimezone;
+    var currentSim = Solari.Time.now();
+    var todayKey = Solari.Time.getDateKeyInZone(currentSim, tz);
+    var targetDayKey = Solari.Time.shiftDateKey(todayKey, dayOffsetFromToday);
+    var targetMs = Solari.Time.zonedDateTimeToMs(targetDayKey, timeStr, tz);
+    var newOffset = targetMs - Date.now();
+    Solari.Time.setClockOffsetMs(newOffset);
+
+    var state = Solari.Store.getState();
+    if (dayOffsetFromToday !== 0 && state.autoNotifyOnOpen) {
+      Solari.Store.ensurePreviousDayNotificationForEmployee(state.activeEmployeeId, false);
+      Solari.Store.save();
+    }
+
+    updateQaClockPill();
+    Solari.UI.renderAll();
+    Solari.UI.showToast(label || ('Jumped to ' + targetDayKey + ' ' + timeStr + ' (' + tz + ')'));
+  }
+
+  function resetClock() {
+    Solari.Time.setClockOffsetMs(0);
+    updateQaClockPill();
+    Solari.UI.renderAll();
+    Solari.UI.showToast('QA clock reset to real system time.');
+  }
+
+  function applyPreset(presetId) {
+    var tz = Solari.Store.getState().selectedTimezone;
+    var now = Solari.Time.now();
+    var todayKey = Solari.Time.getDateKeyInZone(now, tz);
+    var yestKey = Solari.Time.shiftDateKey(todayKey, -1);
+
+    if (presetId === 'default') {
+      Solari.Store.resetDemo(true);
+      Solari.UI.showToast('Loaded Default Demo Roster.');
+      return;
+    }
+
+    if (presetId === 'empty') {
+      var emptyState = {
+        version: 1,
+        activeEmployeeId: 'emp-qa-1',
+        selectedTimezone: tz,
+        workspaceRole: 'employee',
+        autoNotifyOnOpen: true,
+        digestScheduleTime: '08:30',
+        employees: [
+          {
+            id: 'emp-qa-1',
+            name: 'Taylor QA',
+            initials: 'TQ',
+            role: 'QA Test Agent',
+            department: 'Quality Assurance',
+            timezone: tz,
+            scheduledStart: '09:00',
+            hourlyRate: 95,
+            ptoAllowance: { vacation: 120, sick: 64, personal: 24 },
+            notifyChannel: 'In-App + Desktop + Email Digest',
+            email: 'taylor.qa@solari.work'
+          }
+        ],
+        shifts: [],
+        ptoRequests: [],
+        notifications: [],
+        dismissedBannerKeys: {}
+      };
+      Solari.Store.replaceState(emptyState);
+      Solari.Store.ensurePreviousDayNotificationForEmployee('emp-qa-1', false);
+      Solari.Store.save();
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Loaded Empty / Zero-Data state.');
+      return;
+    }
+
+    if (presetId === 'edge-tz') {
+      var base = Solari.Data.createSeedState({ withDemo: true });
+      base.selectedTimezone = 'America/New_York';
+      var nyYest = Solari.Time.getPreviousDayKey('America/New_York', now);
+      var nyStart = Solari.Time.zonedDateTimeToMs(nyYest, '22:00', 'America/New_York');
+      var nyEnd = nyStart + 6 * 3600000; // Cross-midnight 22:00 -> 04:00
+      base.shifts = [
+        {
+          id: 'sh-qa-cross',
+          employeeId: 'emp-maya',
+          clockInMs: nyStart,
+          clockOutMs: nyEnd,
+          breaks: [
+            { id: 'brk-qa-1', typeId: 'lunch-30', name: 'Lunch Break', paid: false, startMs: nyStart + 2 * 3600000, endMs: nyStart + 2.5 * 3600000 }
+          ],
+          segments: [
+            { id: 'seg-qa-1', projectId: 'ipermit-permit-application', billable: true, rate: 105, startMs: nyStart, endMs: nyEnd, note: 'Overnight cross-midnight queue' }
+          ]
+        }
+      ];
+      base.notifications = [];
+      Solari.Store.replaceState(base);
+      Solari.Store.ensurePreviousDayNotificationForEmployee('emp-maya', false);
+      Solari.Store.save();
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Loaded Cross-Midnight & Multi-TZ Edge Case preset.');
+      return;
+    }
+
+    if (presetId === 'overtime') {
+      var otState = Solari.Data.createSeedState({ withDemo: true });
+      var startMs = Solari.Time.zonedDateTimeToMs(yestKey, '07:30', tz);
+      var endMs = startMs + 11 * 3600000; // 11h gross
+      otState.shifts.unshift({
+        id: 'sh-qa-ot',
+        employeeId: otState.activeEmployeeId,
+        clockInMs: startMs,
+        clockOutMs: endMs,
+        breaks: [
+          { id: 'b1', typeId: 'short-15', name: 'Short Break', paid: true, startMs: startMs + 2 * 3600000, endMs: startMs + 2.25 * 3600000 },
+          { id: 'b2', typeId: 'lunch-30', name: 'Lunch Break', paid: false, startMs: startMs + 4.5 * 3600000, endMs: startMs + 5 * 3600000 },
+          { id: 'b3', typeId: 'wellness-20', name: 'Wellness / Personal', paid: false, startMs: startMs + 8 * 3600000, endMs: startMs + 8.5 * 3600000 }
+        ],
+        segments: [
+          { id: 's1', projectId: 'ipermit-permit-application', billable: true, rate: 105, startMs: startMs, endMs: startMs + 5 * 3600000, note: 'Morning permit sprint' },
+          { id: 's2', projectId: 'ipermit-final-inspection', billable: true, rate: 95, startMs: startMs + 5 * 3600000, endMs: startMs + 9 * 3600000, note: 'Afternoon inspections' },
+          { id: 's3', projectId: 'solari-bpo-practice', billable: false, rate: 0, startMs: startMs + 9 * 3600000, endMs: endMs, note: 'BPO Business Practice review' }
+        ]
+      });
+      otState.notifications = [];
+      Solari.Store.replaceState(otState);
+      Solari.Store.ensurePreviousDayNotificationForEmployee(otState.activeEmployeeId, true);
+      Solari.Store.save();
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Loaded Overtime & Multi-Break preset (yesterday).');
+      return;
+    }
+
+    if (presetId === 'stress') {
+      var stress = Solari.Data.createSeedState({ withDemo: true });
+      var extraEmps = [];
+      var extraShifts = [];
+      var extraPto = [];
+      var tzPool = ['America/New_York', 'America/Los_Angeles', 'Europe/London', 'Asia/Singapore', 'Asia/Tokyo'];
+
+      for (var i = 1; i <= 14; i++) {
+        var eid = 'emp-stress-' + i;
+        var empTz = tzPool[i % tzPool.length];
+        extraEmps.push({
+          id: eid,
+          name: 'Agent #' + (i + 4),
+          initials: 'A' + i,
+          role: i % 2 === 0 ? 'Support Agent' : 'Account Specialist',
+          department: i % 3 === 0 ? 'Enterprise Care' : 'Customer Delivery',
+          timezone: empTz,
+          scheduledStart: '09:00',
+          hourlyRate: 85 + (i % 4) * 10,
+          ptoAllowance: { vacation: 120, sick: 64, personal: 24 },
+          notifyChannel: 'In-App + Email Digest',
+          email: 'agent' + (i + 4) + '@solari.work'
+        });
+
+        for (var d = -4; d <= -1; d++) {
+          var dk = Solari.Time.shiftDateKey(todayKey, d);
+          var stMs = Solari.Time.zonedDateTimeToMs(dk, i % 5 === 0 ? '09:16' : '08:57', tz);
+          extraShifts.push({
+            id: 'sh-st-' + i + '-' + d,
+            employeeId: eid,
+            clockInMs: stMs,
+            clockOutMs: stMs + 8.5 * 3600000,
+            breaks: [
+              { id: 'b-st-' + i + '-' + d, typeId: 'lunch-30', name: 'Lunch Break', paid: false, startMs: stMs + 4 * 3600000, endMs: stMs + 4.5 * 3600000 }
+            ],
+            segments: [
+              { id: 'sg-st-' + i + '-' + d, projectId: 'ipermit-auditing', billable: true, rate: 95, startMs: stMs, endMs: stMs + 8.5 * 3600000, note: 'Stress fixture shift' }
+            ]
+          });
+        }
+
+        if (i % 3 === 0) {
+          extraPto.push({
+            id: 'pto-st-' + i,
+            employeeId: eid,
+            type: 'vacation',
+            startDate: todayKey,
+            endDate: todayKey,
+            hours: 8,
+            status: i % 2 === 0 ? 'Approved' : 'Pending',
+            reason: 'Stress test PTO',
+            createdAt: now - 86400000
+          });
+        }
+      }
+
+      stress.employees = stress.employees.concat(extraEmps);
+      stress.shifts = stress.shifts.concat(extraShifts);
+      stress.ptoRequests = stress.ptoRequests.concat(extraPto);
+      stress.workspaceRole = 'manager';
+      Solari.Store.replaceState(stress);
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Loaded Stress Fixture (18 agents, 60+ shifts).');
+    }
+  }
+
+  function runAutomatedQaSuite() {
+    var startPerf = (global.performance && global.performance.now) ? global.performance.now() : Date.now();
+    var snapshotJson = JSON.stringify(Solari.Store.getState());
+    var savedOffset = Solari.Time.getClockOffsetMs();
+    var savedView = Solari.UI.getView();
+
+    var results = [];
+    function check(name, cond, detail) {
+      results.push({
+        name: name,
+        pass: Boolean(cond),
+        detail: detail || ''
+      });
+    }
+
+    try {
+      Solari.Time.setClockOffsetMs(0);
+      var state = Solari.Store.resetDemo(true);
+      var emp = Solari.Store.getActiveEmployee();
+
+      check('Seed state creates active employee & shifts', state.employees.length >= 4 && state.shifts.length >= 5,
+        state.employees.length + ' employees, ' + state.shifts.length + ' shifts');
+
+      // Auto previous-day notification
+      check('Auto previous-day notification created on reset', state.notifications.length >= 1,
+        'notifications=' + state.notifications.length);
+
+      var prevSum = Solari.Time.getPreviousDaySummary(state, emp.id, state.selectedTimezone);
+      check('Previous-day hours summary computes net & billable', prevSum.netWorkedMs > 0 && prevSum.billableMs > 0,
+        'net=' + Solari.Time.formatDuration(prevSum.netWorkedMs) + ', billable=' + Solari.Time.formatDuration(prevSum.billableMs));
+
+      // Client & Workflow catalog (Solari + iPermit)
+      var solariWfs = Solari.Store.getWorkflowsForClient('Solari').map(function (w) { return w.name; });
+      var ipermitWfs = Solari.Store.getWorkflowsForClient('iPermit').map(function (w) { return w.name; });
+      check('Client workflows match Solari & iPermit specs',
+        solariWfs.indexOf('Administrative') !== -1 &&
+        solariWfs.indexOf('CEO') !== -1 &&
+        solariWfs.indexOf('Manager') !== -1 &&
+        solariWfs.indexOf('Training') !== -1 &&
+        solariWfs.indexOf('BPO Business Practice') !== -1 &&
+        ipermitWfs.indexOf('Final Inspection') !== -1 &&
+        ipermitWfs.indexOf('Auditing') !== -1 &&
+        ipermitWfs.indexOf('Invoice') !== -1 &&
+        ipermitWfs.indexOf('Mailing') !== -1 &&
+        ipermitWfs.indexOf('Permit Application') !== -1);
+
+      // RBAC 7 access levels + permissions & guardrails
+      Solari.Store.setRolePreview('Agent');
+      var agentDenied = !Solari.Store.hasPermission('approve_pto') && !Solari.Store.hasPermission('view_access_management');
+      Solari.Store.setRolePreview('CEO');
+      var ceoCanViewAccess = Solari.Store.hasPermission('view_access_management') && !Solari.Store.hasPermission('delete_users');
+      var ceoBlockedAdmin = !Solari.Store.toggleUserRole('emp-maya', 'Admin').ok;
+      Solari.Store.setRolePreview('Admin');
+      var adminGrantHr = Solari.Store.toggleUserRole('emp-maya', 'HR').ok;
+      var newUser = Solari.Store.addEmployee({ name: 'RBAC Test User', roles: ['Supervisor'], selectAfterAdd: false });
+      var adminDeleteUser = newUser && Solari.Store.deleteUser(newUser.id).ok;
+      Solari.Store.setRolePreview(null);
+      check('RBAC enforces all 7 access levels, CEO limits, and Admin user management',
+        Solari.Data.ACCESS_ROLES.length === 7 && agentDenied && ceoCanViewAccess && ceoBlockedAdmin && adminGrantHr && adminDeleteUser);
+
+      // Clock in -> switch segment -> break -> end break -> clock out
+      var sh = Solari.Store.clockIn(emp.id, { projectId: 'ipermit-permit-application', billable: true, note: 'QA Test' });
+      check('Clock In opens active shift', Boolean(sh && !sh.clockOutMs));
+
+      var seg2 = Solari.Store.switchSegment(emp.id, { projectId: 'solari-training', billable: false, note: 'QA Internal' });
+      check('Mid-shift task switch adds non-billable segment', sh.segments.length === 2 && seg2.billable === false);
+
+      var brkPaid = Solari.Store.startBreak(emp.id, 'short-15');
+      check('Start paid break marks break active', Boolean(brkPaid && brkPaid.paid === true && !brkPaid.endMs));
+      Solari.Store.endBreak(emp.id);
+
+      var brkUnpaid = Solari.Store.startBreak(emp.id, 'lunch-30');
+      check('Start unpaid lunch marks break unpaid', Boolean(brkUnpaid && brkUnpaid.paid === false));
+      Solari.Store.endBreak(emp.id);
+
+      var closed = Solari.Store.clockOut(emp.id);
+      check('Clock Out closes shift and all breaks/segments', Boolean(closed && closed.clockOutMs && closed.breaks.every(function (b) { return !!b.endMs; })));
+
+      // Exact break/billable math check on deterministic synthetic shift
+      var t0 = Date.UTC(2026, 11, 2, 9, 0, 0);
+      var syntheticShift = {
+        id: 'qa-math',
+        employeeId: emp.id,
+        clockInMs: t0,
+        clockOutMs: t0 + 8 * 3600000, // 8h gross
+        breaks: [
+          { id: 'b1', paid: true, startMs: t0 + 2 * 3600000, endMs: t0 + 2.25 * 3600000 },   // 15m paid
+          { id: 'b2', paid: false, startMs: t0 + 4 * 3600000, endMs: t0 + 4.5 * 3600000 }   // 30m unpaid
+        ],
+        segments: [
+          { id: 's1', billable: true, rate: 100, startMs: t0, endMs: t0 + 6 * 3600000 },    // 6h minus 30m unpaid = 5.5h billable
+          { id: 's2', billable: false, rate: 0, startMs: t0 + 6 * 3600000, endMs: t0 + 8 * 3600000 } // 2h non-billable
+        ]
+      };
+      var m = Solari.Time.getShiftMetrics(syntheticShift);
+      check('Paid break keeps net hours; unpaid break deducts exact overlap',
+        m.netWorkedMs === 7.5 * 3600000 && m.billableMs === 5.5 * 3600000 && Math.abs(m.revenue - 550) < 0.01,
+        'net=7.5h, billable=5.5h, rev=$' + m.revenue.toFixed(2));
+
+      // Timezone selection & punctuality
+      Solari.Store.setTimezone('America/New_York');
+      var nyKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), 'America/New_York');
+      var nyLateMs = Solari.Time.zonedDateTimeToMs(nyKey, '09:15', 'America/New_York');
+      var nyOnTimeMs = Solari.Time.zonedDateTimeToMs(nyKey, '09:05', 'America/New_York');
+      check('Timezone zonedDateTimeToMs & punctuality grace period (10m)',
+        Solari.Time.isLateClockIn(nyLateMs, '09:00', 'America/New_York') === true &&
+        Solari.Time.isLateClockIn(nyOnTimeMs, '09:00', 'America/New_York') === false);
+
+      // PTO request & approval balance update
+      var vacBefore = Solari.Time.computePtoBalance(emp, Solari.Store.getState().ptoRequests).vacation.remaining;
+      var pto = Solari.Store.requestPto({
+        employeeId: emp.id,
+        type: 'vacation',
+        startDate: Solari.Time.shiftDateKey(nyKey, 12),
+        endDate: Solari.Time.shiftDateKey(nyKey, 12),
+        hours: 8,
+        reason: 'QA PTO test'
+      });
+      Solari.Store.updatePtoStatus(pto.id, 'Approved');
+      var vacAfter = Solari.Time.computePtoBalance(emp, Solari.Store.getState().ptoRequests).vacation.remaining;
+      check('PTO approval deducts requested hours from remaining balance', vacBefore - vacAfter === 8, vacBefore + 'h -> ' + vacAfter + 'h');
+
+      // Notify all agents of previous day hours
+      var batch = Solari.Store.dispatchAllAgentsPreviousDayNotifications();
+      check('Notify All Agents generates yesterday digest for every employee',
+        batch.length === Solari.Store.getState().employees.length,
+        'dispatched=' + batch.length);
+
+      // CSV export
+      var csv = Solari.Store.exportCsv();
+      check('CSV export includes header & shift rows', csv.indexOf('Billable Hours') !== -1 && csv.split('\n').length >= 5);
+
+      // Time Travel simulation check
+      Solari.Time.setClockOffsetMs(24 * 3600000);
+      var futureKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), 'America/New_York');
+      check('QA Time Travel shifts Solari.Time.now() forward +1 day', futureKey === Solari.Time.shiftDateKey(nyKey, 1));
+
+      // ERP/HRIS Modules: Schedules, Timesheet Approvals, ATS, Pipeline CRM, Workorders
+      Solari.Time.setClockOffsetMs(0);
+      Solari.Store.setRolePreview('Admin');
+      var sched = Solari.Store.addScheduleShift({ employeeId: emp.id, dateKey: nyKey, start: '09:00', end: '18:00', workflow: 'iPermit · Auditing' });
+      Solari.Store.setShiftApprovalStatus(closed.id, 'Approved');
+      var deal = Solari.Store.addCrmDeal({ title: 'QA Deal', client: 'iPermit', value: 15000, stage: 'Lead In' });
+      Solari.Store.moveCrmDealStage(deal.id, 'Negotiation');
+      var cand = Solari.Store.addCandidate({ name: 'QA Candidate', reqId: 'req-1' });
+      Solari.Store.moveCandidateStage(cand.id, 'Interview');
+      var wo = Solari.Store.addWorkorder({
+        woNumber: '99',
+        clientName: 'Test Client',
+        signatoryName: 'John Smith',
+        signatoryTitle: 'VP of Operations',
+        billingContact: 'jane.doe@acmecorp.com',
+        kpis: [{ metric: 'CSAT', target: '>= 90%', frequency: 'Monthly', weight: 50 }],
+        workflows: [],
+        staffRows: [{ num: 1, workflow: 'Auditing', ftes: 2, location: 'Philippines', minHoursWk: 80, hourlyRate: 10, monthlyBudget: 3460, billingPeriod: 'monthly', startDate: 'n/a' }]
+      });
+      Solari.Store.signWorkorderClient(wo.id, 'QA Signer');
+      check('ERP/HRIS services (Schedules, Timesheet Approval, ATS, Pipeline CRM, Workorder KPIs) mutate cleanly',
+        Boolean(sched && closed.approvalStatus === 'Approved' && deal.stage === 'Negotiation' && cand.stage === 'Interview' && wo.status === 'Executed' && wo.kpis && wo.kpis.length === 1));
+
+      // RBAC guard & hash view allowance
+      Solari.Store.setRolePreview('Agent');
+      var agentBlocksClients = !Solari.UI.isViewAllowed('crm-pipeline') && !Solari.UI.isViewAllowed('client-workorders') && !Solari.UI.isViewAllowed('emp-directory') && Solari.UI.isViewAllowed('wfm-timeclock');
+      Solari.Store.setRolePreview('Admin');
+      var adminAllowsAll = Solari.UI.isViewAllowed('crm-pipeline') && Solari.UI.isViewAllowed('client-workorders') && Solari.UI.isViewAllowed('emp-directory') && !Solari.UI.isViewAllowed('nonexistent-view');
+      check('RBAC route guard filters Agent from restricted modules while Admin allows authorized views', agentBlocksClients && adminAllowsAll);
+
+      // Top-Bar Timeclock aux states (Break / Coaching / Active)
+      var shAux = Solari.Store.clockIn(emp.id, { projectId: 'ip-invoice', billable: true });
+      var coachBrk = Solari.Store.setShiftAuxState(emp.id, 'coaching');
+      var coachMetrics = Solari.Time.getShiftMetrics(Solari.Store.getOpenShift(emp.id));
+      Solari.Store.setShiftAuxState(emp.id, 'active');
+      var resumedMetrics = Solari.Time.getShiftMetrics(Solari.Store.getOpenShift(emp.id));
+      Solari.Store.clockOut(emp.id);
+      check('Top-Bar aux states transition cleanly (Active -> Coaching -> Active)',
+        Boolean(shAux && coachBrk && coachBrk.isCoaching && coachMetrics.activeBreak && !resumedMetrics.activeBreak));
+
+      // Segmented Schedule Batch (Weekly + Flexible Target Hours)
+      var batchCreated = Solari.Store.addScheduleBatch({
+        employeeId: emp.id,
+        dateKey: nyKey,
+        mode: 'weekly',
+        flexible: true,
+        targetHours: 40,
+        targetUnit: 'week',
+        timezone: 'America/New_York',
+        workflow: 'iPermit · Auditing'
+      });
+      var hasFlexSched = Solari.Store.getState().schedules.some(function (s) { return s.employeeId === emp.id && s.flexible && s.targetHours === 40; });
+      check('Segmented Schedule Batch generates Weekly Flexible schedule entries', Array.isArray(batchCreated) && batchCreated.length === 5 && hasFlexSched, 'count=' + (batchCreated ? batchCreated.length : 0));
+
+      // OOXML .xlsx binary generator check
+      var xlsxBytes = Solari.XLSX.createWorkbookBytes('Timesheets', ['Employee ID', 'Name', 'Overtime'], [['EMP-2026-0001', emp.name, '0.00']]);
+      check('XLSX binary generator emits valid PKZIP workbook header & payload',
+        xlsxBytes instanceof Uint8Array && xlsxBytes[0] === 0x50 && xlsxBytes[1] === 0x4B && xlsxBytes[2] === 0x03 && xlsxBytes[3] === 0x04 && xlsxBytes.length > 500,
+        'bytes=' + (xlsxBytes ? xlsxBytes.length : 0));
+
+      // Auto Employee ID (EMP-YYYY-XXXX), PHP Conversion & Lifecycle Transitions
+      var hiredEmp = Solari.Store.addEmployee({ firstName: 'Jane', lastName: 'QA', status: 'Hired', hourlyRate: 10, usdToPhpRate: 58.5, selectAfterAdd: false });
+      Solari.Store.updateEmployeeCompensation(hiredEmp.id, { hourlyRate: 12, payType: 'Hourly', currency: 'PHP', usdToPhpRate: 60 });
+      Solari.Store.updateEmployeeLifecycle(hiredEmp.id, { status: 'Suspended', suspensionStart: nyKey, suspensionReason: 'QA check' });
+      var fetchedHired = Solari.Store.getState().employees.find(function (e) { return e.id === hiredEmp.id; });
+      check('Auto Employee ID, locked badge, USD->PHP FX & lifecycle transitions persist cleanly',
+        Boolean(fetchedHired && /^EMP-\d{4}-\d{4}$/.test(fetchedHired.employeeId) && fetchedHired.idAutoAssigned && fetchedHired.hourlyRate === 12 && fetchedHired.usdToPhpRate === 60 && fetchedHired.status === 'Suspended' && fetchedHired.suspensionReason === 'QA check'),
+        fetchedHired ? fetchedHired.employeeId : 'missing');
+      Solari.Store.setRolePreview(null);
+    } catch (err) {
+      check('Suite executed without uncaught error', false, err.message);
+    } finally {
+      // Restore tester's previous QA state & clock offset cleanly
+      Solari.Time.setClockOffsetMs(savedOffset);
+      Solari.Store.replaceState(JSON.parse(snapshotJson));
+      updateQaClockPill();
+    }
+
+    var endPerf = (global.performance && global.performance.now) ? global.performance.now() : Date.now();
+    var passed = results.filter(function (r) { return r.pass; }).length;
+    lastSuiteRun = {
+      ranAt: Date.now(),
+      durationMs: Math.round(endPerf - startPerf),
+      passed: passed,
+      total: results.length,
+      results: results
+    };
+
+    var pill = document.getElementById('nav-qa-status');
+    if (pill) {
+      pill.textContent = passed + '/' + results.length;
+      pill.style.background = passed === results.length ? 'var(--emerald-soft)' : 'var(--rose-soft)';
+      pill.style.color = passed === results.length ? 'var(--emerald)' : 'var(--rose)';
+      pill.style.borderColor = passed === results.length ? 'var(--emerald-border)' : 'var(--rose-border)';
+    }
+
+    if (Solari.UI.getView() !== savedView) {
+      Solari.UI.setView(savedView);
+    } else {
+      Solari.UI.renderAll();
+    }
+
+    return lastSuiteRun;
+  }
+
+  function renderQaBenchView(state) {
+    var tz = state.selectedTimezone;
+    var simNow = Solari.Time.now();
+    var suite = lastSuiteRun;
+
+    var suiteRowsHtml = suite
+      ? suite.results.map(function (r) {
+          return '<div class="qa-test-row">' +
+            '<div>' +
+              '<strong>' + esc(r.name) + '</strong>' +
+              (r.detail ? '<div style="font-size:12px; color:var(--text-muted);">' + esc(r.detail) + '</div>' : '') +
+            '</div>' +
+            '<span class="' + (r.pass ? 'qa-badge-pass' : 'qa-badge-fail') + '">' + (r.pass ? 'PASS' : 'FAIL') + '</span>' +
+          '</div>';
+        }).join('')
+      : '<div class="empty-state">Click <strong>Run Automated QA Suite</strong> to verify all core checks non-destructively.</div>';
+
+    var logHtml = actionLog.slice(0, 30).map(function (item) {
+      return '<div class="qa-log-item">' +
+        '<span><strong>' + esc(item.name) + '</strong> · ' + esc(item.detail) + '</span>' +
+        '<span class="tabular" style="color:var(--text-muted);">' + esc(Solari.Time.formatTimeInZone(item.at, tz, true)) + '</span>' +
+      '</div>';
+    }).join('') || '<div class="empty-state">Interact with the app to record store actions here.</div>';
+
+    return '' +
+      '<div class="page-header">' +
+        '<div>' +
+          '<h1 class="page-title">QA Test Bench &amp; Sandbox Controls</h1>' +
+          '<p class="page-subtitle">Simulated clock, scenario fixtures, automated test suite, action log, and JSON state inspector</p>' +
+        '</div>' +
+        '<div style="display:flex; gap:8px;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-qa-action="time-reset">Reset Clock</button>' +
+          '<button type="button" class="btn btn-primary btn-sm" data-qa-action="run-suite">Run Automated QA Suite</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="grid-2">' +
+        '<div class="card">' +
+          '<div class="card-header">' +
+            '<h2 class="card-title">Time Travel &amp; Clock Simulation</h2>' +
+            '<span class="status-pill status-billable tabular">' + esc(Solari.Time.getDateKeyInZone(simNow, tz)) + ' · ' + esc(Solari.Time.formatTimeInZone(simNow, tz, true)) + '</span>' +
+          '</div>' +
+          '<p style="font-size:12.5px; color:var(--text-secondary); margin-top:0;">Shift the simulated clock in <strong>' + esc(tz) + '</strong> to test next-day hour alerts, late clock-ins, or cross-midnight shifts without waiting.</p>' +
+          '<div style="display:flex; flex-wrap:wrap; gap:8px;">' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-qa-action="time-plus-1h">+1 Hour</button>' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-qa-action="time-plus-1d">+24 Hours</button>' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-qa-action="jump-next-morning">Tomorrow 08:30 AM</button>' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-qa-action="jump-late">Today 09:15 AM (Late)</button>' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-qa-action="jump-midnight">Today 23:55 (Midnight)</button>' +
+            '<button type="button" class="btn btn-danger btn-sm" data-qa-action="time-reset">Real Time</button>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="card">' +
+          '<div class="card-header"><h2 class="card-title">Scenario Fixture Presets</h2></div>' +
+          '<div class="qa-preset-grid">' +
+            '<button type="button" class="qa-preset-card" data-qa-action="preset" data-preset="default">' +
+              '<div class="qa-preset-title">Default Demo Roster</div>' +
+              '<div class="qa-preset-desc">4 agents, yesterday shifts, active shifts, PTOs</div>' +
+            '</button>' +
+            '<button type="button" class="qa-preset-card" data-qa-action="preset" data-preset="empty">' +
+              '<div class="qa-preset-title">Empty / Zero-Data</div>' +
+              '<div class="qa-preset-desc">1 agent, 0 shifts, 0h yesterday alert test</div>' +
+            '</button>' +
+            '<button type="button" class="qa-preset-card" data-qa-action="preset" data-preset="edge-tz">' +
+              '<div class="qa-preset-title">Cross-Midnight &amp; NY TZ</div>' +
+              '<div class="qa-preset-desc">22:00→04:00 overnight shift in America/New_York</div>' +
+            '</button>' +
+            '<button type="button" class="qa-preset-card" data-qa-action="preset" data-preset="overtime">' +
+              '<div class="qa-preset-title">Overtime + Multi-Break</div>' +
+              '<div class="qa-preset-desc">11h shift, 3 breaks, 3 billable/internal splits</div>' +
+            '</button>' +
+            '<button type="button" class="qa-preset-card" data-qa-action="preset" data-preset="stress" style="grid-column: 1 / -1;">' +
+              '<div class="qa-preset-title">High-Volume Stress Test (18 Agents · 60+ Shifts)</div>' +
+              '<div class="qa-preset-desc">Switches to Manager view to test bulk Attendance, Timesheets &amp; Digest alerts</div>' +
+            '</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="card">' +
+        '<div class="card-header">' +
+          '<h2 class="card-title">Automated QA Suite Results</h2>' +
+          (suite
+            ? '<span class="' + (suite.passed === suite.total ? 'qa-badge-pass' : 'qa-badge-fail') + ' tabular">' +
+              suite.passed + ' / ' + suite.total + ' Passed (' + suite.durationMs + 'ms)</span>'
+            : '<span class="status-pill status-out">Not Run Yet</span>') +
+        '</div>' +
+        '<div style="border:1px solid var(--border); border-radius:var(--radius-sm);">' + suiteRowsHtml + '</div>' +
+      '</div>' +
+
+      '<div class="grid-2">' +
+        '<div class="card">' +
+          '<div class="card-header">' +
+            '<h2 class="card-title">Store Action Log (' + actionLog.length + ')</h2>' +
+            '<button type="button" class="btn-ghost btn-xs" data-qa-action="clear-log">Clear Log</button>' +
+          '</div>' +
+          '<div class="qa-log-list">' + logHtml + '</div>' +
+        '</div>' +
+
+        '<div class="card">' +
+          '<div class="card-header">' +
+            '<h2 class="card-title">Raw State JSON Inspector</h2>' +
+            '<div style="display:flex; gap:6px;">' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-qa-action="copy-json">Copy JSON</button>' +
+              '<button type="button" class="btn btn-primary btn-xs" data-qa-action="apply-json">Apply Edited JSON</button>' +
+            '</div>' +
+          '</div>' +
+          '<textarea id="qa-json-editor" class="qa-json-box">' + esc(JSON.stringify(state, null, 2)) + '</textarea>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function handleQaAction(btn) {
+    var act = btn.dataset.qaAction;
+    if (!act) return;
+
+    if (act === 'time-plus-1h') {
+      shiftTimeByMs(3600000, 'Simulated clock advanced +1 hour.');
+    } else if (act === 'time-plus-1d') {
+      shiftTimeByMs(86400000, 'Simulated clock advanced +24 hours.');
+    } else if (act === 'jump-next-morning') {
+      jumpToZonedTime(1, '08:30', 'Jumped to tomorrow 08:30 AM (Digest time).');
+    } else if (act === 'jump-late') {
+      jumpToZonedTime(0, '09:15', 'Jumped to today 09:15 AM (Late threshold test).');
+    } else if (act === 'jump-midnight') {
+      jumpToZonedTime(0, '23:55', 'Jumped to today 23:55 (Cross-midnight test).');
+    } else if (act === 'time-reset') {
+      resetClock();
+    } else if (act === 'preset') {
+      applyPreset(btn.dataset.preset);
+    } else if (act === 'run-suite' || act === 'run-suite-open') {
+      var res = runAutomatedQaSuite();
+      if (act === 'run-suite-open') {
+        Solari.UI.setView('qa-bench');
+      }
+      Solari.UI.showToast('QA Suite: ' + res.passed + '/' + res.total + ' assertions passed (' + res.durationMs + 'ms).');
+    } else if (act === 'clear-log') {
+      actionLog = [];
+      Solari.UI.renderAll();
+    } else if (act === 'copy-json') {
+      var editor = document.getElementById('qa-json-editor');
+      if (editor && navigator.clipboard) {
+        navigator.clipboard.writeText(editor.value);
+        Solari.UI.showToast('Copied QA state JSON to clipboard.');
+      }
+    } else if (act === 'apply-json') {
+      var box = document.getElementById('qa-json-editor');
+      if (!box) return;
+      try {
+        var parsed = JSON.parse(box.value);
+        if (!parsed || !Array.isArray(parsed.employees)) {
+          throw new Error('State must contain an employees array.');
+        }
+        Solari.Store.replaceState(parsed);
+        Solari.UI.showToast('Applied custom JSON state snapshot.');
+      } catch (e) {
+        Solari.UI.showToast('Invalid JSON: ' + e.message);
+      }
+    }
+  }
+
+  function initQa() {
+    Solari.UI.registerView('qa-bench', renderQaBenchView);
+
+    Solari.Store.onAction(function (entry) {
+      actionLog.unshift(entry);
+      if (actionLog.length > 100) actionLog.length = 100;
+    });
+
+    document.addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-qa-action]');
+      if (btn) handleQaAction(btn);
+    });
+
+    setInterval(updateQaClockPill, 1000);
+    updateQaClockPill();
+  }
+
+  Solari.QA = {
+    runAutomatedQaSuite: runAutomatedQaSuite,
+    applyPreset: applyPreset,
+    shiftTimeByMs: shiftTimeByMs,
+    resetClock: resetClock,
+    getLastSuiteRun: function () { return lastSuiteRun; }
+  };
+
+  initQa();
+})(window);

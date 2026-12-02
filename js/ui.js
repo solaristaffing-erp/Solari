@@ -1,0 +1,378 @@
+(function (global) {
+  'use strict';
+
+  var Solari = (global.Solari = global.Solari || {});
+  var currentView = 'home';
+  var extraViews = {};
+  var isContextGateBlocking = false;
+
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function registerView(name, rendererFn) {
+    extraViews[name] = rendererFn;
+  }
+
+  function showToast(msg) {
+    var stack = document.getElementById('toast-stack');
+    if (!stack) return;
+    var el = document.createElement('div');
+    el.className = 'toast';
+    el.textContent = msg;
+    stack.appendChild(el);
+    setTimeout(function () {
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }, 3600);
+  }
+
+  function openModal(title, bodyHtml, options) {
+    var opts = options || {};
+    var backdrop = document.getElementById('modal-backdrop');
+    var modalEl = backdrop.querySelector('.modal');
+    isContextGateBlocking = !!opts.blocking;
+    backdrop.classList.toggle('context-gate', !!opts.contextGate);
+    if (modalEl) modalEl.classList.toggle('context-modal', !!opts.contextGate);
+
+    document.getElementById('modal-title').textContent = title;
+    document.getElementById('modal-body').innerHTML = bodyHtml;
+    backdrop.hidden = false;
+  }
+
+  function closeModal() {
+    var backdrop = document.getElementById('modal-backdrop');
+    var modalEl = backdrop.querySelector('.modal');
+    isContextGateBlocking = false;
+    backdrop.classList.remove('context-gate');
+    if (modalEl) modalEl.classList.remove('context-modal');
+    backdrop.hidden = true;
+    document.getElementById('modal-body').innerHTML = '';
+  }
+
+  function isModalBlocking() {
+    return isContextGateBlocking;
+  }
+
+  function getView() {
+    return currentView;
+  }
+
+  function setView(view, opts) {
+    var options = opts || {};
+    var target = view || 'home';
+    if (!isViewAllowed(target)) {
+      target = 'home';
+      if (!options.silent) {
+        showToast('Access Denied: Your current access level cannot open that module.');
+      }
+    }
+    currentView = target;
+    document.querySelectorAll('.nav-item').forEach(function (btn) {
+      btn.classList.toggle('active', btn.dataset.view === target);
+    });
+    if (!options.skipHash && global.location) {
+      var desiredHash = '#/' + target;
+      if (global.location.hash !== desiredHash) {
+        try { global.location.hash = desiredHash; } catch (e) {}
+      }
+    }
+    var sidebar = document.getElementById('sidebar');
+    if (sidebar) sidebar.classList.remove('open');
+    renderAll();
+  }
+
+  function syncRouteFromHash() {
+    var raw = (global.location && global.location.hash) ? global.location.hash.replace(/^#\/?/, '') : '';
+    if (!raw) return;
+    setView(raw, { skipHash: false });
+  }
+
+  function isViewAllowed(view) {
+    if (view === 'home' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'notifications') return true;
+    if (view === 'emp-directory') return Solari.Store.hasPermission('view_employees');
+    if (view === 'emp-add') return Solari.Store.hasPermission('add_users');
+    if (view === 'emp-recruitment') return Solari.Store.hasPermission('view_recruitment');
+    if (view === 'crm-pipeline') return Solari.Store.hasPermission('view_crm');
+    if (view === 'client-billables') return Solari.Store.hasPermission('view_billables');
+    if (view === 'client-workorders') return Solari.Store.hasPermission('view_workorders');
+    if (view === 'access') return Solari.Store.hasPermission('view_access_management');
+    if (extraViews[view]) return true;
+    return false;
+  }
+
+  function renderTopControls(state) {
+    var activeEmp = Solari.Store.getActiveEmployee();
+
+    // Theme & Sidebar collapse state
+    document.documentElement.setAttribute('data-theme', state.theme === 'dark' ? 'dark' : 'light');
+    var appShell = document.getElementById('app-shell');
+    if (appShell) {
+      appShell.classList.toggle('sidebar-collapsed', !!state.sidebarCollapsed);
+    }
+
+    var empSelect = document.getElementById('active-employee-select');
+    if (empSelect) {
+      empSelect.innerHTML = state.employees.map(function (emp) {
+        return '<option value="' + esc(emp.id) + '"' + (emp.id === activeEmp.id ? ' selected' : '') + '>' +
+          esc(emp.name) + ' · ' + esc(emp.role) + '</option>';
+      }).join('');
+    }
+    var avatarEl = document.getElementById('topbar-avatar');
+    if (avatarEl) avatarEl.textContent = activeEmp.initials;
+
+    var tzSelect = document.getElementById('timezone-select');
+    if (tzSelect) {
+      var hasSelected = Solari.Data.TIMEZONES.some(function (tz) { return tz.id === state.selectedTimezone; });
+      var tzList = hasSelected
+        ? Solari.Data.TIMEZONES
+        : [{ id: state.selectedTimezone, label: state.selectedTimezone }].concat(Solari.Data.TIMEZONES);
+
+      tzSelect.innerHTML = tzList.map(function (tz) {
+        return '<option value="' + esc(tz.id) + '"' + (tz.id === state.selectedTimezone ? ' selected' : '') + '>' +
+          esc(tz.label) + '</option>';
+      }).join('');
+    }
+
+    var roleSel = document.getElementById('role-preview-select');
+    if (roleSel) {
+      var empRoles = (activeEmp.roles && activeEmp.roles.length) ? activeEmp.roles.join(', ') : 'Agent';
+      var defaultOpt = roleSel.querySelector('option[value=""]');
+      if (defaultOpt) defaultOpt.textContent = 'Default (' + empRoles + ')';
+      roleSel.value = state.rolePreview || '';
+    }
+
+    // RBAC Nav Item & Category Visibility
+    document.querySelectorAll('.nav-item').forEach(function (btn) {
+      btn.hidden = !isViewAllowed(btn.dataset.view);
+    });
+    document.querySelectorAll('.nav-group-label[data-nav-group]').forEach(function (lbl) {
+      var grp = lbl.dataset.navGroup;
+      var hasVisibleChild = Array.prototype.some.call(
+        document.querySelectorAll('.nav-item[data-group="' + grp + '"]'),
+        function (b) { return !b.hidden; }
+      );
+      lbl.hidden = !hasVisibleChild;
+    });
+
+    if (!isViewAllowed(currentView)) {
+      currentView = 'home';
+      document.querySelectorAll('.nav-item').forEach(function (btn) {
+        btn.classList.toggle('active', btn.dataset.view === 'home');
+      });
+      if (global.location) {
+        try { global.location.hash = '#/home'; } catch (e) {}
+      }
+    }
+
+    var accessBtn = document.getElementById('btn-access-mgmt');
+    if (accessBtn) {
+      accessBtn.hidden = !Solari.Store.hasPermission('view_access_management');
+    }
+
+    // Persistent Top-Bar Timeclock Widget
+    var openSh = Solari.Store.getOpenShift(activeEmp.id);
+    var tcWidget = document.getElementById('topbar-timeclock-widget');
+    var tcStatus = document.getElementById('topbar-tc-status');
+    if (tcWidget && tcStatus) {
+      if (openSh) {
+        tcWidget.hidden = false;
+        var activeBrk = (openSh.breaks || []).find(function (b) { return !b.endMs; });
+        if (activeBrk && activeBrk.isCoaching) {
+          tcStatus.textContent = 'Coaching';
+          tcStatus.className = 'status-pill status-billable';
+        } else if (activeBrk) {
+          tcStatus.textContent = 'On Break · ' + activeBrk.name;
+          tcStatus.className = 'status-pill status-break';
+        } else {
+          tcStatus.textContent = 'Active';
+          tcStatus.className = 'status-pill status-in';
+        }
+      } else {
+        tcWidget.hidden = true;
+      }
+    }
+
+    // Active context topbar pill
+    var ctxBtn = document.getElementById('btn-active-context');
+    var ctxLabel = document.getElementById('topbar-context-label');
+    if (ctxBtn && ctxLabel) {
+      if (openSh && openSh.segments && openSh.segments.length) {
+        var activeSeg = openSh.segments[openSh.segments.length - 1];
+        var activeProj = Solari.Store.getProjectById(activeSeg.projectId);
+        ctxLabel.textContent = activeProj.client + ' · ' + activeProj.name;
+        ctxBtn.classList.add('active');
+      } else {
+        ctxLabel.textContent = 'Select Active Context';
+        ctxBtn.classList.remove('active');
+      }
+    }
+
+    // Badges
+    var pendingPtoCount = state.ptoRequests.filter(function (r) { return r.status === 'Pending'; }).length;
+    var ptoBadge = document.getElementById('nav-pto-pending');
+    if (ptoBadge) {
+      ptoBadge.textContent = String(pendingPtoCount);
+      ptoBadge.hidden = pendingPtoCount === 0;
+    }
+
+    var unreadCount = state.notifications.filter(function (n) {
+      return Solari.Store.hasPermission('dispatch_alerts')
+        ? !n.read
+        : (!n.read && n.employeeId === activeEmp.id);
+    }).length;
+    var bellBadge = document.getElementById('bell-badge');
+    if (bellBadge) {
+      bellBadge.textContent = String(unreadCount);
+      bellBadge.hidden = unreadCount === 0;
+    }
+  }
+
+  function renderPrevDayBanner(state) {
+    var container = document.getElementById('prev-day-banner-container');
+    if (!container) return;
+    var emp = Solari.Store.getActiveEmployee();
+    var tz = state.selectedTimezone;
+    var summary = Solari.Time.getPreviousDaySummary(state, emp.id, tz);
+    var dismissKey = emp.id + '::' + summary.dateKey;
+
+    if (state.dismissedBannerKeys && state.dismissedBannerKeys[dismissKey]) {
+      container.innerHTML = '';
+      return;
+    }
+
+    var netStr = Solari.Time.formatDuration(summary.netWorkedMs, false);
+    var billStr = Solari.Time.formatDuration(summary.billableMs, false);
+    var breakStr = Solari.Time.formatDuration(summary.unpaidBreakMs, false);
+
+    container.innerHTML =
+      '<div class="prev-day-banner">' +
+        '<div class="prev-day-banner-left">' +
+          '<div class="banner-icon">' +
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>' +
+          '</div>' +
+          '<div>' +
+            '<div class="banner-title">Yesterday\'s Hours Notification for ' + esc(emp.name) + ' (' + esc(summary.formattedDate) + ' · ' + esc(tz) + ')</div>' +
+            '<div class="banner-sub tabular">' +
+              (summary.shiftCount > 0
+                ? 'Total worked: <strong>' + esc(netStr) + '</strong> net · ' + esc(billStr) + ' billable · ' + esc(breakStr) + ' unpaid break'
+                : 'No shifts logged yesterday in ' + esc(tz) + ' (0h 00m total).') +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="prev-day-banner-actions">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="view-alerts">View Digest</button>' +
+          '<button type="button" class="btn-ghost btn-sm" data-action="dismiss-banner" data-date-key="' + esc(summary.dateKey) + '">Dismiss</button>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function renderAll() {
+    var state = Solari.Store.getState();
+    renderTopControls(state);
+    renderPrevDayBanner(state);
+
+    var main = document.getElementById('main-content');
+    if (!main) return;
+
+    if (currentView === 'home') {
+      main.innerHTML = Solari.Views.Home.render(state);
+    } else if (currentView === 'wfm-timeclock') {
+      main.innerHTML = Solari.Views.WFM.renderTimeclock(state);
+    } else if (currentView === 'wfm-schedules') {
+      main.innerHTML = Solari.Views.WFM.renderSchedules(state);
+    } else if (currentView === 'wfm-timesheets') {
+      main.innerHTML = Solari.Views.WFM.renderTimesheets(state);
+    } else if (currentView === 'emp-directory') {
+      main.innerHTML = Solari.Views.Employees.renderDirectory(state);
+    } else if (currentView === 'emp-add') {
+      main.innerHTML = Solari.Views.Employees.renderAddEmployee(state);
+    } else if (currentView === 'emp-recruitment') {
+      main.innerHTML = Solari.Views.Employees.renderRecruitment(state);
+    } else if (currentView === 'crm-pipeline') {
+      main.innerHTML = Solari.Views.Clients.renderPipelineCrm(state);
+    } else if (currentView === 'client-billables') {
+      main.innerHTML = Solari.Views.Clients.renderBillables(state);
+    } else if (currentView === 'client-workorders') {
+      main.innerHTML = Solari.Views.Clients.renderWorkorders(state);
+    } else if (currentView === 'access') {
+      main.innerHTML = Solari.Views.Admin.renderAccessManagement(state);
+    } else if (currentView === 'notifications') {
+      main.innerHTML = Solari.Views.Admin.renderNotifications(state);
+    } else if (extraViews[currentView]) {
+      main.innerHTML = extraViews[currentView](state);
+    }
+
+    updateLiveTicks();
+  }
+
+  function updateLiveTicks() {
+    var state = Solari.Store.getState();
+    var tz = state.selectedTimezone;
+    var now = Solari.Time.now();
+    var emp = Solari.Store.getActiveEmployee();
+
+    var topClock = document.getElementById('topbar-clock');
+    if (topClock) topClock.textContent = Solari.Time.formatTimeInZone(now, tz, true);
+
+    if (currentView === 'home' && Solari.Views.Home) {
+      Solari.Views.Home.updateTicks();
+    }
+
+    var liveClock = document.querySelector('[data-live-clock]');
+    if (liveClock) liveClock.textContent = Solari.Time.formatTimeInZone(now, tz, true);
+    var liveDate = document.querySelector('[data-live-date]');
+    if (liveDate) liveDate.textContent = Solari.Time.formatDateInZone(now, tz) + ' · ' + tz;
+
+    var openShift = Solari.Store.getOpenShift(emp.id);
+    if (openShift) {
+      var m = Solari.Time.getShiftMetrics(openShift, now);
+      var tcTimer = document.getElementById('topbar-tc-timer');
+      if (tcTimer) tcTimer.textContent = Solari.Time.formatDuration(now - openShift.clockInMs, true);
+      var netEl = document.querySelector('[data-live-session-net]');
+      var billEl = document.querySelector('[data-live-session-billable]');
+      var brkEl = document.querySelector('[data-live-session-break]');
+      var revEl = document.querySelector('[data-live-session-rev]');
+      if (netEl) netEl.textContent = Solari.Time.formatDuration(m.netWorkedMs, true);
+      if (billEl) billEl.textContent = Solari.Time.formatDuration(m.billableMs, true);
+      if (brkEl) brkEl.textContent = Solari.Time.formatDuration(m.totalBreakMs, true);
+      if (revEl) revEl.textContent = '$' + m.revenue.toFixed(2);
+
+      var brkTimer = document.querySelector('[data-live-break-timer]');
+      if (brkTimer && m.activeBreak) {
+        brkTimer.textContent = Solari.Time.formatDuration(now - m.activeBreak.startMs, true);
+      }
+    }
+
+    var todayNetEl = document.querySelector('[data-live-today-net]');
+    if (todayNetEl) {
+      var todayKey = Solari.Time.getDateKeyInZone(now, tz);
+      var todayShifts = state.shifts.filter(function (sh) {
+        return sh.employeeId === emp.id && Solari.Time.getDateKeyInZone(sh.clockInMs, tz) === todayKey;
+      });
+      var sum = Solari.Time.summarizeShifts(todayShifts, now);
+      todayNetEl.textContent = Solari.Time.formatDuration(sum.netWorkedMs, false);
+    }
+  }
+
+  Solari.UI = {
+    getView: getView,
+    setView: setView,
+    isViewAllowed: isViewAllowed,
+    syncRouteFromHash: syncRouteFromHash,
+    registerView: registerView,
+    renderAll: renderAll,
+    updateLiveTicks: updateLiveTicks,
+    openModal: openModal,
+    closeModal: closeModal,
+    isModalBlocking: isModalBlocking,
+    showToast: showToast,
+    setAccessTab: function (t) { Solari.Views.Admin.setAccessTab(t); renderAll(); },
+    setAccessSearch: function (q) { Solari.Views.Admin.setAccessSearch(q); renderAll(); },
+    setShowRevoked: function (v) { Solari.Views.Admin.setShowRevoked(v); renderAll(); },
+    selectAccessUser: function (id) { Solari.Views.Admin.selectAccessUser(id); renderAll(); }
+  };
+})(window);

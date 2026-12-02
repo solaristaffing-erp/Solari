@@ -1,0 +1,587 @@
+(function (global) {
+  'use strict';
+
+  var Solari = (global.Solari = global.Solari || {});
+
+  var dirState = {
+    subTab: 'directory',
+    selectedEmpId: null,
+    profileTab: 'overview',
+    search: '',
+    showActiveOnly: false,
+    asOfDate: '',
+    colFilters: {
+      firstName: '',
+      lastName: '',
+      employeeId: '',
+      email: '',
+      location: '',
+      department: '',
+      manager: '',
+      hireDate: '',
+      workerType: ''
+    }
+  };
+
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function formatDateSlash(dateStr) {
+    if (!dateStr || dateStr === 'N/A') return dateStr || '—';
+    var parts = dateStr.split('-');
+    if (parts.length !== 3) return dateStr;
+    return Number(parts[1]) + '/' + Number(parts[2]) + '/' + parts[0];
+  }
+
+  function statusPillClass(status) {
+    if (status === 'Active' || status === 'Hired') return 'status-in';
+    if (status === 'Suspended') return 'status-break';
+    if (status === 'Terminated' || status === 'Inactive') return 'status-late';
+    return 'status-out';
+  }
+
+  function formatPhp(n) {
+    return '₱' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function renderProfileDrawer(state, emp) {
+    var tz = state.selectedTimezone;
+    var tab = dirState.profileTab || 'overview';
+    var ptoBal = Solari.Time.computePtoBalance(emp, state.ptoRequests);
+    var empShifts = state.shifts.filter(function (s) { return s.employeeId === emp.id; });
+    var shiftSum = Solari.Time.summarizeShifts(empShifts, Solari.Time.now());
+    var empAudits = (state.auditTrail || []).filter(function (a) { return a.employeeId === emp.id; });
+    var fxRate = Number(emp.usdToPhpRate || state.usdToPhpRate || 58.5);
+    var hourlyUsd = Number(emp.hourlyRate || 0);
+    var hourlyPhp = hourlyUsd * fxRate;
+    var monthlyPhp = hourlyPhp * 160;
+    var monthlyUsd = hourlyUsd * 160;
+    var canEditEmp = Solari.Store.hasPermission('add_users') || Solari.Store.hasPermission('edit_billable');
+
+    var idLockBadge = emp.idAutoAssigned
+      ? '<span class="status-pill status-billable" style="font-size:11px; padding:2px 8px;" title="Auto-assigned &amp; locked upon Hire">🔒 ' + esc(emp.employeeId) + ' · Auto-Assigned</span>'
+      : '<span class="status-pill status-out" style="font-size:11px; padding:2px 8px;">' + esc(emp.employeeId || 'Pending ID') + '</span>';
+
+    var bodyHtml = '';
+    if (tab === 'overview') {
+      var allocs = emp.allocations || [];
+      bodyHtml =
+        '<div class="card" style="margin-bottom:14px;">' +
+          '<div class="card-header"><h3 class="card-title">Overview &amp; Identity</h3>' + idLockBadge + '</div>' +
+          '<div class="info-grid-5" style="grid-template-columns:repeat(3, minmax(0, 1fr));">' +
+            '<div><div class="info-cell-label">Employee ID</div><div class="info-cell-val tabular">' + esc(emp.employeeId || 'Unassigned') + (emp.idAutoAssigned ? ' <span style="font-size:11px; color:var(--primary);">(Locked)</span>' : '') + '</div></div>' +
+            '<div><div class="info-cell-label">Work Email</div><div class="info-cell-val">' + esc(emp.email) + '</div></div>' +
+            '<div><div class="info-cell-label">Manager</div><div class="info-cell-val">' + esc(emp.manager || '—') + '</div></div>' +
+            '<div><div class="info-cell-label">Company</div><div class="info-cell-val">' + esc(emp.company) + '</div></div>' +
+            '<div><div class="info-cell-label">Location / Country</div><div class="info-cell-val">' + esc(emp.location) + ' · ' + esc(emp.country || 'Philippines') + '</div></div>' +
+            '<div><div class="info-cell-label">Department</div><div class="info-cell-val">' + esc(emp.department) + '</div></div>' +
+            '<div><div class="info-cell-label">Role Profile</div><div class="info-cell-val">' + esc(emp.role) + '</div></div>' +
+            '<div><div class="info-cell-label">Access Levels</div><div class="info-cell-val">' + esc((emp.roles || []).join(', ')) + '</div></div>' +
+            '<div><div class="info-cell-label">Timecard Cadence</div><div class="info-cell-val">' + esc(emp.approvalCadence || 'Daily') + '</div></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="grid-3" style="margin-bottom:14px;">' +
+          '<div class="card kpi-card"><div class="kpi-label">Vacation Balance</div><div class="kpi-value tabular">' + ptoBal.vacation.remaining + 'h</div><div class="kpi-meta">' + ptoBal.vacation.used + 'h used / ' + ptoBal.vacation.total + 'h</div></div>' +
+          '<div class="card kpi-card"><div class="kpi-label">Sick Leave</div><div class="kpi-value tabular">' + ptoBal.sick.remaining + 'h</div><div class="kpi-meta">' + ptoBal.sick.used + 'h used / ' + ptoBal.sick.total + 'h</div></div>' +
+          '<div class="card kpi-card"><div class="kpi-label">Logged Worked</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(shiftSum.netWorkedMs, false)) + '</div><div class="kpi-meta">' + shiftSum.shiftCount + ' shifts</div></div>' +
+        '</div>' +
+        '<div class="card">' +
+          '<div class="card-header"><h3 class="card-title">Client &amp; Workflow Allocations</h3></div>' +
+          (allocs.length
+            ? allocs.map(function (a) {
+                return '<div style="margin-bottom:10px;"><div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;"><span><strong>' + esc(a.client) + '</strong> · ' + esc(a.workflow) + '</span><strong class="tabular">' + a.pct + '%</strong></div><div class="progress-track"><div class="progress-fill emerald" style="width:' + a.pct + '%"></div></div></div>';
+              }).join('')
+            : '<div class="empty-state" style="padding:14px;">No client allocations assigned yet.</div>') +
+        '</div>';
+    } else if (tab === 'comp') {
+      bodyHtml =
+        '<div class="grid-2" style="margin-bottom:14px;">' +
+          '<div class="card kpi-card">' +
+            '<div class="kpi-label">PH Peso Equivalent (Monthly · 160 hrs)</div>' +
+            '<div class="kpi-value tabular" id="comp-preview-php-month" style="color:var(--emerald);">' + esc(formatPhp(monthlyPhp)) + ' / mo</div>' +
+            '<div class="kpi-meta tabular" id="comp-preview-php-hr">Hourly: ' + esc(formatPhp(hourlyPhp)) + ' / hr</div>' +
+          '</div>' +
+          '<div class="card kpi-card">' +
+            '<div class="kpi-label">USD Base Rate (' + esc(emp.payType || 'Hourly') + ')</div>' +
+            '<div class="kpi-value tabular" id="comp-preview-usd-hr">$' + hourlyUsd.toFixed(2) + ' / hr</div>' +
+            '<div class="kpi-meta tabular" id="comp-preview-usd-mo">Monthly Est.: $' + monthlyUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' · 1 USD = ' + formatPhp(fxRate) + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<form id="form-emp-comp" class="card" data-emp-id="' + esc(emp.id) + '">' +
+          '<div class="card-header"><h3 class="card-title">Compensation &amp; USD → PHP Converter</h3></div>' +
+          '<div class="grid-2">' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="ec-currency">Primary Display Currency</label>' +
+              '<select id="ec-currency" class="select"' + (!canEditEmp ? ' disabled' : '') + '>' +
+                '<option value="PHP"' + ((emp.currency || 'PHP') === 'PHP' ? ' selected' : '') + '>PHP (₱ Philippine Peso)</option>' +
+                '<option value="USD"' + (emp.currency === 'USD' ? ' selected' : '') + '>USD ($ US Dollar)</option>' +
+              '</select>' +
+            '</div>' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="ec-paytype">Pay Type</label>' +
+              '<select id="ec-paytype" class="select"' + (!canEditEmp ? ' disabled' : '') + '>' +
+                '<option value="Hourly"' + (emp.payType === 'Hourly' ? ' selected' : '') + '>Hourly</option>' +
+                '<option value="Salary"' + (emp.payType === 'Salary' ? ' selected' : '') + '>Salary</option>' +
+              '</select>' +
+            '</div>' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="ec-rate">USD Hourly Rate ($/hr)</label>' +
+              '<input id="ec-rate" class="input tabular" type="number" min="0" step="0.25" value="' + hourlyUsd + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+            '</div>' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="ec-fx">Exchange Rate (1 USD → PHP)</label>' +
+              '<input id="ec-fx" class="input tabular" type="number" min="1" step="0.05" value="' + fxRate + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+            '</div>' +
+          '</div>' +
+          (canEditEmp
+            ? '<div class="modal-actions" style="margin-top:12px;"><button type="submit" class="btn btn-primary btn-sm">Save Compensation &amp; FX Rate</button></div>'
+            : '') +
+        '</form>';
+    } else {
+      var st = emp.status || 'Active';
+      var showSuspReason = st === 'Suspended' || !!emp.suspensionStart;
+      var showTermReason = st === 'Terminated' || !!emp.terminationDate;
+
+      bodyHtml =
+        '<div class="card timeline-card" style="margin-bottom:14px;">' +
+          '<div class="card-header"><h3 class="card-title">Employment Timeline</h3><span class="status-pill ' + statusPillClass(st) + '">' + esc(st) + '</span></div>' +
+          '<div class="timeline-track">' +
+            '<div class="timeline-event">' +
+              '<span class="timeline-dot emerald"></span>' +
+              '<div><div class="timeline-label">Hire Date</div><div class="timeline-date tabular">' + esc(formatDateSlash(emp.hireDate)) + '</div></div>' +
+            '</div>' +
+            '<div class="timeline-event">' +
+              '<span class="timeline-dot emerald"></span>' +
+              '<div><div class="timeline-label">Active Start Date</div><div class="timeline-date tabular">' + esc(formatDateSlash(emp.activeStartDate || emp.hireDate)) + '</div></div>' +
+            '</div>' +
+            '<div class="timeline-event">' +
+              '<span class="timeline-dot amber"></span>' +
+              '<div><div class="timeline-label">Suspension Window</div><div class="timeline-date tabular">' +
+                (emp.suspensionStart ? esc(formatDateSlash(emp.suspensionStart)) + (emp.suspensionEnd ? ' → ' + esc(formatDateSlash(emp.suspensionEnd)) : '') : 'None') +
+              '</div>' +
+              (emp.suspensionReason ? '<div style="font-size:11.5px; color:#b45309;">Reason: ' + esc(emp.suspensionReason) + '</div>' : '') +
+              '</div>' +
+            '</div>' +
+            '<div class="timeline-event">' +
+              '<span class="timeline-dot rose"></span>' +
+              '<div><div class="timeline-label">Termination Date</div><div class="timeline-date tabular">' +
+                (emp.terminationDate ? esc(formatDateSlash(emp.terminationDate)) : 'N/A (Active)') +
+              '</div>' +
+              (emp.terminationReason ? '<div style="font-size:11.5px; color:#b91c1c;">Reason: ' + esc(emp.terminationReason) + '</div>' : '') +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+
+        '<form id="form-emp-lifecycle" class="card" data-emp-id="' + esc(emp.id) + '">' +
+          '<div class="card-header"><h3 class="card-title">Status &amp; Lifecycle Controls</h3></div>' +
+          '<div class="grid-2">' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="el-status">Employment Status</label>' +
+              '<select id="el-status" class="select"' + (!canEditEmp ? ' disabled' : '') + '>' +
+                '<option value="Hired"' + (st === 'Hired' ? ' selected' : '') + '>Hired</option>' +
+                '<option value="Active"' + (st === 'Active' ? ' selected' : '') + '>Active</option>' +
+                '<option value="Suspended"' + (st === 'Suspended' ? ' selected' : '') + '>Suspended</option>' +
+                '<option value="Terminated"' + (st === 'Terminated' ? ' selected' : '') + '>Terminated</option>' +
+              '</select>' +
+            '</div>' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="el-hire">Hire Date</label>' +
+              '<input id="el-hire" class="input" type="date" value="' + esc(emp.hireDate || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+            '</div>' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="el-active-start">Active Start Date</label>' +
+              '<input id="el-active-start" class="input" type="date" value="' + esc(emp.activeStartDate || emp.hireDate || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+            '</div>' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="el-term-date">Termination Date</label>' +
+              '<input id="el-term-date" class="input" type="date" value="' + esc(emp.terminationDate || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+            '</div>' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="el-susp-start">Suspension Start Date</label>' +
+              '<input id="el-susp-start" class="input" type="date" value="' + esc(emp.suspensionStart || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+            '</div>' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="el-susp-end">Suspension End Date</label>' +
+              '<input id="el-susp-end" class="input" type="date" value="' + esc(emp.suspensionEnd || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+            '</div>' +
+          '</div>' +
+          '<div id="el-susp-reason-wrap" class="form-group" style="margin-top:10px;' + (showSuspReason ? '' : 'display:none;') + '">' +
+            '<label class="form-label" for="el-susp-reason">Suspension Reason</label>' +
+            '<input id="el-susp-reason" class="input" type="text" placeholder="Enter administrative or attendance suspension reason..." value="' + esc(emp.suspensionReason || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+          '</div>' +
+          '<div id="el-term-reason-wrap" class="form-group" style="margin-top:10px;' + (showTermReason ? '' : 'display:none;') + '">' +
+            '<label class="form-label" for="el-term-reason">Termination Reason</label>' +
+            '<input id="el-term-reason" class="input" type="text" placeholder="Voluntary resignation, end of contract, performance separation..." value="' + esc(emp.terminationReason || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+          '</div>' +
+          (canEditEmp
+            ? '<div class="modal-actions" style="margin-top:12px;"><button type="submit" class="btn btn-primary btn-sm">Update Employment Lifecycle</button></div>'
+            : '') +
+        '</form>';
+    }
+
+    var auditHtml = empAudits.length
+      ? '<div class="card" style="margin-top:14px;"><div class="card-header"><h3 class="card-title">Recent Audit Events</h3></div>' +
+          empAudits.slice(0, 5).map(function (a) {
+            return '<div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--border); font-size:12px;">' +
+              '<div><strong>' + esc(a.action) + '</strong> — ' + esc(a.detail) + '</div>' +
+              '<span class="tabular" style="color:var(--text-muted);">' + esc(Solari.Time.formatDateInZone(a.at, tz)) + '</span>' +
+            '</div>';
+          }).join('') +
+        '</div>'
+      : '';
+
+    return '' +
+      '<div class="drawer-backdrop" data-action="emp-backdrop-close">' +
+        '<div class="drawer-panel" role="dialog" aria-modal="true" aria-label="Employee Profile Drawer">' +
+          '<div class="drawer-status-bar">' +
+            '<div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">' +
+              '<div class="profile-avatar-lg" style="width:46px; height:46px; font-size:16px;">' + esc(emp.initials) + '</div>' +
+              '<div>' +
+                '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                  '<h2 style="margin:0; font-size:18px;">' + esc(emp.name) + '</h2>' +
+                  '<span class="status-pill ' + statusPillClass(emp.status) + '"><span class="dot"></span>' + esc(emp.status) + '</span>' +
+                  idLockBadge +
+                '</div>' +
+                '<div style="font-size:12px; color:var(--text-secondary); margin-top:2px;">' +
+                  esc(emp.role) + ' · ' + esc(emp.department) + ' · ' + esc(formatPhp(monthlyPhp)) + '/mo' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-action="emp-back-dir">✕ Close</button>' +
+          '</div>' +
+
+          '<div class="am-tabs" style="margin-bottom:14px;">' +
+            '<button type="button" class="am-tab' + (tab === 'overview' ? ' active' : '') + '" data-action="emp-profile-tab" data-tab="overview">Overview &amp; ID</button>' +
+            '<button type="button" class="am-tab' + (tab === 'comp' ? ' active' : '') + '" data-action="emp-profile-tab" data-tab="comp">Compensation &amp; PH Rate</button>' +
+            '<button type="button" class="am-tab' + (tab === 'lifecycle' ? ' active' : '') + '" data-action="emp-profile-tab" data-tab="lifecycle">Employment Lifecycle &amp; Status</button>' +
+          '</div>' +
+
+          bodyHtml +
+          auditHtml +
+        '</div>' +
+      '</div>';
+  }
+
+  function renderDirectory(state) {
+    var drawerHtml = '';
+    if (dirState.selectedEmpId) {
+      var target = state.employees.find(function (e) { return e.id === dirState.selectedEmpId; });
+      if (target) drawerHtml = renderProfileDrawer(state, target);
+      else dirState.selectedEmpId = null;
+    }
+
+    var tz = state.selectedTimezone;
+    var tab = dirState.subTab;
+    var headerHtml =
+      '<div class="page-header">' +
+        '<div>' +
+          '<h1 class="page-title">Employees</h1>' +
+          '<p class="page-subtitle">Manage the employee directory, compensation requests, and ESS audit trail.</p>' +
+        '</div>' +
+        '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+          '<div class="am-tabs">' +
+            '<button type="button" class="am-tab' + (tab === 'directory' ? ' active' : '') + '" data-action="emp-subtab" data-tab="directory">Employee Directory</button>' +
+            '<button type="button" class="am-tab' + (tab === 'comp' ? ' active' : '') + '" data-action="emp-subtab" data-tab="comp">Compensation Requests</button>' +
+            '<button type="button" class="am-tab' + (tab === 'audit' ? ' active' : '') + '" data-action="emp-subtab" data-tab="audit">ESS Self-Service Audit Trail</button>' +
+          '</div>' +
+          (Solari.Store.hasPermission('add_users')
+            ? '<button type="button" class="btn btn-primary btn-sm" data-view-jump="emp-add">+ Hire new employee</button>'
+            : '') +
+        '</div>' +
+      '</div>';
+
+    if (tab === 'comp') {
+      var canApprove = Solari.Store.hasPermission('approve_pto') || Solari.Store.hasPermission('edit_billable');
+      var compRows = (state.compensationRequests || []).map(function (c) {
+        var emp = state.employees.find(function (e) { return e.id === c.employeeId; }) || { name: c.employeeId };
+        var cls = c.status === 'Approved' ? 'status-in' : (c.status === 'Pending' ? 'status-break' : 'status-late');
+        return '<tr>' +
+          '<td><strong>' + esc(emp.name) + '</strong></td>' +
+          '<td class="tabular">$' + Number(c.currentRate).toFixed(2) + '/hr</td>' +
+          '<td class="tabular"><strong>$' + Number(c.requestedRate).toFixed(2) + '/hr</strong></td>' +
+          '<td class="tabular">' + esc(c.effectiveDate) + '</td>' +
+          '<td>' + esc(c.reason) + '</td>' +
+          '<td><span class="status-pill ' + cls + '">' + esc(c.status) + '</span></td>' +
+          '<td>' + (c.status === 'Pending' && canApprove
+            ? '<button type="button" class="btn btn-emerald btn-xs" data-action="comp-approve" data-comp-id="' + esc(c.id) + '">Approve</button> <button type="button" class="btn btn-danger btn-xs" data-action="comp-decline" data-comp-id="' + esc(c.id) + '">Decline</button>'
+            : '—') + '</td>' +
+        '</tr>';
+      }).join('');
+      return headerHtml +
+        '<div class="card">' +
+          '<div class="card-header"><h2 class="card-title">Compensation Requests</h2><button type="button" class="btn btn-secondary btn-xs" data-action="open-comp-modal">+ New Request</button></div>' +
+          '<div class="table-wrap"><table><thead><tr><th>Employee</th><th>Current Rate</th><th>Requested Rate</th><th>Effective Date</th><th>Reason</th><th>Status</th><th>Review</th></tr></thead><tbody>' + (compRows || '<tr><td colspan="7" class="empty-state">No compensation requests yet.</td></tr>') + '</tbody></table></div>' +
+        '</div>';
+    }
+
+    if (tab === 'audit') {
+      var audRows = (state.auditTrail || []).map(function (a) {
+        var emp = state.employees.find(function (e) { return e.id === a.employeeId; }) || { name: a.employeeId };
+        return '<tr>' +
+          '<td class="tabular">' + esc(Solari.Time.formatDateInZone(a.at, tz)) + ' ' + esc(Solari.Time.formatTimeInZone(a.at, tz, false)) + '</td>' +
+          '<td><strong>' + esc(emp.name) + '</strong></td>' +
+          '<td>' + esc(a.action) + '</td>' +
+          '<td>' + esc(a.detail) + '</td>' +
+          '<td>' + esc(a.actor) + '</td>' +
+        '</tr>';
+      }).join('');
+      return headerHtml +
+        '<div class="card"><div class="card-header"><h2 class="card-title">ESS Self-Service Audit Trail</h2></div>' +
+        '<div class="table-wrap"><table><thead><tr><th>Timestamp</th><th>Employee</th><th>Event</th><th>Details</th><th>Actor</th></tr></thead><tbody>' + (audRows || '<tr><td colspan="5" class="empty-state">No audit history recorded yet.</td></tr>') + '</tbody></table></div></div>';
+    }
+
+    // Employee Directory Table (Screenshot 1)
+    var q = (dirState.search || '').trim().toLowerCase();
+    var cf = dirState.colFilters;
+    var filtered = state.employees.filter(function (emp) {
+      if (dirState.showActiveOnly && emp.status !== 'Active') return false;
+      if (dirState.asOfDate && emp.hireDate && emp.hireDate > dirState.asOfDate) return false;
+      if (q) {
+        var hay = (emp.name + ' ' + emp.employeeId + ' ' + emp.email).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      if (cf.firstName && (emp.firstName || '').toLowerCase().indexOf(cf.firstName.toLowerCase()) === -1) return false;
+      if (cf.lastName && (emp.lastName || '').toLowerCase().indexOf(cf.lastName.toLowerCase()) === -1) return false;
+      if (cf.employeeId && (emp.employeeId || '').toLowerCase().indexOf(cf.employeeId.toLowerCase()) === -1) return false;
+      if (cf.email && (emp.email || '').toLowerCase().indexOf(cf.email.toLowerCase()) === -1) return false;
+      if (cf.location && (emp.location || '').toLowerCase().indexOf(cf.location.toLowerCase()) === -1) return false;
+      if (cf.department && (emp.department || '').toLowerCase().indexOf(cf.department.toLowerCase()) === -1) return false;
+      if (cf.manager && (emp.manager || '').toLowerCase().indexOf(cf.manager.toLowerCase()) === -1) return false;
+      if (cf.hireDate && (formatDateSlash(emp.hireDate) || '').indexOf(cf.hireDate) === -1) return false;
+      if (cf.workerType && (emp.workerType || '').toLowerCase().indexOf(cf.workerType.toLowerCase()) === -1) return false;
+      return true;
+    });
+
+    var rowsHtml = filtered.map(function (emp) {
+      var onLeave = Solari.Time.isDateOnApprovedPto(state.ptoRequests, emp.id, Solari.Time.getDateKeyInZone(Solari.Time.now(), tz));
+      return '<tr class="emp-row-clickable" data-action="emp-open-profile" data-emp-id="' + esc(emp.id) + '">' +
+        '<td><strong>' + esc(emp.firstName) + '</strong></td>' +
+        '<td><strong>' + esc(emp.lastName) + '</strong></td>' +
+        '<td class="tabular">' + esc(emp.employeeId) + '</td>' +
+        '<td>' + esc(emp.email) + '</td>' +
+        '<td>' + esc(emp.location) + '</td>' +
+        '<td>' + esc(emp.department) + '</td>' +
+        '<td>' + esc(emp.manager) + '</td>' +
+        '<td class="tabular">' + esc(formatDateSlash(emp.hireDate)) + '</td>' +
+        '<td><span class="status-pill status-billable" style="font-size:11px;">' + esc(emp.workerType) + '</span></td>' +
+        '<td>' +
+          (onLeave ? '<span class="status-pill status-break" style="font-size:11px; margin-bottom:2px;">On Leave</span> ' : '') +
+          '<span class="status-pill ' + statusPillClass(emp.status) + '" style="font-size:11px;">' + esc(emp.status) + '</span>' +
+        '</td>' +
+      '</tr>';
+    }).join('');
+
+    return headerHtml +
+      '<div class="card">' +
+        '<div class="am-toolbar">' +
+          '<div class="am-toolbar-left">' +
+            '<input type="search" id="emp-dir-search" class="input" style="width:240px;" placeholder="Search by name or Employee ID.." value="' + esc(dirState.search) + '" />' +
+            '<label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; cursor:pointer;">' +
+              '<input type="checkbox" id="emp-dir-active"' + (dirState.showActiveOnly ? ' checked' : '') + ' />' +
+              'Show Active Only' +
+            '</label>' +
+            '<label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px;">' +
+              'As of Date: <input type="date" id="emp-dir-asof" class="input" style="width:auto; padding:4px 8px;" value="' + esc(dirState.asOfDate) + '" />' +
+            '</label>' +
+          '</div>' +
+          '<span class="status-pill status-out tabular">' + filtered.length + ' of ' + state.employees.length + ' shown</span>' +
+        '</div>' +
+        '<div class="table-wrap">' +
+          '<table>' +
+            '<thead>' +
+              '<tr>' +
+                '<th>First Name</th><th>Last Name</th><th>Employee ID</th><th>Work Email</th><th>Location</th><th>Department</th><th>Manager</th><th>Hire Date</th><th>Worker Type</th><th>Status</th>' +
+              '</tr>' +
+              '<tr>' +
+                '<th><input class="col-filter-input" data-emp-col="firstName" placeholder="Filter.." value="' + esc(cf.firstName) + '" /></th>' +
+                '<th><input class="col-filter-input" data-emp-col="lastName" placeholder="Filter.." value="' + esc(cf.lastName) + '" /></th>' +
+                '<th><input class="col-filter-input" data-emp-col="employeeId" placeholder="Filter.." value="' + esc(cf.employeeId) + '" /></th>' +
+                '<th><input class="col-filter-input" data-emp-col="email" placeholder="Filter.." value="' + esc(cf.email) + '" /></th>' +
+                '<th><input class="col-filter-input" data-emp-col="location" placeholder="Filter.." value="' + esc(cf.location) + '" /></th>' +
+                '<th><input class="col-filter-input" data-emp-col="department" placeholder="Filter.." value="' + esc(cf.department) + '" /></th>' +
+                '<th><input class="col-filter-input" data-emp-col="manager" placeholder="Filter.." value="' + esc(cf.manager) + '" /></th>' +
+                '<th><input class="col-filter-input" data-emp-col="hireDate" placeholder="Filter.." value="' + esc(cf.hireDate) + '" /></th>' +
+                '<th><input class="col-filter-input" data-emp-col="workerType" placeholder="Filter.." value="' + esc(cf.workerType) + '" /></th>' +
+                '<th></th>' +
+              '</tr>' +
+            '</thead>' +
+            '<tbody>' + (rowsHtml || '<tr><td colspan="10" class="empty-state">No employees match the directory filters.</td></tr>') + '</tbody>' +
+          '</table>' +
+        '</div>' +
+      '</div>' +
+      drawerHtml;
+  }
+
+  function renderAddEmployee(state) {
+    var tzOpts = Solari.Data.TIMEZONES.map(function (tz) {
+      return '<option value="' + esc(tz.id) + '"' + (tz.id === state.selectedTimezone ? ' selected' : '') + '>' + esc(tz.label) + '</option>';
+    }).join('');
+
+    var canAllRoles = Solari.Store.hasPermission('manage_all_roles');
+    var canBizRoles = Solari.Store.hasPermission('manage_business_roles');
+    var roleBoxes = (Solari.Data.ACCESS_ROLES || []).map(function (r) {
+      var disabled = !canAllRoles && (!canBizRoles || r.id === 'Admin' || r.id === 'CEO');
+      return '<label class="checkbox-pill" style="' + (disabled ? 'opacity:0.55;' : '') + '">' +
+        '<input type="checkbox" name="onboard-role" value="' + esc(r.id) + '"' + (r.id === 'Agent' ? ' checked' : '') + (disabled ? ' disabled' : '') + ' />' +
+        '<span>' + esc(r.name) + '</span>' +
+      '</label>';
+    }).join('');
+
+    var nextEmpId = Solari.Store.generateNextEmployeeId ? Solari.Store.generateNextEmployeeId() : 'EMP-2026-0001';
+    var fxRate = Number(state.usdToPhpRate || 58.5);
+    var defaultRate = 95;
+    var defaultPhpMo = formatPhp(defaultRate * fxRate * 160);
+
+    return '' +
+      '<div class="page-header">' +
+        '<div>' +
+          '<h1 class="page-title">Add Employee / User</h1>' +
+          '<p class="page-subtitle">Sectioned HRIS onboarding with automatic Employee ID assignment, USD↔PHP conversion, and system provisioning.</p>' +
+        '</div>' +
+        '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="emp-directory">← Back to Employees</button>' +
+      '</div>' +
+
+      '<form id="form-onboard-employee" style="display:flex; flex-direction:column; gap:16px;">' +
+        '<div class="card">' +
+          '<div class="card-header"><h2 class="card-title">1. Personal, Status &amp; Auto-Assigned Identity</h2><span id="ob-id-badge" class="status-pill status-billable" style="font-size:11px;">🔒 Auto-Assigned · Locked on Hired</span></div>' +
+          '<div class="grid-3">' +
+            '<div class="form-group"><label class="form-label" for="ob-first">First Name</label><input id="ob-first" class="input" type="text" placeholder="e.g., Abigail" required /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-last">Last Name</label><input id="ob-last" class="input" type="text" placeholder="e.g., Rodrigo" required /></div>' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="ob-empid">Employee ID</label>' +
+              '<input id="ob-empid" class="input tabular" type="text" value="' + esc(nextEmpId) + '" readonly style="background:var(--surface-subtle); font-weight:700;" />' +
+            '</div>' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="ob-status">Initial Lifecycle Status</label>' +
+              '<select id="ob-status" class="select">' +
+                '<option value="Hired" selected>Hired (Auto-Assign ID)</option>' +
+                '<option value="Active">Active (Auto-Assign ID)</option>' +
+                '<option value="Suspended">Suspended</option>' +
+                '<option value="Terminated">Terminated</option>' +
+              '</select>' +
+            '</div>' +
+            '<div class="form-group"><label class="form-label" for="ob-email">Work Email</label><input id="ob-email" class="input" type="email" placeholder="name@fairtradeoutsourcing.com" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-active-start">Active Start Date</label><input id="ob-active-start" class="input" type="date" value="' + esc(Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone)) + '" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-loc">Location / Branch</label><input id="ob-loc" class="input" type="text" value="Iloilo" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-country">Country</label><input id="ob-country" class="input" type="text" value="Philippines" /></div>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="card">' +
+          '<div class="card-header"><h2 class="card-title">2. Organization, Role Profile &amp; Schedule</h2></div>' +
+          '<div class="grid-3">' +
+            '<div class="form-group"><label class="form-label" for="ob-title">Role Profile / Title</label><input id="ob-title" class="input" type="text" value="Data Entry Specialist" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-dept">Department</label><input id="ob-dept" class="input" type="text" value="Delivery" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-mgr">Reporting Manager</label><input id="ob-mgr" class="input" type="text" value="Jordan Alvarez" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-company">Legal Entity / Company</label><input id="ob-company" class="input" type="text" value="Fair Trade Outsourcing Philippines" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-tz">Assigned Timezone</label><select id="ob-tz" class="select">' + tzOpts + '</select></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-cadence">Timecard Approval Cadence</label><select id="ob-cadence" class="select"><option>Daily</option><option>Weekly</option><option>Bi-Weekly</option><option>Monthly</option></select></div>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="card">' +
+          '<div class="card-header"><h2 class="card-title">3. Compensation (USD ↔ PHP), Billable Rate &amp; System Access</h2><span id="ob-php-preview" class="status-pill status-in tabular">' + esc(defaultPhpMo) + ' / mo</span></div>' +
+          '<div class="grid-4" style="margin-bottom:14px;">' +
+            '<div class="form-group"><label class="form-label" for="ob-rate">Hourly Rate ($USD/hr)</label><input id="ob-rate" class="input tabular" type="number" min="0" step="0.5" value="95" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-fx">USD → PHP Rate</label><input id="ob-fx" class="input tabular" type="number" min="1" step="0.05" value="' + fxRate + '" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-currency">Display Currency</label><select id="ob-currency" class="select"><option value="PHP" selected>PHP (₱)</option><option value="USD">USD ($)</option></select></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-paytype">Pay Type</label><select id="ob-paytype" class="select"><option>Hourly</option><option>Salary</option></select></div>' +
+          '</div>' +
+          '<div class="grid-2" style="margin-bottom:14px;">' +
+            '<div class="form-group"><label class="form-label" for="ob-start">Expected Shift Start</label><input id="ob-start" class="input" type="time" value="09:00" /></div>' +
+          '</div>' +
+          '<div class="form-group">' +
+            '<span class="form-label">Grant System Access Levels</span>' +
+            '<div style="display:flex; flex-wrap:wrap; gap:8px;">' + roleBoxes + '</div>' +
+          '</div>' +
+          '<div class="modal-actions" style="margin-top:14px;">' +
+            '<button type="submit" class="btn btn-primary">Create Employee &amp; Provision Access</button>' +
+          '</div>' +
+        '</div>' +
+      '</form>';
+  }
+
+  function renderRecruitment(state) {
+    var reqs = state.requisitions || [];
+    var cands = state.candidates || [];
+    var stages = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired'];
+    var canManage = Solari.Store.hasPermission('manage_recruitment') || Solari.Store.hasPermission('add_users');
+
+    var reqCards = reqs.map(function (r) {
+      var count = cands.filter(function (c) { return c.reqId === r.id; }).length;
+      return '<div class="card kpi-card">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">' +
+          '<span class="status-pill status-billable">' + esc(r.status) + '</span>' +
+          '<span class="tabular" style="font-size:12px; color:var(--text-muted);">' + r.openings + ' openings</span>' +
+        '</div>' +
+        '<div style="font-weight:700; font-size:14.5px; margin-top:4px;">' + esc(r.title) + '</div>' +
+        '<div class="kpi-meta">' + esc(r.client) + ' · ' + esc(r.location) + '</div>' +
+        '<div class="kpi-meta" style="margin-top:4px;">Hiring Mgr: <strong>' + esc(r.hiringManager) + '</strong> · ' + count + ' candidates</div>' +
+      '</div>';
+    }).join('');
+
+    var candCols = stages.map(function (stage) {
+      var list = cands.filter(function (c) { return c.stage === stage; });
+      var cardsHtml = list.map(function (c) {
+        var req = reqs.find(function (r) { return r.id === c.reqId; });
+        var stageOpts = stages.map(function (st) {
+          return '<option value="' + esc(st) + '"' + (st === c.stage ? ' selected' : '') + '>' + esc(st) + '</option>';
+        }).join('');
+        return '<div class="kanban-card">' +
+          '<div style="display:flex; justify-content:space-between; gap:6px;">' +
+            '<strong style="font-size:13px;">' + esc(c.name) + '</strong>' +
+            '<span class="status-pill status-in" style="padding:1px 6px; font-size:10.5px;">' + esc(c.score) + '</span>' +
+          '</div>' +
+          '<div style="font-size:11.5px; color:var(--text-muted);">' + esc(req ? req.title : 'General Pool') + '</div>' +
+          '<div style="font-size:11.5px; color:var(--text-secondary);">' + esc(c.interviewStatus) + '</div>' +
+          (canManage
+            ? '<select class="select" style="padding:4px 6px; font-size:11.5px; margin-top:4px;" data-action="ats-move-stage" data-cand-id="' + esc(c.id) + '">' + stageOpts + '</select>'
+            : '') +
+        '</div>';
+      }).join('');
+
+      return '<div class="kanban-col">' +
+        '<div class="kanban-col-head"><strong>' + esc(stage) + '</strong><span class="status-pill status-out tabular">' + list.length + '</span></div>' +
+        (cardsHtml || '<div style="font-size:12px; color:var(--text-muted); padding:10px 4px;">No candidates</div>') +
+      '</div>';
+    }).join('');
+
+    return '' +
+      '<div class="page-header">' +
+        '<div>' +
+          '<h1 class="page-title">Recruitment Hub (ATS)</h1>' +
+          '<p class="page-subtitle">Open job requisitions, candidate pipeline stages, and interview tracking</p>' +
+        '</div>' +
+        (canManage
+          ? '<div style="display:flex; gap:8px;">' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="open-req-modal">+ New Requisition</button>' +
+              '<button type="button" class="btn btn-primary btn-sm" data-action="open-cand-modal">+ Add Candidate</button>' +
+            '</div>'
+          : '') +
+      '</div>' +
+
+      '<div class="grid-3">' + reqCards + '</div>' +
+      '<div class="card"><div class="card-header"><h2 class="card-title">Candidate Pipeline Stages</h2></div><div class="kanban-board">' + candCols + '</div></div>';
+  }
+
+  Solari.Views = Solari.Views || {};
+  Solari.Views.Employees = {
+    renderDirectory: renderDirectory,
+    renderAddEmployee: renderAddEmployee,
+    renderRecruitment: renderRecruitment,
+    setSubTab: function (t) { dirState.subTab = t; dirState.selectedEmpId = null; },
+    openProfile: function (id) { dirState.selectedEmpId = id; dirState.profileTab = 'overview'; },
+    closeProfile: function () { dirState.selectedEmpId = null; },
+    setProfileTab: function (t) { dirState.profileTab = t; },
+    setSearch: function (q) { dirState.search = q; },
+    setShowActiveOnly: function (v) { dirState.showActiveOnly = !!v; },
+    setAsOfDate: function (d) { dirState.asOfDate = d; },
+    setColFilter: function (col, val) { dirState.colFilters[col] = val; }
+  };
+})(window);
