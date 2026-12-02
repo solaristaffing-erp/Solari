@@ -7,6 +7,15 @@
   var state = null;
   var listeners = [];
   var actionListeners = [];
+  var cloudTokenProvider = null;
+  var cloudProfile = null;
+  var cloudPushTimer = null;
+  var cloudPushInFlight = false;
+  var cloudPushQueued = false;
+  var suppressCloudPush = false;
+  var pendingDeletedEmployeeIds = [];
+  var lastRemoteSignature = '';
+  var cloudSyncStatus = { state: 'idle', lastSyncedAt: null, error: null };
 
   function nowMs() {
     return (Solari.Time && typeof Solari.Time.now === 'function') ? Solari.Time.now() : Date.now();
@@ -124,6 +133,9 @@
 
   function notifyListeners() {
     save();
+    if (!suppressCloudPush) {
+      scheduleCloudPush();
+    }
     listeners.forEach(function (fn) {
       fn(state);
     });
@@ -677,6 +689,9 @@
     }
 
     s.employees = s.employees.filter(function (e) { return e.id !== employeeId; });
+    if (pendingDeletedEmployeeIds.indexOf(employeeId) === -1) {
+      pendingDeletedEmployeeIds.push(employeeId);
+    }
     s.shifts = s.shifts.filter(function (sh) { return sh.employeeId !== employeeId; });
     s.ptoRequests = s.ptoRequests.filter(function (r) { return r.employeeId !== employeeId; });
     s.notifications = s.notifications.filter(function (n) { return n.employeeId !== employeeId; });
@@ -1253,6 +1268,282 @@
     return created;
   }
 
+  function getApiBaseUrl() {
+    var cfg = global.SOLARI_CLERK_CONFIG || {};
+    return (cfg.apiBaseUrl || '').replace(/\/+$/, '');
+  }
+
+  function isCloudSyncEnabled() {
+    if (global.SOLARI_REQUIRE_AUTH === false) return false;
+    return Boolean(getApiBaseUrl() && typeof cloudTokenProvider === 'function');
+  }
+
+  function configureCloudSync(options) {
+    var opts = options || {};
+    if (typeof opts.getToken === 'function') {
+      cloudTokenProvider = opts.getToken;
+    }
+    if (opts.profile) {
+      cloudProfile = opts.profile;
+    }
+  }
+
+  function buildRemoteSignature(s) {
+    if (!s) return '';
+    return JSON.stringify({
+      employees: s.employees || [],
+      shifts: s.shifts || [],
+      ptoRequests: s.ptoRequests || [],
+      schedules: s.schedules || [],
+      announcements: s.announcements || [],
+      requisitions: s.requisitions || [],
+      candidates: s.candidates || [],
+      crmDeals: s.crmDeals || [],
+      workorders: s.workorders || [],
+      notifications: s.notifications || [],
+      customWorkflows: s.customWorkflows || []
+    });
+  }
+
+  function hasFocusedFormControl() {
+    if (typeof document === 'undefined' || !document.activeElement) return false;
+    var el = document.activeElement;
+    var tag = (el.tagName || '').toUpperCase();
+    if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') return false;
+    return Boolean(
+      (el.closest && (el.closest('#main-content') || el.closest('#modal-root')))
+    );
+  }
+
+  function resolveSyncedEmployeeId(employees, profile, fallbackId) {
+    if (!Array.isArray(employees) || !employees.length) return fallbackId;
+    var sub = profile && profile.clerkUserId ? String(profile.clerkUserId) : '';
+    var mail = profile && profile.email ? String(profile.email).trim().toLowerCase() : '';
+    if (sub) {
+      var bySub = employees.find(function (e) { return e.clerkUserId === sub; });
+      if (bySub) return bySub.id;
+    }
+    if (mail) {
+      var byMail = employees.find(function (e) {
+        return String(e.email || '').trim().toLowerCase() === mail;
+      });
+      if (byMail) return byMail.id;
+    }
+    if (fallbackId && employees.some(function (e) { return e.id === fallbackId; })) {
+      return fallbackId;
+    }
+    return employees[0].id;
+  }
+
+  function applyRemoteState(remoteState, options) {
+    if (!remoteState || !Array.isArray(remoteState.employees) || !remoteState.employees.length) {
+      return getState();
+    }
+    var opts = options || {};
+    var current = getState();
+    var normalized = normalizeState(JSON.parse(JSON.stringify(remoteState)));
+    var sig = buildRemoteSignature(normalized);
+
+    if (!opts.forceRender && sig === lastRemoteSignature) {
+      return current;
+    }
+    lastRemoteSignature = sig;
+
+    normalized.theme = current.theme || normalized.theme;
+    normalized.sidebarCollapsed = Boolean(current.sidebarCollapsed);
+    normalized.selectedTimezone = current.selectedTimezone || normalized.selectedTimezone;
+    normalized.rolePreview = current.rolePreview || null;
+    normalized.dismissedBannerKeys = current.dismissedBannerKeys || normalized.dismissedBannerKeys || {};
+
+    var targetActiveId = (opts.syncedEmployee && opts.syncedEmployee.id)
+      ? opts.syncedEmployee.id
+      : resolveSyncedEmployeeId(normalized.employees, cloudProfile, current.activeEmployeeId);
+    normalized.activeEmployeeId = targetActiveId;
+
+    var syncedEmp = normalized.employees.find(function (e) { return e.id === targetActiveId; });
+    if (syncedEmp) {
+      var empRoles = Array.isArray(syncedEmp.roles) ? syncedEmp.roles : [syncedEmp.role];
+      var privileged = empRoles.some(function (r) {
+        return r === 'Admin' || r === 'CEO' || r === 'HR' || r === 'Manager';
+      });
+      normalized.workspaceRole = privileged ? 'manager' : 'agent';
+    }
+
+    state = normalized;
+    save();
+
+    if (opts.forceRender || !hasFocusedFormControl()) {
+      suppressCloudPush = true;
+      try {
+        listeners.forEach(function (fn) {
+          fn(state);
+        });
+      } finally {
+        suppressCloudPush = false;
+      }
+    }
+    return state;
+  }
+
+  function cloudFetchJson(path, method, payload) {
+    var base = getApiBaseUrl();
+    if (!base || typeof cloudTokenProvider !== 'function') {
+      return Promise.reject(new Error('Cloud sync is not configured'));
+    }
+    return Promise.resolve(cloudTokenProvider()).then(function (token) {
+      if (!token) throw new Error('Missing Clerk session token');
+      var reqOpts = {
+        method: method || 'GET',
+        headers: {
+          'Authorization': 'Bearer ' + token,
+          'Content-Type': 'application/json'
+        }
+      };
+      if (payload !== undefined) {
+        reqOpts.body = JSON.stringify(payload);
+      }
+      return fetch(base + path, reqOpts).then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) {
+            throw new Error(data.error || ('Cloud sync HTTP ' + res.status));
+          }
+          return data;
+        });
+      });
+    });
+  }
+
+  function scheduleCloudPush() {
+    if (!isCloudSyncEnabled()) return;
+    if (cloudPushTimer) {
+      global.clearTimeout(cloudPushTimer);
+    }
+    cloudPushTimer = global.setTimeout(function () {
+      cloudPushTimer = null;
+      pushStateToCloud();
+    }, 350);
+  }
+
+  function pushStateToCloud() {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ skipped: true });
+    if (cloudPushInFlight) {
+      cloudPushQueued = true;
+      return Promise.resolve({ queued: true });
+    }
+    cloudPushInFlight = true;
+    var deletedCopy = pendingDeletedEmployeeIds.slice();
+    var currentState = getState();
+    var activeEmp = getActiveEmployee();
+    return cloudFetchJson('/api/state', 'PUT', {
+      callerEmail: (cloudProfile && cloudProfile.email) || (activeEmp && activeEmp.email) || '',
+      deletedEmployeeIds: deletedCopy,
+      state: currentState
+    }).then(function (res) {
+      if (deletedCopy.length) {
+        pendingDeletedEmployeeIds = pendingDeletedEmployeeIds.filter(function (id) {
+          return deletedCopy.indexOf(id) === -1;
+        });
+      }
+      cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
+      if (res && res.state) {
+        lastRemoteSignature = buildRemoteSignature(normalizeState(JSON.parse(JSON.stringify(res.state))));
+      }
+      return res;
+    }).catch(function (err) {
+      cloudSyncStatus = { state: 'error', lastSyncedAt: cloudSyncStatus.lastSyncedAt, error: err && err.message };
+      return { ok: false, error: err && err.message };
+    }).finally(function () {
+      cloudPushInFlight = false;
+      if (cloudPushQueued) {
+        cloudPushQueued = false;
+        pushStateToCloud();
+      }
+    });
+  }
+
+  function fetchCloudState(options) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ skipped: true });
+    if (cloudPushInFlight || cloudPushTimer) {
+      return Promise.resolve({ skipped: 'push-pending' });
+    }
+    return cloudFetchJson('/api/state', 'GET').then(function (res) {
+      cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
+      if (res && res.state) {
+        applyRemoteState(res.state, options);
+      }
+      return res;
+    }).catch(function (err) {
+      cloudSyncStatus = { state: 'error', lastSyncedAt: cloudSyncStatus.lastSyncedAt, error: err && err.message };
+      return { ok: false, error: err && err.message };
+    });
+  }
+
+  function syncUserWithCloud(profile) {
+    if (!profile) return Promise.resolve(null);
+    cloudProfile = profile;
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve(syncAuthenticatedUser(profile));
+    }
+    var preSyncLocal = getState();
+    return cloudFetchJson('/api/sync-user', 'POST', {
+      email: profile.email || '',
+      firstName: profile.firstName || '',
+      lastName: profile.lastName || '',
+      name: profile.name || '',
+      role: profile.role || '',
+      department: profile.department || '',
+      location: profile.location || '',
+      employeeId: profile.employeeId || '',
+      hourlyRate: profile.hourlyRate || 0
+    }).then(function (res) {
+      cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
+      if (!res || !res.state) {
+        return syncAuthenticatedUser(profile);
+      }
+
+      var syncedEmp = res.employee || null;
+      var serverState = res.state;
+      var deletedLookup = {};
+      (serverState.deletedEmployeeIds || []).forEach(function (id) { deletedLookup[id] = true; });
+
+      // Preserve any locally created non-placeholder employees/shifts if caller is privileged
+      var syncedRoles = syncedEmp && Array.isArray(syncedEmp.roles) ? syncedEmp.roles : [];
+      var isPriv = syncedRoles.some(function (r) {
+        return r === 'Admin' || r === 'CEO' || r === 'HR' || r === 'Manager';
+      });
+      var pushedLocalCarryover = false;
+
+      if (isPriv && preSyncLocal && Array.isArray(preSyncLocal.employees)) {
+        preSyncLocal.employees.forEach(function (locEmp) {
+          if (!locEmp || !locEmp.id || deletedLookup[locEmp.id]) return;
+          if (locEmp.id === 'emp-admin' && String(locEmp.email || '').toLowerCase() === 'ceo@solari.work') return;
+          var locEmail = String(locEmp.email || '').trim().toLowerCase();
+          var existsOnServer = (serverState.employees || []).some(function (srvEmp) {
+            return srvEmp.id === locEmp.id ||
+              (locEmp.clerkUserId && srvEmp.clerkUserId === locEmp.clerkUserId) ||
+              (locEmail && String(srvEmp.email || '').trim().toLowerCase() === locEmail);
+          });
+          if (!existsOnServer) {
+            serverState.employees.push(locEmp);
+            pushedLocalCarryover = true;
+          }
+        });
+      }
+
+      applyRemoteState(serverState, { syncedEmployee: syncedEmp, forceRender: true });
+      if (pushedLocalCarryover) {
+        pushStateToCloud();
+      }
+      return getActiveEmployee();
+    }).catch(function () {
+      return syncAuthenticatedUser(profile);
+    });
+  }
+
+  function getCloudSyncStatus() {
+    return cloudSyncStatus;
+  }
+
   Solari.Store = {
     load: load,
     save: save,
@@ -1320,6 +1611,12 @@
     addCrmStage: addCrmStage,
     addWorkorder: addWorkorder,
     signWorkorderClient: signWorkorderClient,
-    syncAuthenticatedUser: syncAuthenticatedUser
+    syncAuthenticatedUser: syncAuthenticatedUser,
+    configureCloudSync: configureCloudSync,
+    applyRemoteState: applyRemoteState,
+    fetchCloudState: fetchCloudState,
+    pushStateToCloud: pushStateToCloud,
+    syncUserWithCloud: syncUserWithCloud,
+    getCloudSyncStatus: getCloudSyncStatus
   };
 })(window);

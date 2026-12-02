@@ -10,6 +10,30 @@
   var signInMounted = false;
   var authMode = 'signin';
   var listenerBound = false;
+  var syncPollTimer = null;
+
+  function getSessionToken() {
+    if (clerkInstance && clerkInstance.session && typeof clerkInstance.session.getToken === 'function') {
+      return clerkInstance.session.getToken();
+    }
+    return Promise.resolve(null);
+  }
+
+  function stopCloudSyncPolling() {
+    if (syncPollTimer) {
+      global.clearInterval(syncPollTimer);
+      syncPollTimer = null;
+    }
+  }
+
+  function startCloudSyncPolling() {
+    stopCloudSyncPolling();
+    syncPollTimer = global.setInterval(function () {
+      if (clerkInstance && clerkInstance.user && Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
+        Solari.Store.fetchCloudState();
+      }
+    }, 10000);
+  }
 
   function isAuthRequired() {
     return global.SOLARI_REQUIRE_AUTH === true;
@@ -169,29 +193,46 @@
       return;
     }
 
+    if (Solari.Store && typeof Solari.Store.configureCloudSync === 'function') {
+      Solari.Store.configureCloudSync({
+        getToken: getSessionToken,
+        profile: profile
+      });
+    }
+
+    function finalizeSignedInSession() {
+      unlockAppShell();
+
+      var userBtnEl = document.getElementById('clerk-user-button');
+      if (userBtnEl && clerkInstance && typeof clerkInstance.mountUserButton === 'function' && !userButtonMounted) {
+        userButtonMounted = true;
+        clerkInstance.mountUserButton(userBtnEl, {
+          afterSignOutUrl: global.location.href.split('#')[0]
+        });
+      }
+
+      if (Solari.UI && typeof Solari.UI.renderAll === 'function') {
+        Solari.UI.renderAll();
+      }
+      if (Solari.App && typeof Solari.App.ensureContextGateOnLogin === 'function') {
+        Solari.App.ensureContextGateOnLogin();
+      }
+      startCloudSyncPolling();
+    }
+
     if (lastSyncedClerkUserId !== profile.clerkUserId) {
       lastSyncedClerkUserId = profile.clerkUserId;
+      showGateSection('loading');
+      if (Solari.Store && typeof Solari.Store.syncUserWithCloud === 'function') {
+        Solari.Store.syncUserWithCloud(profile).then(finalizeSignedInSession);
+        return;
+      }
       if (Solari.Store && typeof Solari.Store.syncAuthenticatedUser === 'function') {
         Solari.Store.syncAuthenticatedUser(profile);
       }
     }
 
-    unlockAppShell();
-
-    var userBtnEl = document.getElementById('clerk-user-button');
-    if (userBtnEl && clerkInstance && typeof clerkInstance.mountUserButton === 'function' && !userButtonMounted) {
-      userButtonMounted = true;
-      clerkInstance.mountUserButton(userBtnEl, {
-        afterSignOutUrl: global.location.href.split('#')[0]
-      });
-    }
-
-    if (Solari.UI && typeof Solari.UI.renderAll === 'function') {
-      Solari.UI.renderAll();
-    }
-    if (Solari.App && typeof Solari.App.ensureContextGateOnLogin === 'function') {
-      Solari.App.ensureContextGateOnLogin();
-    }
+    finalizeSignedInSession();
   }
 
   function mountClerkAuthView(mode) {
@@ -218,6 +259,7 @@
 
   function handleSignedOutState(keySource) {
     lastSyncedClerkUserId = null;
+    stopCloudSyncPolling();
     if (Solari.UI && typeof Solari.UI.closeModal === 'function') {
       Solari.UI.closeModal();
     }
@@ -459,6 +501,12 @@
     setStoredPublishableKey: setStoredPublishableKey,
     clearStoredPublishableKey: clearStoredPublishableKey,
     isEmailDomainAllowed: isEmailDomainAllowed,
+    getSessionToken: getSessionToken,
+    syncNow: function () {
+      return (Solari.Store && typeof Solari.Store.fetchCloudState === 'function')
+        ? Solari.Store.fetchCloudState({ forceRender: true })
+        : Promise.resolve(null);
+    },
     getClerkInstance: function () { return clerkInstance; }
   };
 })(window);

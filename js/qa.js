@@ -521,6 +521,34 @@
         Boolean(!canEscalate && effectiveWhileAgent[0] === 'Agent' && empDirHiddenDisplay === 'none' && rtHiddenWhileAgent && !rrHiddenWhileAgent && promotedAdmin && canSwitchAsAdmin),
         'canEsc=' + canEscalate + ',eff=' + effectiveWhileAgent[0] + ',disp=' + empDirHiddenDisplay + ',rtH=' + rtHiddenWhileAgent + ',rrH=' + rrHiddenWhileAgent + ',adm=' + canSwitchAsAdmin);
       Solari.Store.setRolePreview(null);
+
+      // Verify remote cloud sync hydration merges peer Clerk users into active directory cleanly
+      var preRemoteState = JSON.parse(JSON.stringify(Solari.Store.getState()));
+      preRemoteState.employees.push({
+        id: 'emp-jaypee-qa',
+        employeeId: 'EMP-2026-0009',
+        clerkUserId: 'user_3Mvx7LCyUQQqTlBCN8TgJELXukr',
+        firstName: 'Jaypee',
+        lastName: 'Zapanta',
+        name: 'Jaypee Zapanta',
+        initials: 'JZ',
+        role: 'Support Agent',
+        roles: ['Agent'],
+        status: 'Active',
+        email: 'zapanta.jaypee@gmail.com',
+        manager: 'JP Zapanta',
+        assignedClient: 'Solari',
+        assignedWorkflows: ['solari-ops']
+      });
+      var beforeActiveId = Solari.Store.getState().activeEmployeeId;
+      Solari.Store.applyRemoteState(preRemoteState, { forceRender: true });
+      var afterRemoteState = Solari.Store.getState();
+      var jaypeeFound = afterRemoteState.employees.some(function (e) {
+        return e.email === 'zapanta.jaypee@gmail.com' && e.status === 'Active';
+      });
+      check('Cloud remote state hydration merges peer Clerk users while preserving active user',
+        Boolean(jaypeeFound && afterRemoteState.activeEmployeeId === beforeActiveId),
+        'found=' + jaypeeFound + ',activePreserved=' + (afterRemoteState.activeEmployeeId === beforeActiveId));
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
