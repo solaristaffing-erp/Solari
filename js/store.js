@@ -1098,6 +1098,60 @@
     notifyListeners();
   }
 
+  function syncAuthenticatedUser(profile) {
+    if (!profile) return null;
+    var s = getState();
+    var cleanEmail = String(profile.email || '').trim().toLowerCase();
+    var validRoles = (Solari.Data.ACCESS_ROLES || []).map(function (r) { return r.id; });
+    var metaRole = validRoles.indexOf(profile.role) !== -1 ? profile.role : '';
+
+    var matched = s.employees.find(function (e) {
+      if (profile.clerkUserId && e.clerkUserId === profile.clerkUserId) return true;
+      if (cleanEmail && String(e.email || '').trim().toLowerCase() === cleanEmail) return true;
+      return false;
+    });
+
+    if (!matched && s.employees.length === 1 && s.employees[0].id === 'emp-admin-1' && !s.employees[0].clerkUserId) {
+      matched = s.employees[0];
+      matched.firstName = profile.firstName || matched.firstName;
+      matched.lastName = profile.lastName || matched.lastName;
+      matched.name = profile.name || matched.name;
+      matched.initials = (matched.name || 'SA').split(/\s+/).map(function (p) { return p[0]; }).join('').slice(0, 2).toUpperCase();
+      if (cleanEmail) matched.email = cleanEmail;
+      if (metaRole) matched.roles = [metaRole];
+    }
+
+    if (matched) {
+      if (profile.clerkUserId) matched.clerkUserId = profile.clerkUserId;
+      if (metaRole && (!Array.isArray(matched.roles) || !matched.roles.length)) {
+        matched.roles = [metaRole];
+      }
+      s.activeEmployeeId = matched.id;
+      s.rolePreview = null;
+      emitAction('authSync', matched.name);
+      notifyListeners();
+      return matched;
+    }
+
+    var created = addEmployee({
+      firstName: profile.firstName,
+      lastName: profile.lastName,
+      name: profile.name,
+      email: cleanEmail,
+      clerkUserId: profile.clerkUserId,
+      status: 'Active',
+      roles: [metaRole || 'Agent'],
+      role: metaRole ? (metaRole + ' User') : 'Support Agent',
+      selectAfterAdd: true
+    });
+    if (created) {
+      created.clerkUserId = profile.clerkUserId;
+      s.rolePreview = null;
+      notifyListeners();
+    }
+    return created;
+  }
+
   Solari.Store = {
     load: load,
     save: save,
@@ -1161,6 +1215,7 @@
     addCrmDeal: addCrmDeal,
     addCrmStage: addCrmStage,
     addWorkorder: addWorkorder,
-    signWorkorderClient: signWorkorderClient
+    signWorkorderClient: signWorkorderClient,
+    syncAuthenticatedUser: syncAuthenticatedUser
   };
 })(window);

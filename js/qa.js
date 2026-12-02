@@ -454,6 +454,21 @@
       check('Auto Employee ID, locked badge, USD->PHP FX & lifecycle transitions persist cleanly',
         Boolean(fetchedHired && /^EMP-\d{4}-\d{4}$/.test(fetchedHired.employeeId) && fetchedHired.idAutoAssigned && fetchedHired.hourlyRate === 12 && fetchedHired.usdToPhpRate === 60 && fetchedHired.status === 'Suspended' && fetchedHired.suspensionReason === 'QA check'),
         fetchedHired ? fetchedHired.employeeId : 'missing');
+
+      // Clerk Auth Key Validation, Frontend API Decoding & User Sync
+      var validSamplePk = 'pk_test_' + btoa('clerk.example.com$').replace(/=+$/, '');
+      var decodedHost = Solari.Auth ? Solari.Auth.decodeClerkFrontendApi(validSamplePk) : '';
+      var syncedUser = Solari.Store.syncAuthenticatedUser({
+        clerkUserId: 'user_qa_123',
+        email: 'clerk.qa@fairtradeoutsourcing.com',
+        firstName: 'Clerk',
+        lastName: 'Tester',
+        name: 'Clerk Tester',
+        role: 'HR'
+      });
+      check('Clerk auth helper validates keys, decodes FAPI host & syncs authenticated user',
+        Boolean(Solari.Auth && Solari.Auth.isValidPublishableKey(validSamplePk) && !Solari.Auth.isValidPublishableKey('bad_key') && decodedHost === 'clerk.example.com' && syncedUser && syncedUser.clerkUserId === 'user_qa_123' && syncedUser.roles.indexOf('HR') !== -1),
+        decodedHost || 'missing');
       Solari.Store.setRolePreview(null);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);

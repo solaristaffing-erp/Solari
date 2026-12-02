@@ -1326,6 +1326,9 @@
     });
     Solari.UI.syncRouteFromHash();
     Solari.UI.renderAll();
+    if (Solari.Auth && typeof Solari.Auth.init === 'function') {
+      Solari.Auth.init();
+    }
     setInterval(Solari.UI.updateLiveTicks, 1000);
   }
 

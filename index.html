@@ -5,9 +5,59 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Solari ERP/HRIS — Workforce, Employee &amp; Client Management</title>
   <link rel="stylesheet" href="styles.css" />
+  <script>
+    window.SOLARI_REQUIRE_AUTH = true;
+  </script>
 </head>
 <body>
-  <div class="app-shell" id="app-shell">
+  <!-- Production Access Gate (Clerk Authentication) -->
+  <div class="auth-gate" id="auth-gate">
+    <div class="auth-card">
+      <div class="auth-brand-row">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M12 7v5l3.5 2"></path>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">Solari ERP</div>
+          <div class="brand-sub">Access Login Required</div>
+        </div>
+      </div>
+
+      <div id="auth-setup-panel" class="auth-panel" hidden>
+        <p class="auth-desc">Sign-in is protected by <strong>Clerk</strong>. Paste your Clerk Publishable Key (<code>pk_test_...</code> or <code>pk_live_...</code>) from your Clerk Dashboard to unlock sign-in for this browser, or set it permanently in <code>js/auth-config.js</code>.</p>
+        <form id="form-clerk-setup" class="auth-setup-form">
+          <label class="form-label" for="clerk-pk-input">Clerk Publishable Key</label>
+          <input id="clerk-pk-input" class="input tabular" type="text" placeholder="pk_test_..." autocomplete="off" required />
+          <div id="auth-setup-err" class="auth-error-box" hidden></div>
+          <button type="submit" class="btn btn-primary" style="width:100%;">Connect Clerk &amp; Open Sign-In</button>
+        </form>
+      </div>
+
+      <div id="auth-loading-panel" class="auth-panel" hidden>
+        <p class="auth-desc" style="text-align:center; margin:0;">Connecting to Clerk authentication...</p>
+      </div>
+
+      <div id="auth-clerk-panel" class="auth-panel" hidden>
+        <div id="clerk-signin-mount"></div>
+        <div style="text-align:center; margin-top:10px;">
+          <button type="button" class="btn-ghost btn-xs" id="btn-auth-reset-key" hidden>Change Clerk Publishable Key</button>
+        </div>
+      </div>
+
+      <div id="auth-error-panel" class="auth-panel" hidden>
+        <div id="auth-error-msg" class="auth-error-box"></div>
+        <div style="display:flex; gap:8px; margin-top:10px; justify-content:center; flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-auth-retry">Retry</button>
+          <button type="button" class="btn-ghost btn-sm" id="btn-auth-err-reset" hidden>Change Key</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="app-shell" id="app-shell" hidden>
     <!-- Collapsible Left Sidebar -->
     <aside class="sidebar" id="sidebar">
       <div class="brand">
@@ -159,6 +209,9 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
             <span class="bell-badge" id="bell-badge" hidden>0</span>
           </button>
+
+          <div id="clerk-user-button" class="clerk-user-wrap"></div>
+          <button type="button" class="btn btn-secondary btn-xs" id="btn-clerk-signout" hidden>Sign Out</button>
         </div>
       </header>
 
@@ -190,6 +243,8 @@
   <script defer src="js/time.js"></script>
   <script defer src="js/store.js"></script>
   <script defer src="js/xlsx.js"></script>
+  <script defer src="js/auth-config.js"></script>
+  <script defer src="js/auth.js"></script>
   <script defer src="js/views/home.js"></script>
   <script defer src="js/views/wfm.js"></script>
   <script defer src="js/views/employees.js"></script>
