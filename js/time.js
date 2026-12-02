@@ -170,7 +170,10 @@
         var segNet = Math.max(0, segGross - segUnpaidBreak);
         if (seg.billable) {
           billableMs += segNet;
-          revenue += (segNet / 3600000) * (Number(seg.rate) || 0);
+          var effRate = (seg.projectId && Solari.Store && typeof Solari.Store.getEffectiveWorkflowRate === 'function')
+            ? Solari.Store.getEffectiveWorkflowRate(seg.projectId, seg.rate)
+            : (Number(seg.rate) || 0);
+          revenue += (segNet / 3600000) * effRate;
         } else {
           nonBillableMs += segNet;
         }

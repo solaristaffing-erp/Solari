@@ -171,7 +171,7 @@
         segments: [
           { id: 's1', projectId: 'ipermit-permit-application', billable: true, rate: 105, startMs: startMs, endMs: startMs + 5 * 3600000, note: 'Morning permit sprint' },
           { id: 's2', projectId: 'ipermit-final-inspection', billable: true, rate: 95, startMs: startMs + 5 * 3600000, endMs: startMs + 9 * 3600000, note: 'Afternoon inspections' },
-          { id: 's3', projectId: 'solari-bpo-practice', billable: false, rate: 0, startMs: startMs + 9 * 3600000, endMs: endMs, note: 'BPO Business Practice review' }
+          { id: 's3', projectId: 'ipermit-mailing', billable: false, rate: 0, startMs: startMs + 9 * 3600000, endMs: endMs, note: 'Internal mailing prep review' }
         ]
       });
       otState.notifications = [];
@@ -280,15 +280,11 @@
       check('Previous-day hours summary computes net & billable', prevSum.netWorkedMs > 0 && prevSum.billableMs > 0,
         'net=' + Solari.Time.formatDuration(prevSum.netWorkedMs) + ', billable=' + Solari.Time.formatDuration(prevSum.billableMs));
 
-      // Client & Workflow catalog (Solari + iPermit)
-      var solariWfs = Solari.Store.getWorkflowsForClient('Solari').map(function (w) { return w.name; });
+      // Client & Workflow catalog (iPermit active, Solari removed as client)
+      var solariClient = Solari.Store.getClients().some(function (c) { return c.name === 'Solari'; });
       var ipermitWfs = Solari.Store.getWorkflowsForClient('iPermit').map(function (w) { return w.name; });
-      check('Client workflows match Solari & iPermit specs',
-        solariWfs.indexOf('Administrative') !== -1 &&
-        solariWfs.indexOf('CEO') !== -1 &&
-        solariWfs.indexOf('Manager') !== -1 &&
-        solariWfs.indexOf('Training') !== -1 &&
-        solariWfs.indexOf('BPO Business Practice') !== -1 &&
+      check('Client catalog excludes Solari and matches iPermit workflow specs',
+        !solariClient &&
         ipermitWfs.indexOf('Final Inspection') !== -1 &&
         ipermitWfs.indexOf('Auditing') !== -1 &&
         ipermitWfs.indexOf('Invoice') !== -1 &&
@@ -313,7 +309,7 @@
       var sh = Solari.Store.clockIn(emp.id, { projectId: 'ipermit-permit-application', billable: true, note: 'QA Test' });
       check('Clock In opens active shift', Boolean(sh && !sh.clockOutMs));
 
-      var seg2 = Solari.Store.switchSegment(emp.id, { projectId: 'solari-training', billable: false, note: 'QA Internal' });
+      var seg2 = Solari.Store.switchSegment(emp.id, { projectId: 'ipermit-mailing', billable: false, note: 'QA Non-Billable' });
       check('Mid-shift task switch adds non-billable segment', sh.segments.length === 2 && seg2.billable === false);
 
       var brkPaid = Solari.Store.startBreak(emp.id, 'short-15');
@@ -451,12 +447,12 @@
       // Auto Employee ID, Separated Billable vs 40h Monthly Compensation, Overview Edit & Lifecycle Transitions
       var hiredEmp = Solari.Store.addEmployee({ firstName: 'Jane', lastName: 'QA', status: 'Hired', billableRate: 15, compHourlyRate: 10, usdToPhpRate: 58.5, assignedClient: 'iPermit', assignedWorkflows: ['ipermit-auditing'], email: 'jane.qa@solaristaffing.net', selectAfterAdd: false });
       Solari.Store.updateEmployeeCompensation(hiredEmp.id, { billableRate: 18, compHourlyRate: 12, payType: 'Hourly', usdToPhpRate: 60 });
-      Solari.Store.updateEmployeeOverview(hiredEmp.id, { employeeId: 'EMP-CUSTOM-99', manager: 'Jordan Alvarez', assignedClient: 'Solari', assignedWorkflows: ['solari-training'] });
+      Solari.Store.updateEmployeeOverview(hiredEmp.id, { employeeId: 'EMP-CUSTOM-99', manager: 'Jordan Alvarez', assignedClient: 'iPermit', assignedWorkflows: ['ipermit-invoice'] });
       Solari.Store.updateEmployeeLifecycle(hiredEmp.id, { status: 'Suspended', suspensionStart: nyKey, suspensionReason: 'QA check' });
       var fetchedHired = Solari.Store.getState().employees.find(function (e) { return e.id === hiredEmp.id; });
       var hasEmailNotif = Solari.Store.getState().notifications.some(function (n) { return n.employeeId === hiredEmp.id && n.channel === 'Email Notification'; });
       check('Auto ID, Admin ID edit, separated Billable vs 40h/mo PHP comp, Email notice & lifecycle persist cleanly',
-        Boolean(fetchedHired && fetchedHired.employeeId === 'EMP-CUSTOM-99' && fetchedHired.billableRate === 18 && fetchedHired.compHourlyRate === 12 && fetchedHired.monthlyCompensation === 480 && fetchedHired.usdToPhpRate === 60 && fetchedHired.assignedWorkflows[0] === 'solari-training' && hasEmailNotif && fetchedHired.status === 'Suspended'),
+        Boolean(fetchedHired && fetchedHired.employeeId === 'EMP-CUSTOM-99' && fetchedHired.billableRate === 18 && fetchedHired.compHourlyRate === 12 && fetchedHired.monthlyCompensation === 480 && fetchedHired.usdToPhpRate === 60 && fetchedHired.assignedWorkflows[0] === 'ipermit-invoice' && hasEmailNotif && fetchedHired.status === 'Suspended'),
         fetchedHired ? fetchedHired.employeeId : 'missing');
 
       // Clerk Auth Key Validation, Frontend API Decoding & User Sync
@@ -590,13 +586,26 @@
         accountOwner: 'JP Zapanta'
       });
       Solari.Store.setRolePreview('Admin');
+      Solari.Store.updateWorkflow('ipermit-auditing', { name: 'Auditing QA', defaultBillable: true, rate: 120 });
+      var rateCheckShift = Solari.Time.getShiftMetrics({
+        clockInMs: t0,
+        clockOutMs: t0 + 2 * 3600000,
+        breaks: [],
+        segments: [{ id: 's-wf', projectId: 'ipermit-auditing', billable: true, rate: 95, startMs: t0, endMs: t0 + 2 * 3600000 }]
+      });
       Solari.UI.setView('client-profiles');
       var cpHtml = document.getElementById('main-content').innerHTML;
-      var cpView = Solari.UI.getView();
+      Solari.UI.setView('client-billables');
+      var billHtml = document.getElementById('main-content').innerHTML;
+      var cpView = 'client-profiles';
       var cpOk = cpHtml.indexOf('Northstar QA Client') !== -1 &&
+        cpHtml.indexOf('Auditing QA') !== -1 &&
+        cpHtml.indexOf('data-action="open-edit-client-wf-modal"') !== -1 &&
         cpHtml.indexOf('Workorder FTEs') !== -1 &&
         cpHtml.indexOf('Monthly Billable Est.') !== -1 &&
-        cpHtml.indexOf('MTD Actual Pacing') !== -1;
+        cpHtml.indexOf('MTD Actual Pacing') !== -1 &&
+        Math.round(rateCheckShift.revenue) === 240 &&
+        billHtml.indexOf('Timesheet →') !== -1;
       Solari.Store.setRolePreview(null);
 
       check('WVA removed, Clock-In/Timeclock hide per-workflow rates & scope to assigned workflows, and Client Profiles compute FTE/estimates',

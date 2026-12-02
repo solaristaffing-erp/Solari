@@ -30,16 +30,20 @@
     var arrayKeys = [
       'schedules', 'announcements', 'clientTools', 'compensationRequests',
       'auditTrail', 'requisitions', 'candidates', 'crmStages', 'crmDeals',
-      'workorders', 'customWorkflows', 'customClients', 'notifications'
+      'workorders', 'customWorkflows', 'customClients', 'deletedWorkflowIds', 'notifications'
     ];
     arrayKeys.forEach(function (k) {
       if (!Array.isArray(parsed[k])) parsed[k] = seed[k] || [];
     });
+    if (!parsed.workflowOverrides || typeof parsed.workflowOverrides !== 'object' || Array.isArray(parsed.workflowOverrides)) {
+      parsed.workflowOverrides = {};
+    }
     parsed.customClients = (parsed.customClients || []).filter(function (c) {
-      return c && c.name !== 'Wisconsin Vision Associates, Inc.';
+      return c && c.name !== 'Wisconsin Vision Associates, Inc.' && c.name !== 'Solari';
     });
     parsed.customWorkflows = (parsed.customWorkflows || []).filter(function (w) {
-      return w && w.client !== 'Wisconsin Vision Associates, Inc.' && String(w.id || '').indexOf('wva-') !== 0;
+      return w && w.client !== 'Wisconsin Vision Associates, Inc.' && w.client !== 'Solari' &&
+        String(w.id || '').indexOf('wva-') !== 0 && String(w.id || '').indexOf('solari-') !== 0;
     });
     if (!parsed.theme) parsed.theme = 'light';
     if (typeof parsed.sidebarCollapsed !== 'boolean') parsed.sidebarCollapsed = false;
@@ -63,13 +67,17 @@
       if (!emp.location) emp.location = 'Iloilo';
       if (!emp.country) emp.country = 'Philippines';
       if (!emp.manager) emp.manager = '—';
-      if (!emp.assignedClient || emp.assignedClient === 'Wisconsin Vision Associates, Inc.') {
-        emp.assignedClient = emp.assignedClient === 'Wisconsin Vision Associates, Inc.' ? 'iPermit' : 'Solari';
+      if (!emp.assignedClient || emp.assignedClient === 'Wisconsin Vision Associates, Inc.' || emp.assignedClient === 'Solari') {
+        emp.assignedClient = 'iPermit';
       }
       if (!Array.isArray(emp.assignedWorkflows)) emp.assignedWorkflows = [];
       emp.assignedWorkflows = emp.assignedWorkflows.filter(function (wfId) {
-        return String(wfId || '').indexOf('wva-') !== 0;
+        var idStr = String(wfId || '');
+        return idStr.indexOf('wva-') !== 0 && idStr.indexOf('solari-') !== 0;
       });
+      if (!emp.assignedWorkflows.length && emp.assignedClient === 'iPermit') {
+        emp.assignedWorkflows = ['ipermit-permit-application', 'ipermit-auditing'];
+      }
       if (typeof emp.billableRate !== 'number') emp.billableRate = Number(emp.hourlyRate) || 0;
       if (typeof emp.compHourlyRate !== 'number') emp.compHourlyRate = Number(emp.hourlyRate) || 0;
       if (typeof emp.monthlyCompensation !== 'number') emp.monthlyCompensation = Number(emp.compHourlyRate || 0) * 40;
@@ -162,13 +170,13 @@
     var map = {};
     var order = [];
     (Solari.Data.CLIENTS || []).forEach(function (c) {
-      if (!c || !c.name || c.name === 'Wisconsin Vision Associates, Inc.') return;
+      if (!c || !c.name || c.name === 'Wisconsin Vision Associates, Inc.' || c.name === 'Solari') return;
       var k = c.name.toLowerCase();
       map[k] = JSON.parse(JSON.stringify(c));
       order.push(k);
     });
     (s.customClients || []).forEach(function (c) {
-      if (!c || !c.name || c.name === 'Wisconsin Vision Associates, Inc.') return;
+      if (!c || !c.name || c.name === 'Wisconsin Vision Associates, Inc.' || c.name === 'Solari') return;
       var k = c.name.toLowerCase();
       if (!map[k]) {
         map[k] = JSON.parse(JSON.stringify(c));
@@ -180,10 +188,15 @@
     return order.map(function (k) { return map[k]; });
   }
 
+  function getDefaultClientName() {
+    var list = getClients();
+    return (list[0] && list[0].name) || 'iPermit';
+  }
+
   function addClient(payload) {
     var s = getState();
     var cleanName = String((payload && payload.name) || '').trim();
-    if (!cleanName || cleanName === 'Wisconsin Vision Associates, Inc.') return null;
+    if (!cleanName || cleanName === 'Wisconsin Vision Associates, Inc.' || cleanName === 'Solari') return null;
     s.customClients = s.customClients || [];
     var existing = getClients().find(function (c) { return c.name.toLowerCase() === cleanName.toLowerCase(); });
     if (existing) {
@@ -228,12 +241,73 @@
 
   function getAllProjects() {
     var s = getState();
-    return Solari.Data.PROJECTS.concat(s.customWorkflows || []);
+    var deletedIds = Array.isArray(s.deletedWorkflowIds) ? s.deletedWorkflowIds : [];
+    var overrides = (s.workflowOverrides && typeof s.workflowOverrides === 'object') ? s.workflowOverrides : {};
+    return Solari.Data.PROJECTS.concat(s.customWorkflows || [])
+      .filter(function (p) { return p && deletedIds.indexOf(p.id) === -1; })
+      .map(function (p) {
+        var ov = overrides[p.id];
+        return ov ? Object.assign({}, p, ov) : p;
+      });
   }
 
   function getProjectById(projectId) {
     var list = getAllProjects();
     return list.find(function (p) { return p.id === projectId; }) || list[0];
+  }
+
+  function getEffectiveWorkflowRate(projectId, fallbackRate) {
+    var proj = getProjectById(projectId);
+    if (!proj) return Number(fallbackRate || 0);
+    if (proj.defaultBillable === false) return 0;
+    if (proj.rate !== undefined && proj.rate !== null && !isNaN(Number(proj.rate))) {
+      return Number(proj.rate);
+    }
+    return Number(fallbackRate || 0);
+  }
+
+  function updateWorkflow(wfId, patch) {
+    var s = getState();
+    if (!wfId || !patch) return null;
+    s.customWorkflows = s.customWorkflows || [];
+    s.workflowOverrides = s.workflowOverrides || {};
+    var cleanName = patch.name !== undefined ? String(patch.name || '').trim() : undefined;
+    var nextBillable = patch.defaultBillable !== undefined ? Boolean(patch.defaultBillable) : undefined;
+    var nextRate = patch.rate !== undefined ? Math.max(0, Number(patch.rate) || 0) : undefined;
+
+    var customWf = s.customWorkflows.find(function (w) { return w.id === wfId; });
+    if (customWf) {
+      if (cleanName) customWf.name = cleanName;
+      if (nextBillable !== undefined) customWf.defaultBillable = nextBillable;
+      if (nextRate !== undefined) customWf.rate = nextRate;
+    } else {
+      var prevOv = s.workflowOverrides[wfId] || {};
+      var nextOv = Object.assign({}, prevOv);
+      if (cleanName) nextOv.name = cleanName;
+      if (nextBillable !== undefined) nextOv.defaultBillable = nextBillable;
+      if (nextRate !== undefined) nextOv.rate = nextRate;
+      s.workflowOverrides[wfId] = nextOv;
+    }
+    var updated = getProjectById(wfId);
+    emitAction('updateWorkflow', (updated && updated.name) || wfId);
+    notifyListeners();
+    return updated;
+  }
+
+  function deleteWorkflow(wfId) {
+    var s = getState();
+    if (!wfId) return false;
+    s.customWorkflows = (s.customWorkflows || []).filter(function (w) { return w.id !== wfId; });
+    s.deletedWorkflowIds = s.deletedWorkflowIds || [];
+    if (s.deletedWorkflowIds.indexOf(wfId) === -1) s.deletedWorkflowIds.push(wfId);
+    (s.employees || []).forEach(function (emp) {
+      if (Array.isArray(emp.assignedWorkflows)) {
+        emp.assignedWorkflows = emp.assignedWorkflows.filter(function (id) { return id !== wfId; });
+      }
+    });
+    emitAction('deleteWorkflow', wfId);
+    notifyListeners();
+    return true;
   }
 
   function getWorkflowsForClient(clientName) {
@@ -660,7 +734,7 @@
       location: (payload.location || 'Iloilo').trim(),
       country: (payload.country || 'Philippines').trim(),
       manager: (payload.manager || '—').trim(),
-      assignedClient: (payload.assignedClient || 'Solari').trim(),
+      assignedClient: (payload.assignedClient || getDefaultClientName()).trim(),
       assignedWorkflows: Array.isArray(payload.assignedWorkflows) ? payload.assignedWorkflows.slice() : [],
       hireDate: payload.hireDate || todayDk,
       activeStartDate: payload.activeStartDate || payload.hireDate || todayDk,
@@ -712,7 +786,7 @@
         dateKey: todayDk,
         timeZone: emp.timezone,
         title: 'ERP Access Provisioned — Email Notification (' + emp.email + ')',
-        message: 'Access granted for ' + emp.name + ' (' + emp.roles.join(', ') + ') on ' + (emp.assignedClient || 'Solari') + '. Ready for ERP login email dispatch.',
+        message: 'Access granted for ' + emp.name + ' (' + emp.roles.join(', ') + ') on ' + (emp.assignedClient || getDefaultClientName()) + '. Ready for ERP login email dispatch.',
         channel: 'Email Notification',
         read: false,
         dispatchedAt: nowMs()
@@ -1035,7 +1109,7 @@
       if (cleanId) emp.employeeId = cleanId;
     }
     if (payload.manager !== undefined) emp.manager = String(payload.manager || '—').trim();
-    if (payload.assignedClient !== undefined) emp.assignedClient = String(payload.assignedClient || 'Solari').trim();
+    if (payload.assignedClient !== undefined) emp.assignedClient = String(payload.assignedClient || getDefaultClientName()).trim();
     if (Array.isArray(payload.assignedWorkflows)) emp.assignedWorkflows = payload.assignedWorkflows.slice();
     s.auditTrail = s.auditTrail || [];
     s.auditTrail.unshift({
@@ -1413,7 +1487,10 @@
       crmDeals: s.crmDeals || [],
       workorders: s.workorders || [],
       notifications: s.notifications || [],
-      customWorkflows: s.customWorkflows || []
+      customWorkflows: s.customWorkflows || [],
+      customClients: s.customClients || [],
+      workflowOverrides: s.workflowOverrides || {},
+      deletedWorkflowIds: s.deletedWorkflowIds || []
     });
   }
 
@@ -1675,6 +1752,9 @@
     updateClient: updateClient,
     getAllProjects: getAllProjects,
     getProjectById: getProjectById,
+    getEffectiveWorkflowRate: getEffectiveWorkflowRate,
+    updateWorkflow: updateWorkflow,
+    deleteWorkflow: deleteWorkflow,
     getWorkflowsForClient: getWorkflowsForClient,
     getAssignedWorkflowsForEmployee: getAssignedWorkflowsForEmployee,
     addCustomWorkflow: addCustomWorkflow,

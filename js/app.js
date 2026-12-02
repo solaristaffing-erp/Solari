@@ -773,6 +773,34 @@
     });
   }
 
+  function openEditClientWorkflowModal(wfId) {
+    var wf = Solari.Store.getProjectById(wfId);
+    if (!wf) return;
+    Solari.UI.openModal(
+      'Edit Workflow · ' + wf.client,
+      '<form id="form-edit-client-wf" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div class="form-group"><label class="form-label" for="ecwf-name">Workflow Name</label><input id="ecwf-name" class="input" type="text" required value="' + wf.name.replace(/"/g, '&quot;') + '" /></div>' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="ecwf-billable">Billing Mode</label><select id="ecwf-billable" class="select"><option value="true"' + (wf.defaultBillable ? ' selected' : '') + '>Billable</option><option value="false"' + (!wf.defaultBillable ? ' selected' : '') + '>Internal / Non-Billable</option></select></div>' +
+          '<div class="form-group"><label class="form-label" for="ecwf-rate">Workflow Hourly Rate ($USD)</label><input id="ecwf-rate" class="input tabular" type="number" step="0.5" min="0" value="' + Number(wf.rate || 0) + '" /></div>' +
+        '</div>' +
+        '<div style="font-size:12px; color:var(--text-muted);">Updating the hourly rate here recalculates linked Hourly Timesheet Billables immediately.</div>' +
+        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="ecwf-cancel">Cancel</button><button type="submit" class="btn btn-primary">Save Workflow</button></div>' +
+      '</form>'
+    );
+    document.getElementById('ecwf-cancel').addEventListener('click', Solari.UI.closeModal);
+    document.getElementById('form-edit-client-wf').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var updated = Solari.Store.updateWorkflow(wfId, {
+        name: document.getElementById('ecwf-name').value.trim(),
+        defaultBillable: document.getElementById('ecwf-billable').value === 'true',
+        rate: Number(document.getElementById('ecwf-rate').value) || 0
+      });
+      Solari.UI.closeModal();
+      if (updated) Solari.UI.showToast('Updated workflow "' + updated.name + '" ($' + Number(updated.rate || 0).toFixed(2) + '/hr).');
+    });
+  }
+
   function openCrmStageModal() {
     Solari.UI.openModal(
       'Add Custom Deal Stage',
@@ -1167,6 +1195,16 @@
       openClientProfileModal(target.dataset.clientName);
     } else if (action === 'open-add-client-wf-modal') {
       openClientWorkflowModal(target.dataset.clientName);
+    } else if (action === 'open-edit-client-wf-modal') {
+      openEditClientWorkflowModal(target.dataset.wfId);
+    } else if (action === 'delete-client-wf') {
+      Solari.Store.deleteWorkflow(target.dataset.wfId);
+      Solari.UI.showToast('Removed workflow.');
+    } else if (action === 'bill-open-timesheet') {
+      if (Solari.Views.WFM && typeof Solari.Views.WFM.setEmployeeFilter === 'function') {
+        Solari.Views.WFM.setEmployeeFilter(target.dataset.empId || 'All');
+      }
+      Solari.UI.setView('wfm-timesheets');
     } else if (action === 'open-add-user') {
       if (!Solari.Store.hasPermission('add_users')) return Solari.UI.showToast('Permission denied.');
       openAddUserModal({ selectAfterAdd: false });

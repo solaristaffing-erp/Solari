@@ -463,6 +463,7 @@
           '<p class="page-subtitle">Pay-period logged hours, approval workflows, and PTO requests in <strong>' + esc(tz) + '</strong></p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+          (Solari.Store.hasPermission('view_billables') ? '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="client-billables">Linked Billables →</button>' : '') +
           '<button type="button" class="btn btn-secondary btn-sm" data-action="open-pto-modal">+ Request Leave</button>' +
           (canManualShift ? '<button type="button" class="btn btn-primary btn-sm" data-action="open-manual-shift">+ Add Manual Shift</button>' : '') +
         '</div>' +
@@ -472,7 +473,7 @@
         '<div class="card kpi-card"><div class="kpi-label">Filtered Net Hours</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(totals.netWorkedMs, false)) + '</div><div class="kpi-meta">' + totals.shiftCount + ' entries</div></div>' +
         '<div class="card kpi-card"><div class="kpi-label">Billable Hours</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(totals.billableMs, false)) + '</div><div class="kpi-meta tabular">Non-billable: ' + esc(Solari.Time.formatDuration(totals.nonBillableMs, false)) + '</div></div>' +
         '<div class="card kpi-card"><div class="kpi-label">Pending Approval</div><div class="kpi-value tabular">' + shifts.filter(function (s) { return (s.approvalStatus || 'Pending') === 'Pending'; }).length + '</div><div class="kpi-meta">Timesheet records</div></div>' +
-        '<div class="card kpi-card"><div class="kpi-label">Est. Billable Revenue</div><div class="kpi-value tabular">$' + totals.revenue.toFixed(2) + '</div><div class="kpi-meta">Based on segment rates</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Est. Billable Revenue</div><div class="kpi-value tabular">$' + totals.revenue.toFixed(2) + '</div><div class="kpi-meta">Per Client Profile workflow rates</div></div>' +
       '</div>' +
 
       '<div class="card">' +

@@ -50,19 +50,6 @@
 
   var CLIENTS = [
     {
-      id: 'Solari',
-      name: 'Solari',
-      subtitle: 'Internal Operations, Leadership & BPO',
-      status: 'Internal',
-      defaultBillable: false,
-      defaultRate: 0,
-      billingContact: 'finance@solaristaffing.com',
-      accountOwner: 'JP Zapanta',
-      renewalDate: 'Evergreen',
-      slaTarget: 'Internal SLA',
-      health: 'Healthy'
-    },
-    {
       id: 'iPermit',
       name: 'iPermit',
       subtitle: 'Client Permitting & Inspection Workflows',
@@ -78,12 +65,6 @@
   ];
 
   var PROJECTS = [
-    { id: 'solari-administrative', client: 'Solari', name: 'Administrative', defaultBillable: false, rate: 0 },
-    { id: 'solari-ceo', client: 'Solari', name: 'CEO', defaultBillable: false, rate: 0 },
-    { id: 'solari-manager', client: 'Solari', name: 'Manager', defaultBillable: false, rate: 0 },
-    { id: 'solari-training', client: 'Solari', name: 'Training', defaultBillable: false, rate: 0 },
-    { id: 'solari-bpo-practice', client: 'Solari', name: 'BPO Business Practice', defaultBillable: false, rate: 0, isBpoPractice: true },
-
     { id: 'ipermit-final-inspection', client: 'iPermit', name: 'Final Inspection', defaultBillable: true, rate: 95 },
     { id: 'ipermit-auditing', client: 'iPermit', name: 'Auditing', defaultBillable: true, rate: 95 },
     { id: 'ipermit-invoice', client: 'iPermit', name: 'Invoice', defaultBillable: true, rate: 85 },
@@ -341,8 +322,8 @@
           location: 'Manila',
           country: 'Philippines',
           manager: '—',
-          assignedClient: 'Solari',
-          assignedWorkflows: ['solari-ceo'],
+          assignedClient: 'iPermit',
+          assignedWorkflows: ['ipermit-permit-application', 'ipermit-auditing'],
           hireDate: dateKeyOffset(0, defaultTz),
           activeStartDate: dateKeyOffset(0, defaultTz),
           suspensionStart: '',
@@ -388,6 +369,8 @@
       workorders: [],
       customWorkflows: [],
       customClients: [],
+      workflowOverrides: {},
+      deletedWorkflowIds: [],
       notifications: [],
       dismissedBannerKeys: {}
     };
@@ -439,7 +422,7 @@
         assignedWorkflows: ['ipermit-permit-application', 'ipermit-auditing'],
         allocations: [
           { client: 'iPermit', workflow: 'Permit Application', pct: 60 },
-          { client: 'Solari', workflow: 'Training', pct: 40 }
+          { client: 'iPermit', workflow: 'Auditing', pct: 40 }
         ]
       },
       {
@@ -597,7 +580,7 @@
         email: 'samira.patel@fairtradeoutsourcing.com',
         certifications: ['SHRM-CP', 'PH Labor Compliance'],
         allocations: [
-          { client: 'Solari', workflow: 'Administrative', pct: 100 }
+          { client: 'iPermit', workflow: 'Auditing', pct: 100 }
         ]
       },
       {
@@ -636,7 +619,7 @@
         email: 'mike.dershowitz@fairtradeoutsourcing.com',
         certifications: ['Executive Sponsor — HIPAA & SOC2'],
         allocations: [
-          { client: 'Solari', workflow: 'CEO', pct: 100 }
+          { client: 'iPermit', workflow: 'Permit Application', pct: 100 }
         ]
       }
     ];
@@ -687,12 +670,12 @@
           },
           {
             id: 'seg-3',
-            projectId: 'solari-training',
+            projectId: 'ipermit-mailing',
             billable: false,
             rate: 0,
             startMs: createTimestampForDayOffset(-1, 15, 40, defaultTz),
             endMs: createTimestampForDayOffset(-1, 17, 10, defaultTz),
-            note: 'QA & BPO playbook training'
+            note: 'QA & permit playbook review'
           }
         ]
       },
@@ -724,7 +707,7 @@
           },
           {
             id: 'seg-5',
-            projectId: 'solari-administrative',
+            projectId: 'ipermit-invoice',
             billable: false,
             rate: 0,
             startMs: createTimestampForDayOffset(-2, 16, 0, defaultTz),
@@ -789,12 +772,12 @@
           },
           {
             id: 'seg-j2',
-            projectId: 'solari-bpo-practice',
+            projectId: 'ipermit-auditing',
             billable: false,
             rate: 0,
             startMs: createTimestampForDayOffset(-1, 17, 0, defaultTz),
             endMs: createTimestampForDayOffset(-1, 18, 2, defaultTz),
-            note: 'BPO Business Practice SOP review'
+            note: 'Audit SOP review'
           }
         ]
       },
@@ -845,12 +828,12 @@
           },
           {
             id: 'seg-p2',
-            projectId: 'solari-manager',
+            projectId: 'ipermit-final-inspection',
             billable: false,
             rate: 0,
             startMs: createTimestampForDayOffset(-1, 14, 30, defaultTz),
             endMs: createTimestampForDayOffset(-1, 16, 40, defaultTz),
-            note: 'Manager shift scheduling & KPIs'
+            note: 'Shift scheduling & QA review'
           }
         ]
       },
@@ -1002,10 +985,10 @@
     var clientTools = [
       { id: 'tool-1', name: 'iPermit Portal', client: 'iPermit', tag: 'Production', url: 'https://ipermit.example.com', desc: 'Permit intake, auditing & inspection queue' },
       { id: 'tool-2', name: 'iPermit QA Audit Console', client: 'iPermit', tag: 'Compliance', url: 'https://audit.ipermit.example.com', desc: 'Inspection SLA tracking & permit escalation ledger' },
-      { id: 'tool-3', name: 'Solari SOP Knowledge Base', client: 'Solari', tag: 'Playbooks', url: 'https://kb.solari.work', desc: 'BPO workflows, QA rubrics & escalation scripts' },
+      { id: 'tool-3', name: 'Solari SOP Knowledge Base', client: 'Shared', tag: 'Playbooks', url: 'https://kb.solari.work', desc: 'BPO workflows, QA rubrics & escalation scripts' },
       { id: 'tool-4', name: 'Zendesk / Helpdesk', client: 'Shared', tag: 'Ticketing', url: 'https://support.solari.work', desc: 'Omnichannel customer ticket workspace' },
       { id: 'tool-5', name: 'RingCentral / Dialer', client: 'Shared', tag: 'Voice', url: 'https://voice.solari.work', desc: 'Inbound & outbound CSR voice console' },
-      { id: 'tool-6', name: 'Payroll & ESS Portal', client: 'Solari', tag: 'HRIS', url: 'https://ess.solari.work', desc: 'Payslips, tax forms & benefit elections' }
+      { id: 'tool-6', name: 'Payroll & ESS Portal', client: 'Shared', tag: 'HRIS', url: 'https://ess.solari.work', desc: 'Payslips, tax forms & benefit elections' }
     ];
 
     var compensationRequests = [
@@ -1022,7 +1005,7 @@
     var requisitions = [
       { id: 'req-1', title: 'Final Inspection Specialist (Iloilo)', department: 'Delivery', client: 'iPermit', location: 'Iloilo, PH', openings: 5, status: 'Open', hiringManager: 'Jordan Alvarez' },
       { id: 'req-2', title: 'Permit Application Analyst', department: 'Delivery', client: 'iPermit', location: 'Manila - Remote', openings: 3, status: 'Open', hiringManager: 'Priya Nair' },
-      { id: 'req-3', title: 'QA Calibration Specialist', department: 'Compliance', client: 'Solari', location: 'Iloilo, PH', openings: 1, status: 'Interviewing', hiringManager: 'Samira Patel' }
+      { id: 'req-3', title: 'QA Calibration Specialist', department: 'Compliance', client: 'iPermit', location: 'Iloilo, PH', openings: 1, status: 'Interviewing', hiringManager: 'Samira Patel' }
     ];
 
     var candidates = [

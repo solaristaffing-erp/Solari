@@ -145,12 +145,17 @@
         if (m.grossMs > 0 && m.unpaidBreakMs > 0) {
           segDur = segDur * (m.netWorkedMs / m.grossMs);
         }
-        var rate = Number(seg.rate) || Number(emp.billableRate !== undefined ? emp.billableRate : emp.hourlyRate) || 0;
+        var fallbackRate = Number(emp.billableRate !== undefined ? emp.billableRate : emp.hourlyRate) || Number(seg.rate) || 0;
+        var rate = Solari.Store.getEffectiveWorkflowRate
+          ? Solari.Store.getEffectiveWorkflowRate(seg.projectId, fallbackRate)
+          : (Number(proj && proj.rate) || fallbackRate);
         var rev = (segDur / 3600000) * rate;
         totalBillableMs += segDur;
         totalRevenue += rev;
 
         rows.push({
+          shiftId: sh.id,
+          employeeId: emp.id || sh.employeeId,
           dateKey: dk,
           employee: emp.name,
           client: proj.client,
@@ -173,9 +178,12 @@
         '<td>' + esc(r.client) + '</td>' +
         '<td>' + esc(r.workflow) + '</td>' +
         '<td class="tabular">' + esc(Solari.Time.formatDuration(r.durMs, false)) + ' (' + (r.durMs / 3600000).toFixed(2) + 'h)</td>' +
-        '<td class="tabular">$' + r.rate.toFixed(2) + '/hr</td>' +
+        '<td class="tabular">$' + r.rate.toFixed(2) + '/hr <span style="font-size:10.5px; color:var(--text-muted);">(Workflow)</span></td>' +
         '<td class="tabular"><strong>' + esc(formatUsd(r.rev)) + '</strong></td>' +
-        '<td><span class="status-pill ' + (r.status === 'Approved' ? 'status-in' : 'status-break') + '">' + esc(r.status) + '</span></td>' +
+        '<td style="white-space:nowrap;">' +
+          '<span class="status-pill ' + (r.status === 'Approved' ? 'status-in' : 'status-break') + '" style="margin-right:6px;">' + esc(r.status) + '</span>' +
+          '<button type="button" class="btn-ghost btn-xs" data-action="bill-open-timesheet" data-emp-id="' + esc(r.employeeId) + '">Timesheet →</button>' +
+        '</td>' +
       '</tr>';
     }).join('');
 
@@ -183,9 +191,13 @@
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">Client Management · Billables</h1>' +
-          '<p class="page-subtitle">Financial breakdown multiplying Timesheet logged hours by per-user &amp; workflow billable rates</p>' +
+          '<p class="page-subtitle">Linked to Hourly Timesheets and calculated using each workflow hourly rate configured under Client Profiles</p>' +
         '</div>' +
-        '<button type="button" class="btn btn-secondary btn-sm" data-action="export-csv-btn">Export CSV</button>' +
+        '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="wfm-timesheets">Hourly Timesheets →</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="client-profiles">Edit Workflow Rates</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="export-csv-btn">Export CSV</button>' +
+        '</div>' +
       '</div>' +
 
       '<div class="grid-3">' +
@@ -472,7 +484,9 @@
           var dur = Math.max(0, sEnd - seg.startMs);
           if (m.grossMs > 0 && m.unpaidBreakMs > 0) dur = dur * (m.netWorkedMs / m.grossMs);
           var hrs = dur / 3600000;
-          var rate = Number(seg.rate) || Number(emp.billableRate !== undefined ? emp.billableRate : emp.hourlyRate) || Number(client.defaultRate || 0);
+          var rate = Solari.Store.getEffectiveWorkflowRate
+            ? Solari.Store.getEffectiveWorkflowRate(seg.projectId, Number(emp.billableRate || client.defaultRate || seg.rate || 0))
+            : (Number(proj.rate) || Number(client.defaultRate || 0));
           mtdBillableHours += hrs;
           mtdActualRev += hrs * rate;
         });
@@ -525,10 +539,12 @@
                 '<div style="font-weight:600; font-size:12.5px;">' + esc(wf.name) + '</div>' +
                 '<div style="font-size:11px; color:var(--text-muted);">' + wfAssignedCount + ' assigned staff</div>' +
               '</div>' +
-              '<div style="display:flex; align-items:center; gap:6px;">' +
+              '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
                 '<span class="status-pill ' + (wf.defaultBillable ? 'status-billable' : 'status-out') + '" style="font-size:11px; padding:2px 7px;">' +
                   (wf.defaultBillable ? ('$' + Number(wf.rate || 0).toFixed(2) + '/hr') : 'Internal') +
                 '</span>' +
+                (canManage ? '<button type="button" class="btn-ghost btn-xs" data-action="open-edit-client-wf-modal" data-wf-id="' + esc(wf.id) + '" title="Edit workflow name, billing mode & hourly rate">Edit</button>' : '') +
+                (canManage ? '<button type="button" class="btn-ghost btn-xs danger-text" data-action="delete-client-wf" data-wf-id="' + esc(wf.id) + '" title="Remove workflow">✕</button>' : '') +
               '</div>' +
             '</div>';
           }).join('')

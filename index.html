@@ -3,25 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Solari ERP/HRIS — Workforce, Employee &amp; Client Management</title>
+  <title>Solari Staffing — Workforce, Employee &amp; Client Management</title>
   <link rel="stylesheet" href="styles.css" />
   <script>
+    var isProdCfHost = Boolean(window.location && window.location.hostname === 'erp.solaristaffing.net');
     window.SOLARI_REQUIRE_AUTH = true;
+    window.SOLARI_AUTH_PROVIDER = isProdCfHost ? 'cloudflare' : 'clerk';
+    window.SOLARI_API_BASE_URL = isProdCfHost ? window.location.origin : '';
   </script>
 </head>
 <body>
-  <!-- Production Access Gate (Clerk Authentication) -->
+  <!-- Production Access Gate -->
   <div class="auth-gate" id="auth-gate">
     <div class="auth-card">
-      <div class="auth-brand-row">
-        <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="9"></circle>
-            <path d="M12 7v5l3.5 2"></path>
-          </svg>
-        </div>
+      <div class="auth-logo-banner">
+        <img src="assets/solari-logo.svg" alt="Solari Staffing" />
+      </div>
+      <div class="auth-brand-row" style="justify-content:center; text-align:center;">
         <div>
-          <div class="brand-name">Solari ERP</div>
+          <div class="brand-name">Solari Staffing Portal</div>
           <div class="brand-sub">Access Login Required</div>
         </div>
       </div>
@@ -226,6 +226,7 @@
             <span class="bell-badge" id="bell-badge" hidden>0</span>
           </button>
 
+          <span id="cf-user-badge" class="cf-user-badge" hidden></span>
           <div id="clerk-user-button" class="clerk-user-wrap"></div>
           <button type="button" class="btn btn-secondary btn-xs" id="btn-clerk-signout" hidden>Sign Out</button>
         </div>

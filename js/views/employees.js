@@ -142,7 +142,7 @@
             '<div><div class="info-cell-label">Employee ID</div><div class="info-cell-val tabular">' + esc(emp.employeeId || 'Unassigned') + '</div></div>' +
             '<div><div class="info-cell-label">Work Email</div><div class="info-cell-val">' + esc(emp.email) + '</div></div>' +
             '<div><div class="info-cell-label">Reporting Manager</div><div class="info-cell-val">' + esc(emp.manager || '—') + '</div></div>' +
-            '<div><div class="info-cell-label">Assigned Client</div><div class="info-cell-val">' + esc(emp.assignedClient || 'Solari') + '</div></div>' +
+            '<div><div class="info-cell-label">Assigned Client</div><div class="info-cell-val">' + esc(emp.assignedClient || 'iPermit') + '</div></div>' +
             '<div><div class="info-cell-label">Location / Country</div><div class="info-cell-val">' + esc(emp.location) + ' · ' + esc(emp.country || 'Philippines') + '</div></div>' +
             '<div><div class="info-cell-label">Department</div><div class="info-cell-val">' + esc(emp.department) + '</div></div>' +
             '<div><div class="info-cell-label">Role Profile</div><div class="info-cell-val">' + esc(emp.role) + '</div></div>' +
@@ -164,12 +164,12 @@
                 '</div>' +
                 '<div class="form-group">' +
                   '<label class="form-label" for="eo-client">Assigned Client</label>' +
-                  '<select id="eo-client" class="select">' + buildClientOptionsHtml(emp.assignedClient || 'Solari') + '</select>' +
+                  '<select id="eo-client" class="select">' + buildClientOptionsHtml(emp.assignedClient || 'iPermit') + '</select>' +
                 '</div>' +
               '</div>' +
               '<div class="form-group" style="margin-top:10px;">' +
                 '<span class="form-label">Assigned Workflows (Multiple Choice)</span>' +
-                '<div id="eo-wf-boxes" style="display:flex; flex-wrap:wrap; gap:8px;">' + buildWorkflowCheckboxesHtml('eo-workflows', emp.assignedClient || 'Solari', emp.assignedWorkflows) + '</div>' +
+                '<div id="eo-wf-boxes" style="display:flex; flex-wrap:wrap; gap:8px;">' + buildWorkflowCheckboxesHtml('eo-workflows', emp.assignedClient || 'iPermit', emp.assignedWorkflows) + '</div>' +
               '</div>' +
               '<div class="modal-actions" style="margin-top:12px;"><button type="submit" class="btn btn-primary btn-sm">Save Overview &amp; Assignments</button></div>' +
             '</form>'
@@ -535,7 +535,7 @@
     var defaultBillRate = Number(d.billableRate !== undefined ? d.billableRate : 11);
     var defaultCompRate = Number(d.compHourlyRate !== undefined ? d.compHourlyRate : 6);
     var defaultMonthlyPhp = defaultCompRate * 40 * fxRate;
-    var defaultClient = d.assignedClient || 'Solari';
+    var defaultClient = d.assignedClient || 'iPermit';
     var defaultWfs = Array.isArray(d.assignedWorkflows) ? d.assignedWorkflows : [];
     var defaultActiveStart = d.activeStartDate || Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
 
