@@ -9,7 +9,9 @@
     billProject: 'All',
     billEmp: 'All',
     billRange: '30d',
-    selectedWoId: null
+    selectedWoId: null,
+    profileSearch: '',
+    profileFilter: 'All'
   };
 
   function esc(str) {
@@ -110,7 +112,8 @@
     var minKey = Solari.Time.shiftDateKey(todayKey, -daysBack);
 
     var allProjects = Solari.Store.getAllProjects();
-    var clientOpts = '<option value="All">All Clients</option>' + Solari.Data.CLIENTS.map(function (c) {
+    var clientList = Solari.Store.getClients ? Solari.Store.getClients() : Solari.Data.CLIENTS;
+    var clientOpts = '<option value="All">All Clients</option>' + clientList.map(function (c) {
       return '<option value="' + esc(c.name) + '"' + (clientUi.billClient === c.name ? ' selected' : '') + '>' + esc(c.name) + '</option>';
     }).join('');
     var projOpts = '<option value="All">All Projects / Workflows</option>' + allProjects.map(function (p) {
@@ -382,13 +385,259 @@
       (selectedWo ? renderWorkorderDocument(selectedWo, canManage) : '');
   }
 
+  function renderClientProfiles(state) {
+    var baseClients = Solari.Store.getClients ? Solari.Store.getClients() : (Solari.Data.CLIENTS || []);
+    var allProjects = Solari.Store.getAllProjects();
+    var workorders = state.workorders || [];
+    var employees = state.employees || [];
+    var tz = state.selectedTimezone;
+    var now = Solari.Time.now();
+    var monthPrefix = Solari.Time.getDateKeyInZone(now, tz).slice(0, 7);
+    var canManage = Solari.Store.hasPermission('manage_workorders') || Solari.Store.hasPermission('manage_crm');
+
+    // Discover any client referenced in workorders that isn't explicitly in customClients yet
+    var clientMap = {};
+    var clientsList = [];
+    baseClients.forEach(function (c) {
+      if (!c || !c.name || c.name === 'Wisconsin Vision Associates, Inc.') return;
+      clientMap[c.name.toLowerCase()] = c;
+      clientsList.push(c);
+    });
+    workorders.forEach(function (wo) {
+      if (!wo || !wo.clientName || wo.clientName === 'Wisconsin Vision Associates, Inc.') return;
+      var k = wo.clientName.toLowerCase();
+      if (!clientMap[k]) {
+        var syn = {
+          id: 'wo-client-' + k.replace(/[^a-z0-9]/g, ''),
+          name: wo.clientName,
+          subtitle: 'Work Order Client Account',
+          status: 'Active',
+          defaultBillable: true,
+          defaultRate: (wo.staffRows && wo.staffRows[0]) ? Number(wo.staffRows[0].hourlyRate || 0) : 0,
+          billingContact: wo.billingContact || '',
+          accountOwner: wo.executionCompanyRep || 'Operations',
+          renewalDate: wo.date || '',
+          slaTarget: (wo.kpis && wo.kpis[0]) ? (wo.kpis[0].metric + ' ' + wo.kpis[0].target) : 'Per SOW SLA',
+          health: 'Healthy'
+        };
+        clientMap[k] = syn;
+        clientsList.push(syn);
+      }
+    });
+
+    // Aggregate per-client metrics
+    var enriched = clientsList.map(function (client) {
+      var wfs = allProjects.filter(function (p) { return p.client === client.name; });
+      var clientWos = workorders.filter(function (w) { return w.clientName === client.name; });
+      var woFtes = 0;
+      var woMonthlyEstimate = 0;
+      clientWos.forEach(function (w) {
+        (w.staffRows || []).forEach(function (r) {
+          var fte = Number(r.ftes || 0);
+          var rate = Number(r.hourlyRate || 0);
+          woFtes += fte;
+          woMonthlyEstimate += Number(r.monthlyBudget || 0) || (fte * 173 * rate);
+        });
+      });
+
+      var assignedStaff = employees.filter(function (e) {
+        if (e.status === 'Terminated' || e.status === 'Revoked') return false;
+        if (e.assignedClient === client.name) return true;
+        return (e.assignedWorkflows || []).some(function (wfId) {
+          return wfs.some(function (wf) { return wf.id === wfId; });
+        });
+      });
+
+      var staffProjectedMonthly = assignedStaff.reduce(function (sum, e) {
+        var r = Number(e.billableRate !== undefined ? e.billableRate : e.hourlyRate) || Number(client.defaultRate || 0);
+        return sum + (173 * r);
+      }, 0);
+
+      var monthlyEstimate = woMonthlyEstimate > 0 ? woMonthlyEstimate : (client.defaultBillable ? staffProjectedMonthly : 0);
+      var estimateSource = woMonthlyEstimate > 0
+        ? (clientWos.length + ' Work Order' + (clientWos.length === 1 ? '' : 's') + ' (173h/FTE)')
+        : (client.defaultBillable ? 'Assigned Staff Rates (173h/mo)' : 'Internal Ops');
+
+      var mtdActualRev = 0;
+      var mtdBillableHours = 0;
+      (state.shifts || []).forEach(function (sh) {
+        var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
+        if (dk.slice(0, 7) !== monthPrefix) return;
+        var m = Solari.Time.getShiftMetrics(sh, now);
+        var emp = employees.find(function (e) { return e.id === sh.employeeId; }) || {};
+        (sh.segments || []).forEach(function (seg) {
+          var proj = Solari.Store.getProjectById(seg.projectId);
+          if (!proj || proj.client !== client.name || !seg.billable) return;
+          var sEnd = seg.endMs || sh.clockOutMs || now;
+          var dur = Math.max(0, sEnd - seg.startMs);
+          if (m.grossMs > 0 && m.unpaidBreakMs > 0) dur = dur * (m.netWorkedMs / m.grossMs);
+          var hrs = dur / 3600000;
+          var rate = Number(seg.rate) || Number(emp.billableRate !== undefined ? emp.billableRate : emp.hourlyRate) || Number(client.defaultRate || 0);
+          mtdBillableHours += hrs;
+          mtdActualRev += hrs * rate;
+        });
+      });
+
+      var pacingPct = monthlyEstimate > 0 ? Math.min(100, Math.round((mtdActualRev / monthlyEstimate) * 100)) : 0;
+      var seatGap = woFtes - assignedStaff.length;
+
+      return {
+        client: client,
+        workflows: wfs,
+        workorders: clientWos,
+        woFtes: woFtes,
+        assignedStaff: assignedStaff,
+        monthlyEstimate: monthlyEstimate,
+        estimateSource: estimateSource,
+        mtdActualRev: mtdActualRev,
+        mtdBillableHours: mtdBillableHours,
+        pacingPct: pacingPct,
+        seatGap: seatGap
+      };
+    });
+
+    var q = (clientUi.profileSearch || '').trim().toLowerCase();
+    var filtered = enriched.filter(function (row) {
+      if (clientUi.profileFilter === 'External' && !row.client.defaultBillable) return false;
+      if (clientUi.profileFilter === 'Internal' && row.client.defaultBillable) return false;
+      if (clientUi.profileFilter === 'Active' && row.client.status === 'Inactive') return false;
+      if (!q) return true;
+      var wfNames = row.workflows.map(function (w) { return w.name.toLowerCase(); }).join(' ');
+      return row.client.name.toLowerCase().indexOf(q) !== -1 ||
+        String(row.client.subtitle || '').toLowerCase().indexOf(q) !== -1 ||
+        wfNames.indexOf(q) !== -1;
+    });
+
+    var activeCount = enriched.filter(function (r) { return r.client.status !== 'Inactive'; }).length;
+    var totalFtes = enriched.reduce(function (s, r) { return s + r.woFtes; }, 0);
+    var totalMonthlyEst = enriched.reduce(function (s, r) { return s + r.monthlyEstimate; }, 0);
+    var totalWfs = allProjects.length;
+
+    var cardsHtml = filtered.map(function (row) {
+      var c = row.client;
+      var wfRowsHtml = row.workflows.length
+        ? row.workflows.map(function (wf) {
+            var wfAssignedCount = row.assignedStaff.filter(function (e) {
+              return (e.assignedWorkflows || []).indexOf(wf.id) !== -1;
+            }).length;
+            return '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 10px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface-subtle);">' +
+              '<div>' +
+                '<div style="font-weight:600; font-size:12.5px;">' + esc(wf.name) + '</div>' +
+                '<div style="font-size:11px; color:var(--text-muted);">' + wfAssignedCount + ' assigned staff</div>' +
+              '</div>' +
+              '<div style="display:flex; align-items:center; gap:6px;">' +
+                '<span class="status-pill ' + (wf.defaultBillable ? 'status-billable' : 'status-out') + '" style="font-size:11px; padding:2px 7px;">' +
+                  (wf.defaultBillable ? ('$' + Number(wf.rate || 0).toFixed(2) + '/hr') : 'Internal') +
+                '</span>' +
+              '</div>' +
+            '</div>';
+          }).join('')
+        : '<div style="font-size:12px; color:var(--text-muted); padding:6px 0;">No workflows configured for this client yet.</div>';
+
+      var seatStatusHtml = row.woFtes > 0
+        ? (row.seatGap > 0
+            ? '<span class="status-pill status-break" style="font-size:11px;">' + row.assignedStaff.length + ' / ' + row.woFtes + ' FTEs Staffed (' + row.seatGap + ' open)</span>'
+            : '<span class="status-pill status-in" style="font-size:11px;">' + row.assignedStaff.length + ' / ' + row.woFtes + ' FTEs Staffed</span>')
+        : '<span class="status-pill status-out" style="font-size:11px;">' + row.assignedStaff.length + ' Assigned Staff · No Active WO</span>';
+
+      return '<div class="card" style="display:flex; flex-direction:column; gap:14px;">' +
+        '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">' +
+          '<div>' +
+            '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+              '<h3 style="margin:0; font-size:16px; font-weight:700;">' + esc(c.name) + '</h3>' +
+              '<span class="status-pill ' + (c.status === 'Active' ? 'status-in' : (c.status === 'Internal' ? 'status-billable' : 'status-out')) + '" style="font-size:11px;">' + esc(c.status || 'Active') + '</span>' +
+              '<span class="status-pill status-in" style="font-size:11px;">Health: ' + esc(c.health || 'Healthy') + '</span>' +
+            '</div>' +
+            '<div style="font-size:12.5px; color:var(--text-secondary); margin-top:3px;">' + esc(c.subtitle || '') + '</div>' +
+          '</div>' +
+          '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+            seatStatusHtml +
+            (canManage ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-add-client-wf-modal" data-client-name="' + esc(c.name) + '">+ Workflow</button>' : '') +
+            (canManage ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-edit-client-modal" data-client-name="' + esc(c.name) + '">Edit</button>' : '') +
+          '</div>' +
+        '</div>' +
+
+        '<div class="grid-4" style="gap:10px;">' +
+          '<div style="padding:10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:var(--radius-sm);">' +
+            '<div class="info-cell-label">Workorder FTEs</div>' +
+            '<div class="tabular" style="font-size:17px; font-weight:700;">' + row.woFtes + ' FTEs</div>' +
+            '<div style="font-size:11px; color:var(--text-muted);">' + row.workorders.length + ' Work Order' + (row.workorders.length === 1 ? '' : 's') + '</div>' +
+          '</div>' +
+          '<div style="padding:10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:var(--radius-sm);">' +
+            '<div class="info-cell-label">Monthly Billable Est.</div>' +
+            '<div class="tabular" style="font-size:17px; font-weight:700; color:var(--primary);">' + esc(formatUsd(row.monthlyEstimate)) + '</div>' +
+            '<div style="font-size:11px; color:var(--text-muted);">' + esc(row.estimateSource) + '</div>' +
+          '</div>' +
+          '<div style="padding:10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:var(--radius-sm);">' +
+            '<div class="info-cell-label">MTD Actual Pacing</div>' +
+            '<div class="tabular" style="font-size:17px; font-weight:700;">' + esc(formatUsd(row.mtdActualRev)) + '</div>' +
+            '<div style="font-size:11px; color:var(--text-muted);">' + row.mtdBillableHours.toFixed(1) + 'h logged (' + row.pacingPct + '% of est.)</div>' +
+          '</div>' +
+          '<div style="padding:10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:var(--radius-sm);">' +
+            '<div class="info-cell-label">SLA &amp; Governance</div>' +
+            '<div style="font-size:12.5px; font-weight:600;">' + esc(c.slaTarget || 'Per SOW') + '</div>' +
+            '<div style="font-size:11px; color:var(--text-muted);">Owner: ' + esc(c.accountOwner || '—') + (c.renewalDate ? ' · Renew: ' + esc(c.renewalDate) : '') + '</div>' +
+          '</div>' +
+        '</div>' +
+
+        '<div>' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">' +
+            '<span class="form-label" style="margin:0;">Active Workflows (' + row.workflows.length + ')</span>' +
+            (c.billingContact ? '<span style="font-size:11.5px; color:var(--text-muted);">Billing Contact: <strong>' + esc(c.billingContact) + '</strong></span>' : '') +
+          '</div>' +
+          '<div class="grid-2" style="gap:8px;">' + wfRowsHtml + '</div>' +
+        '</div>' +
+
+        '<div style="display:flex; justify-content:flex-end; gap:8px; padding-top:6px; border-top:1px solid var(--border);">' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-workorders">View Workorders</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-billables">Open Billables</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    return '' +
+      '<div class="page-header">' +
+        '<div>' +
+          '<h1 class="page-title">Client Management · Client Profiles</h1>' +
+          '<p class="page-subtitle">Active clients, assigned workflows, Workorder FTE commitments, monthly billable estimates, staffing fill, and SLA governance</p>' +
+        '</div>' +
+        '<div style="display:flex; gap:8px;">' +
+          (canManage ? '<button type="button" class="btn btn-primary btn-sm" data-action="open-add-client-modal">+ Add Client Profile</button>' : '') +
+        '</div>' +
+      '</div>' +
+
+      '<div class="grid-4">' +
+        '<div class="card kpi-card"><div class="kpi-label">Active Clients</div><div class="kpi-value tabular">' + activeCount + '</div><div class="kpi-meta">' + enriched.length + ' total profiles</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Workorder FTEs</div><div class="kpi-value tabular">' + totalFtes + '</div><div class="kpi-meta">Across ' + workorders.length + ' active Workorders</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Monthly Billable Est.</div><div class="kpi-value tabular">' + esc(formatUsd(totalMonthlyEst)) + '</div><div class="kpi-meta">Based on WO &amp; assigned rates</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Configured Workflows</div><div class="kpi-value tabular">' + totalWfs + '</div><div class="kpi-meta">Available for assignment</div></div>' +
+      '</div>' +
+
+      '<div class="card" style="padding:12px 16px;">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">' +
+          '<input id="client-profile-search" class="input" type="search" style="max-width:300px;" placeholder="Search client or workflow..." value="' + esc(clientUi.profileSearch) + '" />' +
+          '<div class="am-tabs">' +
+            ['All', 'External', 'Internal'].map(function (f) {
+              return '<button type="button" class="am-tab' + (clientUi.profileFilter === f ? ' active' : '') + '" data-action="client-profile-filter" data-filter="' + f + '">' + (f === 'All' ? 'All Profiles' : f) + '</button>';
+            }).join('') +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div style="display:flex; flex-direction:column; gap:14px;">' +
+        (cardsHtml || '<div class="card empty-state">No client profiles match your filter.</div>') +
+      '</div>';
+  }
+
   Solari.Views = Solari.Views || {};
   Solari.Views.Clients = {
+    renderClientProfiles: renderClientProfiles,
     renderPipelineCrm: renderPipelineCrm,
     renderBillables: renderBillables,
     renderWorkorders: renderWorkorders,
     setCrmMode: function (m) { clientUi.crmMode = m; },
     setBillFilter: function (k, v) { clientUi[k] = v; },
+    setProfileFilter: function (k, v) { clientUi[k] = v; },
     selectWorkorder: function (id) { clientUi.selectedWoId = id; }
   };
 })(window);

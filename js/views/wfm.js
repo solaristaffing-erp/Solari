@@ -61,14 +61,30 @@
       statusPillHtml = '<span class="status-pill status-in"><span class="dot"></span>Clocked In · Active</span>';
     }
 
-    var allProjects = Solari.Store.getAllProjects();
+    var allProjects = Solari.Store.getAssignedWorkflowsForEmployee
+      ? Solari.Store.getAssignedWorkflowsForEmployee(emp)
+      : Solari.Store.getAllProjects();
+    if (activeSegment) {
+      var curSegProj = getProject(activeSegment.projectId);
+      if (curSegProj && !allProjects.some(function (p) { return p.id === curSegProj.id; })) {
+        allProjects = [curSegProj].concat(allProjects);
+      }
+    }
+    var assignedClientsMap = {};
+    allProjects.forEach(function (p) { assignedClientsMap[p.client] = true; });
+    var assignedClients = (Solari.Store.getClients ? Solari.Store.getClients() : Solari.Data.CLIENTS)
+      .filter(function (c) { return assignedClientsMap[c.name]; });
+    if (!assignedClients.length && allProjects.length) {
+      assignedClients = [{ name: allProjects[0].client }];
+    }
+
     var projectOptionsHtml = function (selectedId, clientFilter) {
       var list = clientFilter
         ? allProjects.filter(function (p) { return p.client === clientFilter; })
         : allProjects;
       return list.map(function (p) {
         return '<option value="' + esc(p.id) + '"' + (p.id === selectedId ? ' selected' : '') + '>' +
-          esc(p.name) + (p.defaultBillable ? ' ($' + p.rate + '/hr)' : ' (Internal)') +
+          esc(p.name) + (p.defaultBillable ? ' (Billable)' : ' (Internal)') +
           '</option>';
       }).join('');
     };
@@ -79,7 +95,7 @@
         '<div style="padding:14px 16px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:var(--radius-md); display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">' +
           '<div>' +
             '<div style="font-weight:600; font-size:13.5px;">Ready to start your shift?</div>' +
-            '<div style="font-size:12.5px; color:var(--text-secondary);">Choose a client (<strong>Solari</strong>, <strong>iPermit</strong>, or <strong>WVA</strong>) and workflow when clocking in.</div>' +
+            '<div style="font-size:12.5px; color:var(--text-secondary);">Choose one of your assigned workflows and login status when clocking in.</div>' +
           '</div>' +
           '<div class="clock-controls-row">' +
             '<button type="button" class="btn btn-emerald" data-action="open-clockin-modal">Clock In</button>' +
@@ -112,7 +128,7 @@
       var curProjId = curProj.id;
       var curClient = curProj.client;
       var curBillable = activeSegment ? !!activeSegment.billable : !!curProj.defaultBillable;
-      var clientOptionsHtml = Solari.Data.CLIENTS.map(function (c) {
+      var clientOptionsHtml = assignedClients.map(function (c) {
         return '<option value="' + esc(c.name) + '"' + (c.name === curClient ? ' selected' : '') + '>' + esc(c.name) + '</option>';
       }).join('');
 
@@ -170,7 +186,7 @@
             '</div>' +
             '<div style="text-align:right; white-space:nowrap;">' +
               '<span class="status-pill ' + (seg.billable ? 'status-billable' : 'status-out') + '" style="padding:2px 7px; font-size:11px;">' +
-                (seg.billable ? 'Billable $' + seg.rate + '/h' : 'Non-Billable') +
+                (seg.billable ? 'Billable' : 'Non-Billable') +
               '</span>' +
               '<div class="tabular" style="color:var(--text-muted); margin-top:2px;">' +
                 esc(Solari.Time.formatTimeInZone(seg.startMs, tz, false)) + ' – ' +
@@ -220,7 +236,7 @@
       '<div class="grid-4">' +
         '<div class="card kpi-card"><div class="kpi-label">Today Net Worked</div><div class="kpi-value tabular" data-live-today-net>' + esc(Solari.Time.formatDuration(todaySummary.netWorkedMs, false)) + '</div><div class="kpi-meta tabular">Unpaid breaks: ' + esc(Solari.Time.formatDuration(todaySummary.unpaidBreakMs, false)) + '</div></div>' +
         '<div class="card kpi-card"><div class="kpi-label">Yesterday Total</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(prevDaySummary.netWorkedMs, false)) + '</div><div class="kpi-meta">' + esc(prevDaySummary.formattedDate) + '</div></div>' +
-        '<div class="card kpi-card"><div class="kpi-label">7-Day Billable</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(weekSummary.billableMs, false)) + '</div><div class="kpi-meta tabular">' + utilPct + '% utilization · $' + weekSummary.revenue.toFixed(0) + '</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">7-Day Billable</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(weekSummary.billableMs, false)) + '</div><div class="kpi-meta tabular">' + utilPct + '% billable utilization</div></div>' +
         '<div class="card kpi-card"><div class="kpi-label">Available PTO</div><div class="kpi-value tabular">' + ptoBalance.vacation.remaining + 'h</div><div class="kpi-meta tabular">Sick: ' + ptoBalance.sick.remaining + 'h · Personal: ' + ptoBalance.personal.remaining + 'h</div></div>' +
       '</div>' +
 

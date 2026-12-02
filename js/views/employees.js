@@ -84,7 +84,8 @@
 
   function buildClientOptionsHtml(selectedClient) {
     var html = '';
-    (Solari.Data.CLIENTS || []).forEach(function (c) {
+    var list = Solari.Store.getClients ? Solari.Store.getClients() : (Solari.Data.CLIENTS || []);
+    list.forEach(function (c) {
       html += '<option value="' + esc(c.name) + '"' + (selectedClient === c.name ? ' selected' : '') + '>' + esc(c.name) + '</option>';
     });
     html += '<option value="All"' + (selectedClient === 'All' ? ' selected' : '') + '>All / Multi-Client</option>';

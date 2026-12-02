@@ -30,10 +30,16 @@
     var arrayKeys = [
       'schedules', 'announcements', 'clientTools', 'compensationRequests',
       'auditTrail', 'requisitions', 'candidates', 'crmStages', 'crmDeals',
-      'workorders', 'customWorkflows', 'notifications'
+      'workorders', 'customWorkflows', 'customClients', 'notifications'
     ];
     arrayKeys.forEach(function (k) {
-      if (!Array.isArray(parsed[k])) parsed[k] = seed[k];
+      if (!Array.isArray(parsed[k])) parsed[k] = seed[k] || [];
+    });
+    parsed.customClients = (parsed.customClients || []).filter(function (c) {
+      return c && c.name !== 'Wisconsin Vision Associates, Inc.';
+    });
+    parsed.customWorkflows = (parsed.customWorkflows || []).filter(function (w) {
+      return w && w.client !== 'Wisconsin Vision Associates, Inc.' && String(w.id || '').indexOf('wva-') !== 0;
     });
     if (!parsed.theme) parsed.theme = 'light';
     if (typeof parsed.sidebarCollapsed !== 'boolean') parsed.sidebarCollapsed = false;
@@ -57,8 +63,13 @@
       if (!emp.location) emp.location = 'Iloilo';
       if (!emp.country) emp.country = 'Philippines';
       if (!emp.manager) emp.manager = '—';
-      if (!emp.assignedClient) emp.assignedClient = 'Solari';
+      if (!emp.assignedClient || emp.assignedClient === 'Wisconsin Vision Associates, Inc.') {
+        emp.assignedClient = emp.assignedClient === 'Wisconsin Vision Associates, Inc.' ? 'iPermit' : 'Solari';
+      }
       if (!Array.isArray(emp.assignedWorkflows)) emp.assignedWorkflows = [];
+      emp.assignedWorkflows = emp.assignedWorkflows.filter(function (wfId) {
+        return String(wfId || '').indexOf('wva-') !== 0;
+      });
       if (typeof emp.billableRate !== 'number') emp.billableRate = Number(emp.hourlyRate) || 0;
       if (typeof emp.compHourlyRate !== 'number') emp.compHourlyRate = Number(emp.hourlyRate) || 0;
       if (typeof emp.monthlyCompensation !== 'number') emp.monthlyCompensation = Number(emp.compHourlyRate || 0) * 40;
@@ -146,6 +157,75 @@
     return state;
   }
 
+  function getClients() {
+    var s = getState();
+    var map = {};
+    var order = [];
+    (Solari.Data.CLIENTS || []).forEach(function (c) {
+      if (!c || !c.name || c.name === 'Wisconsin Vision Associates, Inc.') return;
+      var k = c.name.toLowerCase();
+      map[k] = JSON.parse(JSON.stringify(c));
+      order.push(k);
+    });
+    (s.customClients || []).forEach(function (c) {
+      if (!c || !c.name || c.name === 'Wisconsin Vision Associates, Inc.') return;
+      var k = c.name.toLowerCase();
+      if (!map[k]) {
+        map[k] = JSON.parse(JSON.stringify(c));
+        order.push(k);
+      } else {
+        Object.assign(map[k], c);
+      }
+    });
+    return order.map(function (k) { return map[k]; });
+  }
+
+  function addClient(payload) {
+    var s = getState();
+    var cleanName = String((payload && payload.name) || '').trim();
+    if (!cleanName || cleanName === 'Wisconsin Vision Associates, Inc.') return null;
+    s.customClients = s.customClients || [];
+    var existing = getClients().find(function (c) { return c.name.toLowerCase() === cleanName.toLowerCase(); });
+    if (existing) {
+      return updateClient(existing.name, payload);
+    }
+    var client = {
+      id: uid('client'),
+      name: cleanName,
+      subtitle: String((payload && payload.subtitle) || 'Dedicated Client Operations').trim(),
+      status: String((payload && payload.status) || 'Active').trim(),
+      defaultBillable: payload && typeof payload.defaultBillable === 'boolean' ? payload.defaultBillable : true,
+      defaultRate: Number((payload && payload.defaultRate) || 0),
+      billingContact: String((payload && payload.billingContact) || '').trim(),
+      accountOwner: String((payload && payload.accountOwner) || '').trim(),
+      renewalDate: String((payload && payload.renewalDate) || '').trim(),
+      slaTarget: String((payload && payload.slaTarget) || '>= 95% CSAT').trim(),
+      health: String((payload && payload.health) || 'Healthy').trim()
+    };
+    s.customClients.push(client);
+    emitAction('addClient', client.name);
+    notifyListeners();
+    return client;
+  }
+
+  function updateClient(clientName, patch) {
+    var s = getState();
+    s.customClients = s.customClients || [];
+    var clean = String(clientName || '').trim().toLowerCase();
+    var idx = s.customClients.findIndex(function (c) { return c.name.toLowerCase() === clean; });
+    var base = getClients().find(function (c) { return c.name.toLowerCase() === clean; });
+    if (!base) return null;
+    var updated = Object.assign({}, base, patch || {});
+    if (idx >= 0) {
+      s.customClients[idx] = updated;
+    } else {
+      s.customClients.push(updated);
+    }
+    emitAction('updateClient', updated.name);
+    notifyListeners();
+    return updated;
+  }
+
   function getAllProjects() {
     var s = getState();
     return Solari.Data.PROJECTS.concat(s.customWorkflows || []);
@@ -162,6 +242,35 @@
     });
   }
 
+  function getAssignedWorkflowsForEmployee(emp) {
+    var all = getAllProjects();
+    var target = emp || getActiveEmployee();
+    if (!target) return all;
+
+    var assignedIds = Array.isArray(target.assignedWorkflows) ? target.assignedWorkflows : [];
+    if (assignedIds.length > 0) {
+      var filtered = all.filter(function (p) { return assignedIds.indexOf(p.id) !== -1; });
+      if (filtered.length > 0) return filtered;
+    }
+
+    var allocNames = Array.isArray(target.allocations)
+      ? target.allocations.map(function (a) { return String(a.workflow || '').toLowerCase(); }).filter(Boolean)
+      : [];
+    if (allocNames.length > 0) {
+      var byAlloc = all.filter(function (p) {
+        return allocNames.indexOf(String(p.name || '').toLowerCase()) !== -1;
+      });
+      if (byAlloc.length > 0) return byAlloc;
+    }
+
+    if (target.assignedClient) {
+      var byClient = all.filter(function (p) { return p.client === target.assignedClient; });
+      if (byClient.length > 0) return byClient;
+    }
+
+    return all.slice(0, 1);
+  }
+
   function addCustomWorkflow(clientName, workflowName, options) {
     var s = getState();
     var cleanName = (workflowName || '').trim();
@@ -173,7 +282,7 @@
     });
     if (existing) return existing;
 
-    var clientDef = (Solari.Data.CLIENTS || []).find(function (c) { return c.name === clientName; });
+    var clientDef = getClients().find(function (c) { return c.name === clientName; });
     var opts = options || {};
     var wf = {
       id: uid('wf'),
@@ -1155,7 +1264,7 @@
       woNumber: woNum,
       headerTitle: 'Work Order # ' + woNum + '  |  ' + (payload.companyName || 'Fair Trade Outsourcing, Inc.') + ' & ' + (payload.clientName || 'Client'),
       date: payload.date || Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
-      clientName: payload.clientName || 'Wisconsin Vision Associates, Inc.',
+      clientName: payload.clientName || 'Acme Healthcare Corp.',
       companyName: payload.companyName || 'Fair Trade Outsourcing, Inc.',
       incorporatedInto: payload.incorporatedInto || 'That MASTER SERVICE AGREEMENT for DEDICATED STAFF ("Agreement") between the parties',
       originalContractDated: payload.originalContractDated || 'November 11, 2022',
@@ -1561,9 +1670,13 @@
     onAction: onAction,
     replaceState: replaceState,
     getState: getState,
+    getClients: getClients,
+    addClient: addClient,
+    updateClient: updateClient,
     getAllProjects: getAllProjects,
     getProjectById: getProjectById,
     getWorkflowsForClient: getWorkflowsForClient,
+    getAssignedWorkflowsForEmployee: getAssignedWorkflowsForEmployee,
     addCustomWorkflow: addCustomWorkflow,
     getActiveEmployee: getActiveEmployee,
     getOpenShift: getOpenShift,

@@ -560,6 +560,48 @@
       check('Auth provider toggles cleanly between Cloudflare Access (QA) and Clerk (Prod)',
         Boolean(isCfProvider && isClerkProvider),
         'cf=' + isCfProvider + ',clerk=' + isClerkProvider);
+
+      // Verify WVA removal, assigned-only workflow filtering, no per-workflow rates, and Client Profiles analytics
+      var hasWvaClient = Solari.Store.getClients().some(function (c) {
+        return c.name.indexOf('Wisconsin Vision') !== -1;
+      });
+      var hasWvaProj = Solari.Store.getAllProjects().some(function (p) {
+        return String(p.id || '').indexOf('wva-') === 0 || p.client.indexOf('Wisconsin Vision') !== -1;
+      });
+      var scopedEmp = Solari.Store.addEmployee({
+        firstName: 'Scoped',
+        lastName: 'Agent',
+        status: 'Active',
+        assignedClient: 'iPermit',
+        assignedWorkflows: ['ipermit-auditing'],
+        email: 'scoped.qa@solaristaffing.net',
+        selectAfterAdd: true
+      });
+      var assignedList = Solari.Store.getAssignedWorkflowsForEmployee(scopedEmp);
+      Solari.Views.WFM && Solari.UI.setView('wfm-timeclock');
+      var tcHtml = document.getElementById('main-content').innerHTML;
+      var tcHasRate = tcHtml.indexOf('/hr)') !== -1 || tcHtml.indexOf('/h<') !== -1;
+
+      Solari.Store.addClient({
+        name: 'Northstar QA Client',
+        subtitle: 'QA Clinical Support',
+        defaultRate: 22,
+        billingContact: 'ap@northstar.test',
+        accountOwner: 'JP Zapanta'
+      });
+      Solari.Store.setRolePreview('Admin');
+      Solari.UI.setView('client-profiles');
+      var cpHtml = document.getElementById('main-content').innerHTML;
+      var cpView = Solari.UI.getView();
+      var cpOk = cpHtml.indexOf('Northstar QA Client') !== -1 &&
+        cpHtml.indexOf('Workorder FTEs') !== -1 &&
+        cpHtml.indexOf('Monthly Billable Est.') !== -1 &&
+        cpHtml.indexOf('MTD Actual Pacing') !== -1;
+      Solari.Store.setRolePreview(null);
+
+      check('WVA removed, Clock-In/Timeclock hide per-workflow rates & scope to assigned workflows, and Client Profiles compute FTE/estimates',
+        Boolean(!hasWvaClient && !hasWvaProj && assignedList.length === 1 && assignedList[0].id === 'ipermit-auditing' && !tcHasRate && cpOk),
+        'noWva=' + (!hasWvaClient && !hasWvaProj) + ',scopedLen=' + assignedList.length + ',tcRate=' + tcHasRate + ',cpView=' + cpView + ',cpOk=' + cpOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

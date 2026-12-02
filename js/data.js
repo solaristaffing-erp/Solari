@@ -49,9 +49,32 @@
   ];
 
   var CLIENTS = [
-    { id: 'Solari', name: 'Solari', subtitle: 'Internal Operations, Leadership & BPO', defaultBillable: false, defaultRate: 0 },
-    { id: 'iPermit', name: 'iPermit', subtitle: 'Client Permitting & Inspection Workflows', defaultBillable: true, defaultRate: 95 },
-    { id: 'WVA', name: 'Wisconsin Vision Associates, Inc.', subtitle: 'Prescription Verification & Customer Service', defaultBillable: true, defaultRate: 11 }
+    {
+      id: 'Solari',
+      name: 'Solari',
+      subtitle: 'Internal Operations, Leadership & BPO',
+      status: 'Internal',
+      defaultBillable: false,
+      defaultRate: 0,
+      billingContact: 'finance@solaristaffing.com',
+      accountOwner: 'JP Zapanta',
+      renewalDate: 'Evergreen',
+      slaTarget: 'Internal SLA',
+      health: 'Healthy'
+    },
+    {
+      id: 'iPermit',
+      name: 'iPermit',
+      subtitle: 'Client Permitting & Inspection Workflows',
+      status: 'Active',
+      defaultBillable: true,
+      defaultRate: 95,
+      billingContact: 'ap@ipermit.example.com',
+      accountOwner: 'Jordan Alvarez',
+      renewalDate: '2027-03-14',
+      slaTarget: '>= 97% Quality · 24h Turnaround',
+      health: 'Healthy'
+    }
   ];
 
   var PROJECTS = [
@@ -65,11 +88,7 @@
     { id: 'ipermit-auditing', client: 'iPermit', name: 'Auditing', defaultBillable: true, rate: 95 },
     { id: 'ipermit-invoice', client: 'iPermit', name: 'Invoice', defaultBillable: true, rate: 85 },
     { id: 'ipermit-mailing', client: 'iPermit', name: 'Mailing', defaultBillable: true, rate: 80 },
-    { id: 'ipermit-permit-application', client: 'iPermit', name: 'Permit Application', defaultBillable: true, rate: 105 },
-
-    { id: 'wva-pvr', client: 'Wisconsin Vision Associates, Inc.', name: 'Prescription Verification', defaultBillable: true, rate: 9 },
-    { id: 'wva-csr-verify', client: 'Wisconsin Vision Associates, Inc.', name: 'Customer Service Verification (mid)', defaultBillable: true, rate: 11 },
-    { id: 'wva-csr-orders', client: 'Wisconsin Vision Associates, Inc.', name: 'Customer Service Orders (sr)', defaultBillable: true, rate: 12.5 }
+    { id: 'ipermit-permit-application', client: 'iPermit', name: 'Permit Application', defaultBillable: true, rate: 105 }
   ];
 
   var PTO_TYPES = [
@@ -88,7 +107,7 @@
       actionCount: 6,
       permissions: ['clock_self', 'take_breaks', 'request_pto', 'view_own_timesheet', 'view_own_alerts'],
       actions: [
-        'Clock in & out via Select Active Context (Solari / iPermit / WVA workflows)',
+        'Clock in & out via assigned workflows (Solari / iPermit workflows)',
         'Start & end paid or unpaid breaks and switch tasks mid-shift',
         'View Home hub, personal schedule, PTO credits, and own timesheets',
         'Submit PTO requests and receive previous-day total hours alerts'
@@ -368,6 +387,7 @@
       crmDeals: [],
       workorders: [],
       customWorkflows: [],
+      customClients: [],
       notifications: [],
       dismissedBannerKeys: {}
     };
@@ -414,10 +434,12 @@
         ptoAllowance: { vacation: 120, sick: 64, personal: 24 },
         notifyChannel: 'In-App + Desktop + Email Digest',
         email: 'abigail.rodrigo@fairtradeoutsourcing.com',
-        certifications: ['HIPAA Annual Compliance (Valid 2026)', 'FTC Contact Lens Rule Certification', 'iPermit Tier-2 Auditing'],
+        certifications: ['HIPAA Annual Compliance (Valid 2026)', 'iPermit Tier-2 Auditing'],
+        assignedClient: 'iPermit',
+        assignedWorkflows: ['ipermit-permit-application', 'ipermit-auditing'],
         allocations: [
           { client: 'iPermit', workflow: 'Permit Application', pct: 60 },
-          { client: 'Wisconsin Vision Associates, Inc.', workflow: 'Prescription Verification', pct: 40 }
+          { client: 'Solari', workflow: 'Training', pct: 40 }
         ]
       },
       {
@@ -952,8 +974,8 @@
         id: 'ann-1',
         pinned: true,
         category: 'HR & Compliance',
-        title: 'Annual HIPAA & FTC Contact Lens Rule Recertification',
-        body: 'All Iloilo and Manila-Remote delivery agents supporting Wisconsin Vision Associates must complete the 2026 HIPAA refresher by Dec 15.',
+        title: 'Annual HIPAA & Data Privacy Recertification',
+        body: 'All Iloilo and Manila-Remote delivery agents must complete the 2026 data privacy & compliance refresher by Dec 15.',
         author: 'Samira Patel · People Operations',
         dateKey: dateKeyOffset(-1, defaultTz)
       },
@@ -979,7 +1001,7 @@
 
     var clientTools = [
       { id: 'tool-1', name: 'iPermit Portal', client: 'iPermit', tag: 'Production', url: 'https://ipermit.example.com', desc: 'Permit intake, auditing & inspection queue' },
-      { id: 'tool-2', name: 'WVA Rx Verification', client: 'WVA', tag: 'HIPAA Secure', url: 'https://wva.example.com', desc: 'Prescription verification & order tracking' },
+      { id: 'tool-2', name: 'iPermit QA Audit Console', client: 'iPermit', tag: 'Compliance', url: 'https://audit.ipermit.example.com', desc: 'Inspection SLA tracking & permit escalation ledger' },
       { id: 'tool-3', name: 'Solari SOP Knowledge Base', client: 'Solari', tag: 'Playbooks', url: 'https://kb.solari.work', desc: 'BPO workflows, QA rubrics & escalation scripts' },
       { id: 'tool-4', name: 'Zendesk / Helpdesk', client: 'Shared', tag: 'Ticketing', url: 'https://support.solari.work', desc: 'Omnichannel customer ticket workspace' },
       { id: 'tool-5', name: 'RingCentral / Dialer', client: 'Shared', tag: 'Voice', url: 'https://voice.solari.work', desc: 'Inbound & outbound CSR voice console' },
@@ -998,7 +1020,7 @@
     ];
 
     var requisitions = [
-      { id: 'req-1', title: 'Prescription Verification Specialist (Iloilo)', department: 'Delivery', client: 'Wisconsin Vision Associates, Inc.', location: 'Iloilo, PH', openings: 5, status: 'Open', hiringManager: 'Jordan Alvarez' },
+      { id: 'req-1', title: 'Final Inspection Specialist (Iloilo)', department: 'Delivery', client: 'iPermit', location: 'Iloilo, PH', openings: 5, status: 'Open', hiringManager: 'Jordan Alvarez' },
       { id: 'req-2', title: 'Permit Application Analyst', department: 'Delivery', client: 'iPermit', location: 'Manila - Remote', openings: 3, status: 'Open', hiringManager: 'Priya Nair' },
       { id: 'req-3', title: 'QA Calibration Specialist', department: 'Compliance', client: 'Solari', location: 'Iloilo, PH', openings: 1, status: 'Interviewing', hiringManager: 'Samira Patel' }
     ];
@@ -1013,55 +1035,14 @@
 
     var crmStages = ['Lead In', 'Contact Made', 'Proposal Sent', 'Negotiation', 'Won', 'Lost'];
     var crmDeals = [
-      { id: 'deal-1', title: 'WVA WO #12 — Seasonal PVR Expansion', client: 'Wisconsin Vision Associates, Inc.', value: 24500, stage: 'Negotiation', closeDate: dateKeyOffset(12, defaultTz), owner: 'Mike Dershowitz', activity: 'Today · Redline call' },
+      { id: 'deal-1', title: 'iPermit WO #13 — Final Inspection Expansion', client: 'iPermit', value: 24500, stage: 'Negotiation', closeDate: dateKeyOffset(12, defaultTz), owner: 'Mike Dershowitz', activity: 'Today · Redline call' },
       { id: 'deal-2', title: 'iPermit — Municipal Batch Auditing Pod', client: 'iPermit', value: 38000, stage: 'Proposal Sent', closeDate: dateKeyOffset(18, defaultTz), owner: 'Jordan Alvarez', activity: 'Due tomorrow · Pricing follow-up' },
       { id: 'deal-3', title: 'Apex Logistics — Back-Office Invoice Pod', client: 'Apex Logistics', value: 19200, stage: 'Contact Made', closeDate: dateKeyOffset(25, defaultTz), owner: 'Mike Dershowitz', activity: 'Scheduled · Discovery demo' },
       { id: 'deal-4', title: 'Northstar Health — Claims QA Team (6 FTE)', client: 'Northstar Health', value: 52000, stage: 'Lead In', closeDate: dateKeyOffset(35, defaultTz), owner: 'Samira Patel', activity: 'New inbound inquiry' },
-      { id: 'deal-5', title: 'WVA WO #11 — 41 FTE Renewal', client: 'Wisconsin Vision Associates, Inc.', value: 70324.5, stage: 'Won', closeDate: dateKeyOffset(-3, defaultTz), owner: 'Mike Dershowitz', activity: 'Executed & Live' }
+      { id: 'deal-5', title: 'iPermit WO #12 — Dedicated Permitting Renewal', client: 'iPermit', value: 87365, stage: 'Won', closeDate: dateKeyOffset(-3, defaultTz), owner: 'Mike Dershowitz', activity: 'Executed & Live' }
     ];
 
     var workorders = [
-      {
-        id: 'wo-11',
-        woNumber: '11',
-        headerTitle: 'Work Order # 11  |  Fair Trade Outsourcing, Inc. & Wisconsin Vision Associates, Inc.',
-        date: '6/5/2026',
-        clientName: 'Wisconsin Vision Associates, Inc.',
-        companyName: 'Fair Trade Outsourcing, Inc.',
-        incorporatedInto: 'That MASTER SERVICE AGREEMENT for DEDICATED STAFF ("Agreement") between the parties',
-        originalContractDated: 'November 11, 2022',
-        deliveryCenter: 'Philippines',
-        revokesNote: 'WO # 11 (Revokes WO # 10, dated 05/04/2026)',
-        workflowsIntro: 'Fair Trade Outsourcing ("FTO") shall execute the following Client workorders, as agent for and on behalf of client, under its existing contract with Client as referenced above. These workflows shall be:',
-        workflows: [
-          { num: 1, name: 'Prescription Verification', branch: 'Iloilo', rate: '$9/hour', prodKpi: '20/hour', qualKpi: '95% / 98% after 90 days', otherKpi: 'Attendance KPI 95%' },
-          { num: 2, name: 'Customer Service Verification (mid)', branch: 'Iloilo', rate: '$11/hour', prodKpi: '4 min AHT', qualKpi: '90%', otherKpi: 'Attendance KPI 95%' },
-          { num: 3, name: 'Customer Service Orders (sr)', branch: 'Iloilo', rate: '$12.5/hour', prodKpi: '7 min AHT', qualKpi: '90%', otherKpi: 'Attendance KPI 95%' },
-          { num: 4, name: 'Team Lead', branch: 'Iloilo', rate: '$13/hour', prodKpi: 'n/a', qualKpi: 'n/a', otherKpi: '' }
-        ],
-        penalties: 'Two or more PVR failed KPI\'s in a rolling 90-day period results in: Client\'s advance written notice to terminate the work order without penalty moves down to a 30-day advance notice requirement.',
-        staffIntro: 'We\'ll provide the following staff with the following skills, and rates:',
-        staffRows: [
-          { num: 1, workflow: 'Prescription Verification', ftes: 22, location: 'Philippines', minHoursWk: 880, hourlyRate: 9.00, monthlyBudget: 34254.00, billingPeriod: 'monthly', startDate: 'n/a' },
-          { num: 1, workflow: 'Prescription Verification - Fixed Term', ftes: 4, location: 'Philippines', minHoursWk: 160, hourlyRate: 9.00, monthlyBudget: 6228.00, billingPeriod: 'monthly', startDate: '5/18/2026 - 11/18/2026' },
-          { num: 1, workflow: 'Prescription Verification - Fixed Term', ftes: 3, location: 'Philippines', minHoursWk: 120, hourlyRate: 9.00, monthlyBudget: 4671.00, billingPeriod: 'monthly', startDate: '6/29/2026 - 12/1/2026' },
-          { num: 2, workflow: 'Customer Service Verifications', ftes: 4, location: 'Philippines', minHoursWk: 160, hourlyRate: 11.00, monthlyBudget: 7612.00, billingPeriod: 'monthly', startDate: 'n/a' },
-          { num: 3, workflow: 'Customer Service Order', ftes: 5, location: 'Philippines', minHoursWk: 200, hourlyRate: 12.50, monthlyBudget: 10812.50, billingPeriod: 'monthly', startDate: 'n/a' },
-          { num: 4, workflow: 'Team Lead', ftes: 3, location: 'Philippines', minHoursWk: 120, hourlyRate: 13.00, monthlyBudget: 6747.00, billingPeriod: 'monthly', startDate: 'n/a' }
-        ],
-        termsCompliance: '• Comply with HIPAA rules and regulations and FTC Contact Lens Rule.\n• All agents will participate in the annual HIPAA Compliance Training facilitated by WVA.',
-        termsNotAuthorized: 'N/A',
-        termsSchedule: 'Client and FTO shall agree on a work schedule for Agents that is mutually agreeable and shall, in the best judgment of both, allow for successful execution of the Workflows. FTO may comply with overtime staffing requests from the client, based on projected volume of work.\n• PVR: 24-hour operations / 7 days a week (Philippines)\n• CSR Verify: 8:00 AM - 5:00 PM Central (Philippines) Mon - Fri\n• CSR Order: 8:30 AM - 5:30 PM Central (Philippines) (Must work Sat. & Mon.) No calls on Sunday',
-        termsSuperseding: 'When in conflict, the contract shall always precede this Work Order.',
-        termsMisc: 'Work order # is sequential against prior work orders; the original contract signed contained the first work order/scope of work.',
-        executionCompanyRep: 'Mike Dershowitz, CEO',
-        executionCompanySigned: 'Mike Dershowitz (Signed)',
-        executionCompanyDate: '6/5/2026',
-        executionClientRep: 'Dominic Ciancio, Director of Customer Operations',
-        executionClientSigned: '',
-        executionClientDate: '',
-        status: 'Pending Client Signature'
-      },
       {
         id: 'wo-12',
         woNumber: '12',
@@ -1072,7 +1053,7 @@
         incorporatedInto: 'That MASTER SERVICE AGREEMENT for DEDICATED STAFF ("Agreement") between the parties',
         originalContractDated: 'March 14, 2024',
         deliveryCenter: 'Philippines',
-        revokesNote: 'WO # 12 (New Scope — Municipal Permitting Pod)',
+        revokesNote: 'WO # 12 (Active Scope — Municipal Permitting Pod)',
         workflowsIntro: 'Fair Trade Outsourcing ("FTO") shall execute the following Client workorders, as agent for and on behalf of client, under its existing contract with Client as referenced above. These workflows shall be:',
         workflows: [
           { num: 1, name: 'Permit Application', branch: 'Manila - Remote', rate: '$105/hour', prodKpi: '15 files/day', qualKpi: '98%', otherKpi: 'Attendance KPI 95%' },
@@ -1125,6 +1106,7 @@
       crmDeals: crmDeals,
       workorders: workorders,
       customWorkflows: [],
+      customClients: [],
       notifications: [],
       dismissedBannerKeys: {}
     };
