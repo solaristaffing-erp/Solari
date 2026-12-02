@@ -39,11 +39,12 @@
     { id: 'America/Denver', code: 'MST', label: 'Mountain Time' }
   ];
 
+  var LOGIN_STATUSES = ['Work', 'Training', 'Coaching', 'Huddle'];
+
   var BREAK_TYPES = [
     { id: 'short-15', name: '15-Min Break', expectedMinutes: 15, paid: true, description: 'Paid rest break (15m standard)' },
     { id: 'lunch-30', name: 'Lunch Break', expectedMinutes: 30, paid: false, description: 'Unpaid meal period (30m)' },
     { id: 'bio-10', name: 'Bio Break', expectedMinutes: 10, paid: true, description: 'Quick paid bio break (10m)' },
-    { id: 'coaching', name: 'Coaching', expectedMinutes: 30, paid: true, isCoaching: true, description: '1-on-1 Coaching / Calibration session' },
     { id: 'meal-60', name: 'Extended Meal Break', expectedMinutes: 60, paid: false, description: 'Unpaid full lunch hour (60m)' }
   ];
 
@@ -307,20 +308,22 @@
           id: 'emp-admin',
           employeeId: 'EMP-2026-0001',
           idAutoAssigned: true,
-          firstName: 'System',
-          lastName: 'Admin',
-          name: 'System Admin',
-          initials: 'SA',
-          role: 'Platform Administrator',
-          roleDescription: 'Initial system administrator account',
-          roles: ['Admin'],
+          firstName: 'Chief',
+          lastName: 'Executive',
+          name: 'Chief Executive Officer',
+          initials: 'CE',
+          role: 'Chief Executive Officer',
+          roleDescription: 'Employee #1 · Executive leadership & full system administrator',
+          roles: ['CEO', 'Admin'],
           status: 'Active',
           createdAt: Date.now(),
           company: 'Solari',
-          department: 'Administration',
+          department: 'Executive',
           location: 'Manila',
           country: 'Philippines',
           manager: '—',
+          assignedClient: 'Solari',
+          assignedWorkflows: ['solari-ceo'],
           hireDate: dateKeyOffset(0, defaultTz),
           activeStartDate: dateKeyOffset(0, defaultTz),
           suspensionStart: '',
@@ -334,17 +337,20 @@
           seniorityDate: dateKeyOffset(0, defaultTz),
           workerType: 'Employee',
           employeeType: 'Regular',
-          level: 'Administrator',
+          level: 'Executive',
           payType: 'Salary',
-          currency: 'PHP',
           exempt: 'Exempt',
           approvalCadence: 'Daily',
           timezone: defaultTz,
           scheduledStart: '09:00',
+          billableRate: 0,
           hourlyRate: 0,
+          compHourlyRate: 0,
+          monthlyCompensation: 0,
+          usdToPhpRate: 58.50,
           ptoAllowance: { vacation: 120, sick: 64, personal: 24 },
-          notifyChannel: 'In-App Digest',
-          email: 'admin@solari.work',
+          notifyChannel: 'In-App + Email Notification',
+          email: 'ceo@solari.work',
           certifications: [],
           allocations: []
         }
@@ -1127,6 +1133,7 @@
   Solari.Data = {
     TIMEZONES: UNIQUE_TIMEZONES,
     HOME_CLOCK_ZONES: HOME_CLOCK_ZONES,
+    LOGIN_STATUSES: LOGIN_STATUSES,
     BREAK_TYPES: BREAK_TYPES,
     CLIENTS: CLIENTS,
     PROJECTS: PROJECTS,

@@ -207,15 +207,16 @@
           tcStatus.textContent = 'On Break · ' + activeBrk.name;
           tcStatus.className = 'status-pill status-break';
         } else {
-          tcStatus.textContent = 'Active';
-          tcStatus.className = 'status-pill status-in';
+          var lStatus = openSh.loginStatus || 'Work';
+          tcStatus.textContent = lStatus;
+          tcStatus.className = 'status-pill ' + (lStatus === 'Coaching' ? 'status-billable' : (lStatus === 'Training' || lStatus === 'Huddle' ? 'status-pto' : 'status-in'));
         }
       } else {
         tcWidget.hidden = true;
       }
     }
 
-    // Active context topbar pill
+    // Active workflow topbar pill
     var ctxBtn = document.getElementById('btn-active-context');
     var ctxLabel = document.getElementById('topbar-context-label');
     if (ctxBtn && ctxLabel) {
@@ -225,7 +226,7 @@
         ctxLabel.textContent = activeProj.client + ' · ' + activeProj.name;
         ctxBtn.classList.add('active');
       } else {
-        ctxLabel.textContent = 'Select Active Context';
+        ctxLabel.textContent = 'Select a Workflow';
         ctxBtn.classList.remove('active');
       }
     }

@@ -31,9 +31,13 @@
     if (!parsed.usdToPhpRate) parsed.usdToPhpRate = 58.50;
     (parsed.shifts || []).forEach(function (sh) {
       if (!sh.approvalStatus) sh.approvalStatus = sh.clockOutMs ? 'Approved' : 'Pending';
+      if (!sh.loginStatus) sh.loginStatus = 'Work';
     });
     (parsed.employees || []).forEach(function (emp, idx) {
       if (!Array.isArray(emp.roles) || !emp.roles.length) emp.roles = ['Agent'];
+      if ((emp.id === 'emp-admin' || idx === 0 && emp.employeeId === 'EMP-2026-0001') && emp.roles.indexOf('CEO') === -1 && emp.roles.indexOf('Admin') !== -1) {
+        emp.roles.unshift('CEO');
+      }
       if (!emp.status) emp.status = 'Active';
       if (!emp.createdAt) emp.createdAt = nowMs();
       var parts = (emp.name || 'User').split(/\s+/);
@@ -43,7 +47,12 @@
       if (typeof emp.idAutoAssigned !== 'boolean') emp.idAutoAssigned = String(emp.employeeId).indexOf('EMP-') === 0;
       if (!emp.location) emp.location = 'Iloilo';
       if (!emp.country) emp.country = 'Philippines';
-      if (!emp.manager) emp.manager = 'Jayvee Labordo';
+      if (!emp.manager) emp.manager = '—';
+      if (!emp.assignedClient) emp.assignedClient = 'Solari';
+      if (!Array.isArray(emp.assignedWorkflows)) emp.assignedWorkflows = [];
+      if (typeof emp.billableRate !== 'number') emp.billableRate = Number(emp.hourlyRate) || 0;
+      if (typeof emp.compHourlyRate !== 'number') emp.compHourlyRate = Number(emp.hourlyRate) || 0;
+      if (typeof emp.monthlyCompensation !== 'number') emp.monthlyCompensation = Number(emp.compHourlyRate || 0) * 40;
       if (!emp.hireDate) emp.hireDate = '2024-01-15';
       if (!emp.activeStartDate) emp.activeStartDate = emp.hireDate;
       if (!emp.suspensionStart) emp.suspensionStart = '';
@@ -51,7 +60,6 @@
       if (!emp.suspensionReason) emp.suspensionReason = '';
       if (!emp.terminationDate) emp.terminationDate = '';
       if (!emp.terminationReason) emp.terminationReason = '';
-      if (!emp.currency) emp.currency = 'PHP';
       if (!emp.workerType) emp.workerType = 'Employee';
       if (!emp.employeeType) emp.employeeType = 'Regular';
       if (!emp.company) emp.company = 'Fair Trade Outsourcing, Inc.';
@@ -260,11 +268,13 @@
     var billable = typeof opts.billable === 'boolean' ? opts.billable : project.defaultBillable;
     var rate = billable ? (Number(opts.rate) || project.rate || getActiveEmployee().hourlyRate || 0) : 0;
 
+    var loginStatus = opts.loginStatus || 'Work';
     var shift = {
       id: uid('sh'),
       employeeId: employeeId,
       clockInMs: now,
       clockOutMs: null,
+      loginStatus: loginStatus,
       breaks: [],
       segments: [
         {
@@ -274,13 +284,14 @@
           rate: rate,
           startMs: now,
           endMs: null,
+          loginStatus: loginStatus,
           note: (opts.note || '').trim()
         }
       ]
     };
 
     s.shifts.unshift(shift);
-    emitAction('clockIn', employeeId + ' (' + project.client + ' · ' + project.name + ')');
+    emitAction('clockIn', employeeId + ' (' + project.client + ' · ' + project.name + ' · ' + loginStatus + ')');
     notifyListeners();
     return shift;
   }
@@ -294,6 +305,7 @@
     var project = getProjectById(opts.projectId);
     var billable = typeof opts.billable === 'boolean' ? opts.billable : project.defaultBillable;
     var rate = billable ? (Number(opts.rate) || project.rate || 0) : 0;
+    if (opts.loginStatus) shift.loginStatus = opts.loginStatus;
 
     (shift.segments || []).forEach(function (seg) {
       if (!seg.endMs) seg.endMs = now;
@@ -306,10 +318,11 @@
       rate: rate,
       startMs: now,
       endMs: null,
+      loginStatus: shift.loginStatus || 'Work',
       note: (opts.note || '').trim()
     };
     shift.segments.push(nextSeg);
-    emitAction('switchSegment', employeeId + ' -> ' + project.client + ' (' + (billable ? 'Billable' : 'Non-Billable') + ')');
+    emitAction('switchSegment', employeeId + ' -> ' + project.client + ' · ' + project.name + ' (' + (shift.loginStatus || 'Work') + ')');
     notifyListeners();
     return nextSeg;
   }
@@ -321,10 +334,15 @@
     (shift.breaks || []).forEach(function (b) {
       if (!b.endMs) b.endMs = now;
     });
-    if (mode === 'active') {
-      emitAction('shiftState', employeeId + ' -> Active');
+    var loginModes = ['Work', 'Training', 'Coaching', 'Huddle'];
+    var normalized = mode === 'active' || mode === 'work' ? 'Work' : (loginModes.find(function (m) {
+      return m.toLowerCase() === String(mode || '').toLowerCase();
+    }) || '');
+    if (normalized) {
+      shift.loginStatus = normalized;
+      emitAction('shiftState', employeeId + ' -> ' + normalized);
       notifyListeners();
-      return null;
+      return { isLoginStatus: true, name: normalized, isCoaching: normalized === 'Coaching' };
     }
     var def = Solari.Data.BREAK_TYPES.find(function (b) { return b.id === mode; }) || Solari.Data.BREAK_TYPES[0];
     var brk = {
@@ -500,6 +518,9 @@
     var empNum = shouldAutoId ? generateNextEmployeeId() : (payload.employeeId || generateNextEmployeeId()).trim();
     var todayDk = Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone);
 
+    var billRate = payload.billableRate !== undefined ? Number(payload.billableRate) : (Number(payload.hourlyRate) || 0);
+    var compHrRate = payload.compHourlyRate !== undefined ? Number(payload.compHourlyRate) : 0;
+    var monthlyComp = payload.monthlyCompensation !== undefined ? Number(payload.monthlyCompensation) : (compHrRate * 40);
     var emp = {
       id: uid('emp'),
       employeeId: empNum,
@@ -518,6 +539,8 @@
       location: (payload.location || 'Iloilo').trim(),
       country: (payload.country || 'Philippines').trim(),
       manager: (payload.manager || '—').trim(),
+      assignedClient: (payload.assignedClient || 'Solari').trim(),
+      assignedWorkflows: Array.isArray(payload.assignedWorkflows) ? payload.assignedWorkflows.slice() : [],
       hireDate: payload.hireDate || todayDk,
       activeStartDate: payload.activeStartDate || payload.hireDate || todayDk,
       suspensionStart: payload.suspensionStart || '',
@@ -533,16 +556,18 @@
       employeeType: payload.employeeType || 'Regular',
       level: payload.level || 'Individual Contributor',
       payType: payload.payType || 'Hourly',
-      currency: payload.currency || 'PHP',
       exempt: payload.exempt || 'Non-Exempt',
       approvalCadence: payload.approvalCadence || 'Daily',
       timezone: payload.timezone || s.selectedTimezone,
       scheduledStart: payload.scheduledStart || '09:00',
-      hourlyRate: Number(payload.hourlyRate) || 90,
+      billableRate: billRate,
+      hourlyRate: billRate,
+      compHourlyRate: compHrRate,
+      monthlyCompensation: monthlyComp,
       usdToPhpRate: Number(payload.usdToPhpRate) || Number(s.usdToPhpRate) || 58.5,
       ptoAllowance: { vacation: 120, sick: 64, personal: 24 },
-      notifyChannel: payload.notifyChannel || 'In-App + Desktop + Email Digest',
-      email: (payload.email || '').trim() || (name.toLowerCase().replace(/\s+/g, '.') + '@fairtradeoutsourcing.com'),
+      notifyChannel: payload.notifyChannel || 'In-App + Email Notification',
+      email: (payload.email || '').trim() || (name.toLowerCase().replace(/\s+/g, '.') + '@solaristaffing.net'),
       certifications: Array.isArray(payload.certifications) ? payload.certifications : [],
       allocations: Array.isArray(payload.allocations) ? payload.allocations : []
     };
@@ -552,10 +577,26 @@
       id: uid('aud'),
       employeeId: emp.id,
       action: 'Employee Onboarded',
-      detail: 'Provisioned ' + emp.role + ' [' + emp.roles.join(', ') + ']',
+      detail: 'Provisioned ' + emp.role + ' [' + emp.roles.join(', ') + '] · Email notice queued for ' + emp.email,
       actor: getActiveEmployee().name,
       at: nowMs()
     });
+    if (emp.email && emp.roles && emp.roles.length) {
+      s.notifications = s.notifications || [];
+      s.notifications.unshift({
+        id: uid('notif'),
+        dedupeKey: 'access-email::' + emp.id + '::' + nowMs(),
+        employeeId: emp.id,
+        employeeName: emp.name,
+        dateKey: todayDk,
+        timeZone: emp.timezone,
+        title: 'ERP Access Provisioned — Email Notification (' + emp.email + ')',
+        message: 'Access granted for ' + emp.name + ' (' + emp.roles.join(', ') + ') on ' + (emp.assignedClient || 'Solari') + '. Ready for ERP login email dispatch.',
+        channel: 'Email Notification',
+        read: false,
+        dispatchedAt: nowMs()
+      });
+    }
     if (payload.selectAfterAdd !== false) {
       s.activeEmployeeId = emp.id;
     }
@@ -861,6 +902,31 @@
     return created;
   }
 
+  function updateEmployeeOverview(empId, payload) {
+    var s = getState();
+    var emp = s.employees.find(function (e) { return e.id === empId; });
+    if (!emp) return null;
+    if (payload.employeeId !== undefined && hasPermission('manage_all_roles')) {
+      var cleanId = String(payload.employeeId || '').trim();
+      if (cleanId) emp.employeeId = cleanId;
+    }
+    if (payload.manager !== undefined) emp.manager = String(payload.manager || '—').trim();
+    if (payload.assignedClient !== undefined) emp.assignedClient = String(payload.assignedClient || 'Solari').trim();
+    if (Array.isArray(payload.assignedWorkflows)) emp.assignedWorkflows = payload.assignedWorkflows.slice();
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: emp.id,
+      action: 'Overview & Assignments Updated',
+      detail: 'ID: ' + emp.employeeId + ' · Manager: ' + emp.manager + ' · Client: ' + emp.assignedClient + ' (' + emp.assignedWorkflows.length + ' workflows)',
+      actor: getActiveEmployee().name,
+      at: nowMs()
+    });
+    emitAction('updateOverview', emp.name + ' (' + emp.employeeId + ')');
+    notifyListeners();
+    return emp;
+  }
+
   function updateEmployeeCompensation(empId, payload) {
     var s = getState();
     var emp = s.employees.find(function (e) { return e.id === empId; });
@@ -870,15 +936,20 @@
       s.usdToPhpRate = fx;
       emp.usdToPhpRate = fx;
     }
-    emp.hourlyRate = Number(payload.hourlyRate) || 0;
+    var billRate = payload.billableRate !== undefined ? Number(payload.billableRate) : (payload.hourlyRate !== undefined ? Number(payload.hourlyRate) : emp.billableRate);
+    var compHr = payload.compHourlyRate !== undefined ? Number(payload.compHourlyRate) : (payload.hourlyRate !== undefined && payload.billableRate === undefined ? Number(payload.hourlyRate) : emp.compHourlyRate);
+    var monthlyComp = payload.monthlyCompensation !== undefined ? Number(payload.monthlyCompensation) : (Number(compHr || 0) * 40);
+    emp.billableRate = Number(billRate) || 0;
+    emp.hourlyRate = emp.billableRate;
+    emp.compHourlyRate = Number(compHr) || 0;
+    emp.monthlyCompensation = Number(monthlyComp) || (emp.compHourlyRate * 40);
     emp.payType = payload.payType || emp.payType;
-    emp.currency = payload.currency || emp.currency || 'PHP';
     s.auditTrail = s.auditTrail || [];
     s.auditTrail.unshift({
       id: uid('aud'),
       employeeId: emp.id,
       action: 'Compensation Updated',
-      detail: 'Rate set to $' + emp.hourlyRate.toFixed(2) + '/hr (' + emp.currency + ', FX ' + (s.usdToPhpRate || 58.5) + ')',
+      detail: 'Billable: $' + emp.billableRate.toFixed(2) + '/hr · Monthly Comp (40h): $' + emp.monthlyCompensation.toFixed(2) + ' (FX ' + (emp.usdToPhpRate || s.usdToPhpRate || 58.5) + ')',
       actor: getActiveEmployee().name,
       at: nowMs()
     });
@@ -1127,14 +1198,19 @@
       return false;
     });
 
-    if (!matched && s.employees.length === 1 && s.employees[0].id === 'emp-admin-1' && !s.employees[0].clerkUserId) {
+    if (!matched && s.employees.length === 1 && (s.employees[0].id === 'emp-admin' || s.employees[0].id === 'emp-admin-1') && !s.employees[0].clerkUserId) {
       matched = s.employees[0];
       matched.firstName = profile.firstName || matched.firstName;
       matched.lastName = profile.lastName || matched.lastName;
       matched.name = profile.name || matched.name;
-      matched.initials = (matched.name || 'SA').split(/\s+/).map(function (p) { return p[0]; }).join('').slice(0, 2).toUpperCase();
+      matched.initials = (matched.name || 'CE').split(/\s+/).map(function (p) { return p[0]; }).join('').slice(0, 2).toUpperCase();
       if (cleanEmail) matched.email = cleanEmail;
-      if (metaRole) matched.roles = [metaRole];
+      if (metaRole) {
+        matched.roles = metaRole === 'Admin' ? ['CEO', 'Admin'] : [metaRole];
+      } else {
+        matched.roles = ['CEO', 'Admin'];
+      }
+      if (matched.roles.indexOf('CEO') !== -1) matched.role = 'Chief Executive Officer';
     }
 
     if (matched) {
@@ -1216,6 +1292,7 @@
     updatePtoStatus: updatePtoStatus,
     generateNextEmployeeId: generateNextEmployeeId,
     addEmployee: addEmployee,
+    updateEmployeeOverview: updateEmployeeOverview,
     updateEmployeeCompensation: updateEmployeeCompensation,
     updateEmployeeLifecycle: updateEmployeeLifecycle,
     ensurePreviousDayNotificationForEmployee: ensurePreviousDayNotificationForEmployee,

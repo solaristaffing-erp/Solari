@@ -150,20 +150,23 @@
             <div class="tc-dropdown-wrap">
               <button type="button" class="btn btn-secondary btn-xs" id="topbar-tc-menu-btn" data-action="tc-toggle-menu" aria-expanded="false" title="Switch Break, Coaching, or Clock Out">Status ▾</button>
               <div class="tc-menu" id="topbar-tc-menu" hidden>
+                <button type="button" class="tc-menu-item" data-action="tc-aux-state" data-mode="Work">Status: Work</button>
+                <button type="button" class="tc-menu-item" data-action="tc-aux-state" data-mode="Training">Status: Training</button>
+                <button type="button" class="tc-menu-item" data-action="tc-aux-state" data-mode="Coaching">Status: Coaching</button>
+                <button type="button" class="tc-menu-item" data-action="tc-aux-state" data-mode="Huddle">Status: Huddle</button>
+                <div class="tc-menu-sep"></div>
                 <button type="button" class="tc-menu-item" data-action="tc-aux-state" data-mode="short-15">15-Min Break</button>
                 <button type="button" class="tc-menu-item" data-action="tc-aux-state" data-mode="lunch-30">Lunch Break</button>
                 <button type="button" class="tc-menu-item" data-action="tc-aux-state" data-mode="bio-10">Bio Break</button>
-                <button type="button" class="tc-menu-item" data-action="tc-aux-state" data-mode="coaching">Coaching</button>
-                <button type="button" class="tc-menu-item" data-action="tc-aux-state" data-mode="active">Back to Active</button>
                 <div class="tc-menu-sep"></div>
                 <button type="button" class="tc-menu-item danger-text" data-action="clock-out">Clock Out</button>
               </div>
             </div>
           </div>
 
-          <button type="button" class="ctx-pill-btn" id="btn-active-context" data-action="open-clockin-modal" title="Select or switch active project/workflow context">
+          <button type="button" class="ctx-pill-btn" id="btn-active-context" data-action="open-clockin-modal" title="Select or switch workflow">
             <span>🎯</span>
-            <span id="topbar-context-label">Select Active Context</span>
+            <span id="topbar-context-label">Select a Workflow</span>
           </button>
 
           <div class="tz-control" title="Display and track all shifts in this timezone">

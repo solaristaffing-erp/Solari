@@ -416,15 +416,17 @@
       var adminAllowsAll = Solari.UI.isViewAllowed('crm-pipeline') && Solari.UI.isViewAllowed('client-workorders') && Solari.UI.isViewAllowed('emp-directory') && !Solari.UI.isViewAllowed('nonexistent-view');
       check('RBAC route guard filters Agent from restricted modules while Admin allows authorized views', agentBlocksClients && adminAllowsAll);
 
-      // Top-Bar Timeclock aux states (Break / Coaching / Active)
-      var shAux = Solari.Store.clockIn(emp.id, { projectId: 'ip-invoice', billable: true });
-      var coachBrk = Solari.Store.setShiftAuxState(emp.id, 'coaching');
-      var coachMetrics = Solari.Time.getShiftMetrics(Solari.Store.getOpenShift(emp.id));
-      Solari.Store.setShiftAuxState(emp.id, 'active');
-      var resumedMetrics = Solari.Time.getShiftMetrics(Solari.Store.getOpenShift(emp.id));
+      // Top-Bar Timeclock aux states (Work / Coaching / Break)
+      var shAux = Solari.Store.clockIn(emp.id, { projectId: 'ip-invoice', billable: true, loginStatus: 'Work' });
+      var coachAux = Solari.Store.setShiftAuxState(emp.id, 'Coaching');
+      var brkAux = Solari.Store.setShiftAuxState(emp.id, 'short-15');
+      var brkMetrics = Solari.Time.getShiftMetrics(Solari.Store.getOpenShift(emp.id));
+      Solari.Store.setShiftAuxState(emp.id, 'Work');
+      var resumedOpen = Solari.Store.getOpenShift(emp.id);
+      var resumedMetrics = Solari.Time.getShiftMetrics(resumedOpen);
       Solari.Store.clockOut(emp.id);
-      check('Top-Bar aux states transition cleanly (Active -> Coaching -> Active)',
-        Boolean(shAux && coachBrk && coachBrk.isCoaching && coachMetrics.activeBreak && !resumedMetrics.activeBreak));
+      check('Top-Bar login status & break states transition cleanly (Work -> Coaching -> Break -> Work)',
+        Boolean(shAux && coachAux && coachAux.isCoaching && brkAux && brkMetrics.activeBreak && resumedOpen.loginStatus === 'Work' && !resumedMetrics.activeBreak));
 
       // Segmented Schedule Batch (Weekly + Flexible Target Hours)
       var batchCreated = Solari.Store.addScheduleBatch({
@@ -446,13 +448,15 @@
         xlsxBytes instanceof Uint8Array && xlsxBytes[0] === 0x50 && xlsxBytes[1] === 0x4B && xlsxBytes[2] === 0x03 && xlsxBytes[3] === 0x04 && xlsxBytes.length > 500,
         'bytes=' + (xlsxBytes ? xlsxBytes.length : 0));
 
-      // Auto Employee ID (EMP-YYYY-XXXX), PHP Conversion & Lifecycle Transitions
-      var hiredEmp = Solari.Store.addEmployee({ firstName: 'Jane', lastName: 'QA', status: 'Hired', hourlyRate: 10, usdToPhpRate: 58.5, selectAfterAdd: false });
-      Solari.Store.updateEmployeeCompensation(hiredEmp.id, { hourlyRate: 12, payType: 'Hourly', currency: 'PHP', usdToPhpRate: 60 });
+      // Auto Employee ID, Separated Billable vs 40h Monthly Compensation, Overview Edit & Lifecycle Transitions
+      var hiredEmp = Solari.Store.addEmployee({ firstName: 'Jane', lastName: 'QA', status: 'Hired', billableRate: 15, compHourlyRate: 10, usdToPhpRate: 58.5, assignedClient: 'iPermit', assignedWorkflows: ['ipermit-auditing'], email: 'jane.qa@solaristaffing.net', selectAfterAdd: false });
+      Solari.Store.updateEmployeeCompensation(hiredEmp.id, { billableRate: 18, compHourlyRate: 12, payType: 'Hourly', usdToPhpRate: 60 });
+      Solari.Store.updateEmployeeOverview(hiredEmp.id, { employeeId: 'EMP-CUSTOM-99', manager: 'Jordan Alvarez', assignedClient: 'Solari', assignedWorkflows: ['solari-training'] });
       Solari.Store.updateEmployeeLifecycle(hiredEmp.id, { status: 'Suspended', suspensionStart: nyKey, suspensionReason: 'QA check' });
       var fetchedHired = Solari.Store.getState().employees.find(function (e) { return e.id === hiredEmp.id; });
-      check('Auto Employee ID, locked badge, USD->PHP FX & lifecycle transitions persist cleanly',
-        Boolean(fetchedHired && /^EMP-\d{4}-\d{4}$/.test(fetchedHired.employeeId) && fetchedHired.idAutoAssigned && fetchedHired.hourlyRate === 12 && fetchedHired.usdToPhpRate === 60 && fetchedHired.status === 'Suspended' && fetchedHired.suspensionReason === 'QA check'),
+      var hasEmailNotif = Solari.Store.getState().notifications.some(function (n) { return n.employeeId === hiredEmp.id && n.channel === 'Email Notification'; });
+      check('Auto ID, Admin ID edit, separated Billable vs 40h/mo PHP comp, Email notice & lifecycle persist cleanly',
+        Boolean(fetchedHired && fetchedHired.employeeId === 'EMP-CUSTOM-99' && fetchedHired.billableRate === 18 && fetchedHired.compHourlyRate === 12 && fetchedHired.monthlyCompensation === 480 && fetchedHired.usdToPhpRate === 60 && fetchedHired.assignedWorkflows[0] === 'solari-training' && hasEmailNotif && fetchedHired.status === 'Suspended'),
         fetchedHired ? fetchedHired.employeeId : 'missing');
 
       // Clerk Auth Key Validation, Frontend API Decoding & User Sync

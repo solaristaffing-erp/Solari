@@ -49,6 +49,64 @@
     return '₱' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
+  var onboardDraft = null;
+
+  function clearOnboardDraft() {
+    onboardDraft = null;
+  }
+
+  function updateOnboardDraft(key, value) {
+    onboardDraft = onboardDraft || {};
+    onboardDraft[key] = value;
+  }
+
+  function buildManagerOptionsHtml(state, selectedManager) {
+    var leaders = (state.employees || []).filter(function (e) {
+      var r = e.roles || [];
+      return r.indexOf('CEO') !== -1 || r.indexOf('Admin') !== -1 || r.indexOf('Manager') !== -1 || r.indexOf('Supervisor') !== -1;
+    });
+    var html = '<option value="—"' + (!selectedManager || selectedManager === '—' ? ' selected' : '') + '>— (Executive / Top-Level)</option>';
+    var seen = { '—': true };
+    leaders.forEach(function (l) {
+      seen[l.name] = true;
+      var leaderRole = (l.roles || []).filter(function (r) {
+        return r === 'CEO' || r === 'Manager' || r === 'Supervisor' || r === 'Admin';
+      }).join(' / ');
+      html += '<option value="' + esc(l.name) + '"' + (selectedManager === l.name ? ' selected' : '') + '>' +
+        esc(l.name) + ' (' + esc(leaderRole || l.role) + ' · ' + esc(l.employeeId) + ')' +
+      '</option>';
+    });
+    if (selectedManager && !seen[selectedManager]) {
+      html += '<option value="' + esc(selectedManager) + '" selected>' + esc(selectedManager) + '</option>';
+    }
+    return html;
+  }
+
+  function buildClientOptionsHtml(selectedClient) {
+    var html = '';
+    (Solari.Data.CLIENTS || []).forEach(function (c) {
+      html += '<option value="' + esc(c.name) + '"' + (selectedClient === c.name ? ' selected' : '') + '>' + esc(c.name) + '</option>';
+    });
+    html += '<option value="All"' + (selectedClient === 'All' ? ' selected' : '') + '>All / Multi-Client</option>';
+    return html;
+  }
+
+  function buildWorkflowCheckboxesHtml(inputName, selectedClient, selectedWfIds) {
+    var chosen = Array.isArray(selectedWfIds) ? selectedWfIds : [];
+    var allProjs = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : (Solari.Data.PROJECTS || []);
+    var filtered = (!selectedClient || selectedClient === 'All')
+      ? allProjs
+      : allProjs.filter(function (p) { return p.client === selectedClient; });
+    if (!filtered.length) filtered = allProjs;
+    return filtered.map(function (p) {
+      var checked = chosen.indexOf(p.id) !== -1;
+      return '<label class="checkbox-pill">' +
+        '<input type="checkbox" name="' + esc(inputName) + '" value="' + esc(p.id) + '"' + (checked ? ' checked' : '') + ' />' +
+        '<span>' + (selectedClient === 'All' ? (esc(p.client) + ' · ') : '') + esc(p.name) + '</span>' +
+      '</label>';
+    }).join('');
+  }
+
   function renderProfileDrawer(state, emp) {
     var tz = state.selectedTimezone;
     var tab = dirState.profileTab || 'overview';
@@ -57,34 +115,64 @@
     var shiftSum = Solari.Time.summarizeShifts(empShifts, Solari.Time.now());
     var empAudits = (state.auditTrail || []).filter(function (a) { return a.employeeId === emp.id; });
     var fxRate = Number(emp.usdToPhpRate || state.usdToPhpRate || 58.5);
-    var hourlyUsd = Number(emp.hourlyRate || 0);
-    var hourlyPhp = hourlyUsd * fxRate;
-    var monthlyPhp = hourlyPhp * 160;
-    var monthlyUsd = hourlyUsd * 160;
+    var billRateUsd = Number(emp.billableRate !== undefined ? emp.billableRate : (emp.hourlyRate || 0));
+    var compHourlyUsd = Number(emp.compHourlyRate !== undefined ? emp.compHourlyRate : 0);
+    var monthlyUsd = compHourlyUsd * 40;
+    var monthlyPhp = Number(emp.monthlyCompensation !== undefined ? (emp.monthlyCompensation * fxRate) : (monthlyUsd * fxRate));
     var canEditEmp = Solari.Store.hasPermission('add_users') || Solari.Store.hasPermission('edit_billable');
+    var isAdmin = Solari.Store.hasPermission('manage_all_roles');
 
     var idLockBadge = emp.idAutoAssigned
-      ? '<span class="status-pill status-billable" style="font-size:11px; padding:2px 8px;" title="Auto-assigned &amp; locked upon Hire">🔒 ' + esc(emp.employeeId) + ' · Auto-Assigned</span>'
+      ? '<span class="status-pill status-billable" style="font-size:11px; padding:2px 8px;" title="Auto-assigned &amp; locked upon Hire">' + (isAdmin ? '✏️ ' : '🔒 ') + esc(emp.employeeId) + (isAdmin ? ' · Admin Editable' : ' · Auto-Assigned') + '</span>'
       : '<span class="status-pill status-out" style="font-size:11px; padding:2px 8px;">' + esc(emp.employeeId || 'Pending ID') + '</span>';
 
     var bodyHtml = '';
     if (tab === 'overview') {
       var allocs = emp.allocations || [];
+      var allProjs = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : [];
+      var assignedWfLabels = (emp.assignedWorkflows || []).map(function (wfId) {
+        var found = allProjs.find(function (p) { return p.id === wfId; });
+        return found ? (found.client + ' · ' + found.name) : wfId;
+      });
       bodyHtml =
         '<div class="card" style="margin-bottom:14px;">' +
           '<div class="card-header"><h3 class="card-title">Overview &amp; Identity</h3>' + idLockBadge + '</div>' +
           '<div class="info-grid-5" style="grid-template-columns:repeat(3, minmax(0, 1fr));">' +
-            '<div><div class="info-cell-label">Employee ID</div><div class="info-cell-val tabular">' + esc(emp.employeeId || 'Unassigned') + (emp.idAutoAssigned ? ' <span style="font-size:11px; color:var(--primary);">(Locked)</span>' : '') + '</div></div>' +
+            '<div><div class="info-cell-label">Employee ID</div><div class="info-cell-val tabular">' + esc(emp.employeeId || 'Unassigned') + '</div></div>' +
             '<div><div class="info-cell-label">Work Email</div><div class="info-cell-val">' + esc(emp.email) + '</div></div>' +
-            '<div><div class="info-cell-label">Manager</div><div class="info-cell-val">' + esc(emp.manager || '—') + '</div></div>' +
-            '<div><div class="info-cell-label">Company</div><div class="info-cell-val">' + esc(emp.company) + '</div></div>' +
+            '<div><div class="info-cell-label">Reporting Manager</div><div class="info-cell-val">' + esc(emp.manager || '—') + '</div></div>' +
+            '<div><div class="info-cell-label">Assigned Client</div><div class="info-cell-val">' + esc(emp.assignedClient || 'Solari') + '</div></div>' +
             '<div><div class="info-cell-label">Location / Country</div><div class="info-cell-val">' + esc(emp.location) + ' · ' + esc(emp.country || 'Philippines') + '</div></div>' +
             '<div><div class="info-cell-label">Department</div><div class="info-cell-val">' + esc(emp.department) + '</div></div>' +
             '<div><div class="info-cell-label">Role Profile</div><div class="info-cell-val">' + esc(emp.role) + '</div></div>' +
             '<div><div class="info-cell-label">Access Levels</div><div class="info-cell-val">' + esc((emp.roles || []).join(', ')) + '</div></div>' +
-            '<div><div class="info-cell-label">Timecard Cadence</div><div class="info-cell-val">' + esc(emp.approvalCadence || 'Daily') + '</div></div>' +
+            '<div><div class="info-cell-label">Assigned Workflows</div><div class="info-cell-val">' + (assignedWfLabels.length ? esc(assignedWfLabels.join(', ')) : 'None assigned') + '</div></div>' +
           '</div>' +
         '</div>' +
+        (canEditEmp || isAdmin
+          ? '<form id="form-emp-overview" class="card" data-emp-id="' + esc(emp.id) + '" style="margin-bottom:14px;">' +
+              '<div class="card-header"><h3 class="card-title">Edit ID, Reporting Manager &amp; Workflow Assignments</h3></div>' +
+              '<div class="grid-3">' +
+                '<div class="form-group">' +
+                  '<label class="form-label" for="eo-empid">Employee ID ' + (isAdmin ? '(Admin Editable)' : '(Admin Only)') + '</label>' +
+                  '<input id="eo-empid" class="input tabular" type="text" value="' + esc(emp.employeeId) + '"' + (isAdmin ? '' : ' readonly style="background:var(--surface-subtle);"') + ' />' +
+                '</div>' +
+                '<div class="form-group">' +
+                  '<label class="form-label" for="eo-mgr">Reporting Manager / Supervisor</label>' +
+                  '<select id="eo-mgr" class="select">' + buildManagerOptionsHtml(state, emp.manager) + '</select>' +
+                '</div>' +
+                '<div class="form-group">' +
+                  '<label class="form-label" for="eo-client">Assigned Client</label>' +
+                  '<select id="eo-client" class="select">' + buildClientOptionsHtml(emp.assignedClient || 'Solari') + '</select>' +
+                '</div>' +
+              '</div>' +
+              '<div class="form-group" style="margin-top:10px;">' +
+                '<span class="form-label">Assigned Workflows (Multiple Choice)</span>' +
+                '<div id="eo-wf-boxes" style="display:flex; flex-wrap:wrap; gap:8px;">' + buildWorkflowCheckboxesHtml('eo-workflows', emp.assignedClient || 'Solari', emp.assignedWorkflows) + '</div>' +
+              '</div>' +
+              '<div class="modal-actions" style="margin-top:12px;"><button type="submit" class="btn btn-primary btn-sm">Save Overview &amp; Assignments</button></div>' +
+            '</form>'
+          : '') +
         '<div class="grid-3" style="margin-bottom:14px;">' +
           '<div class="card kpi-card"><div class="kpi-label">Vacation Balance</div><div class="kpi-value tabular">' + ptoBal.vacation.remaining + 'h</div><div class="kpi-meta">' + ptoBal.vacation.used + 'h used / ' + ptoBal.vacation.total + 'h</div></div>' +
           '<div class="card kpi-card"><div class="kpi-label">Sick Leave</div><div class="kpi-value tabular">' + ptoBal.sick.remaining + 'h</div><div class="kpi-meta">' + ptoBal.sick.used + 'h used / ' + ptoBal.sick.total + 'h</div></div>' +
@@ -102,25 +190,22 @@
       bodyHtml =
         '<div class="grid-2" style="margin-bottom:14px;">' +
           '<div class="card kpi-card">' +
-            '<div class="kpi-label">PH Peso Equivalent (Monthly · 160 hrs)</div>' +
+            '<div class="kpi-label">Monthly Compensation (40 hrs / month)</div>' +
             '<div class="kpi-value tabular" id="comp-preview-php-month" style="color:var(--emerald);">' + esc(formatPhp(monthlyPhp)) + ' / mo</div>' +
-            '<div class="kpi-meta tabular" id="comp-preview-php-hr">Hourly: ' + esc(formatPhp(hourlyPhp)) + ' / hr</div>' +
+            '<div class="kpi-meta tabular" id="comp-preview-usd-mo">$' + monthlyUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' / mo · Hourly Comp: $' + compHourlyUsd.toFixed(2) + '/hr (' + esc(formatPhp(compHourlyUsd * fxRate)) + '/hr)</div>' +
           '</div>' +
           '<div class="card kpi-card">' +
-            '<div class="kpi-label">USD Base Rate (' + esc(emp.payType || 'Hourly') + ')</div>' +
-            '<div class="kpi-value tabular" id="comp-preview-usd-hr">$' + hourlyUsd.toFixed(2) + ' / hr</div>' +
-            '<div class="kpi-meta tabular" id="comp-preview-usd-mo">Monthly Est.: $' + monthlyUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' · 1 USD = ' + formatPhp(fxRate) + '</div>' +
+            '<div class="kpi-label">Client Billable Hour Rate</div>' +
+            '<div class="kpi-value tabular" id="comp-preview-bill-hr">$' + billRateUsd.toFixed(2) + ' / hr</div>' +
+            '<div class="kpi-meta tabular" id="comp-preview-bill-mo">Est. Client Billable (40 hrs/mo): $' + (billRateUsd * 40).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' / mo</div>' +
           '</div>' +
         '</div>' +
         '<form id="form-emp-comp" class="card" data-emp-id="' + esc(emp.id) + '">' +
-          '<div class="card-header"><h3 class="card-title">Compensation &amp; USD → PHP Converter</h3></div>' +
+          '<div class="card-header"><h3 class="card-title">Billable Rate &amp; Monthly Compensation (40 hrs/month)</h3></div>' +
           '<div class="grid-2">' +
             '<div class="form-group">' +
-              '<label class="form-label" for="ec-currency">Primary Display Currency</label>' +
-              '<select id="ec-currency" class="select"' + (!canEditEmp ? ' disabled' : '') + '>' +
-                '<option value="PHP"' + ((emp.currency || 'PHP') === 'PHP' ? ' selected' : '') + '>PHP (₱ Philippine Peso)</option>' +
-                '<option value="USD"' + (emp.currency === 'USD' ? ' selected' : '') + '>USD ($ US Dollar)</option>' +
-              '</select>' +
+              '<label class="form-label" for="ec-bill-rate">Client Billable Hourly Rate ($USD/hr)</label>' +
+              '<input id="ec-bill-rate" class="input tabular" type="number" min="0" step="0.25" value="' + billRateUsd + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
             '</div>' +
             '<div class="form-group">' +
               '<label class="form-label" for="ec-paytype">Pay Type</label>' +
@@ -130,16 +215,20 @@
               '</select>' +
             '</div>' +
             '<div class="form-group">' +
-              '<label class="form-label" for="ec-rate">USD Hourly Rate ($/hr)</label>' +
-              '<input id="ec-rate" class="input tabular" type="number" min="0" step="0.25" value="' + hourlyUsd + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+              '<label class="form-label" for="ec-comp-rate">Employee Comp Hourly Rate ($USD/hr)</label>' +
+              '<input id="ec-comp-rate" class="input tabular" type="number" min="0" step="0.25" value="' + compHourlyUsd + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
             '</div>' +
             '<div class="form-group">' +
-              '<label class="form-label" for="ec-fx">Exchange Rate (1 USD → PHP)</label>' +
+              '<label class="form-label" for="ec-fx">USD → PHP Exchange Rate</label>' +
               '<input id="ec-fx" class="input tabular" type="number" min="1" step="0.05" value="' + fxRate + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
             '</div>' +
           '</div>' +
+          '<div class="form-group" style="margin-top:10px;">' +
+            '<label class="form-label" for="ec-monthly-php">Total Monthly Compensation (₱ PHP · Calculated at 40 hrs/month)</label>' +
+            '<input id="ec-monthly-php" class="input tabular" type="number" min="0" step="10" value="' + monthlyPhp.toFixed(2) + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+          '</div>' +
           (canEditEmp
-            ? '<div class="modal-actions" style="margin-top:12px;"><button type="submit" class="btn btn-primary btn-sm">Save Compensation &amp; FX Rate</button></div>'
+            ? '<div class="modal-actions" style="margin-top:12px;"><button type="submit" class="btn btn-primary btn-sm">Save Billable Rate &amp; Monthly Compensation</button></div>'
             : '') +
         '</form>';
     } else {
@@ -419,89 +508,109 @@
   }
 
   function renderAddEmployee(state) {
+    var d = onboardDraft || {};
     var tzOpts = Solari.Data.TIMEZONES.map(function (tz) {
-      return '<option value="' + esc(tz.id) + '"' + (tz.id === state.selectedTimezone ? ' selected' : '') + '>' + esc(tz.label) + '</option>';
+      var chosenTz = d.timezone || state.selectedTimezone;
+      return '<option value="' + esc(tz.id) + '"' + (tz.id === chosenTz ? ' selected' : '') + '>' + esc(tz.label) + '</option>';
     }).join('');
 
     var canAllRoles = Solari.Store.hasPermission('manage_all_roles');
     var canBizRoles = Solari.Store.hasPermission('manage_business_roles');
+    var chosenRoles = Array.isArray(d.roles) ? d.roles : ['Agent'];
     var roleBoxes = (Solari.Data.ACCESS_ROLES || []).map(function (r) {
       var disabled = !canAllRoles && (!canBizRoles || r.id === 'Admin' || r.id === 'CEO');
+      var checked = chosenRoles.indexOf(r.id) !== -1;
       return '<label class="checkbox-pill" style="' + (disabled ? 'opacity:0.55;' : '') + '">' +
-        '<input type="checkbox" name="onboard-role" value="' + esc(r.id) + '"' + (r.id === 'Agent' ? ' checked' : '') + (disabled ? ' disabled' : '') + ' />' +
+        '<input type="checkbox" name="onboard-role" value="' + esc(r.id) + '"' + (checked ? ' checked' : '') + (disabled ? ' disabled' : '') + ' />' +
         '<span>' + esc(r.name) + '</span>' +
       '</label>';
     }).join('');
 
-    var nextEmpId = Solari.Store.generateNextEmployeeId ? Solari.Store.generateNextEmployeeId() : 'EMP-2026-0001';
-    var fxRate = Number(state.usdToPhpRate || 58.5);
-    var defaultRate = 95;
-    var defaultPhpMo = formatPhp(defaultRate * fxRate * 160);
+    var nextEmpId = d.employeeId !== undefined ? d.employeeId : (Solari.Store.generateNextEmployeeId ? Solari.Store.generateNextEmployeeId() : 'EMP-2026-0001');
+    var obStatus = d.status || 'Hired';
+    var isHiredOrActive = obStatus === 'Hired' || obStatus === 'Active';
+    var idReadOnly = !canAllRoles && isHiredOrActive;
+    var fxRate = Number(d.usdToPhpRate !== undefined ? d.usdToPhpRate : (state.usdToPhpRate || 58.5));
+    var defaultBillRate = Number(d.billableRate !== undefined ? d.billableRate : 11);
+    var defaultCompRate = Number(d.compHourlyRate !== undefined ? d.compHourlyRate : 6);
+    var defaultMonthlyPhp = defaultCompRate * 40 * fxRate;
+    var defaultClient = d.assignedClient || 'Solari';
+    var defaultWfs = Array.isArray(d.assignedWorkflows) ? d.assignedWorkflows : [];
+    var defaultActiveStart = d.activeStartDate || Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
 
     return '' +
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">Add Employee / User</h1>' +
-          '<p class="page-subtitle">Sectioned HRIS onboarding with automatic Employee ID assignment, USD↔PHP conversion, and system provisioning.</p>' +
+          '<p class="page-subtitle">Sectioned HRIS onboarding with Admin-editable IDs, role-filtered Reporting Manager, workflow assignments, 40h/mo compensation, and ERP email notice.</p>' +
         '</div>' +
         '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="emp-directory">← Back to Employees</button>' +
       '</div>' +
 
       '<form id="form-onboard-employee" style="display:flex; flex-direction:column; gap:16px;">' +
         '<div class="card">' +
-          '<div class="card-header"><h2 class="card-title">1. Personal, Status &amp; Auto-Assigned Identity</h2><span id="ob-id-badge" class="status-pill status-billable" style="font-size:11px;">🔒 Auto-Assigned · Locked on Hired</span></div>' +
+          '<div class="card-header"><h2 class="card-title">1. Personal, Status &amp; Employee Identity</h2><span id="ob-id-badge" class="status-pill status-billable" style="font-size:11px;">' + (canAllRoles ? '✏️ Admin Editable · Auto-Generated' : '🔒 Auto-Assigned · Locked on Hired') + '</span></div>' +
           '<div class="grid-3">' +
-            '<div class="form-group"><label class="form-label" for="ob-first">First Name</label><input id="ob-first" class="input" type="text" placeholder="e.g., Abigail" required /></div>' +
-            '<div class="form-group"><label class="form-label" for="ob-last">Last Name</label><input id="ob-last" class="input" type="text" placeholder="e.g., Rodrigo" required /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-first">First Name</label><input id="ob-first" data-ob-field="firstName" class="input" type="text" value="' + esc(d.firstName || '') + '" placeholder="e.g., Abigail" required /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-last">Last Name</label><input id="ob-last" data-ob-field="lastName" class="input" type="text" value="' + esc(d.lastName || '') + '" placeholder="e.g., Rodrigo" required /></div>' +
             '<div class="form-group">' +
-              '<label class="form-label" for="ob-empid">Employee ID</label>' +
-              '<input id="ob-empid" class="input tabular" type="text" value="' + esc(nextEmpId) + '" readonly style="background:var(--surface-subtle); font-weight:700;" />' +
+              '<label class="form-label" for="ob-empid">Employee ID ' + (canAllRoles ? '(Editable by Admin)' : '') + '</label>' +
+              '<input id="ob-empid" data-ob-field="employeeId" class="input tabular" type="text" value="' + esc(nextEmpId) + '"' + (idReadOnly ? ' readonly style="background:var(--surface-subtle); font-weight:700;"' : ' style="font-weight:700;"') + ' />' +
             '</div>' +
             '<div class="form-group">' +
               '<label class="form-label" for="ob-status">Initial Lifecycle Status</label>' +
-              '<select id="ob-status" class="select">' +
-                '<option value="Hired" selected>Hired (Auto-Assign ID)</option>' +
-                '<option value="Active">Active (Auto-Assign ID)</option>' +
-                '<option value="Suspended">Suspended</option>' +
-                '<option value="Terminated">Terminated</option>' +
+              '<select id="ob-status" data-ob-field="status" class="select">' +
+                '<option value="Hired"' + (obStatus === 'Hired' ? ' selected' : '') + '>Hired (Auto-Assign ID)</option>' +
+                '<option value="Active"' + (obStatus === 'Active' ? ' selected' : '') + '>Active (Auto-Assign ID)</option>' +
+                '<option value="Suspended"' + (obStatus === 'Suspended' ? ' selected' : '') + '>Suspended</option>' +
+                '<option value="Terminated"' + (obStatus === 'Terminated' ? ' selected' : '') + '>Terminated</option>' +
               '</select>' +
             '</div>' +
-            '<div class="form-group"><label class="form-label" for="ob-email">Work Email</label><input id="ob-email" class="input" type="email" placeholder="name@fairtradeoutsourcing.com" /></div>' +
-            '<div class="form-group"><label class="form-label" for="ob-active-start">Active Start Date</label><input id="ob-active-start" class="input" type="date" value="' + esc(Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone)) + '" /></div>' +
-            '<div class="form-group"><label class="form-label" for="ob-loc">Location / Branch</label><input id="ob-loc" class="input" type="text" value="Iloilo" /></div>' +
-            '<div class="form-group"><label class="form-label" for="ob-country">Country</label><input id="ob-country" class="input" type="text" value="Philippines" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-email">Work Email</label><input id="ob-email" data-ob-field="email" class="input" type="email" value="' + esc(d.email || '') + '" placeholder="name@solaristaffing.net" required /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-active-start">Active Start Date</label><input id="ob-active-start" data-ob-field="activeStartDate" class="input" type="date" value="' + esc(defaultActiveStart) + '" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-loc">Location / Branch</label><input id="ob-loc" data-ob-field="location" class="input" type="text" value="' + esc(d.location || 'Iloilo') + '" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-country">Country</label><input id="ob-country" data-ob-field="country" class="input" type="text" value="' + esc(d.country || 'Philippines') + '" /></div>' +
           '</div>' +
         '</div>' +
 
         '<div class="card">' +
-          '<div class="card-header"><h2 class="card-title">2. Organization, Role Profile &amp; Schedule</h2></div>' +
+          '<div class="card-header"><h2 class="card-title">2. Organization, Reporting Manager &amp; Workflow Assignments</h2></div>' +
           '<div class="grid-3">' +
-            '<div class="form-group"><label class="form-label" for="ob-title">Role Profile / Title</label><input id="ob-title" class="input" type="text" value="Data Entry Specialist" /></div>' +
-            '<div class="form-group"><label class="form-label" for="ob-dept">Department</label><input id="ob-dept" class="input" type="text" value="Delivery" /></div>' +
-            '<div class="form-group"><label class="form-label" for="ob-mgr">Reporting Manager</label><input id="ob-mgr" class="input" type="text" value="Jordan Alvarez" /></div>' +
-            '<div class="form-group"><label class="form-label" for="ob-company">Legal Entity / Company</label><input id="ob-company" class="input" type="text" value="Fair Trade Outsourcing Philippines" /></div>' +
-            '<div class="form-group"><label class="form-label" for="ob-tz">Assigned Timezone</label><select id="ob-tz" class="select">' + tzOpts + '</select></div>' +
-            '<div class="form-group"><label class="form-label" for="ob-cadence">Timecard Approval Cadence</label><select id="ob-cadence" class="select"><option>Daily</option><option>Weekly</option><option>Bi-Weekly</option><option>Monthly</option></select></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-title">Role Profile / Title</label><input id="ob-title" data-ob-field="role" class="input" type="text" value="' + esc(d.role || 'Support Specialist') + '" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-dept">Department</label><input id="ob-dept" data-ob-field="department" class="input" type="text" value="' + esc(d.department || 'Delivery') + '" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-mgr">Reporting Manager / Supervisor</label><select id="ob-mgr" data-ob-field="manager" class="select">' + buildManagerOptionsHtml(state, d.manager || '—') + '</select></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-company">Legal Entity / Company</label><input id="ob-company" data-ob-field="company" class="input" type="text" value="' + esc(d.company || 'Solari') + '" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-tz">Assigned Timezone</label><select id="ob-tz" data-ob-field="timezone" class="select">' + tzOpts + '</select></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-cadence">Timecard Approval Cadence</label><select id="ob-cadence" data-ob-field="approvalCadence" class="select"><option>Daily</option><option>Weekly</option><option>Bi-Weekly</option><option>Monthly</option></select></div>' +
+          '</div>' +
+          '<div class="grid-2" style="margin-top:12px;">' +
+            '<div class="form-group"><label class="form-label" for="ob-client">Assign Client</label><select id="ob-client" data-ob-field="assignedClient" class="select">' + buildClientOptionsHtml(defaultClient) + '</select></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-start">Expected Shift Start</label><input id="ob-start" data-ob-field="scheduledStart" class="input" type="time" value="' + esc(d.scheduledStart || '09:00') + '" /></div>' +
+          '</div>' +
+          '<div class="form-group" style="margin-top:10px;">' +
+            '<span class="form-label">Assign Workflows (Multiple Choice Checkboxes)</span>' +
+            '<div id="ob-wf-boxes" style="display:flex; flex-wrap:wrap; gap:8px;">' + buildWorkflowCheckboxesHtml('ob-workflows', defaultClient, defaultWfs) + '</div>' +
           '</div>' +
         '</div>' +
 
         '<div class="card">' +
-          '<div class="card-header"><h2 class="card-title">3. Compensation (USD ↔ PHP), Billable Rate &amp; System Access</h2><span id="ob-php-preview" class="status-pill status-in tabular">' + esc(defaultPhpMo) + ' / mo</span></div>' +
+          '<div class="card-header"><h2 class="card-title">3. Billable Hour Rate, Monthly Compensation (40 hrs/mo) &amp; System Access</h2><span id="ob-php-preview" class="status-pill status-in tabular">' + esc(formatPhp(defaultMonthlyPhp)) + ' / mo (40h)</span></div>' +
           '<div class="grid-4" style="margin-bottom:14px;">' +
-            '<div class="form-group"><label class="form-label" for="ob-rate">Hourly Rate ($USD/hr)</label><input id="ob-rate" class="input tabular" type="number" min="0" step="0.5" value="95" /></div>' +
-            '<div class="form-group"><label class="form-label" for="ob-fx">USD → PHP Rate</label><input id="ob-fx" class="input tabular" type="number" min="1" step="0.05" value="' + fxRate + '" /></div>' +
-            '<div class="form-group"><label class="form-label" for="ob-currency">Display Currency</label><select id="ob-currency" class="select"><option value="PHP" selected>PHP (₱)</option><option value="USD">USD ($)</option></select></div>' +
-            '<div class="form-group"><label class="form-label" for="ob-paytype">Pay Type</label><select id="ob-paytype" class="select"><option>Hourly</option><option>Salary</option></select></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-bill-rate">Client Billable Rate ($USD/hr)</label><input id="ob-bill-rate" data-ob-field="billableRate" class="input tabular" type="number" min="0" step="0.25" value="' + defaultBillRate + '" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-comp-rate">Hourly Comp Rate ($USD/hr)</label><input id="ob-comp-rate" data-ob-field="compHourlyRate" class="input tabular" type="number" min="0" step="0.25" value="' + defaultCompRate + '" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-fx">USD → PHP Rate</label><input id="ob-fx" data-ob-field="usdToPhpRate" class="input tabular" type="number" min="1" step="0.05" value="' + fxRate + '" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-paytype">Pay Type</label><select id="ob-paytype" data-ob-field="payType" class="select"><option>Hourly</option><option>Salary</option></select></div>' +
           '</div>' +
-          '<div class="grid-2" style="margin-bottom:14px;">' +
-            '<div class="form-group"><label class="form-label" for="ob-start">Expected Shift Start</label><input id="ob-start" class="input" type="time" value="09:00" /></div>' +
+          '<div class="form-group" style="margin-bottom:14px;">' +
+            '<label class="form-label" for="ob-monthly-php">Total Monthly Compensation (₱ PHP · 40 hours/month)</label>' +
+            '<input id="ob-monthly-php" class="input tabular" type="number" min="0" step="10" value="' + defaultMonthlyPhp.toFixed(2) + '" />' +
           '</div>' +
           '<div class="form-group">' +
             '<span class="form-label">Grant System Access Levels</span>' +
             '<div style="display:flex; flex-wrap:wrap; gap:8px;">' + roleBoxes + '</div>' +
           '</div>' +
           '<div class="modal-actions" style="margin-top:14px;">' +
-            '<button type="submit" class="btn btn-primary">Create Employee &amp; Provision Access</button>' +
+            '<button type="submit" class="btn btn-primary">Create Employee &amp; Send Access Email</button>' +
           '</div>' +
         '</div>' +
       '</form>';
@@ -582,6 +691,9 @@
     setSearch: function (q) { dirState.search = q; },
     setShowActiveOnly: function (v) { dirState.showActiveOnly = !!v; },
     setAsOfDate: function (d) { dirState.asOfDate = d; },
-    setColFilter: function (col, val) { dirState.colFilters[col] = val; }
+    setColFilter: function (col, val) { dirState.colFilters[col] = val; },
+    updateOnboardDraft: updateOnboardDraft,
+    clearOnboardDraft: clearOnboardDraft,
+    buildWorkflowCheckboxesHtml: buildWorkflowCheckboxesHtml
   };
 })(window);

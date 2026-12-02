@@ -142,7 +142,7 @@
         if (m.grossMs > 0 && m.unpaidBreakMs > 0) {
           segDur = segDur * (m.netWorkedMs / m.grossMs);
         }
-        var rate = Number(seg.rate) || Number(emp.hourlyRate) || 0;
+        var rate = Number(seg.rate) || Number(emp.billableRate !== undefined ? emp.billableRate : emp.hourlyRate) || 0;
         var rev = (segDur / 3600000) * rate;
         totalBillableMs += segDur;
         totalRevenue += rev;
