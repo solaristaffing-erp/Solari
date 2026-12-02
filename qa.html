@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
   <title>Solari ERP/HRIS QA — Sandbox &amp; Test Bench</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="qa.css" />
@@ -24,7 +25,12 @@
       <button type="button" class="qa-bar-btn" data-qa-action="time-plus-1d">+1 Day</button>
       <button type="button" class="qa-bar-btn" data-qa-action="time-reset">Reset Clock</button>
       <button type="button" class="qa-bar-btn primary" data-qa-action="run-suite-open">Run QA Suite</button>
-      <a href="index.html" class="qa-bar-link">Open Prod →</a>
+      <a href="index.html" id="qa-open-prod-link" class="qa-bar-link">Open Prod →</a>
+      <script>
+        if (window.location && window.location.hostname === 'qa.solaristaffing.net') {
+          document.getElementById('qa-open-prod-link').href = 'https://erp.solaristaffing.net/';
+        }
+      </script>
     </div>
   </div>
 
