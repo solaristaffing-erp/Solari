@@ -1096,12 +1096,19 @@
     var rolePreviewEl = document.getElementById('role-preview-select');
     if (rolePreviewEl) {
       rolePreviewEl.addEventListener('change', function (e) {
-        Solari.Store.setRolePreview(e.target.value || null);
+        if (!Solari.Store.setRolePreview(e.target.value || null)) {
+          Solari.UI.showToast('Only Admins can switch access level preview.');
+          return;
+        }
         Solari.UI.showToast('Access level: ' + Solari.Store.getEffectiveRoles().join(', '));
       });
     }
 
     document.getElementById('active-employee-select').addEventListener('change', function (e) {
+      if (Solari.Store.canSwitchAccess && !Solari.Store.canSwitchAccess()) {
+        Solari.UI.renderAll();
+        return Solari.UI.showToast('Only Admins can switch active employee view.');
+      }
       Solari.Store.setActiveEmployee(e.target.value);
     });
 
@@ -1121,6 +1128,9 @@
     document.getElementById('btn-export-csv').addEventListener('click', downloadCsv);
 
     document.getElementById('btn-reset-demo').addEventListener('click', function () {
+      if (global.SOLARI_REQUIRE_AUTH === true && !Solari.Store.hasPermission('delete_users')) {
+        return Solari.UI.showToast('Permission denied.');
+      }
       Solari.Store.resetDemo(false);
       Solari.UI.showToast('All workspace data cleared.');
     });

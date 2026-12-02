@@ -183,6 +183,7 @@
 
   function setActiveEmployee(employeeId) {
     var s = getState();
+    if (!canSwitchAccess() && employeeId !== s.activeEmployeeId) return;
     s.activeEmployeeId = employeeId;
     ensurePreviousDayNotificationForEmployee(employeeId, false);
     notifyListeners();
@@ -194,11 +195,20 @@
     notifyListeners();
   }
 
-  function getEffectiveRoles() {
-    var s = getState();
-    if (s.rolePreview) return [s.rolePreview];
+  function getActualRoles() {
     var emp = getActiveEmployee();
     return (emp && Array.isArray(emp.roles) && emp.roles.length) ? emp.roles : ['Agent'];
+  }
+
+  function canSwitchAccess() {
+    if (global.SOLARI_REQUIRE_AUTH !== true) return true;
+    return getActualRoles().indexOf('Admin') !== -1;
+  }
+
+  function getEffectiveRoles() {
+    var s = getState();
+    if (s.rolePreview && canSwitchAccess()) return [s.rolePreview];
+    return getActualRoles();
   }
 
   function getPrimaryEffectiveRole() {
@@ -220,11 +230,17 @@
 
   function setRolePreview(roleId) {
     var s = getState();
+    if (!canSwitchAccess()) {
+      s.rolePreview = null;
+      notifyListeners();
+      return false;
+    }
     s.rolePreview = roleId || null;
     var eff = getEffectiveRoles();
     s.workspaceRole = (eff.length === 1 && eff[0] === 'Agent') ? 'employee' : 'manager';
     emitAction('roleSwitch', roleId || 'Employee Default (' + eff.join(', ') + ')');
     notifyListeners();
+    return true;
   }
 
   function setWorkspaceRole(role) {
@@ -1123,8 +1139,13 @@
 
     if (matched) {
       if (profile.clerkUserId) matched.clerkUserId = profile.clerkUserId;
-      if (metaRole && (!Array.isArray(matched.roles) || !matched.roles.length)) {
-        matched.roles = [metaRole];
+      if (metaRole) {
+        if (!Array.isArray(matched.roles) || !matched.roles.length || (matched.roles.length === 1 && matched.roles[0] === 'Agent' && metaRole !== 'Agent')) {
+          matched.roles = [metaRole];
+          if (metaRole === 'Admin' && (!matched.role || matched.role === 'Support Agent')) {
+            matched.role = 'System Administrator';
+          }
+        }
       }
       s.activeEmployeeId = matched.id;
       s.rolePreview = null;
@@ -1173,6 +1194,8 @@
     setTimezone: setTimezone,
     setWorkspaceRole: setWorkspaceRole,
     setRolePreview: setRolePreview,
+    getActualRoles: getActualRoles,
+    canSwitchAccess: canSwitchAccess,
     getEffectiveRoles: getEffectiveRoles,
     getPrimaryEffectiveRole: getPrimaryEffectiveRole,
     hasPermission: hasPermission,

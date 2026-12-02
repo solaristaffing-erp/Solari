@@ -484,6 +484,38 @@
       global.SOLARI_REQUIRE_AUTH = savedReqAuth;
       check('Post-login context gate forces Select Active Context modal when clocked out and unlocks once active',
         Boolean(gateTriggered && modalBlocked && !gateAfterClockIn));
+
+      // Strict Production RBAC Enforcement (non-Admin cannot escalate & [hidden] hides nav items)
+      global.SOLARI_REQUIRE_AUTH = true;
+      var agentUser = Solari.Store.syncAuthenticatedUser({
+        clerkUserId: 'user_qa_agent',
+        email: 'qa.agent@solaristaffing.net',
+        firstName: 'Agent',
+        lastName: 'User',
+        name: 'Agent User',
+        role: 'Agent'
+      });
+      var canEscalate = Solari.Store.setRolePreview('Admin');
+      var effectiveWhileAgent = Solari.Store.getEffectiveRoles();
+      Solari.UI.renderAll();
+      var empDirNav = document.querySelector('.nav-item[data-view="emp-directory"]');
+      var roleToggleEl = document.getElementById('role-toggle-box');
+      var roleReadonlyEl = document.getElementById('role-readonly-box');
+      var rtHiddenWhileAgent = Boolean(roleToggleEl && roleToggleEl.hidden);
+      var rrHiddenWhileAgent = Boolean(roleReadonlyEl && roleReadonlyEl.hidden);
+      var empDirHiddenDisplay = empDirNav ? global.getComputedStyle(empDirNav).display : '';
+      // Now verify Admin role promotion from Clerk metadata
+      var promotedAdmin = Solari.Store.syncAuthenticatedUser({
+        clerkUserId: 'user_qa_agent',
+        email: 'qa.agent@solaristaffing.net',
+        name: 'Agent User',
+        role: 'Admin'
+      });
+      var canSwitchAsAdmin = Solari.Store.canSwitchAccess();
+      global.SOLARI_REQUIRE_AUTH = savedReqAuth;
+      check('Production locks access switching for non-Admins & hides restricted sidebar links via CSS',
+        Boolean(!canEscalate && effectiveWhileAgent[0] === 'Agent' && empDirHiddenDisplay === 'none' && rtHiddenWhileAgent && !rrHiddenWhileAgent && promotedAdmin && canSwitchAsAdmin),
+        'canEsc=' + canEscalate + ',eff=' + effectiveWhileAgent[0] + ',disp=' + empDirHiddenDisplay + ',rtH=' + rtHiddenWhileAgent + ',rrH=' + rrHiddenWhileAgent + ',adm=' + canSwitchAsAdmin);
       Solari.Store.setRolePreview(null);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);

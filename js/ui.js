@@ -114,12 +114,19 @@
       appShell.classList.toggle('sidebar-collapsed', !!state.sidebarCollapsed);
     }
 
+    var canSwitchAccess = Solari.Store.canSwitchAccess ? Solari.Store.canSwitchAccess() : true;
+    var empRolesList = (activeEmp.roles && activeEmp.roles.length) ? activeEmp.roles : ['Agent'];
+    var empRolesText = empRolesList.join(', ');
+
     var empSelect = document.getElementById('active-employee-select');
     if (empSelect) {
-      empSelect.innerHTML = state.employees.map(function (emp) {
+      var pickerList = canSwitchAccess ? state.employees : [activeEmp];
+      empSelect.innerHTML = pickerList.map(function (emp) {
+        var rText = (emp.roles && emp.roles.length) ? emp.roles.join(', ') : (emp.role || 'Agent');
         return '<option value="' + esc(emp.id) + '"' + (emp.id === activeEmp.id ? ' selected' : '') + '>' +
-          esc(emp.name) + ' · ' + esc(emp.role) + '</option>';
+          esc(emp.name) + ' · ' + esc(rText) + '</option>';
       }).join('');
+      empSelect.disabled = !canSwitchAccess;
     }
     var avatarEl = document.getElementById('topbar-avatar');
     if (avatarEl) avatarEl.textContent = activeEmp.initials;
@@ -137,12 +144,24 @@
       }).join('');
     }
 
+    var roleToggleBox = document.getElementById('role-toggle-box');
+    var roleReadonlyBox = document.getElementById('role-readonly-box');
+    var grantedRoleBadge = document.getElementById('sidebar-granted-role');
+    if (roleToggleBox) roleToggleBox.hidden = !canSwitchAccess;
+    if (roleReadonlyBox) roleReadonlyBox.hidden = canSwitchAccess;
+    if (grantedRoleBadge) grantedRoleBadge.textContent = empRolesText;
+
+    var resetDemoBtn = document.getElementById('btn-reset-demo');
+    if (resetDemoBtn) {
+      resetDemoBtn.hidden = global.SOLARI_REQUIRE_AUTH === true && !Solari.Store.hasPermission('delete_users');
+    }
+
     var roleSel = document.getElementById('role-preview-select');
     if (roleSel) {
-      var empRoles = (activeEmp.roles && activeEmp.roles.length) ? activeEmp.roles.join(', ') : 'Agent';
       var defaultOpt = roleSel.querySelector('option[value=""]');
-      if (defaultOpt) defaultOpt.textContent = 'Default (' + empRoles + ')';
-      roleSel.value = state.rolePreview || '';
+      if (defaultOpt) defaultOpt.textContent = 'Default (' + empRolesText + ')';
+      roleSel.value = canSwitchAccess ? (state.rolePreview || '') : '';
+      roleSel.disabled = !canSwitchAccess;
     }
 
     // RBAC Nav Item & Category Visibility

@@ -105,7 +105,11 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div class="role-toggle-box">
+        <div class="role-readonly-box" id="role-readonly-box" hidden>
+          <span class="field-label" style="margin:0;">Access</span>
+          <span class="status-pill status-billable" id="sidebar-granted-role" style="font-size:11px; padding:2px 8px;">Agent</span>
+        </div>
+        <div class="role-toggle-box" id="role-toggle-box">
           <label class="field-label" for="role-preview-select">Access Level</label>
           <select id="role-preview-select" class="select" style="padding:6px 8px; font-size:12.5px;">
             <option value="">Employee Default</option>
