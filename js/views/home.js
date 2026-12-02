@@ -97,18 +97,22 @@
       agendaHtml += '<div style="color:var(--text-muted); font-size:12.5px; padding:8px 0;">No scheduled shifts or meetings on ' + esc(selectedDateKey) + '.</div>';
     }
 
-    // PTO Credits card
+    // PTO & Sick Leave Accrual Credits card
     var ptoRowsHtml = Solari.Data.PTO_TYPES.map(function (pt) {
       var b = ptoBal[pt.id];
-      var pct = b.total > 0 ? Math.min(100, Math.round((b.remaining / b.total) * 100)) : 0;
+      var pct = b.capHours > 0 ? Math.min(100, Math.round((b.remaining / b.capHours) * 100)) : 0;
       return '<div style="margin-bottom:10px;">' +
-        '<div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;">' +
+        '<div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:2px;">' +
           '<strong>' + esc(pt.label) + '</strong>' +
-          '<span class="tabular"><strong>' + b.remaining + 'h</strong> avail / ' + b.total + 'h accrued (' + b.used + 'h used)</span>' +
+          '<span class="tabular"><strong>' + b.remaining + 'h</strong> avail / ' + b.total + 'h accrued (cap ' + b.capDays + 'd · ' + b.capHours + 'h)</span>' +
         '</div>' +
+        '<div style="font-size:11px; color:var(--text-muted); margin-bottom:4px;">Accrues ' + pt.ratePerCycle + 'h / full billing cycle · ' + (pt.noticeDays > 0 ? (pt.noticeDays + ' days advance notice') : 'Immediate notification for illness/emergency') + '</div>' +
         '<div class="progress-track"><div class="progress-fill violet" style="width:' + pct + '%"></div></div>' +
       '</div>';
-    }).join('');
+    }).join('') +
+      '<div style="font-size:11px; color:var(--text-muted); padding-top:4px; border-top:1px dashed var(--border);">' +
+        ptoBal.cyclesWorked + ' billing cycles in ' + ptoBal.calendarYear + ' · Non-carryover · No cash value upon termination' +
+      '</div>';
 
     // Announcements
     var annList = (state.announcements || []).slice().sort(function (a, b) {
@@ -245,7 +249,7 @@
 
           '<div class="card">' +
             '<div class="card-header">' +
-              '<h2 class="card-title">PTO Credits</h2>' +
+              '<h2 class="card-title">PTO &amp; SL Accrual Credits</h2>' +
               '<button type="button" class="btn btn-primary btn-xs" data-action="open-pto-modal">+ Request Leave</button>' +
             '</div>' +
             ptoRowsHtml +

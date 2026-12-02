@@ -259,38 +259,69 @@
     });
   }
 
-  function computePtoBalance(employee, ptoRequests) {
-    var allowance = employee.ptoAllowance || { vacation: 120, sick: 64, personal: 24 };
+  function computePtoBalance(employee, ptoRequests, refNowMs) {
+    var refNow = refNowMs || now();
+    var currentYear = new Date(refNow).getFullYear();
+    var cyclesWorked = 0;
+
+    if (typeof employee.billingCyclesWorked === 'number' && !isNaN(employee.billingCyclesWorked)) {
+      cyclesWorked = Math.max(0, Number(employee.billingCyclesWorked));
+    } else {
+      var yearStartMs = Date.UTC(currentYear, 0, 1);
+      var startStr = employee.activeStartDate || employee.hireDate || '';
+      var parsedStart = startStr ? Date.parse(startStr + 'T00:00:00Z') : yearStartMs;
+      var effectiveStartMs = Math.max(yearStartMs, isNaN(parsedStart) ? yearStartMs : parsedStart);
+      var elapsedDays = Math.max(0, Math.floor((refNow - effectiveStartMs) / 86400000));
+      cyclesWorked = Math.floor(elapsedDays / 15);
+    }
+
+    var ptoCapHours = 56; // 7 days * 8h/day per calendar year
+    var slCapHours = 40;  // 5 days * 8h/day per calendar year
+    var vacTotal = Math.min(ptoCapHours, Math.round(cyclesWorked * 3 * 100) / 100);
+    var sickTotal = Math.min(slCapHours, Math.round(cyclesWorked * 1.5 * 100) / 100);
+
     var used = { vacation: 0, sick: 0, personal: 0 };
     var pending = { vacation: 0, sick: 0, personal: 0 };
 
+    // Contractual non-carryover: only count leave taken within the current calendar year
     (ptoRequests || []).forEach(function (req) {
       if (req.employeeId !== employee.id) return;
+      var reqYear = req.startDate ? Number(String(req.startDate).slice(0, 4)) : currentYear;
+      if (reqYear && reqYear !== currentYear) return;
+      var bucket = (req.type === 'sick') ? 'sick' : (req.type === 'vacation' || req.type === 'pto' ? 'vacation' : 'vacation');
       if (req.status === 'Approved') {
-        used[req.type] = (used[req.type] || 0) + Number(req.hours || 0);
+        used[bucket] = (used[bucket] || 0) + Number(req.hours || 0);
       } else if (req.status === 'Pending') {
-        pending[req.type] = (pending[req.type] || 0) + Number(req.hours || 0);
+        pending[bucket] = (pending[bucket] || 0) + Number(req.hours || 0);
       }
     });
 
     return {
+      calendarYear: currentYear,
+      cyclesWorked: cyclesWorked,
       vacation: {
-        total: allowance.vacation || 0,
+        total: vacTotal,
+        capHours: ptoCapHours,
+        capDays: 7,
+        ratePerCycle: 3,
         used: used.vacation,
         pending: pending.vacation,
-        remaining: Math.max(0, (allowance.vacation || 0) - used.vacation)
+        remaining: Math.max(0, Math.round((vacTotal - used.vacation) * 100) / 100)
       },
       sick: {
-        total: allowance.sick || 0,
+        total: sickTotal,
+        capHours: slCapHours,
+        capDays: 5,
+        ratePerCycle: 1.5,
         used: used.sick,
         pending: pending.sick,
-        remaining: Math.max(0, (allowance.sick || 0) - used.sick)
+        remaining: Math.max(0, Math.round((sickTotal - used.sick) * 100) / 100)
       },
       personal: {
-        total: allowance.personal || 0,
-        used: used.personal,
-        pending: pending.personal,
-        remaining: Math.max(0, (allowance.personal || 0) - used.personal)
+        total: 0,
+        used: 0,
+        pending: 0,
+        remaining: 0
       }
     };
   }

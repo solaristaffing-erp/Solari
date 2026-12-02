@@ -78,9 +78,12 @@
       if (!emp.assignedWorkflows.length && emp.assignedClient === 'iPermit') {
         emp.assignedWorkflows = ['ipermit-permit-application', 'ipermit-auditing'];
       }
-      if (typeof emp.billableRate !== 'number') emp.billableRate = Number(emp.hourlyRate) || 0;
-      if (typeof emp.compHourlyRate !== 'number') emp.compHourlyRate = Number(emp.hourlyRate) || 0;
-      if (typeof emp.monthlyCompensation !== 'number') emp.monthlyCompensation = Number(emp.compHourlyRate || 0) * 40;
+      emp.payType = 'Salary';
+      if (typeof emp.monthlyCompensation !== 'number' || emp.monthlyCompensation <= 0) {
+        emp.monthlyCompensation = Number(emp.monthlySalary) || 32000;
+      } else if (emp.monthlyCompensation < 5000 && emp.usdToPhpRate) {
+        emp.monthlyCompensation = Math.round(emp.monthlyCompensation * Number(emp.usdToPhpRate) * 100) / 100;
+      }
       if (!emp.hireDate) emp.hireDate = '2024-01-15';
       if (!emp.activeStartDate) emp.activeStartDate = emp.hireDate;
       if (!emp.suspensionStart) emp.suspensionStart = '';
@@ -658,6 +661,16 @@
 
   function requestPto(payload) {
     var s = getState();
+    var todayDk = Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone);
+    if (payload.enforceNotice && payload.type === 'vacation' && payload.startDate) {
+      var minAllowedDk = Solari.Time.shiftDateKey(todayDk, 14);
+      if (payload.startDate < minAllowedDk) {
+        return {
+          ok: false,
+          error: 'Contractual Policy: Paid Time Off (PTO) must be requested at least 2 weeks (14 days) in advance (earliest ' + minAllowedDk + ').'
+        };
+      }
+    }
     var req = {
       id: uid('pto'),
       employeeId: payload.employeeId,
@@ -713,9 +726,12 @@
     var empNum = shouldAutoId ? generateNextEmployeeId() : (payload.employeeId || generateNextEmployeeId()).trim();
     var todayDk = Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone);
 
-    var billRate = payload.billableRate !== undefined ? Number(payload.billableRate) : (Number(payload.hourlyRate) || 0);
-    var compHrRate = payload.compHourlyRate !== undefined ? Number(payload.compHourlyRate) : 0;
-    var monthlyComp = payload.monthlyCompensation !== undefined ? Number(payload.monthlyCompensation) : (compHrRate * 40);
+    var billRate = 0;
+    var compHrRate = 0;
+    var monthlyComp = payload.monthlyCompensation !== undefined ? Number(payload.monthlyCompensation) : 32000;
+    var cyclesWorked = payload.billingCyclesWorked !== undefined && payload.billingCyclesWorked !== ''
+      ? Math.max(0, Number(payload.billingCyclesWorked) || 0)
+      : undefined;
     var emp = {
       id: uid('emp'),
       employeeId: empNum,
@@ -750,7 +766,7 @@
       workerType: payload.workerType || 'Employee',
       employeeType: payload.employeeType || 'Regular',
       level: payload.level || 'Individual Contributor',
-      payType: payload.payType || 'Hourly',
+      payType: 'Salary',
       exempt: payload.exempt || 'Non-Exempt',
       approvalCadence: payload.approvalCadence || 'Daily',
       timezone: payload.timezone || s.selectedTimezone,
@@ -759,8 +775,8 @@
       hourlyRate: billRate,
       compHourlyRate: compHrRate,
       monthlyCompensation: monthlyComp,
-      usdToPhpRate: Number(payload.usdToPhpRate) || Number(s.usdToPhpRate) || 58.5,
-      ptoAllowance: { vacation: 120, sick: 64, personal: 24 },
+      billingCyclesWorked: cyclesWorked,
+      ptoAllowance: { vacation: 0, sick: 0, personal: 0 },
       notifyChannel: payload.notifyChannel || 'In-App + Email Notification',
       email: (payload.email || '').trim() || (name.toLowerCase().replace(/\s+/g, '.') + '@solaristaffing.net'),
       certifications: Array.isArray(payload.certifications) ? payload.certifications : [],
@@ -1129,29 +1145,43 @@
     var s = getState();
     var emp = s.employees.find(function (e) { return e.id === empId; });
     if (!emp) return null;
-    if (payload.usdToPhpRate && Number(payload.usdToPhpRate) > 0) {
-      var fx = Number(payload.usdToPhpRate);
-      s.usdToPhpRate = fx;
-      emp.usdToPhpRate = fx;
+    if (payload.monthlyCompensation !== undefined) {
+      emp.monthlyCompensation = Math.max(0, Number(payload.monthlyCompensation) || 0);
     }
-    var billRate = payload.billableRate !== undefined ? Number(payload.billableRate) : (payload.hourlyRate !== undefined ? Number(payload.hourlyRate) : emp.billableRate);
-    var compHr = payload.compHourlyRate !== undefined ? Number(payload.compHourlyRate) : (payload.hourlyRate !== undefined && payload.billableRate === undefined ? Number(payload.hourlyRate) : emp.compHourlyRate);
-    var monthlyComp = payload.monthlyCompensation !== undefined ? Number(payload.monthlyCompensation) : (Number(compHr || 0) * 40);
-    emp.billableRate = Number(billRate) || 0;
-    emp.hourlyRate = emp.billableRate;
-    emp.compHourlyRate = Number(compHr) || 0;
-    emp.monthlyCompensation = Number(monthlyComp) || (emp.compHourlyRate * 40);
-    emp.payType = payload.payType || emp.payType;
+    if (payload.billingCyclesWorked !== undefined && !isNaN(Number(payload.billingCyclesWorked))) {
+      emp.billingCyclesWorked = Math.max(0, Number(payload.billingCyclesWorked));
+    }
+    emp.payType = 'Salary';
     s.auditTrail = s.auditTrail || [];
     s.auditTrail.unshift({
       id: uid('aud'),
       employeeId: emp.id,
-      action: 'Compensation Updated',
-      detail: 'Billable: $' + emp.billableRate.toFixed(2) + '/hr · Monthly Comp (40h): $' + emp.monthlyCompensation.toFixed(2) + ' (FX ' + (emp.usdToPhpRate || s.usdToPhpRate || 58.5) + ')',
+      action: 'Salary & Time-Off Accrual Updated',
+      detail: 'Pay Type: Salary · Monthly Salary: ₱' + Number(emp.monthlyCompensation || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
       actor: getActiveEmployee().name,
       at: nowMs()
     });
     emitAction('updateComp', emp.name);
+    notifyListeners();
+    return emp;
+  }
+
+  function addBillingCycleCredit(empId) {
+    var s = getState();
+    var emp = s.employees.find(function (e) { return e.id === empId; });
+    if (!emp) return null;
+    var curBal = Solari.Time.computePtoBalance(emp, s.ptoRequests);
+    emp.billingCyclesWorked = (curBal.cyclesWorked || 0) + 1;
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: emp.id,
+      action: 'Billing Cycle Credited',
+      detail: 'Completed cycle #' + emp.billingCyclesWorked + ' (+3h PTO up to 56h cap, +1.5h SL up to 40h cap)',
+      actor: getActiveEmployee().name,
+      at: nowMs()
+    });
+    emitAction('addBillingCycle', emp.name);
     notifyListeners();
     return emp;
   }
@@ -1788,6 +1818,7 @@
     addEmployee: addEmployee,
     updateEmployeeOverview: updateEmployeeOverview,
     updateEmployeeCompensation: updateEmployeeCompensation,
+    addBillingCycleCredit: addBillingCycleCredit,
     updateEmployeeLifecycle: updateEmployeeLifecycle,
     ensurePreviousDayNotificationForEmployee: ensurePreviousDayNotificationForEmployee,
     dispatchAllAgentsPreviousDayNotifications: dispatchAllAgentsPreviousDayNotifications,

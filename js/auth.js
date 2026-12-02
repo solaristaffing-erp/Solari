@@ -496,8 +496,11 @@
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (data) {
           if (!res.ok || !data || !data.ok || !data.user) {
-            throw new Error((data && data.error) || 'Cloudflare Access session required.');
+            var err = new Error((data && data.error) || 'Cloudflare Access session required.');
+            err.httpStatus = res.status;
+            throw err;
           }
+          try { if (global.sessionStorage) global.sessionStorage.removeItem('cf_access_redir'); } catch (e) {}
           return data.user;
         });
       })
@@ -540,6 +543,13 @@
       })
       .catch(function (err) {
         cfCurrentUser = null;
+        if (err && err.httpStatus === 401 && typeof global.sessionStorage !== 'undefined' && !global.sessionStorage.getItem('cf_access_redir')) {
+          try {
+            global.sessionStorage.setItem('cf_access_redir', '1');
+            global.location.replace('/cdn-cgi/access/login?redirect_url=' + encodeURIComponent(global.location.pathname || '/'));
+            return { mode: 'cloudflare-redirecting' };
+          } catch (e) {}
+        }
         lockAppShell();
         showGateSection('error', err && err.message ? err.message : 'Cloudflare Zero Trust Access authentication required.');
         return { mode: 'cloudflare-auth-required', error: err };

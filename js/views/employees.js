@@ -115,11 +115,11 @@
     var empShifts = state.shifts.filter(function (s) { return s.employeeId === emp.id; });
     var shiftSum = Solari.Time.summarizeShifts(empShifts, Solari.Time.now());
     var empAudits = (state.auditTrail || []).filter(function (a) { return a.employeeId === emp.id; });
-    var fxRate = Number(emp.usdToPhpRate || state.usdToPhpRate || 58.5);
-    var billRateUsd = Number(emp.billableRate !== undefined ? emp.billableRate : (emp.hourlyRate || 0));
-    var compHourlyUsd = Number(emp.compHourlyRate !== undefined ? emp.compHourlyRate : 0);
-    var monthlyUsd = compHourlyUsd * 40;
-    var monthlyPhp = Number(emp.monthlyCompensation !== undefined ? (emp.monthlyCompensation * fxRate) : (monthlyUsd * fxRate));
+    var billRateUsd = 0;
+    var monthlyPhp = Number(emp.monthlyCompensation || emp.monthlySalary || 32000);
+    if (monthlyPhp > 0 && monthlyPhp < 5000 && emp.usdToPhpRate) {
+      monthlyPhp = monthlyPhp * Number(emp.usdToPhpRate);
+    }
     var canEditEmp = Solari.Store.hasPermission('add_users') || Solari.Store.hasPermission('edit_billable');
     var isAdmin = Solari.Store.hasPermission('manage_all_roles');
 
@@ -175,9 +175,31 @@
             '</form>'
           : '') +
         '<div class="grid-3" style="margin-bottom:14px;">' +
-          '<div class="card kpi-card"><div class="kpi-label">Vacation Balance</div><div class="kpi-value tabular">' + ptoBal.vacation.remaining + 'h</div><div class="kpi-meta">' + ptoBal.vacation.used + 'h used / ' + ptoBal.vacation.total + 'h</div></div>' +
-          '<div class="card kpi-card"><div class="kpi-label">Sick Leave</div><div class="kpi-value tabular">' + ptoBal.sick.remaining + 'h</div><div class="kpi-meta">' + ptoBal.sick.used + 'h used / ' + ptoBal.sick.total + 'h</div></div>' +
-          '<div class="card kpi-card"><div class="kpi-label">Logged Worked</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(shiftSum.netWorkedMs, false)) + '</div><div class="kpi-meta">' + shiftSum.shiftCount + ' shifts</div></div>' +
+          '<div class="card kpi-card">' +
+            '<div class="kpi-label">PTO Credits Accrued (' + ptoBal.calendarYear + ')</div>' +
+            '<div class="kpi-value tabular">' + ptoBal.vacation.remaining + 'h <span style="font-size:12px; font-weight:500; color:var(--text-muted);">/ ' + ptoBal.vacation.total + 'h</span></div>' +
+            '<div class="kpi-meta">3h / cycle · Max 7 days (56h) · 2 wks notice</div>' +
+          '</div>' +
+          '<div class="card kpi-card">' +
+            '<div class="kpi-label">Sick Leave (SL) Accrued</div>' +
+            '<div class="kpi-value tabular">' + ptoBal.sick.remaining + 'h <span style="font-size:12px; font-weight:500; color:var(--text-muted);">/ ' + ptoBal.sick.total + 'h</span></div>' +
+            '<div class="kpi-meta">1.5h / cycle · Max 5 days (40h) · Immediate</div>' +
+          '</div>' +
+          '<div class="card kpi-card">' +
+            '<div class="kpi-label">Billing Cycles Worked (' + ptoBal.calendarYear + ')</div>' +
+            '<div class="kpi-value tabular">' + ptoBal.cyclesWorked + ' cycles</div>' +
+            '<div class="kpi-meta">' + shiftSum.shiftCount + ' logged shifts' +
+              (canEditEmp ? ' · <button type="button" class="btn-ghost btn-xs" data-action="emp-add-cycle" data-emp-id="' + esc(emp.id) + '">+1 Cycle</button>' : '') +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="card" style="margin-bottom:14px; background:var(--surface-subtle);">' +
+          '<div style="font-weight:700; font-size:12.5px; margin-bottom:4px;">Contractual PTO &amp; Sick Leave Fee Credits Policy</div>' +
+          '<div style="font-size:12px; color:var(--text-secondary); line-height:1.5;">' +
+            '• <strong>PTO Accrual:</strong> 3 hrs per full billing cycle worked (max cap 7 days / 56h per calendar year; 2 weeks advance notice required).<br/>' +
+            '• <strong>Sick Leave Accrual:</strong> 1.5 hrs per full billing cycle worked (max cap 5 days / 40h per calendar year; immediate notice for illness/emergency).<br/>' +
+            '• <strong>Non-Carryover &amp; Non-Monetary Cashout:</strong> Credits reset annually and carry no cash value upon separation.' +
+          '</div>' +
         '</div>' +
         '<div class="card">' +
           '<div class="card-header"><h3 class="card-title">Client &amp; Workflow Allocations</h3></div>' +
@@ -191,45 +213,36 @@
       bodyHtml =
         '<div class="grid-2" style="margin-bottom:14px;">' +
           '<div class="card kpi-card">' +
-            '<div class="kpi-label">Monthly Compensation (40 hrs / month)</div>' +
+            '<div class="kpi-label">Monthly Salary (₱ PHP)</div>' +
             '<div class="kpi-value tabular" id="comp-preview-php-month" style="color:var(--emerald);">' + esc(formatPhp(monthlyPhp)) + ' / mo</div>' +
-            '<div class="kpi-meta tabular" id="comp-preview-usd-mo">$' + monthlyUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' / mo · Hourly Comp: $' + compHourlyUsd.toFixed(2) + '/hr (' + esc(formatPhp(compHourlyUsd * fxRate)) + '/hr)</div>' +
+            '<div class="kpi-meta">Pay Type: <strong>Salary</strong> · Fixed contractor compensation</div>' +
           '</div>' +
           '<div class="card kpi-card">' +
-            '<div class="kpi-label">Client Billable Hour Rate</div>' +
-            '<div class="kpi-value tabular" id="comp-preview-bill-hr">$' + billRateUsd.toFixed(2) + ' / hr</div>' +
-            '<div class="kpi-meta tabular" id="comp-preview-bill-mo">Est. Client Billable (40 hrs/mo): $' + (billRateUsd * 40).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' / mo</div>' +
+            '<div class="kpi-label">Accrued Time-Off Summary (' + ptoBal.calendarYear + ')</div>' +
+            '<div class="kpi-value tabular">' + ptoBal.vacation.remaining + 'h PTO · ' + ptoBal.sick.remaining + 'h SL</div>' +
+            '<div class="kpi-meta">' + ptoBal.cyclesWorked + ' cycles worked · No carryover / no cashout</div>' +
           '</div>' +
         '</div>' +
         '<form id="form-emp-comp" class="card" data-emp-id="' + esc(emp.id) + '">' +
-          '<div class="card-header"><h3 class="card-title">Billable Rate &amp; Monthly Compensation (40 hrs/month)</h3></div>' +
+          '<div class="card-header"><h3 class="card-title">Salary Compensation &amp; Time-Off Accrual</h3></div>' +
           '<div class="grid-2">' +
             '<div class="form-group">' +
-              '<label class="form-label" for="ec-bill-rate">Client Billable Hourly Rate ($USD/hr)</label>' +
-              '<input id="ec-bill-rate" class="input tabular" type="number" min="0" step="0.25" value="' + billRateUsd + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
-            '</div>' +
-            '<div class="form-group">' +
               '<label class="form-label" for="ec-paytype">Pay Type</label>' +
-              '<select id="ec-paytype" class="select"' + (!canEditEmp ? ' disabled' : '') + '>' +
-                '<option value="Hourly"' + (emp.payType === 'Hourly' ? ' selected' : '') + '>Hourly</option>' +
-                '<option value="Salary"' + (emp.payType === 'Salary' ? ' selected' : '') + '>Salary</option>' +
+              '<select id="ec-paytype" class="select" disabled>' +
+                '<option value="Salary" selected>Salary</option>' +
               '</select>' +
             '</div>' +
             '<div class="form-group">' +
-              '<label class="form-label" for="ec-comp-rate">Employee Comp Hourly Rate ($USD/hr)</label>' +
-              '<input id="ec-comp-rate" class="input tabular" type="number" min="0" step="0.25" value="' + compHourlyUsd + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
-            '</div>' +
-            '<div class="form-group">' +
-              '<label class="form-label" for="ec-fx">USD → PHP Exchange Rate</label>' +
-              '<input id="ec-fx" class="input tabular" type="number" min="1" step="0.05" value="' + fxRate + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+              '<label class="form-label" for="ec-cycles">Full Billing Cycles Worked (' + ptoBal.calendarYear + ')</label>' +
+              '<input id="ec-cycles" class="input tabular" type="number" min="0" step="1" value="' + ptoBal.cyclesWorked + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
             '</div>' +
           '</div>' +
           '<div class="form-group" style="margin-top:10px;">' +
-            '<label class="form-label" for="ec-monthly-php">Total Monthly Compensation (₱ PHP · Calculated at 40 hrs/month)</label>' +
-            '<input id="ec-monthly-php" class="input tabular" type="number" min="0" step="10" value="' + monthlyPhp.toFixed(2) + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+            '<label class="form-label" for="ec-monthly-php">Monthly Salary (₱ PHP)</label>' +
+            '<input id="ec-monthly-php" class="input tabular" type="number" min="0" step="100" value="' + monthlyPhp.toFixed(2) + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
           '</div>' +
           (canEditEmp
-            ? '<div class="modal-actions" style="margin-top:12px;"><button type="submit" class="btn btn-primary btn-sm">Save Billable Rate &amp; Monthly Compensation</button></div>'
+            ? '<div class="modal-actions" style="margin-top:12px;"><button type="submit" class="btn btn-primary btn-sm">Save Salary &amp; Accrual Credits</button></div>'
             : '') +
         '</form>';
     } else {
@@ -531,10 +544,8 @@
     var obStatus = d.status || 'Hired';
     var isHiredOrActive = obStatus === 'Hired' || obStatus === 'Active';
     var idReadOnly = !canAllRoles && isHiredOrActive;
-    var fxRate = Number(d.usdToPhpRate !== undefined ? d.usdToPhpRate : (state.usdToPhpRate || 58.5));
-    var defaultBillRate = Number(d.billableRate !== undefined ? d.billableRate : 11);
-    var defaultCompRate = Number(d.compHourlyRate !== undefined ? d.compHourlyRate : 6);
-    var defaultMonthlyPhp = defaultCompRate * 40 * fxRate;
+    var defaultMonthlyPhp = Number(d.monthlyCompensation !== undefined ? d.monthlyCompensation : 32000);
+    var defaultCycles = Number(d.billingCyclesWorked !== undefined ? d.billingCyclesWorked : 0);
     var defaultClient = d.assignedClient || 'iPermit';
     var defaultWfs = Array.isArray(d.assignedWorkflows) ? d.assignedWorkflows : [];
     var defaultActiveStart = d.activeStartDate || Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
@@ -595,16 +606,14 @@
         '</div>' +
 
         '<div class="card">' +
-          '<div class="card-header"><h2 class="card-title">3. Billable Hour Rate, Monthly Compensation (40 hrs/mo) &amp; System Access</h2><span id="ob-php-preview" class="status-pill status-in tabular">' + esc(formatPhp(defaultMonthlyPhp)) + ' / mo (40h)</span></div>' +
-          '<div class="grid-4" style="margin-bottom:14px;">' +
-            '<div class="form-group"><label class="form-label" for="ob-bill-rate">Client Billable Rate ($USD/hr)</label><input id="ob-bill-rate" data-ob-field="billableRate" class="input tabular" type="number" min="0" step="0.25" value="' + defaultBillRate + '" /></div>' +
-            '<div class="form-group"><label class="form-label" for="ob-comp-rate">Hourly Comp Rate ($USD/hr)</label><input id="ob-comp-rate" data-ob-field="compHourlyRate" class="input tabular" type="number" min="0" step="0.25" value="' + defaultCompRate + '" /></div>' +
-            '<div class="form-group"><label class="form-label" for="ob-fx">USD → PHP Rate</label><input id="ob-fx" data-ob-field="usdToPhpRate" class="input tabular" type="number" min="1" step="0.05" value="' + fxRate + '" /></div>' +
-            '<div class="form-group"><label class="form-label" for="ob-paytype">Pay Type</label><select id="ob-paytype" data-ob-field="payType" class="select"><option>Hourly</option><option>Salary</option></select></div>' +
+          '<div class="card-header"><h2 class="card-title">3. Salary Compensation, Time-Off Accrual &amp; System Access</h2><span id="ob-php-preview" class="status-pill status-in tabular">' + esc(formatPhp(defaultMonthlyPhp)) + ' / mo · Salary</span></div>' +
+          '<div class="grid-3" style="margin-bottom:14px;">' +
+            '<div class="form-group"><label class="form-label" for="ob-paytype">Pay Type</label><select id="ob-paytype" data-ob-field="payType" class="select" disabled><option value="Salary" selected>Salary</option></select></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-monthly-php">Monthly Salary (₱ PHP)</label><input id="ob-monthly-php" data-ob-field="monthlyCompensation" class="input tabular" type="number" min="0" step="100" value="' + defaultMonthlyPhp.toFixed(2) + '" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-cycles">Completed Billing Cycles (YTD)</label><input id="ob-cycles" data-ob-field="billingCyclesWorked" class="input tabular" type="number" min="0" step="1" value="' + defaultCycles + '" /></div>' +
           '</div>' +
-          '<div class="form-group" style="margin-bottom:14px;">' +
-            '<label class="form-label" for="ob-monthly-php">Total Monthly Compensation (₱ PHP · 40 hours/month)</label>' +
-            '<input id="ob-monthly-php" class="input tabular" type="number" min="0" step="10" value="' + defaultMonthlyPhp.toFixed(2) + '" />' +
+          '<div style="font-size:12px; color:var(--text-secondary); padding:8px 10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:var(--radius-sm); margin-bottom:14px;">' +
+            'Contractual Accrual: <strong>3h PTO / cycle</strong> (max 7 days / 56h/yr · 2 wks advance notice) &amp; <strong>1.5h Sick Leave / cycle</strong> (max 5 days / 40h/yr · immediate notice). Non-carryover · no monetary cashout.' +
           '</div>' +
           '<div class="form-group">' +
             '<span class="form-label">Grant System Access Levels</span>' +

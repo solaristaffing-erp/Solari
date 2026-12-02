@@ -2273,9 +2273,10 @@ tr:last-child td {
 }
 
 .auth-logo-banner {
-  background: #0f172a;
+  background: #ffffff;
+  border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 12px 16px;
+  padding: 14px 18px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2283,7 +2284,8 @@ tr:last-child td {
 }
 
 .auth-logo-banner img {
-  height: 44px;
+  max-height: 60px;
+  max-width: 100%;
   width: auto;
   display: block;
 }

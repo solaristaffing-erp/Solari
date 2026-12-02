@@ -437,6 +437,15 @@
       }
     });
 
+    function matchWorkflowForRow(wfs, rowWfName) {
+      var target = String(rowWfName || '').trim().toLowerCase();
+      if (!target) return null;
+      return wfs.find(function (w) {
+        var wn = String(w.name || '').trim().toLowerCase();
+        return wn === target || target.indexOf(wn) === 0 || wn.indexOf(target) === 0;
+      }) || null;
+    }
+
     // Aggregate per-client metrics
     var enriched = clientsList.map(function (client) {
       var wfs = allProjects.filter(function (p) { return p.client === client.name; });
@@ -446,9 +455,16 @@
       clientWos.forEach(function (w) {
         (w.staffRows || []).forEach(function (r) {
           var fte = Number(r.ftes || 0);
-          var rate = Number(r.hourlyRate || 0);
+          var matchedWf = matchWorkflowForRow(wfs, r.workflow);
+          var liveRate = matchedWf
+            ? (matchedWf.defaultBillable === false ? 0 : Number(matchedWf.rate || 0))
+            : Number(r.hourlyRate || client.defaultRate || 0);
           woFtes += fte;
-          woMonthlyEstimate += Number(r.monthlyBudget || 0) || (fte * 173 * rate);
+          if (matchedWf || !Number(r.monthlyBudget)) {
+            woMonthlyEstimate += fte * 173 * liveRate;
+          } else {
+            woMonthlyEstimate += Number(r.monthlyBudget || 0);
+          }
         });
       });
 
@@ -461,14 +477,17 @@
       });
 
       var staffProjectedMonthly = assignedStaff.reduce(function (sum, e) {
-        var r = Number(e.billableRate !== undefined ? e.billableRate : e.hourlyRate) || Number(client.defaultRate || 0);
-        return sum + (173 * r);
+        var empWfs = wfs.filter(function (wf) { return (e.assignedWorkflows || []).indexOf(wf.id) !== -1; });
+        var wfAvgRate = empWfs.length
+          ? (empWfs.reduce(function (acc, wf) { return acc + (wf.defaultBillable === false ? 0 : Number(wf.rate || 0)); }, 0) / empWfs.length)
+          : Number(client.defaultRate || 0);
+        return sum + (173 * wfAvgRate);
       }, 0);
 
       var monthlyEstimate = woMonthlyEstimate > 0 ? woMonthlyEstimate : (client.defaultBillable ? staffProjectedMonthly : 0);
       var estimateSource = woMonthlyEstimate > 0
-        ? (clientWos.length + ' Work Order' + (clientWos.length === 1 ? '' : 's') + ' (173h/FTE)')
-        : (client.defaultBillable ? 'Assigned Staff Rates (173h/mo)' : 'Internal Ops');
+        ? ('Live workflow rates × ' + woFtes + ' WO FTE' + (woFtes === 1 ? '' : 's') + ' (173h/mo)')
+        : (client.defaultBillable ? 'Live workflow rates × assigned staff (173h/mo)' : 'Internal Ops');
 
       var mtdActualRev = 0;
       var mtdBillableHours = 0;

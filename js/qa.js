@@ -353,19 +353,40 @@
         Solari.Time.isLateClockIn(nyLateMs, '09:00', 'America/New_York') === true &&
         Solari.Time.isLateClockIn(nyOnTimeMs, '09:00', 'America/New_York') === false);
 
-      // PTO request & approval balance update
+      // PTO request & approval balance update (contractual 14-day advance notice + accrual caps)
       var vacBefore = Solari.Time.computePtoBalance(emp, Solari.Store.getState().ptoRequests).vacation.remaining;
+      var rejectedShortNotice = Solari.Store.requestPto({
+        employeeId: emp.id,
+        type: 'vacation',
+        startDate: Solari.Time.shiftDateKey(nyKey, 3),
+        endDate: Solari.Time.shiftDateKey(nyKey, 3),
+        hours: 8,
+        enforceNotice: true,
+        reason: 'Too short notice'
+      });
+      var immediateSl = Solari.Store.requestPto({
+        employeeId: emp.id,
+        type: 'sick',
+        startDate: nyKey,
+        endDate: nyKey,
+        hours: 4,
+        enforceNotice: true,
+        reason: 'Acute flu notice'
+      });
       var pto = Solari.Store.requestPto({
         employeeId: emp.id,
         type: 'vacation',
-        startDate: Solari.Time.shiftDateKey(nyKey, 12),
-        endDate: Solari.Time.shiftDateKey(nyKey, 12),
+        startDate: Solari.Time.shiftDateKey(nyKey, 15),
+        endDate: Solari.Time.shiftDateKey(nyKey, 15),
         hours: 8,
+        enforceNotice: true,
         reason: 'QA PTO test'
       });
       Solari.Store.updatePtoStatus(pto.id, 'Approved');
       var vacAfter = Solari.Time.computePtoBalance(emp, Solari.Store.getState().ptoRequests).vacation.remaining;
-      check('PTO approval deducts requested hours from remaining balance', vacBefore - vacAfter === 8, vacBefore + 'h -> ' + vacAfter + 'h');
+      check('PTO enforces 2-week notice, SL allows immediate notice, and PTO approval deducts accrued credits',
+        Boolean(rejectedShortNotice && rejectedShortNotice.ok === false && immediateSl && immediateSl.id && vacBefore - vacAfter === 8),
+        vacBefore + 'h -> ' + vacAfter + 'h');
 
       // Notify all agents of previous day hours
       var batch = Solari.Store.dispatchAllAgentsPreviousDayNotifications();
@@ -444,16 +465,17 @@
         xlsxBytes instanceof Uint8Array && xlsxBytes[0] === 0x50 && xlsxBytes[1] === 0x4B && xlsxBytes[2] === 0x03 && xlsxBytes[3] === 0x04 && xlsxBytes.length > 500,
         'bytes=' + (xlsxBytes ? xlsxBytes.length : 0));
 
-      // Auto Employee ID, Separated Billable vs 40h Monthly Compensation, Overview Edit & Lifecycle Transitions
-      var hiredEmp = Solari.Store.addEmployee({ firstName: 'Jane', lastName: 'QA', status: 'Hired', billableRate: 15, compHourlyRate: 10, usdToPhpRate: 58.5, assignedClient: 'iPermit', assignedWorkflows: ['ipermit-auditing'], email: 'jane.qa@solaristaffing.net', selectAfterAdd: false });
-      Solari.Store.updateEmployeeCompensation(hiredEmp.id, { billableRate: 18, compHourlyRate: 12, payType: 'Hourly', usdToPhpRate: 60 });
+      // Auto Employee ID, Salary PHP Comp, Contractual PTO/SL Accrual, Overview Edit & Lifecycle Transitions
+      var hiredEmp = Solari.Store.addEmployee({ firstName: 'Jane', lastName: 'QA', status: 'Hired', monthlyCompensation: 32000, billingCyclesWorked: 4, assignedClient: 'iPermit', assignedWorkflows: ['ipermit-auditing'], email: 'jane.qa@solaristaffing.net', selectAfterAdd: false });
+      Solari.Store.updateEmployeeCompensation(hiredEmp.id, { monthlyCompensation: 45000, billingCyclesWorked: 20 });
       Solari.Store.updateEmployeeOverview(hiredEmp.id, { employeeId: 'EMP-CUSTOM-99', manager: 'Jordan Alvarez', assignedClient: 'iPermit', assignedWorkflows: ['ipermit-invoice'] });
       Solari.Store.updateEmployeeLifecycle(hiredEmp.id, { status: 'Suspended', suspensionStart: nyKey, suspensionReason: 'QA check' });
       var fetchedHired = Solari.Store.getState().employees.find(function (e) { return e.id === hiredEmp.id; });
+      var hiredBal = Solari.Time.computePtoBalance(fetchedHired, []);
       var hasEmailNotif = Solari.Store.getState().notifications.some(function (n) { return n.employeeId === hiredEmp.id && n.channel === 'Email Notification'; });
-      check('Auto ID, Admin ID edit, separated Billable vs 40h/mo PHP comp, Email notice & lifecycle persist cleanly',
-        Boolean(fetchedHired && fetchedHired.employeeId === 'EMP-CUSTOM-99' && fetchedHired.billableRate === 18 && fetchedHired.compHourlyRate === 12 && fetchedHired.monthlyCompensation === 480 && fetchedHired.usdToPhpRate === 60 && fetchedHired.assignedWorkflows[0] === 'ipermit-invoice' && hasEmailNotif && fetchedHired.status === 'Suspended'),
-        fetchedHired ? fetchedHired.employeeId : 'missing');
+      check('Auto ID, Salary PHP comp, PTO/SL accrual caps (56h PTO / 40h SL), Email notice & lifecycle persist cleanly',
+        Boolean(fetchedHired && fetchedHired.employeeId === 'EMP-CUSTOM-99' && fetchedHired.payType === 'Salary' && fetchedHired.monthlyCompensation === 45000 && hiredBal.vacation.total === 56 && hiredBal.sick.total === 30 && fetchedHired.assignedWorkflows[0] === 'ipermit-invoice' && hasEmailNotif && fetchedHired.status === 'Suspended'),
+        fetchedHired ? (fetchedHired.payType + ',' + hiredBal.vacation.total + 'h/' + hiredBal.sick.total + 'h') : 'missing');
 
       // Clerk Auth Key Validation, Frontend API Decoding & User Sync
       var validSamplePk = 'pk_test_' + btoa('clerk.example.com$').replace(/=+$/, '');
@@ -586,6 +608,8 @@
         accountOwner: 'JP Zapanta'
       });
       Solari.Store.setRolePreview('Admin');
+      Solari.UI.setView('client-profiles');
+      var cpHtmlBeforeRate = document.getElementById('main-content').innerHTML;
       Solari.Store.updateWorkflow('ipermit-auditing', { name: 'Auditing QA', defaultBillable: true, rate: 120 });
       var rateCheckShift = Solari.Time.getShiftMetrics({
         clockInMs: t0,
@@ -600,6 +624,8 @@
       var cpView = 'client-profiles';
       var cpOk = cpHtml.indexOf('Northstar QA Client') !== -1 &&
         cpHtml.indexOf('Auditing QA') !== -1 &&
+        cpHtml !== cpHtmlBeforeRate &&
+        cpHtml.indexOf('$96,015.00') !== -1 &&
         cpHtml.indexOf('data-action="open-edit-client-wf-modal"') !== -1 &&
         cpHtml.indexOf('Workorder FTEs') !== -1 &&
         cpHtml.indexOf('Monthly Billable Est.') !== -1 &&

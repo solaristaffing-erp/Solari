@@ -350,9 +350,12 @@
     }).join('');
 
     Solari.UI.openModal(
-      'Request Paid Time Off (PTO)',
+      'Request Leave (PTO / Sick Leave)',
       '<form id="form-pto" style="display:flex; flex-direction:column; gap:12px;">' +
         '<div class="form-group"><label class="form-label">Employee</label><input class="input" type="text" value="' + emp.name.replace(/"/g, '&quot;') + '" disabled /></div>' +
+        '<div style="font-size:12px; color:var(--text-secondary); padding:8px 10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:var(--radius-sm);">' +
+          '<strong>Policy:</strong> Paid Time Off (PTO) requires <strong>at least 2 weeks (14 days) advance notice</strong> and Company approval. Sick Leave (SL) allows immediate notification for illness or emergency.' +
+        '</div>' +
         '<div class="grid-2">' +
           '<div class="form-group"><label class="form-label" for="pto-type">Leave Type</label><select id="pto-type" class="select">' + typeOpts + '</select></div>' +
           '<div class="form-group"><label class="form-label" for="pto-hours">Total Hours</label><input id="pto-hours" class="input" type="number" min="1" max="160" value="8" required /></div>' +
@@ -361,28 +364,57 @@
           '<div class="form-group"><label class="form-label" for="pto-start">Start Date</label><input id="pto-start" class="input" type="date" value="' + nextKey + '" required /></div>' +
           '<div class="form-group"><label class="form-label" for="pto-end">End Date</label><input id="pto-end" class="input" type="date" value="' + nextKey + '" required /></div>' +
         '</div>' +
-        '<div class="form-group"><label class="form-label" for="pto-reason">Notes</label><textarea id="pto-reason" class="textarea" rows="2" placeholder="Coverage plan or notes..."></textarea></div>' +
-        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="pto-cancel">Cancel</button><button type="submit" class="btn btn-primary">Submit PTO Request</button></div>' +
+        '<div id="pto-err-box" class="auth-error-box" hidden></div>' +
+        '<div class="form-group"><label class="form-label" for="pto-reason">Notes</label><textarea id="pto-reason" class="textarea" rows="2" placeholder="Coverage plan or reason..."></textarea></div>' +
+        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="pto-cancel">Cancel</button><button type="submit" class="btn btn-primary">Submit Leave Request</button></div>' +
       '</form>'
     );
+
+    var ptoTypeSel = document.getElementById('pto-type');
+    var ptoStartEl = document.getElementById('pto-start');
+    var ptoEndEl = document.getElementById('pto-end');
+    function syncPtoDateHint() {
+      var minDate = ptoTypeSel.value === 'vacation'
+        ? Solari.Time.shiftDateKey(todayKey, 14)
+        : todayKey;
+      ptoStartEl.min = minDate;
+      if (ptoTypeSel.value === 'vacation' && ptoStartEl.value < minDate) {
+        ptoStartEl.value = minDate;
+        if (ptoEndEl.value < minDate) ptoEndEl.value = minDate;
+      } else if (ptoTypeSel.value === 'sick' && ptoStartEl.value === Solari.Time.shiftDateKey(todayKey, 14)) {
+        ptoStartEl.value = todayKey;
+        ptoEndEl.value = todayKey;
+      }
+    }
+    syncPtoDateHint();
+    ptoTypeSel.addEventListener('change', syncPtoDateHint);
 
     document.getElementById('pto-cancel').addEventListener('click', Solari.UI.closeModal);
     document.getElementById('form-pto').addEventListener('submit', function (e) {
       e.preventDefault();
-      var startDate = document.getElementById('pto-start').value;
-      var endDate = document.getElementById('pto-end').value;
+      var errEl = document.getElementById('pto-err-box');
+      var startDate = ptoStartEl.value;
+      var endDate = ptoEndEl.value;
       if (endDate < startDate) endDate = startDate;
-      Solari.Store.requestPto({
+      var res = Solari.Store.requestPto({
         employeeId: emp.id,
-        type: document.getElementById('pto-type').value,
+        type: ptoTypeSel.value,
         startDate: startDate,
         endDate: endDate,
         hours: Number(document.getElementById('pto-hours').value) || 8,
         reason: document.getElementById('pto-reason').value,
-        autoApprove: Solari.Store.hasPermission('approve_pto')
+        autoApprove: Solari.Store.hasPermission('approve_pto'),
+        enforceNotice: true
       });
+      if (res && res.ok === false) {
+        if (errEl) {
+          errEl.textContent = res.error;
+          errEl.hidden = false;
+        }
+        return;
+      }
       Solari.UI.closeModal();
-      Solari.UI.showToast('PTO request submitted.');
+      Solari.UI.showToast('Leave request submitted.');
     });
   }
 
@@ -1205,6 +1237,9 @@
         Solari.Views.WFM.setEmployeeFilter(target.dataset.empId || 'All');
       }
       Solari.UI.setView('wfm-timesheets');
+    } else if (action === 'emp-add-cycle') {
+      var cycEmp = Solari.Store.addBillingCycleCredit(target.dataset.empId);
+      if (cycEmp) Solari.UI.showToast('Recorded +1 billing cycle for ' + cycEmp.name + ' (+3h PTO, +1.5h SL accrued up to annual caps).');
     } else if (action === 'open-add-user') {
       if (!Solari.Store.hasPermission('add_users')) return Solari.UI.showToast('Permission denied.');
       openAddUserModal({ selectAfterAdd: false });
@@ -1361,8 +1396,8 @@
         var obWorkflows = Array.prototype.map.call(document.querySelectorAll('input[name="ob-workflows"]:checked'), function (el) { return el.value; });
         var obStatus = document.getElementById('ob-status') ? document.getElementById('ob-status').value : 'Hired';
         var obActiveStart = document.getElementById('ob-active-start') ? document.getElementById('ob-active-start').value : '';
-        var obFxVal = Number((document.getElementById('ob-fx') || {}).value || 58.5);
-        var obCompHrVal = Number((document.getElementById('ob-comp-rate') || {}).value || 0);
+        var obMonthlyPhp = Number((document.getElementById('ob-monthly-php') || {}).value || 32000);
+        var obCycles = Number((document.getElementById('ob-cycles') || {}).value || 0);
         var emp = Solari.Store.addEmployee({
           firstName: first,
           lastName: last,
@@ -1376,17 +1411,14 @@
           role: document.getElementById('ob-title').value,
           department: document.getElementById('ob-dept').value,
           manager: document.getElementById('ob-mgr').value,
-          assignedClient: document.getElementById('ob-client') ? document.getElementById('ob-client').value : 'Solari',
+          assignedClient: document.getElementById('ob-client') ? document.getElementById('ob-client').value : 'iPermit',
           assignedWorkflows: obWorkflows,
           company: document.getElementById('ob-company').value,
           timezone: document.getElementById('ob-tz').value,
           approvalCadence: document.getElementById('ob-cadence').value,
-          billableRate: document.getElementById('ob-bill-rate') ? document.getElementById('ob-bill-rate').value : 0,
-          hourlyRate: document.getElementById('ob-bill-rate') ? document.getElementById('ob-bill-rate').value : 0,
-          compHourlyRate: obCompHrVal,
-          monthlyCompensation: obCompHrVal * 40,
-          usdToPhpRate: obFxVal,
-          payType: document.getElementById('ob-paytype').value,
+          monthlyCompensation: obMonthlyPhp,
+          billingCyclesWorked: obCycles,
+          payType: 'Salary',
           scheduledStart: document.getElementById('ob-start').value,
           roles: roles,
           selectAfterAdd: false
@@ -1412,15 +1444,14 @@
       } else if (e.target && e.target.id === 'form-emp-comp') {
         e.preventDefault();
         var compEmpId = e.target.dataset.empId;
-        var ecCompHr = Number((document.getElementById('ec-comp-rate') || {}).value || 0);
+        var ecMonthlyPhp = Number((document.getElementById('ec-monthly-php') || {}).value || 0);
+        var ecCycles = document.getElementById('ec-cycles') ? Number(document.getElementById('ec-cycles').value) : undefined;
         var updatedComp = Solari.Store.updateEmployeeCompensation(compEmpId, {
-          payType: document.getElementById('ec-paytype').value,
-          billableRate: document.getElementById('ec-bill-rate') ? document.getElementById('ec-bill-rate').value : 0,
-          compHourlyRate: ecCompHr,
-          monthlyCompensation: ecCompHr * 40,
-          usdToPhpRate: document.getElementById('ec-fx').value
+          payType: 'Salary',
+          monthlyCompensation: ecMonthlyPhp,
+          billingCyclesWorked: ecCycles
         });
-        if (updatedComp) Solari.UI.showToast('Updated billable rate & 40h/mo compensation.');
+        if (updatedComp) Solari.UI.showToast('Saved monthly Salary compensation & accrual credits.');
       } else if (e.target && e.target.id === 'form-emp-lifecycle') {
         e.preventDefault();
         var lifeEmpId = e.target.dataset.empId;
@@ -1547,43 +1578,15 @@
       if (t.dataset && t.dataset.obField) {
         Solari.Views.Employees.updateOnboardDraft(t.dataset.obField, t.value);
       }
-      if (t.id === 'ec-comp-rate' || t.id === 'ec-bill-rate' || t.id === 'ec-fx' || t.id === 'ec-monthly-php') {
-        var fxVal = Math.max(1, Number((document.getElementById('ec-fx') || {}).value || 58.5));
-        var billVal = Number((document.getElementById('ec-bill-rate') || {}).value || 0);
-        var compHrEl = document.getElementById('ec-comp-rate');
-        var moPhpEl = document.getElementById('ec-monthly-php');
-        var compHrVal = Number((compHrEl || {}).value || 0);
-        if (t.id === 'ec-monthly-php' && moPhpEl && compHrEl) {
-          var enteredPhp = Number(moPhpEl.value || 0);
-          compHrVal = enteredPhp / fxVal / 40;
-          compHrEl.value = compHrVal.toFixed(2);
-        } else if (moPhpEl) {
-          moPhpEl.value = (compHrVal * 40 * fxVal).toFixed(2);
-        }
-        var moPhp = compHrVal * 40 * fxVal;
-        var moUsd = compHrVal * 40;
+      if (t.id === 'ec-monthly-php') {
+        var enteredPhp = Number(t.value || 0);
         var pMo = document.getElementById('comp-preview-php-month');
-        var uMo = document.getElementById('comp-preview-usd-mo');
-        var bHr = document.getElementById('comp-preview-bill-hr');
-        var bMo = document.getElementById('comp-preview-bill-mo');
-        if (pMo) pMo.textContent = '₱' + moPhp.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' / mo';
-        if (uMo) uMo.textContent = '$' + moUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' / mo · Hourly Comp: $' + compHrVal.toFixed(2) + '/hr (₱' + (compHrVal * fxVal).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '/hr)';
-        if (bHr) bHr.textContent = '$' + billVal.toFixed(2) + ' / hr';
-        if (bMo) bMo.textContent = 'Est. Client Billable (40 hrs/mo): $' + (billVal * 40).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' / mo';
-      } else if (t.id === 'ob-comp-rate' || t.id === 'ob-fx' || t.id === 'ob-monthly-php') {
-        var obFx = Math.max(1, Number((document.getElementById('ob-fx') || {}).value || 58.5));
-        var obCompEl = document.getElementById('ob-comp-rate');
-        var obMoEl = document.getElementById('ob-monthly-php');
-        var obCompHr = Number((obCompEl || {}).value || 0);
-        if (t.id === 'ob-monthly-php' && obMoEl && obCompEl) {
-          obCompHr = Number(obMoEl.value || 0) / obFx / 40;
-          obCompEl.value = obCompHr.toFixed(2);
-          Solari.Views.Employees.updateOnboardDraft('compHourlyRate', obCompEl.value);
-        } else if (obMoEl) {
-          obMoEl.value = (obCompHr * 40 * obFx).toFixed(2);
-        }
+        if (pMo) pMo.textContent = '₱' + enteredPhp.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' / mo';
+      } else if (t.id === 'ob-monthly-php') {
+        var obEntered = Number(t.value || 0);
+        Solari.Views.Employees.updateOnboardDraft('monthlyCompensation', obEntered);
         var obPrev = document.getElementById('ob-php-preview');
-        if (obPrev) obPrev.textContent = '₱' + (obCompHr * 40 * obFx).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' / mo (40h)';
+        if (obPrev) obPrev.textContent = '₱' + obEntered.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' / mo · Salary';
       } else if (t.id === 'am-search') {
         preserveInputFocus('am-search', function (v) { Solari.UI.setAccessSearch(v); });
       } else if (t.id === 'client-profile-search') {

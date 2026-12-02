@@ -73,9 +73,8 @@
   ];
 
   var PTO_TYPES = [
-    { id: 'vacation', label: 'Vacation / Annual Leave', annualHours: 120 },
-    { id: 'sick', label: 'Sick Leave', annualHours: 64 },
-    { id: 'personal', label: 'Personal / Floating Day', annualHours: 24 }
+    { id: 'vacation', label: 'Paid Time Off (PTO)', annualHours: 56, capDays: 7, ratePerCycle: 3, noticeDays: 14 },
+    { id: 'sick', label: 'Sick Leave (SL)', annualHours: 40, capDays: 5, ratePerCycle: 1.5, noticeDays: 0 }
   ];
 
   var ACCESS_ROLES = [
@@ -346,9 +345,9 @@
           billableRate: 0,
           hourlyRate: 0,
           compHourlyRate: 0,
-          monthlyCompensation: 0,
-          usdToPhpRate: 58.50,
-          ptoAllowance: { vacation: 120, sick: 64, personal: 24 },
+          monthlyCompensation: 95000,
+          billingCyclesWorked: 2,
+          ptoAllowance: { vacation: 6, sick: 3, personal: 0 },
           notifyChannel: 'In-App + Email Notification',
           email: 'ceo@solari.work',
           certifications: [],
@@ -921,7 +920,7 @@
       {
         id: 'pto-3',
         employeeId: 'emp-jordan',
-        type: 'personal',
+        type: 'sick',
         startDate: dateKeyOffset(3, defaultTz),
         endDate: dateKeyOffset(3, defaultTz),
         hours: 4,
