@@ -11,8 +11,17 @@
   var authMode = 'signin';
   var listenerBound = false;
   var syncPollTimer = null;
+  var cfCurrentUser = null;
+
+  function getAuthProvider() {
+    var raw = (global.SOLARI_AUTH_PROVIDER || 'clerk').toString().trim().toLowerCase();
+    return raw === 'cloudflare' ? 'cloudflare' : 'clerk';
+  }
 
   function getSessionToken() {
+    if (getAuthProvider() === 'cloudflare') {
+      return Promise.resolve(cfCurrentUser ? 'cf-access-cookie' : null);
+    }
     if (clerkInstance && clerkInstance.session && typeof clerkInstance.session.getToken === 'function') {
       return clerkInstance.session.getToken();
     }
@@ -29,7 +38,10 @@
   function startCloudSyncPolling() {
     stopCloudSyncPolling();
     syncPollTimer = global.setInterval(function () {
-      if (clerkInstance && clerkInstance.user && Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
+      var hasSession = getAuthProvider() === 'cloudflare'
+        ? Boolean(cfCurrentUser)
+        : Boolean(clerkInstance && clerkInstance.user);
+      if (hasSession && Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
         Solari.Store.fetchCloudState();
       }
     }, 10000);
@@ -422,6 +434,13 @@
   }
 
   function signOut() {
+    if (getAuthProvider() === 'cloudflare') {
+      stopCloudSyncPolling();
+      cfCurrentUser = null;
+      lastSyncedClerkUserId = null;
+      global.location.assign('/cdn-cgi/access/logout');
+      return Promise.resolve();
+    }
     if (clerkInstance && typeof clerkInstance.signOut === 'function') {
       return clerkInstance.signOut().then(function () {
         handleSignedOutState(getConfiguredPublishableKey().source);
@@ -430,10 +449,113 @@
     return Promise.resolve();
   }
 
+  function renderCloudflareUserBadge(profile) {
+    var badgeEl = document.getElementById('cf-user-badge');
+    if (!badgeEl || !profile) return;
+    badgeEl.textContent = 'CF Access · ' + (profile.email || profile.name || 'Verified');
+    badgeEl.title = 'Authenticated via Cloudflare Zero Trust (' + (profile.email || '') + ')';
+    badgeEl.hidden = false;
+  }
+
+  function extractCloudflareProfile(user) {
+    if (!user) return null;
+    var email = String(user.email || '').trim().toLowerCase();
+    var rawName = String(user.name || (email ? email.split('@')[0].replace(/[._-]+/g, ' ') : 'Team Member')).trim();
+    var fullName = rawName.replace(/\b\w/g, function (m) { return m.toUpperCase(); });
+    var parts = fullName.split(/\s+/);
+    var firstName = parts[0] || '';
+    var lastName = parts.slice(1).join(' ');
+    return {
+      clerkUserId: String(user.sub || email || 'cf-user'),
+      cfUserId: String(user.sub || email || 'cf-user'),
+      email: email,
+      firstName: firstName,
+      lastName: lastName,
+      name: fullName,
+      role: '',
+      department: '',
+      location: '',
+      employeeId: '',
+      hourlyRate: 0
+    };
+  }
+
+  function initCloudflareAuth() {
+    lockAppShell();
+    bindGateControls();
+    showGateSection('loading');
+
+    var base = typeof global.SOLARI_API_BASE_URL === 'string'
+      ? global.SOLARI_API_BASE_URL.replace(/\/+$/, '')
+      : '';
+
+    return fetch(base + '/api/cf-whoami', {
+      method: 'GET',
+      credentials: 'same-origin'
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok || !data || !data.ok || !data.user) {
+            throw new Error((data && data.error) || 'Cloudflare Access session required.');
+          }
+          return data.user;
+        });
+      })
+      .then(function (cfUser) {
+        cfCurrentUser = cfUser;
+        var profile = extractCloudflareProfile(cfUser);
+        if (!profile || !isEmailDomainAllowed(profile.email)) {
+          lockAppShell();
+          showGateSection('error', 'Access restricted: "' + ((profile && profile.email) || 'unknown') + '" is not on an approved domain.');
+          return { mode: 'domain-restricted' };
+        }
+
+        if (Solari.Store && typeof Solari.Store.configureCloudSync === 'function') {
+          Solari.Store.configureCloudSync({
+            getToken: getSessionToken,
+            profile: profile
+          });
+        }
+
+        var syncPromise = (Solari.Store && typeof Solari.Store.syncUserWithCloud === 'function')
+          ? Solari.Store.syncUserWithCloud(profile)
+          : Promise.resolve(
+              (Solari.Store && typeof Solari.Store.syncAuthenticatedUser === 'function')
+                ? Solari.Store.syncAuthenticatedUser(profile)
+                : null
+            );
+
+        return syncPromise.then(function () {
+          renderCloudflareUserBadge(profile);
+          unlockAppShell();
+          if (Solari.UI && typeof Solari.UI.renderAll === 'function') {
+            Solari.UI.renderAll();
+          }
+          if (Solari.App && typeof Solari.App.ensureContextGateOnLogin === 'function') {
+            Solari.App.ensureContextGateOnLogin();
+          }
+          startCloudSyncPolling();
+          return { mode: 'cloudflare-authenticated', user: cfUser };
+        });
+      })
+      .catch(function (err) {
+        cfCurrentUser = null;
+        lockAppShell();
+        showGateSection('error', err && err.message ? err.message : 'Cloudflare Zero Trust Access authentication required.');
+        return { mode: 'cloudflare-auth-required', error: err };
+      });
+  }
+
   function init() {
     if (!isAuthRequired()) {
       unlockAppShell();
+      var badgeEl = document.getElementById('cf-user-badge');
+      if (badgeEl) badgeEl.hidden = true;
       return Promise.resolve({ mode: 'qa-bypass' });
+    }
+
+    if (getAuthProvider() === 'cloudflare') {
+      return initCloudflareAuth();
     }
 
     lockAppShell();
@@ -494,6 +616,7 @@
   Solari.Auth = {
     init: init,
     signOut: signOut,
+    getAuthProvider: getAuthProvider,
     isAuthRequired: isAuthRequired,
     isValidPublishableKey: isValidPublishableKey,
     decodeClerkFrontendApi: decodeClerkFrontendApi,

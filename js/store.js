@@ -1269,13 +1269,16 @@
   }
 
   function getApiBaseUrl() {
+    if (typeof global.SOLARI_API_BASE_URL === 'string') {
+      return global.SOLARI_API_BASE_URL.replace(/\/+$/, '');
+    }
     var cfg = global.SOLARI_CLERK_CONFIG || {};
     return (cfg.apiBaseUrl || '').replace(/\/+$/, '');
   }
 
   function isCloudSyncEnabled() {
     if (global.SOLARI_REQUIRE_AUTH === false) return false;
-    return Boolean(getApiBaseUrl() && typeof cloudTokenProvider === 'function');
+    return Boolean(typeof cloudTokenProvider === 'function' && (getApiBaseUrl() || typeof global.SOLARI_API_BASE_URL === 'string'));
   }
 
   function configureCloudSync(options) {
@@ -1387,17 +1390,24 @@
 
   function cloudFetchJson(path, method, payload) {
     var base = getApiBaseUrl();
-    if (!base || typeof cloudTokenProvider !== 'function') {
+    if (typeof global.SOLARI_API_BASE_URL !== 'string' && !base) {
+      return Promise.reject(new Error('Cloud sync is not configured'));
+    }
+    if (typeof cloudTokenProvider !== 'function') {
       return Promise.reject(new Error('Cloud sync is not configured'));
     }
     return Promise.resolve(cloudTokenProvider()).then(function (token) {
-      if (!token) throw new Error('Missing Clerk session token');
+      if (!token) throw new Error('Missing authentication session');
+      var headers = {
+        'Content-Type': 'application/json'
+      };
+      if (token !== 'cf-access-cookie') {
+        headers['Authorization'] = 'Bearer ' + token;
+      }
       var reqOpts = {
         method: method || 'GET',
-        headers: {
-          'Authorization': 'Bearer ' + token,
-          'Content-Type': 'application/json'
-        }
+        credentials: 'same-origin',
+        headers: headers
       };
       if (payload !== undefined) {
         reqOpts.body = JSON.stringify(payload);

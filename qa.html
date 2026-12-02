@@ -9,15 +9,53 @@
   <link rel="stylesheet" href="qa.css" />
   <script>
     window.SOLARI_STORAGE_KEY = 'solari_workforce_qa_v1';
-    window.SOLARI_REQUIRE_AUTH = false;
+    window.SOLARI_AUTH_PROVIDER = 'cloudflare';
+    var isCfQaHost = Boolean(window.location && window.location.hostname === 'qa.solaristaffing.net');
+    window.SOLARI_REQUIRE_AUTH = isCfQaHost;
+    window.SOLARI_API_BASE_URL = isCfQaHost ? window.location.origin : '';
   </script>
 </head>
 <body class="qa-mode">
+  <!-- QA Cloudflare Zero Trust Access Gate (active on qa.solaristaffing.net) -->
+  <div class="auth-gate" id="auth-gate" hidden>
+    <div class="auth-card">
+      <div class="auth-brand-row">
+        <div class="brand-mark qa-brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M9 11l3 3L22 4"></path>
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">Solari QA</div>
+          <div class="brand-sub">Cloudflare Zero Trust Access</div>
+        </div>
+      </div>
+
+      <div id="auth-loading-panel" class="auth-panel" hidden>
+        <p class="auth-desc" style="text-align:center; margin:0;">Verifying Cloudflare Access identity &amp; syncing QA workspace...</p>
+      </div>
+
+      <div id="auth-error-panel" class="auth-panel" hidden>
+        <div id="auth-error-msg" class="auth-error-box"></div>
+        <div style="display:flex; gap:8px; margin-top:10px; justify-content:center; flex-wrap:wrap;">
+          <a href="/cdn-cgi/access/login" class="btn btn-primary btn-sm">Sign In with Cloudflare Access</a>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-auth-retry">Retry</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Persistent QA Environment Bar -->
   <div class="qa-env-bar" id="qa-env-bar">
     <div class="qa-env-left">
       <span class="qa-env-badge">QA SANDBOX</span>
-      <span class="qa-env-info">Isolated storage (<code>solari_workforce_qa_v1</code>)</span>
+      <span class="qa-env-info" id="qa-env-info">Isolated storage (<code>solari_workforce_qa_v1</code>)</span>
+      <script>
+        if (window.SOLARI_REQUIRE_AUTH) {
+          document.getElementById('qa-env-info').textContent = 'Cloudflare Access Auth · Isolated QA KV';
+        }
+      </script>
       <span class="qa-clock-pill tabular" id="qa-clock-status">Clock: Real Time</span>
     </div>
     <div class="qa-env-actions">
@@ -194,6 +232,9 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
             <span class="bell-badge" id="bell-badge" hidden>0</span>
           </button>
+
+          <span id="cf-user-badge" class="cf-user-badge" hidden></span>
+          <button type="button" class="btn btn-secondary btn-xs" id="btn-clerk-signout" hidden>Sign Out</button>
         </div>
       </header>
 

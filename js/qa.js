@@ -549,6 +549,17 @@
       check('Cloud remote state hydration merges peer Clerk users while preserving active user',
         Boolean(jaypeeFound && afterRemoteState.activeEmployeeId === beforeActiveId),
         'found=' + jaypeeFound + ',activePreserved=' + (afterRemoteState.activeEmployeeId === beforeActiveId));
+
+      // Verify auth provider switcher selects Cloudflare in QA and Clerk in Production
+      var savedAuthProvider = global.SOLARI_AUTH_PROVIDER;
+      global.SOLARI_AUTH_PROVIDER = 'cloudflare';
+      var isCfProvider = Solari.Auth && typeof Solari.Auth.getAuthProvider === 'function' && Solari.Auth.getAuthProvider() === 'cloudflare';
+      global.SOLARI_AUTH_PROVIDER = 'clerk';
+      var isClerkProvider = Solari.Auth && Solari.Auth.getAuthProvider() === 'clerk';
+      global.SOLARI_AUTH_PROVIDER = savedAuthProvider;
+      check('Auth provider toggles cleanly between Cloudflare Access (QA) and Clerk (Prod)',
+        Boolean(isCfProvider && isClerkProvider),
+        'cf=' + isCfProvider + ',clerk=' + isClerkProvider);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
