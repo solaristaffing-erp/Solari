@@ -210,42 +210,74 @@
     }
   }
 
-  function loadClerkScript(publishableKey) {
-    if (global.Clerk) return Promise.resolve(global.Clerk);
-    if (scriptLoadPromise) return scriptLoadPromise;
-
-    var fapiHost = decodeClerkFrontendApi(publishableKey);
-    var primarySrc = fapiHost
-      ? ('https://' + fapiHost + '/npm/@clerk/clerk-js@5/dist/clerk.browser.js')
-      : 'https://cdn.jsdelivr.net/npm/@clerk/clerk-js@5/dist/clerk.browser.js';
-    var fallbackSrc = 'https://cdn.jsdelivr.net/npm/@clerk/clerk-js@5/dist/clerk.browser.js';
-
-    function inject(src, allowFallback) {
-      return new Promise(function (resolve, reject) {
-        var existing = document.getElementById('clerk-browser-sdk');
-        if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+  function injectExternalScript(id, primarySrc, fallbackSrc, attrs, checkReadyFn) {
+    return new Promise(function (resolve, reject) {
+      var existing = document.getElementById(id);
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+      function loadFrom(src, allowFallback) {
         var s = document.createElement('script');
-        s.id = 'clerk-browser-sdk';
+        s.id = id;
         s.async = true;
         s.crossOrigin = 'anonymous';
-        s.setAttribute('data-clerk-publishable-key', publishableKey);
+        if (attrs) {
+          Object.keys(attrs).forEach(function (k) { s.setAttribute(k, attrs[k]); });
+        }
         s.src = src;
         s.onload = function () {
-          if (global.Clerk) resolve(global.Clerk);
-          else reject(new Error('Clerk browser SDK loaded without window.Clerk.'));
+          var res = checkReadyFn ? checkReadyFn() : true;
+          if (res) resolve(res);
+          else reject(new Error('Script loaded (' + src + ') without expected global export.'));
         };
         s.onerror = function () {
-          if (allowFallback && src !== fallbackSrc) {
-            inject(fallbackSrc, false).then(resolve, reject);
+          if (s.parentNode) s.parentNode.removeChild(s);
+          if (allowFallback && fallbackSrc && src !== fallbackSrc) {
+            loadFrom(fallbackSrc, false);
           } else {
-            reject(new Error('Unable to download Clerk SDK from CDN. Check network connectivity or Publishable Key.'));
+            reject(new Error('Unable to download Clerk bundle (' + src + '). Check network connectivity.'));
           }
         };
         document.head.appendChild(s);
-      });
-    }
+      }
+      loadFrom(primarySrc, true);
+    });
+  }
 
-    scriptLoadPromise = inject(primarySrc, true);
+  function loadClerkScript(publishableKey) {
+    if (global.Clerk && global.__internal_ClerkUICtor) {
+      return Promise.resolve({ Clerk: global.Clerk, ClerkUI: global.__internal_ClerkUICtor });
+    }
+    if (scriptLoadPromise) return scriptLoadPromise;
+
+    var fapiHost = decodeClerkFrontendApi(publishableKey);
+    var uiPrimary = fapiHost
+      ? ('https://' + fapiHost + '/npm/@clerk/ui@1/dist/ui.browser.js')
+      : 'https://cdn.jsdelivr.net/npm/@clerk/ui@1/dist/ui.browser.js';
+    var uiFallback = 'https://cdn.jsdelivr.net/npm/@clerk/ui@1/dist/ui.browser.js';
+
+    var jsPrimary = fapiHost
+      ? ('https://' + fapiHost + '/npm/@clerk/clerk-js@6/dist/clerk.browser.js')
+      : 'https://cdn.jsdelivr.net/npm/@clerk/clerk-js@6/dist/clerk.browser.js';
+    var jsFallback = 'https://cdn.jsdelivr.net/npm/@clerk/clerk-js@6/dist/clerk.browser.js';
+
+    var uiPromise = global.__internal_ClerkUICtor
+      ? Promise.resolve(global.__internal_ClerkUICtor)
+      : injectExternalScript('clerk-ui-sdk', uiPrimary, uiFallback, null, function () {
+          return global.__internal_ClerkUICtor || null;
+        });
+
+    scriptLoadPromise = uiPromise.then(function (ClerkUI) {
+      var jsPromise = global.Clerk
+        ? Promise.resolve(global.Clerk)
+        : injectExternalScript('clerk-browser-sdk', jsPrimary, jsFallback, {
+            'data-clerk-publishable-key': publishableKey
+          }, function () {
+            return global.Clerk || null;
+          });
+      return jsPromise.then(function (ClerkObj) {
+        return { Clerk: ClerkObj, ClerkUI: ClerkUI };
+      });
+    });
+
     return scriptLoadPromise;
   }
 
@@ -332,12 +364,18 @@
     showGateSection('loading');
 
     return loadClerkScript(resolved.key)
-      .then(function (ClerkObj) {
+      .then(function (bundles) {
+        var ClerkObj = bundles && bundles.Clerk ? bundles.Clerk : bundles;
+        var ClerkUI = bundles && bundles.ClerkUI ? bundles.ClerkUI : global.__internal_ClerkUICtor;
         clerkInstance = typeof ClerkObj === 'function' ? new ClerkObj(resolved.key) : ClerkObj;
         if (clerkInstance.loaded) return undefined;
-        return clerkInstance.load({
+        var loadOpts = {
           afterSignOutUrl: global.location.href.split('#')[0]
-        });
+        };
+        if (ClerkUI) {
+          loadOpts.ui = { ClerkUI: ClerkUI };
+        }
+        return clerkInstance.load(loadOpts);
       })
       .then(function () {
         if (!listenerBound && typeof clerkInstance.addListener === 'function') {
