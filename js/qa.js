@@ -469,6 +469,21 @@
       check('Clerk auth helper validates keys, decodes FAPI host & syncs authenticated user',
         Boolean(Solari.Auth && Solari.Auth.isValidPublishableKey(validSamplePk) && !Solari.Auth.isValidPublishableKey('bad_key') && decodedHost === 'clerk.example.com' && syncedUser && syncedUser.clerkUserId === 'user_qa_123' && syncedUser.roles.indexOf('HR') !== -1),
         decodedHost || 'missing');
+
+      // Post-login blocking context modal gate
+      var savedReqAuth = global.SOLARI_REQUIRE_AUTH;
+      global.SOLARI_REQUIRE_AUTH = true;
+      var syncOpenSh = Solari.Store.getOpenShift(syncedUser.id);
+      if (syncOpenSh) Solari.Store.clockOut(syncedUser.id);
+      var gateTriggered = Solari.App ? Solari.App.ensureContextGateOnLogin() : false;
+      var modalBlocked = Solari.UI.isModalBlocking();
+      Solari.UI.closeModal();
+      Solari.Store.clockIn(syncedUser.id, { projectId: 'ip-auditing', billable: true });
+      var gateAfterClockIn = Solari.App ? Solari.App.ensureContextGateOnLogin() : true;
+      Solari.Store.clockOut(syncedUser.id);
+      global.SOLARI_REQUIRE_AUTH = savedReqAuth;
+      check('Post-login context gate forces Select Active Context modal when clocked out and unlocks once active',
+        Boolean(gateTriggered && modalBlocked && !gateAfterClockIn));
       Solari.Store.setRolePreview(null);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);

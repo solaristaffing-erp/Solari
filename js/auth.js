@@ -8,6 +8,7 @@
   var scriptLoadPromise = null;
   var userButtonMounted = false;
   var signInMounted = false;
+  var authMode = 'signin';
   var listenerBound = false;
 
   function isAuthRequired() {
@@ -142,14 +143,19 @@
     var firstName = user.firstName || '';
     var lastName = user.lastName || '';
     var fullName = user.fullName || ((firstName + ' ' + lastName).trim()) || (email ? email.split('@')[0] : 'Solari User');
-    var metaRole = (user.publicMetadata && (user.publicMetadata.role || user.publicMetadata.accessLevel)) || '';
+    var meta = user.publicMetadata || {};
+    var metaRole = meta.role || meta.accessLevel || '';
     return {
       clerkUserId: user.id,
       email: email,
       firstName: firstName || fullName.split(/\s+/)[0],
       lastName: lastName || fullName.split(/\s+/).slice(1).join(' ') || '-',
       name: fullName,
-      role: metaRole
+      role: metaRole,
+      department: meta.department || '',
+      location: meta.location || '',
+      employeeId: meta.employeeId || '',
+      hourlyRate: meta.hourlyRate
     };
   }
 
@@ -183,10 +189,38 @@
     if (Solari.UI && typeof Solari.UI.renderAll === 'function') {
       Solari.UI.renderAll();
     }
+    if (Solari.App && typeof Solari.App.ensureContextGateOnLogin === 'function') {
+      Solari.App.ensureContextGateOnLogin();
+    }
+  }
+
+  function mountClerkAuthView(mode) {
+    authMode = mode === 'signup' ? 'signup' : 'signin';
+    var signInTab = document.getElementById('auth-tab-signin');
+    var signUpTab = document.getElementById('auth-tab-signup');
+    if (signInTab) signInTab.classList.toggle('active', authMode === 'signin');
+    if (signUpTab) signUpTab.classList.toggle('active', authMode === 'signup');
+
+    var mountEl = document.getElementById('clerk-signin-mount');
+    if (!mountEl || !clerkInstance) return;
+    try { if (typeof clerkInstance.unmountSignIn === 'function') clerkInstance.unmountSignIn(mountEl); } catch (e) {}
+    try { if (typeof clerkInstance.unmountSignUp === 'function') clerkInstance.unmountSignUp(mountEl); } catch (e) {}
+    mountEl.innerHTML = '';
+
+    var redirectUrl = global.location.href.split('#')[0];
+    if (authMode === 'signup' && typeof clerkInstance.mountSignUp === 'function') {
+      clerkInstance.mountSignUp(mountEl, { fallbackRedirectUrl: redirectUrl });
+    } else if (typeof clerkInstance.mountSignIn === 'function') {
+      clerkInstance.mountSignIn(mountEl, { fallbackRedirectUrl: redirectUrl });
+    }
+    signInMounted = true;
   }
 
   function handleSignedOutState(keySource) {
     lastSyncedClerkUserId = null;
+    if (Solari.UI && typeof Solari.UI.closeModal === 'function') {
+      Solari.UI.closeModal();
+    }
     if (userButtonMounted) {
       var ubEl = document.getElementById('clerk-user-button');
       if (ubEl && clerkInstance && typeof clerkInstance.unmountUserButton === 'function') {
@@ -201,12 +235,8 @@
     var resetKeyBtn = document.getElementById('btn-auth-reset-key');
     if (resetKeyBtn) resetKeyBtn.hidden = keySource !== 'storage';
 
-    var signInEl = document.getElementById('clerk-signin-mount');
-    if (signInEl && clerkInstance && typeof clerkInstance.mountSignIn === 'function' && !signInMounted) {
-      signInMounted = true;
-      clerkInstance.mountSignIn(signInEl, {
-        fallbackRedirectUrl: global.location.href.split('#')[0]
-      });
+    if (!signInMounted) {
+      mountClerkAuthView(authMode);
     }
   }
 
@@ -334,6 +364,18 @@
     if (signoutBtn && !signoutBtn.dataset.bound) {
       signoutBtn.dataset.bound = '1';
       signoutBtn.addEventListener('click', signOut);
+    }
+
+    var tabIn = document.getElementById('auth-tab-signin');
+    if (tabIn && !tabIn.dataset.bound) {
+      tabIn.dataset.bound = '1';
+      tabIn.addEventListener('click', function () { mountClerkAuthView('signin'); });
+    }
+
+    var tabUp = document.getElementById('auth-tab-signup');
+    if (tabUp && !tabUp.dataset.bound) {
+      tabUp.dataset.bound = '1';
+      tabUp.addEventListener('click', function () { mountClerkAuthView('signup'); });
     }
   }
 

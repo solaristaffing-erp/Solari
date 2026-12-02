@@ -98,6 +98,7 @@
         '</div>' +
 
         '<div class="modal-actions" style="justify-content:center;">' +
+          (blocking && Solari.Auth && Solari.Auth.isAuthRequired() ? '<button type="button" class="btn btn-secondary" id="ci-signout">Sign Out</button>' : '') +
           (!blocking ? '<button type="button" class="btn btn-secondary" id="ci-cancel">Cancel</button>' : '') +
           '<button type="submit" class="btn btn-primary" id="ci-submit"' + (selectedProj ? '' : ' disabled') + '>' +
             (openShift ? 'Switch Active Context' : 'Clock In &amp; Activate Context') +
@@ -149,6 +150,12 @@
 
     var cancelBtn = document.getElementById('ci-cancel');
     if (cancelBtn) cancelBtn.addEventListener('click', Solari.UI.closeModal);
+    var signOutCtxBtn = document.getElementById('ci-signout');
+    if (signOutCtxBtn) {
+      signOutCtxBtn.addEventListener('click', function () {
+        if (Solari.Auth && typeof Solari.Auth.signOut === 'function') Solari.Auth.signOut();
+      });
+    }
 
     document.getElementById('form-clockin').addEventListener('submit', function (e) {
       e.preventDefault();
@@ -176,6 +183,54 @@
         Solari.UI.showToast(emp.name + ' clocked in (' + proj.client + ' · ' + proj.name + ').');
       }
     });
+  }
+
+  function ensureContextGateOnLogin() {
+    if (!Solari.Auth || !Solari.Auth.isAuthRequired()) return false;
+    var emp = Solari.Store.getActiveEmployee();
+    if (!emp) return false;
+    var openShift = Solari.Store.getOpenShift(emp.id);
+    if (!openShift) {
+      openClockInModal({ blocking: true });
+      return true;
+    }
+    return false;
+  }
+
+  function openClerkProvisionModal(emp) {
+    if (!emp) return;
+    var safeEmail = String(emp.email || '').replace(/"/g, '&quot;');
+    var safeName = String(emp.name || '').replace(/"/g, '&quot;');
+    var primaryRole = (emp.roles && emp.roles[0]) ? emp.roles[0] : 'Agent';
+    var cliCmd = 'clerk users create --email-address "' + (emp.email || '') + '" --first-name "' + (emp.firstName || '') + '" --last-name "' + (emp.lastName || '') + '" --skip-password-requirement';
+    Solari.UI.openModal(
+      'Provision Clerk Login Access',
+      '<div style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div style="padding:10px 12px; border-radius:var(--radius-sm); background:var(--amber-soft); border:1px solid var(--amber-border); font-size:12.5px; color:#92400e;">' +
+          '<strong>' + safeName + '</strong> was saved to Solari ERP, but static browsers cannot hold Clerk Backend Secret Keys to create Clerk accounts directly.' +
+        '</div>' +
+        '<div style="font-size:13px; color:var(--text-secondary);">' +
+          'To avoid <em>"account not found"</em> when <strong>' + safeEmail + '</strong> logs in, either:' +
+          '<ol style="margin:8px 0 0; padding-left:18px; display:flex; flex-direction:column; gap:6px;">' +
+            '<li>Create the user in <a href="https://dashboard.clerk.com/apps/app_3MvrAukCJv7cHpXLvuBR3jXXhjy/instances/ins_3MvrAo4qbdI6PSYjg2zTFvBXq1K/users" target="_blank" rel="noopener noreferrer"><strong>Clerk Dashboard → Users</strong></a> with email <code>' + safeEmail + '</code> and set <code>publicMetadata: {"role":"' + primaryRole + '"}</code>, <strong>or</strong></li>' +
+            '<li>Have the employee click <strong>Activate / Sign Up</strong> with <code>' + safeEmail + '</code> on their first visit, <strong>or</strong></li>' +
+            '<li>Run this Clerk CLI command (or ask Antigravity to add them):</li>' +
+          '</ol>' +
+        '</div>' +
+        '<pre id="clerk-cli-snippet" style="margin:0; padding:10px; border-radius:6px; background:var(--surface-subtle); border:1px solid var(--border); font-size:11.5px; overflow-x:auto;">' + cliCmd.replace(/</g, '&lt;') + '</pre>' +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-secondary" id="cp-copy-cli">Copy CLI Command</button>' +
+          '<button type="button" class="btn btn-primary" id="cp-done">Done</button>' +
+        '</div>' +
+      '</div>'
+    );
+    document.getElementById('cp-copy-cli').addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(cliCmd);
+        Solari.UI.showToast('Copied Clerk user creation command.');
+      }
+    });
+    document.getElementById('cp-done').addEventListener('click', Solari.UI.closeModal);
   }
 
   function openManualShiftModal() {
@@ -342,6 +397,9 @@
       if (emp) {
         if (opts.selectAfterAdd === false) Solari.UI.selectAccessUser(emp.id);
         Solari.UI.showToast('Added user ' + emp.name);
+        if (Solari.Auth && Solari.Auth.isAuthRequired()) {
+          openClerkProvisionModal(emp);
+        }
       }
     });
   }
@@ -1141,6 +1199,9 @@
           Solari.Views.Employees.openProfile(emp.id);
           Solari.UI.setView('emp-directory');
           Solari.UI.showToast('Onboarded ' + emp.name + ' (' + emp.employeeId + ').');
+          if (Solari.Auth && Solari.Auth.isAuthRequired()) {
+            openClerkProvisionModal(emp);
+          }
         }
       } else if (e.target && e.target.id === 'form-emp-comp') {
         e.preventDefault();
@@ -1321,6 +1382,13 @@
       }
     });
 
+    global.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !Solari.UI.isModalBlocking()) {
+        var mb = document.getElementById('modal-backdrop');
+        if (mb && !mb.hidden) Solari.UI.closeModal();
+      }
+    });
+
     global.addEventListener('hashchange', function () {
       Solari.UI.syncRouteFromHash();
     });
@@ -1331,6 +1399,12 @@
     }
     setInterval(Solari.UI.updateLiveTicks, 1000);
   }
+
+  Solari.App = {
+    openClockInModal: openClockInModal,
+    ensureContextGateOnLogin: ensureContextGateOnLogin,
+    openClerkProvisionModal: openClerkProvisionModal
+  };
 
   document.addEventListener('DOMContentLoaded', init);
 })(window);
