@@ -475,6 +475,7 @@
       candidates: [],
       contracts: [],
       workspaceLogs: [],
+      simAttempts: [],
       chatMessages: [],
       crmStages: ['Lead In', 'Contact Made', 'Proposal Sent', 'Negotiation', 'Won', 'Lost'],
       crmDeals: [],
@@ -1163,6 +1164,7 @@
       candidates: candidates,
       contracts: [],
       workspaceLogs: [],
+      simAttempts: [],
       chatMessages: [
         { id: 'msg-welcome', channel: 'general', fromId: 'emp-maya', fromName: 'Abigail Rodrigo', toId: '', text: 'Welcome to Solari Internal Team Chat! Use this channel for shift handoffs and floor support.', at: Date.now() - 3600000 }
       ],

@@ -29,7 +29,7 @@
     var seed = Solari.Data.createSeedState();
     var arrayKeys = [
       'schedules', 'scheduleSwaps', 'announcements', 'clientTools', 'compensationRequests',
-      'auditTrail', 'requisitions', 'candidates', 'contracts', 'workspaceLogs', 'chatMessages',
+      'auditTrail', 'requisitions', 'candidates', 'contracts', 'workspaceLogs', 'simAttempts', 'chatMessages',
       'crmStages', 'crmDeals', 'workorders', 'customWorkflows', 'customClients',
       'deletedWorkflowIds', 'notifications'
     ];
@@ -1707,6 +1707,38 @@
     return msg;
   }
 
+  function recordSimAttempt(result) {
+    var s = getState();
+    s.simAttempts = s.simAttempts || [];
+    var active = getActiveEmployee();
+    var entry = {
+      id: uid('sim'),
+      employeeId: active.id,
+      employeeName: active.name,
+      scenarioId: result.scenarioId,
+      scenarioCode: result.scenarioCode,
+      scenarioTitle: result.scenarioTitle,
+      score: Number(result.score) || 0,
+      passedCount: Number(result.passedCount) || 0,
+      totalChecks: Array.isArray(result.checks) ? result.checks.length : 7,
+      at: nowMs()
+    };
+    s.simAttempts.unshift(entry);
+    if (s.simAttempts.length > 100) s.simAttempts = s.simAttempts.slice(0, 100);
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: active.id,
+      action: 'FI02 Simulation Completed',
+      detail: entry.scenarioCode + ' (' + entry.score + '%)',
+      actor: active.name,
+      at: nowMs()
+    });
+    emitAction('simAttempt', entry.scenarioCode + ' -> ' + entry.score + '%');
+    notifyListeners();
+    return entry;
+  }
+
   function signWorkorderClient(woId, signerName) {
     var s = getState();
     var wo = (s.workorders || []).find(function (w) { return w.id === woId; });
@@ -1822,6 +1854,7 @@
       candidates: s.candidates || [],
       contracts: s.contracts || [],
       workspaceLogs: s.workspaceLogs || [],
+      simAttempts: s.simAttempts || [],
       chatMessages: s.chatMessages || [],
       crmDeals: s.crmDeals || [],
       workorders: s.workorders || [],
@@ -2216,6 +2249,7 @@
     updateWorkspaceLogStatus: updateWorkspaceLogStatus,
     deleteWorkspaceLog: deleteWorkspaceLog,
     sendChatMessage: sendChatMessage,
+    recordSimAttempt: recordSimAttempt,
     syncAuthenticatedUser: syncAuthenticatedUser,
     configureCloudSync: configureCloudSync,
     applyRemoteState: applyRemoteState,

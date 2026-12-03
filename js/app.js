@@ -1646,6 +1646,21 @@
     } else if (action === 'ws-delete-log') {
       Solari.Store.deleteWorkspaceLog(target.dataset.logId);
       Solari.UI.showToast('Removed workspace entry.');
+    } else if (action === 'ws-fi-mode') {
+      Solari.Views.Workspace.setFiMode(target.dataset.mode);
+      Solari.UI.renderAll();
+    } else if (action === 'fi-sim-select') {
+      Solari.Views.FiSimulator && Solari.Views.FiSimulator.selectScenario(target.dataset.scenId);
+      Solari.UI.renderAll();
+    } else if (action === 'fi-sim-probe') {
+      Solari.Views.FiSimulator && Solari.Views.FiSimulator.markProbe(target.dataset.probeKey);
+      Solari.UI.renderAll();
+    } else if (action === 'fi-sim-move') {
+      Solari.Views.FiSimulator && Solari.Views.FiSimulator.moveBottomUpStep(Number(target.dataset.idx), Number(target.dataset.dir));
+      Solari.UI.renderAll();
+    } else if (action === 'fi-sim-toggle-ref') {
+      Solari.Views.FiSimulator && Solari.Views.FiSimulator.toggleReference();
+      Solari.UI.renderAll();
     } else if (action === 'chat-select-channel') {
       Solari.Views.Employees.selectChatChannel(target.dataset.channel);
       Solari.UI.renderAll();
@@ -1876,6 +1891,19 @@
           checklistDone: doneCount
         });
         if (wsItem) Solari.UI.showToast('Logged ' + wsItem.caseNumber + ' in workspace.');
+      } else if (e.target && e.target.id === 'form-fi-sim') {
+        e.preventDefault();
+        if (Solari.Views.FiSimulator) {
+          var simRes = Solari.Views.FiSimulator.gradeSubmission({
+            readiness: document.getElementById('sim-readiness').value,
+            protocol: document.getElementById('sim-protocol').value,
+            identity: document.getElementById('sim-identity').value,
+            channel: document.getElementById('sim-channel').value,
+            template: document.getElementById('sim-template').value,
+            disclaimer: document.getElementById('sim-disclaimer').checked
+          });
+          Solari.UI.showToast('FI02 Simulation graded: ' + simRes.score + '% (' + simRes.passedCount + '/' + simRes.checks.length + ').');
+        }
       } else if (e.target && e.target.id === 'form-emp-chat') {
         e.preventDefault();
         var msgInput = document.getElementById('chat-msg-input');

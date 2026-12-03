@@ -12,7 +12,8 @@
   ];
 
   var wsUi = {
-    selectedWfId: 'ipermit-permit-application'
+    selectedWfId: global.SOLARI_ENV === 'qa' ? 'ipermit-final-inspection' : 'ipermit-permit-application',
+    fiSubMode: 'simulation'
   };
 
   function esc(str) {
@@ -84,6 +85,69 @@
       '</tr>';
     }).join('');
 
+    var hasFiSim = Boolean(
+      wsUi.selectedWfId === 'ipermit-final-inspection' &&
+      global.SOLARI_ENV === 'qa' &&
+      Solari.Views.FiSimulator
+    );
+    var fiSubTabsHtml = hasFiSim
+      ? '<div class="am-tabs" style="margin-bottom:16px;">' +
+          '<button type="button" class="am-tab' + (wsUi.fiSubMode === 'simulation' ? ' active' : '') + '" data-action="ws-fi-mode" data-mode="simulation">🎓 Final Inspection Simulation (SOP FI02)</button>' +
+          '<button type="button" class="am-tab' + (wsUi.fiSubMode === 'queue' ? ' active' : '') + '" data-action="ws-fi-mode" data-mode="queue">📋 Production Queue Log</button>' +
+        '</div>'
+      : '';
+
+    var workspaceBodyHtml = (hasFiSim && wsUi.fiSubMode === 'simulation')
+      ? Solari.Views.FiSimulator.render(state)
+      : (
+        '<div class="grid-3" style="margin-bottom:16px;">' +
+          '<div class="card kpi-card"><div class="kpi-label">Active Queue Workflow</div><div class="kpi-value" style="font-size:20px;">' + esc(currentProj.name) + '</div><div class="kpi-meta">' + esc(currentProj.client) + ' · ' + esc(currentPb.sla) + '</div></div>' +
+          '<div class="card kpi-card"><div class="kpi-label">Processed Today (My Output)</div><div class="kpi-value tabular">' + todayMyCount + '</div><div class="kpi-meta">Cases / Packets completed today</div></div>' +
+          '<div class="card kpi-card"><div class="kpi-label">Queue Log Entries</div><div class="kpi-value tabular">' + logs.length + '</div><div class="kpi-meta">In ' + esc(currentPb.title) + '</div></div>' +
+        '</div>' +
+
+        '<div class="grid-main">' +
+          '<div class="card">' +
+            '<div class="card-header"><h2 class="card-title">Log Processed Item · ' + esc(currentPb.title) + '</h2></div>' +
+            '<form id="form-ws-log" style="display:flex; flex-direction:column; gap:12px;">' +
+              '<div class="grid-2">' +
+                '<div class="form-group"><label class="form-label" for="ws-case-num">Case / Permit / Invoice #</label><input id="ws-case-num" class="input tabular" type="text" placeholder="e.g., PERM-2026-4418" required /></div>' +
+                '<div class="form-group"><label class="form-label" for="ws-muni">Municipality / Reference</label><input id="ws-muni" class="input" type="text" placeholder="e.g., City of Austin TX" /></div>' +
+              '</div>' +
+              '<div class="grid-2">' +
+                '<div class="form-group"><label class="form-label" for="ws-status">Disposition Status</label>' +
+                  '<select id="ws-status" class="select">' +
+                    '<option value="Completed">Completed</option>' +
+                    '<option value="Submitted">Submitted</option>' +
+                    '<option value="Exception / Hold">Exception / Hold</option>' +
+                    '<option value="Escalated">Escalated</option>' +
+                  '</select>' +
+                '</div>' +
+                '<div class="form-group"><label class="form-label" for="ws-notes">Production Notes</label><input id="ws-notes" class="input" type="text" placeholder="Optional disposition summary or tracking #..." /></div>' +
+              '</div>' +
+              '<div class="modal-actions" style="justify-content:flex-start;">' +
+                '<button type="submit" class="btn btn-primary btn-sm">+ Log Completed Item</button>' +
+              '</div>' +
+            '</form>' +
+
+            '<div style="margin-top:16px;">' +
+              '<div class="field-label" style="margin-bottom:8px;">Standard Operating Checklist (' + esc(currentPb.title) + ')</div>' +
+              '<div style="display:flex; flex-direction:column; gap:6px;">' + checklistHtml + '</div>' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="card">' +
+            '<div class="card-header"><h2 class="card-title">Completed Queue Log (' + logs.length + ')</h2></div>' +
+            '<div class="table-wrap">' +
+              '<table>' +
+                '<thead><tr><th>Reference #</th><th>Municipality / Account</th><th>Agent</th><th>Logged</th><th>Disposition</th><th>Notes</th><th>Action</th></tr></thead>' +
+                '<tbody>' + (rowsHtml || '<tr><td colspan="7" class="empty-state">No items logged in ' + esc(currentPb.title) + ' yet.</td></tr>') + '</tbody>' +
+              '</table>' +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      );
+
     return '' +
       '<div class="page-header">' +
         '<div>' +
@@ -99,60 +163,16 @@
         '</div>' +
       '</div>' +
 
-      '<div class="am-tabs" style="margin-bottom:16px; flex-wrap:wrap;">' + tabsHtml + '</div>' +
-
-      '<div class="grid-3" style="margin-bottom:16px;">' +
-        '<div class="card kpi-card"><div class="kpi-label">Active Queue Workflow</div><div class="kpi-value" style="font-size:20px;">' + esc(currentProj.name) + '</div><div class="kpi-meta">' + esc(currentProj.client) + ' · ' + esc(currentPb.sla) + '</div></div>' +
-        '<div class="card kpi-card"><div class="kpi-label">Processed Today (My Output)</div><div class="kpi-value tabular">' + todayMyCount + '</div><div class="kpi-meta">Cases / Packets completed today</div></div>' +
-        '<div class="card kpi-card"><div class="kpi-label">Queue Log Entries</div><div class="kpi-value tabular">' + logs.length + '</div><div class="kpi-meta">In ' + esc(currentPb.title) + '</div></div>' +
-      '</div>' +
-
-      '<div class="grid-main">' +
-        '<div class="card">' +
-          '<div class="card-header"><h2 class="card-title">Log Processed Item · ' + esc(currentPb.title) + '</h2></div>' +
-          '<form id="form-ws-log" style="display:flex; flex-direction:column; gap:12px;">' +
-            '<div class="grid-2">' +
-              '<div class="form-group"><label class="form-label" for="ws-case-num">Case / Permit / Invoice #</label><input id="ws-case-num" class="input tabular" type="text" placeholder="e.g., PERM-2026-4418" required /></div>' +
-              '<div class="form-group"><label class="form-label" for="ws-muni">Municipality / Reference</label><input id="ws-muni" class="input" type="text" placeholder="e.g., City of Austin TX" /></div>' +
-            '</div>' +
-            '<div class="grid-2">' +
-              '<div class="form-group"><label class="form-label" for="ws-status">Disposition Status</label>' +
-                '<select id="ws-status" class="select">' +
-                  '<option value="Completed">Completed</option>' +
-                  '<option value="Submitted">Submitted</option>' +
-                  '<option value="Exception / Hold">Exception / Hold</option>' +
-                  '<option value="Escalated">Escalated</option>' +
-                '</select>' +
-              '</div>' +
-              '<div class="form-group"><label class="form-label" for="ws-notes">Production Notes</label><input id="ws-notes" class="input" type="text" placeholder="Optional disposition summary or tracking #..." /></div>' +
-            '</div>' +
-            '<div class="modal-actions" style="justify-content:flex-start;">' +
-              '<button type="submit" class="btn btn-primary btn-sm">+ Log Completed Item</button>' +
-            '</div>' +
-          '</form>' +
-
-          '<div style="margin-top:16px;">' +
-            '<div class="field-label" style="margin-bottom:8px;">Standard Operating Checklist (' + esc(currentPb.title) + ')</div>' +
-            '<div style="display:flex; flex-direction:column; gap:6px;">' + checklistHtml + '</div>' +
-          '</div>' +
-        '</div>' +
-
-        '<div class="card">' +
-          '<div class="card-header"><h2 class="card-title">Completed Queue Log (' + logs.length + ')</h2></div>' +
-          '<div class="table-wrap">' +
-            '<table>' +
-              '<thead><tr><th>Reference #</th><th>Municipality / Account</th><th>Agent</th><th>Logged</th><th>Disposition</th><th>Notes</th><th>Action</th></tr></thead>' +
-              '<tbody>' + (rowsHtml || '<tr><td colspan="7" class="empty-state">No items logged in ' + esc(currentPb.title) + ' yet.</td></tr>') + '</tbody>' +
-            '</table>' +
-          '</div>' +
-        '</div>' +
-      '</div>';
+      '<div class="am-tabs" style="margin-bottom:12px; flex-wrap:wrap;">' + tabsHtml + '</div>' +
+      fiSubTabsHtml +
+      workspaceBodyHtml;
   }
 
   Solari.Views = Solari.Views || {};
   Solari.Views.Workspace = {
     render: renderAgentWorkspace,
     selectWorkflow: function (wfId) { wsUi.selectedWfId = wfId; },
+    setFiMode: function (mode) { wsUi.fiSubMode = mode || 'simulation'; },
     getSelectedWorkflowId: function () { return wsUi.selectedWfId; }
   };
 })(window);

@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="qa.css" />
   <script>
+    window.SOLARI_ENV = 'qa';
     window.SOLARI_STORAGE_KEY = 'solari_workforce_qa_v1';
     window.SOLARI_AUTH_PROVIDER = 'clerk';
     var isHostedQa = Boolean(window.location && window.location.hostname === 'qa.solaristaffing.net');
@@ -309,6 +310,7 @@
   <script defer src="js/views/clients.js"></script>
   <script defer src="js/views/admin.js"></script>
   <script defer src="js/views/workspace.js"></script>
+  <script defer src="js/views/fi-simulator.js"></script>
   <script defer src="js/ui.js"></script>
   <script defer src="js/qa.js"></script>
   <script defer src="js/app.js"></script>

@@ -724,6 +724,48 @@
       check('Management workflows, 5th/20th Payroll cutoff, Calendar color codes & swaps, Timesheet RBAC, Recruitment contracts, Workspace & Chat pass',
         Boolean(allNewOk),
         'mgmt=' + mgmtList.length + ',cleanWos=' + cleanSeedWos.length + ',wo=' + autoWoNum + ',colors=' + [onTimeSt.color, lateSt.color, redSt.color, graySt.color, whiteSt.color].join('/') + ',del=' + Boolean(delScoped && delScoped.ok));
+
+      // Final Inspection SOP FI02 Simulator QA validation
+      var simApi = Solari.Views.FiSimulator;
+      var simOk = false;
+      var simDetail = 'missing';
+      if (simApi && Array.isArray(simApi.SCENARIOS) && simApi.SCENARIOS.length === 8) {
+        Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
+        Solari.Views.Workspace.setFiMode('simulation');
+        simApi.selectScenario('sim-anaheim-std');
+        simApi.markProbe('docs');
+        simApi.markProbe('ladder');
+        simApi.markProbe('access');
+        simApi.markProbe('dates');
+        simApi.setBottomUpOrder(simApi.BOTTOM_UP_EXPECTED);
+        var passRes = simApi.gradeSubmission({
+          readiness: 'proceed',
+          protocol: 'standard',
+          identity: 'ipermit',
+          channel: 'portal',
+          template: 'ho-ladder',
+          disclaimer: true
+        });
+        simApi.selectScenario('sim-hcd-mobile');
+        var failRes = simApi.gradeSubmission({
+          readiness: 'hold',
+          protocol: 'standard',
+          identity: 'ipermit',
+          channel: 'portal',
+          template: 'no-ladder',
+          disclaimer: false
+        });
+        Solari.UI.setView('agent-workspace');
+        var simHtml = document.getElementById('main-content').innerHTML;
+        var hasSimAttempt = (Solari.Store.getState().simAttempts || []).some(function (a) { return a.scenarioId === 'sim-anaheim-std' && a.score === 100; });
+        simOk = passRes.score === 100 && failRes.score < 50 && hasSimAttempt &&
+          simHtml.indexOf('Final Inspection Scheduler Simulation') !== -1 &&
+          simHtml.indexOf('Airtable Codebook Lookup') !== -1;
+        simDetail = 'scenarios=' + simApi.SCENARIOS.length + ',pass=' + passRes.score + ',fail=' + failRes.score + ',saved=' + hasSimAttempt;
+      }
+      check('QA Final Inspection SOP (FI02) Simulator renders, probes, grades 100%/fail & records scorecards',
+        Boolean(simOk),
+        simDetail);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
