@@ -583,11 +583,17 @@
       return { isLoginStatus: true, name: normalized, isCoaching: normalized === 'Coaching' };
     }
     var def = Solari.Data.BREAK_TYPES.find(function (b) { return b.id === mode; }) || Solari.Data.BREAK_TYPES[0];
+    var activeSeg = shift.segments && shift.segments.length ? shift.segments[shift.segments.length - 1] : null;
+    var activeProj = activeSeg && activeSeg.projectId ? getProjectById(activeSeg.projectId) : null;
+    var isFinalInspection = Boolean(
+      (activeSeg && activeSeg.projectId === 'ipermit-final-inspection') ||
+      (activeProj && String(activeProj.name || '').toLowerCase().indexOf('final inspection') !== -1)
+    );
     var brk = {
       id: uid('brk'),
       typeId: def.id,
       name: def.name,
-      paid: def.paid,
+      paid: isFinalInspection ? true : def.paid,
       isCoaching: !!def.isCoaching,
       expectedMinutes: def.expectedMinutes,
       startMs: now,

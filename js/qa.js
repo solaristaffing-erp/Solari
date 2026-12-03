@@ -344,6 +344,40 @@
         m.netWorkedMs === 7.5 * 3600000 && m.billableMs === 5.5 * 3600000 && Math.abs(m.revenue - 550) < 0.01,
         'net=7.5h, billable=5.5h, rev=$' + m.revenue.toFixed(2));
 
+      // Workflow-specific break rules, 8h billable cap per user, zero OT
+      var fiShift = {
+        id: 'qa-fi-cap',
+        employeeId: emp.id,
+        clockInMs: t0,
+        clockOutMs: t0 + 9 * 3600000, // 9h gross -> 8h billable cap, breaks paid
+        breaks: [
+          { id: 'fb1', typeId: 'lunch-30', name: 'Normal break', paid: false, startMs: t0 + 2 * 3600000, endMs: t0 + 3 * 3600000 },
+          { id: 'fb2', typeId: 'short-15', name: 'Normal break', paid: false, startMs: t0 + 5 * 3600000, endMs: t0 + 5 * 3600000 + 10 * 60000 }
+        ],
+        segments: [
+          { id: 'fs1', projectId: 'ipermit-final-inspection', billable: true, rate: 7, startMs: t0, endMs: t0 + 9 * 3600000 }
+        ]
+      };
+      var mFi = Solari.Time.getShiftMetrics(fiShift);
+      var audShift = {
+        id: 'qa-aud-lunch',
+        employeeId: emp.id,
+        clockInMs: t0,
+        clockOutMs: t0 + 9 * 3600000 + 10 * 60000, // 9h10m gross - 60m lunch = 8h10m net -> 8h billable cap
+        breaks: [
+          { id: 'ab1', typeId: 'jibble-break', name: 'Normal break', paid: false, startMs: t0 + 2 * 3600000, endMs: t0 + 2 * 3600000 + 10 * 60000 },
+          { id: 'ab2', typeId: 'jibble-break', name: 'Normal break', paid: false, startMs: t0 + 4 * 3600000, endMs: t0 + 5 * 3600000 }
+        ],
+        segments: [
+          { id: 'as1', projectId: 'ipermit-auditing', billable: true, rate: 7, startMs: t0, endMs: t0 + 9 * 3600000 + 10 * 60000 }
+        ]
+      };
+      var mAud = Solari.Time.getShiftMetrics(audShift);
+      check('Final Inspection breaks billable, Auditing lunch unpaid, 8h cap & 0 OT',
+        mFi.unpaidBreakMs === 0 && mFi.billableMs === 8 * 3600000 && mFi.overtimeMs === 0 &&
+        mAud.unpaidBreakMs === 3600000 && mAud.billableMs === 8 * 3600000 && mAud.overtimeMs === 0,
+        'fiBill=' + (mFi.billableMs / 3600000) + 'h, audUnpaid=' + (mAud.unpaidBreakMs / 60000) + 'm, audBill=' + (mAud.billableMs / 3600000) + 'h');
+
       // Timezone selection & punctuality
       Solari.Store.setTimezone('America/New_York');
       var nyKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), 'America/New_York');

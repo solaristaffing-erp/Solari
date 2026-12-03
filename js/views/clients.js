@@ -127,24 +127,30 @@
     var totalBillableMs = 0;
     var totalRevenue = 0;
 
-    state.shifts.forEach(function (sh) {
-      if (clientUi.billEmp !== 'All' && sh.employeeId !== clientUi.billEmp) return;
+    var filteredShifts = (state.shifts || []).filter(function (sh) {
+      if (clientUi.billEmp !== 'All' && sh.employeeId !== clientUi.billEmp) return false;
       var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
-      if (dk < minKey) return;
-      var emp = state.employees.find(function (e) { return e.id === sh.employeeId; }) || { name: sh.employeeId, hourlyRate: 95 };
-      var m = Solari.Time.getShiftMetrics(sh, now);
+      return dk >= minKey;
+    });
+    var cappedEntries = Solari.Time.getCappedShiftEntries
+      ? Solari.Time.getCappedShiftEntries(filteredShifts, tz, now)
+      : filteredShifts.map(function (sh) { return { shift: sh, metrics: Solari.Time.getShiftMetrics(sh, now), dayRatio: 1 }; });
 
-      (sh.segments || []).forEach(function (seg) {
+    cappedEntries.forEach(function (entry) {
+      var sh = entry.shift;
+      var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
+      var emp = state.employees.find(function (e) { return e.id === sh.employeeId; }) || { name: sh.employeeId, hourlyRate: 95 };
+      var m = entry.metrics;
+      var ratio = entry.dayRatio != null ? entry.dayRatio : 1;
+
+      (m.segmentMetrics || []).forEach(function (sm) {
+        var seg = sm.segment;
         var proj = Solari.Store.getProjectById(seg.projectId);
         if (clientUi.billClient !== 'All' && proj.client !== clientUi.billClient) return;
         if (clientUi.billProject !== 'All' && proj.id !== clientUi.billProject) return;
         if (!seg.billable) return;
 
-        var sEnd = seg.endMs || sh.clockOutMs || now;
-        var segDur = Math.max(0, sEnd - seg.startMs);
-        if (m.grossMs > 0 && m.unpaidBreakMs > 0) {
-          segDur = segDur * (m.netWorkedMs / m.grossMs);
-        }
+        var segDur = Math.max(0, (sm.billableMs || 0) * ratio);
         var fallbackRate = Number(emp.billableRate !== undefined ? emp.billableRate : emp.hourlyRate) || Number(seg.rate) || 0;
         var rate = Solari.Store.getEffectiveWorkflowRate
           ? Solari.Store.getEffectiveWorkflowRate(seg.projectId, fallbackRate)
@@ -499,17 +505,22 @@
 
       var mtdActualRev = 0;
       var mtdBillableHours = 0;
-      (state.shifts || []).forEach(function (sh) {
-        var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
-        if (dk.slice(0, 7) !== monthPrefix) return;
-        var m = Solari.Time.getShiftMetrics(sh, now);
+      var monthShifts = (state.shifts || []).filter(function (sh) {
+        return Solari.Time.getDateKeyInZone(sh.clockInMs, tz).slice(0, 7) === monthPrefix;
+      });
+      var cappedMonthEntries = Solari.Time.getCappedShiftEntries
+        ? Solari.Time.getCappedShiftEntries(monthShifts, tz, now)
+        : monthShifts.map(function (sh) { return { shift: sh, metrics: Solari.Time.getShiftMetrics(sh, now), dayRatio: 1 }; });
+      cappedMonthEntries.forEach(function (entry) {
+        var sh = entry.shift;
+        var m = entry.metrics;
+        var ratio = entry.dayRatio != null ? entry.dayRatio : 1;
         var emp = employees.find(function (e) { return e.id === sh.employeeId; }) || {};
-        (sh.segments || []).forEach(function (seg) {
+        (m.segmentMetrics || []).forEach(function (sm) {
+          var seg = sm.segment;
           var proj = Solari.Store.getProjectById(seg.projectId);
           if (!proj || proj.client !== client.name || !seg.billable) return;
-          var sEnd = seg.endMs || sh.clockOutMs || now;
-          var dur = Math.max(0, sEnd - seg.startMs);
-          if (m.grossMs > 0 && m.unpaidBreakMs > 0) dur = dur * (m.netWorkedMs / m.grossMs);
+          var dur = Math.max(0, (sm.billableMs || 0) * ratio);
           var hrs = dur / 3600000;
           var rate = Solari.Store.getEffectiveWorkflowRate
             ? Solari.Store.getEffectiveWorkflowRate(seg.projectId, Number(emp.billableRate || client.defaultRate || seg.rate || 0))

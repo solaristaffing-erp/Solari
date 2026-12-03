@@ -6,7 +6,7 @@
   var wfmFilter = {
     scheduleMode: 'weekly',
     scheduleOffset: 0,
-    payPeriod: '14d',
+    payPeriod: '30d',
     tsStatus: 'All',
     tsEmployeeId: 'All'
   };
@@ -543,14 +543,17 @@
 
     var shifts = getFilteredShifts(state);
 
-    var totals = Solari.Time.summarizeShifts(shifts, now);
+    var totals = Solari.Time.summarizeShifts(shifts, now, tz);
+    var cappedEntries = Solari.Time.getCappedShiftEntries ? Solari.Time.getCappedShiftEntries(shifts, tz, now) : null;
     var empOpts = '<option value="All">All Employees</option>' + state.employees.map(function (e) {
       return '<option value="' + esc(e.id) + '"' + (wfmFilter.tsEmployeeId === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';
     }).join('');
 
-    var rowsHtml = shifts.map(function (sh) {
+    var rowsHtml = shifts.map(function (sh, idx) {
       var emp = getEmployee(state, sh.employeeId);
-      var m = Solari.Time.getShiftMetrics(sh, now);
+      var entry = cappedEntries && cappedEntries[idx] ? cappedEntries[idx] : null;
+      var m = entry ? entry.metrics : Solari.Time.getShiftMetrics(sh, now);
+      var billMs = entry ? entry.billableMs : m.billableMs;
       var dateKey = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
       var primaryProj = sh.segments && sh.segments[0] ? getProject(sh.segments[0].projectId) : Solari.Data.PROJECTS[0];
       var status = sh.approvalStatus || 'Pending';
@@ -564,7 +567,7 @@
         '<td>' + esc(primaryProj.client) + '<div style="font-size:11.5px; color:var(--text-muted);">' + esc(primaryProj.name) + '</div></td>' +
         '<td class="tabular">' + esc(Solari.Time.formatDuration(m.unpaidBreakMs, false)) + ' unpaid</td>' +
         '<td class="tabular"><strong>' + esc(Solari.Time.formatDuration(m.netWorkedMs, false)) + '</strong></td>' +
-        '<td class="tabular">' + esc(Solari.Time.formatDuration(m.billableMs, false)) + '</td>' +
+        '<td class="tabular">' + esc(Solari.Time.formatDuration(billMs, false)) + '</td>' +
         '<td><span class="status-pill ' + statusBadge + '">' + esc(status) + '</span></td>' +
         '<td style="white-space:nowrap;">' +
           (canApprove && status !== 'Approved' ? '<button type="button" class="btn btn-emerald btn-xs" data-action="ts-approve" data-shift-id="' + esc(sh.id) + '">Approve</button> ' : '') +

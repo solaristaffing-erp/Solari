@@ -126,6 +126,57 @@
     return Math.max(0, end - start);
   }
 
+  var DAILY_BILLABLE_CAP_MS = 8 * 3600000;
+
+  function findSegmentForTime(segments, tsMs, fallbackEndMs) {
+    var list = segments || [];
+    for (var i = 0; i < list.length; i++) {
+      var s = list[i];
+      var sEnd = s.endMs || fallbackEndMs;
+      if (tsMs >= s.startMs && tsMs <= sEnd) return s;
+    }
+    return list[0] || null;
+  }
+
+  /**
+   * Break policy:
+   * - Final Inspection: all breaks count as paid & billable.
+   * - Auditing / Invoice: lunch/meal breaks (>= 25m or explicit lunch/meal type) are unpaid & non-billable.
+   */
+  function isBreakPaidForShift(brk, shift, refNowMs) {
+    if (!brk) return false;
+    var refNow = refNowMs || now();
+    var endMs = (shift && shift.clockOutMs) || refNow;
+    var seg = findSegmentForTime(shift && shift.segments, brk.startMs, endMs);
+    var projId = String((seg && seg.projectId) || '').toLowerCase();
+    var proj = (projId && Solari.Store && typeof Solari.Store.getProjectById === 'function')
+      ? Solari.Store.getProjectById(seg.projectId)
+      : null;
+    var wfName = String((proj && proj.name) || (seg && seg.projectName) || '').toLowerCase();
+
+    if (projId === 'ipermit-final-inspection' || wfName.indexOf('final inspection') !== -1) {
+      return true;
+    }
+    if (
+      projId === 'ipermit-auditing' ||
+      projId === 'ipermit-invoice' ||
+      wfName.indexOf('auditing') !== -1 ||
+      wfName.indexOf('invoice') !== -1
+    ) {
+      var brkEnd = brk.endMs || refNow;
+      var durMs = Math.max(0, brkEnd - brk.startMs);
+      var brkName = String(brk.name || '');
+      var isExplicitShort = /short|bio|15-min|10-min/i.test(brkName) || brk.typeId === 'short-15' || brk.typeId === 'bio-10';
+      var isLunchOrMeal =
+        brk.typeId === 'lunch-30' ||
+        brk.typeId === 'meal-60' ||
+        /lunch|meal/i.test(brkName) ||
+        (!isExplicitShort && durMs >= 25 * 60000);
+      return !isLunchOrMeal;
+    }
+    return Boolean(brk.paid);
+  }
+
   function getShiftMetrics(shift, nowMs) {
     var refNow = nowMs || now();
     var endMs = shift.clockOutMs || refNow;
@@ -142,7 +193,7 @@
       if (!brk.endMs) {
         activeBreak = brk;
       }
-      if (brk.paid) {
+      if (isBreakPaidForShift(brk, shift, refNow)) {
         paidBreakMs += dur;
       } else {
         unpaidBreakMs += dur;
@@ -155,6 +206,7 @@
     var billableMs = 0;
     var nonBillableMs = 0;
     var revenue = 0;
+    var segmentMetrics = [];
 
     var segments = shift.segments || [];
     if (segments.length === 0) {
@@ -168,15 +220,36 @@
           segUnpaidBreak += overlapMs(seg.startMs, sEnd, iv.startMs, iv.endMs);
         });
         var segNet = Math.max(0, segGross - segUnpaidBreak);
+        var segBillMs = 0;
+        var segRev = 0;
         if (seg.billable) {
+          segBillMs = segNet;
           billableMs += segNet;
           var effRate = (seg.projectId && Solari.Store && typeof Solari.Store.getEffectiveWorkflowRate === 'function')
             ? Solari.Store.getEffectiveWorkflowRate(seg.projectId, seg.rate)
             : (Number(seg.rate) || 0);
-          revenue += (segNet / 3600000) * effRate;
+          segRev = (segNet / 3600000) * effRate;
+          revenue += segRev;
         } else {
           nonBillableMs += segNet;
         }
+        segmentMetrics.push({
+          segment: seg,
+          netMs: segNet,
+          billableMs: segBillMs,
+          revenue: segRev
+        });
+      });
+    }
+
+    // Cap single-shift billable hours at 8h per user; record 0 OT.
+    if (billableMs > DAILY_BILLABLE_CAP_MS) {
+      var capRatio = DAILY_BILLABLE_CAP_MS / billableMs;
+      billableMs = DAILY_BILLABLE_CAP_MS;
+      revenue = revenue * capRatio;
+      segmentMetrics.forEach(function (sm) {
+        sm.billableMs = sm.billableMs * capRatio;
+        sm.revenue = sm.revenue * capRatio;
       });
     }
 
@@ -188,13 +261,47 @@
       netWorkedMs: netWorkedMs,
       billableMs: billableMs,
       nonBillableMs: nonBillableMs,
+      overtimeMs: 0,
       revenue: revenue,
+      segmentMetrics: segmentMetrics,
       activeBreak: activeBreak,
       isOpen: !shift.clockOutMs
     };
   }
 
-  function summarizeShifts(shifts, nowMs) {
+  /**
+   * Computes shift metrics while enforcing the 8-hour daily billable cap per user (0 OT).
+   */
+  function getCappedShiftEntries(shifts, timeZone, nowMs) {
+    var refNow = nowMs || now();
+    var tz = timeZone || 'America/Los_Angeles';
+    var usedByEmpDay = {};
+    var chronological = (shifts || []).slice().sort(function (a, b) {
+      return (a.clockInMs || 0) - (b.clockInMs || 0);
+    });
+    var cappedById = {};
+    chronological.forEach(function (sh) {
+      var m = getShiftMetrics(sh, refNow);
+      var dk = getDateKeyInZone(sh.clockInMs, tz);
+      var empDayKey = String(sh.employeeId || '') + '|' + dk;
+      var used = usedByEmpDay[empDayKey] || 0;
+      var remainingCap = Math.max(0, DAILY_BILLABLE_CAP_MS - used);
+      var dayRatio = m.billableMs > remainingCap && m.billableMs > 0 ? (remainingCap / m.billableMs) : 1;
+      var cappedBillMs = m.billableMs * dayRatio;
+      var cappedRev = m.revenue * dayRatio;
+      usedByEmpDay[empDayKey] = used + cappedBillMs;
+      cappedById[sh.id] = {
+        shift: sh,
+        metrics: m,
+        billableMs: cappedBillMs,
+        revenue: cappedRev,
+        dayRatio: dayRatio
+      };
+    });
+    return (shifts || []).map(function (sh) { return cappedById[sh.id]; });
+  }
+
+  function summarizeShifts(shifts, nowMs, timeZone) {
     var totals = {
       shiftCount: shifts.length,
       grossMs: 0,
@@ -204,18 +311,20 @@
       netWorkedMs: 0,
       billableMs: 0,
       nonBillableMs: 0,
+      overtimeMs: 0,
       revenue: 0
     };
-    shifts.forEach(function (sh) {
-      var m = getShiftMetrics(sh, nowMs);
+    var entries = getCappedShiftEntries(shifts, timeZone, nowMs);
+    entries.forEach(function (entry) {
+      var m = entry.metrics;
       totals.grossMs += m.grossMs;
       totals.paidBreakMs += m.paidBreakMs;
       totals.unpaidBreakMs += m.unpaidBreakMs;
       totals.totalBreakMs += m.totalBreakMs;
       totals.netWorkedMs += m.netWorkedMs;
-      totals.billableMs += m.billableMs;
+      totals.billableMs += entry.billableMs;
       totals.nonBillableMs += m.nonBillableMs;
-      totals.revenue += m.revenue;
+      totals.revenue += entry.revenue;
     });
     return totals;
   }
@@ -499,7 +608,9 @@
     getMinutesSinceMidnightInZone: getMinutesSinceMidnightInZone,
     formatDuration: formatDuration,
     formatHoursDecimal: formatHoursDecimal,
+    isBreakPaidForShift: isBreakPaidForShift,
     getShiftMetrics: getShiftMetrics,
+    getCappedShiftEntries: getCappedShiftEntries,
     summarizeShifts: summarizeShifts,
     getPreviousDaySummary: getPreviousDaySummary,
     isLateClockIn: isLateClockIn,

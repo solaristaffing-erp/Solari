@@ -1366,7 +1366,7 @@
         ? (sched.flexible ? ('Flex ' + (sched.targetHours || 8) + 'h') : (sched.start + '-' + sched.end))
         : ((emp.scheduledStart || '09:00') + ' Scheduled');
       var workedHrs = m.netWorkedMs / 3600000;
-      var overtimeHrs = Math.max(0, workedHrs - 8);
+      var overtimeHrs = 0; // No OT recorded; billing capped at 8h per user/day
       return [
         emp.employeeId || emp.id,
         emp.name,
