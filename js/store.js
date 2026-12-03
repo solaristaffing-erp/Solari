@@ -28,9 +28,10 @@
   function normalizeState(parsed) {
     var seed = Solari.Data.createSeedState();
     var arrayKeys = [
-      'schedules', 'announcements', 'clientTools', 'compensationRequests',
-      'auditTrail', 'requisitions', 'candidates', 'crmStages', 'crmDeals',
-      'workorders', 'customWorkflows', 'customClients', 'deletedWorkflowIds', 'notifications'
+      'schedules', 'scheduleSwaps', 'announcements', 'clientTools', 'compensationRequests',
+      'auditTrail', 'requisitions', 'candidates', 'contracts', 'workspaceLogs', 'chatMessages',
+      'crmStages', 'crmDeals', 'workorders', 'customWorkflows', 'customClients',
+      'deletedWorkflowIds', 'notifications'
     ];
     arrayKeys.forEach(function (k) {
       if (!Array.isArray(parsed[k])) parsed[k] = seed[k] || [];
@@ -256,7 +257,14 @@
 
   function getProjectById(projectId) {
     var list = getAllProjects();
-    return list.find(function (p) { return p.id === projectId; }) || list[0];
+    var mgmt = Solari.Data.SOLARI_MANAGEMENT_WORKFLOWS || [];
+    return list.find(function (p) { return p.id === projectId; }) ||
+      mgmt.find(function (p) { return p.id === projectId; }) ||
+      list[0];
+  }
+
+  function getSolariManagementWorkflows() {
+    return (Solari.Data.SOLARI_MANAGEMENT_WORKFLOWS || []).slice();
   }
 
   function getEffectiveWorkflowRate(projectId, fallbackRate) {
@@ -432,6 +440,38 @@
 
   function isManagerialView() {
     return hasPermission('view_team_timesheets') || hasPermission('view_pto_team') || hasPermission('view_access_management');
+  }
+
+  function isManagerOrUp() {
+    var roles = getEffectiveRoles();
+    return roles.some(function (r) {
+      return r === 'Manager' || r === 'Director' || r === 'Executive' || r === 'Admin' || r === 'CEO';
+    });
+  }
+
+  function isSupervisorOrUp() {
+    var roles = getEffectiveRoles();
+    return roles.some(function (r) {
+      return r === 'Supervisor' || r === 'Manager' || r === 'Director' || r === 'Executive' || r === 'HR' || r === 'Admin' || r === 'CEO';
+    });
+  }
+
+  function isHomeTeamExempt() {
+    return isManagerOrUp();
+  }
+
+  function getVisibleEmployeesForHome(targetEmp) {
+    var s = getState();
+    var active = targetEmp || getActiveEmployee();
+    if (isHomeTeamExempt()) return (s.employees || []).slice();
+    var myName = String((active && active.name) || '').trim().toLowerCase();
+    var myId = active ? active.id : '';
+    return (s.employees || []).filter(function (e) {
+      if (!e) return false;
+      if (e.id === myId) return true;
+      var mgr = String(e.manager || '').trim().toLowerCase();
+      return Boolean((myName && mgr === myName) || (myId && e.managerId === myId));
+    });
   }
 
   function setRolePreview(roleId) {
@@ -873,10 +913,12 @@
     return { ok: true, status: nextStatus };
   }
 
-  function deleteUser(employeeId) {
+  function deleteUser(employeeId, options) {
     var s = getState();
-    if (!hasPermission('delete_users')) {
-      return { ok: false, error: 'Only Admin can permanently delete user profiles.' };
+    var opts = options || {};
+    var canDelete = hasPermission('delete_users') || (opts.fromLifecycle && hasPermission('edit_employees'));
+    if (!canDelete) {
+      return { ok: false, error: 'Manager and up or Admin clearance required to delete records.' };
     }
     if (s.employees.length <= 1) {
       return { ok: false, error: 'Cannot delete the only remaining user.' };
@@ -892,6 +934,8 @@
       pendingDeletedEmployeeIds.push(employeeId);
     }
     s.shifts = s.shifts.filter(function (sh) { return sh.employeeId !== employeeId; });
+    s.schedules = (s.schedules || []).filter(function (sc) { return sc.employeeId !== employeeId; });
+    s.scheduleSwaps = (s.scheduleSwaps || []).filter(function (sw) { return sw.employeeId !== employeeId; });
     s.ptoRequests = s.ptoRequests.filter(function (r) { return r.employeeId !== employeeId; });
     s.notifications = s.notifications.filter(function (n) { return n.employeeId !== employeeId; });
     if (s.activeEmployeeId === employeeId) {
@@ -899,7 +943,7 @@
     }
     emitAction('deleteUser', emp.name);
     notifyListeners();
-    return { ok: true };
+    return { ok: true, deletedName: emp.name };
   }
 
   function buildPrevDayMessage(employee, summary) {
@@ -1293,12 +1337,60 @@
       stage: payload.stage || 'Applied',
       interviewStatus: payload.interviewStatus || 'Application Received',
       score: payload.score || '—',
+      resumeName: (payload.resumeName || '').trim(),
+      resumeData: payload.resumeData || '',
+      contract: null,
       appliedDate: Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone)
     };
     if (!c.name) return null;
     s.candidates.unshift(c);
+    emitAction('addCandidate', c.name);
     notifyListeners();
     return c;
+  }
+
+  function deleteCandidate(candId) {
+    var s = getState();
+    var before = (s.candidates || []).length;
+    s.candidates = (s.candidates || []).filter(function (c) { return c.id !== candId; });
+    if (s.candidates.length === before) return false;
+    emitAction('deleteCandidate', candId);
+    notifyListeners();
+    return true;
+  }
+
+  function saveCandidateContract(candId, payload) {
+    var s = getState();
+    s.contracts = s.contracts || [];
+    var cand = (s.candidates || []).find(function (c) { return c.id === candId; });
+    if (!cand) return null;
+    var contract = {
+      id: uid('ctr'),
+      candidateId: cand.id,
+      candidateName: cand.name,
+      candidateEmail: cand.email || '',
+      roleTitle: (payload.roleTitle || 'Contractor Specialist').trim(),
+      client: (payload.client || 'iPermit').trim(),
+      skillset: payload.skillset || 'Non-Voice',
+      salaryOffered: Number(payload.salaryOffered) || 32000,
+      includeInternetStipend: !!payload.includeInternetStipend,
+      internetStipendAmount: payload.includeInternetStipend ? (Number(payload.internetStipendAmount) || 1500) : 0,
+      startDate: payload.startDate || Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
+      companyRep: (payload.companyRep || getActiveEmployee().name).trim(),
+      signedByCandidate: (payload.signedByCandidate || '').trim(),
+      signedAt: payload.signedByCandidate ? nowMs() : null,
+      status: payload.signedByCandidate ? 'Signed' : 'Pending Signature',
+      createdAt: nowMs()
+    };
+    cand.contract = contract;
+    if (contract.status === 'Signed' && cand.stage === 'Offer') {
+      cand.stage = 'Hired';
+      cand.interviewStatus = 'Contract Signed · Ready for Onboarding';
+    }
+    s.contracts = [contract].concat((s.contracts || []).filter(function (x) { return x.candidateId !== cand.id; }));
+    emitAction('saveContract', cand.name + ' (' + contract.status + ')');
+    notifyListeners();
+    return contract;
   }
 
   function addRequisition(payload) {
@@ -1311,13 +1403,50 @@
       client: payload.client || 'iPermit',
       location: payload.location || 'Iloilo, PH',
       openings: Number(payload.openings) || 1,
-      status: 'Open',
+      skillset: payload.skillset === 'Voice' ? 'Voice' : 'Non-Voice',
+      salaryOffered: Number(payload.salaryOffered) || 32000,
+      includeInternetStipend: !!payload.includeInternetStipend,
+      internetStipendAmount: payload.includeInternetStipend ? (Number(payload.internetStipendAmount) || 1500) : 0,
+      resumeAttachmentName: (payload.resumeAttachmentName || '').trim(),
+      resumeAttachmentData: payload.resumeAttachmentData || '',
+      status: payload.status || 'Open',
       hiringManager: payload.hiringManager || getActiveEmployee().name
     };
     if (!r.title) return null;
     s.requisitions.unshift(r);
+    emitAction('addRequisition', r.title);
     notifyListeners();
     return r;
+  }
+
+  function updateRequisition(reqId, patch) {
+    var s = getState();
+    var r = (s.requisitions || []).find(function (item) { return item.id === reqId; });
+    if (!r || !patch) return null;
+    if (patch.title !== undefined && String(patch.title).trim()) r.title = String(patch.title).trim();
+    if (patch.client !== undefined) r.client = String(patch.client || 'iPermit').trim();
+    if (patch.location !== undefined) r.location = String(patch.location || '').trim();
+    if (patch.openings !== undefined) r.openings = Math.max(1, Number(patch.openings) || 1);
+    if (patch.skillset !== undefined) r.skillset = patch.skillset === 'Voice' ? 'Voice' : 'Non-Voice';
+    if (patch.salaryOffered !== undefined) r.salaryOffered = Math.max(0, Number(patch.salaryOffered) || 0);
+    if (patch.includeInternetStipend !== undefined) r.includeInternetStipend = !!patch.includeInternetStipend;
+    if (patch.internetStipendAmount !== undefined) r.internetStipendAmount = Math.max(0, Number(patch.internetStipendAmount) || 0);
+    if (patch.resumeAttachmentName !== undefined) r.resumeAttachmentName = String(patch.resumeAttachmentName || '').trim();
+    if (patch.resumeAttachmentData !== undefined) r.resumeAttachmentData = patch.resumeAttachmentData || '';
+    if (patch.status !== undefined) r.status = patch.status;
+    emitAction('updateRequisition', r.title);
+    notifyListeners();
+    return r;
+  }
+
+  function deleteRequisition(reqId) {
+    var s = getState();
+    var before = (s.requisitions || []).length;
+    s.requisitions = (s.requisitions || []).filter(function (r) { return r.id !== reqId; });
+    if (s.requisitions.length === before) return false;
+    emitAction('deleteRequisition', reqId);
+    notifyListeners();
+    return true;
   }
 
   function moveCrmDealStage(dealId, stage) {
@@ -1359,22 +1488,46 @@
     return true;
   }
 
+  function generateNextWoNumber(dependability, status) {
+    var s = getState();
+    var depMap = {
+      'Core Dedicated': 'COR',
+      'Flexible': 'FLX',
+      'Project Fixed-Term': 'PRJ',
+      'Standard': 'STD'
+    };
+    var stMap = {
+      'Draft': 'DRF',
+      'Pending Approval': 'PND',
+      'Pending Client Signature': 'PND',
+      'Executed': 'EXE'
+    };
+    var dCode = depMap[dependability] || 'STD';
+    var sCode = stMap[status] || 'DRF';
+    var nextSeq = String((s.workorders || []).length + 1).padStart(3, '0');
+    return 'WO-' + dCode + '-' + sCode + '-' + nextSeq;
+  }
+
   function addWorkorder(payload) {
     var s = getState();
     s.workorders = s.workorders || [];
-    var woNum = String(payload.woNumber || (s.workorders.length + 11));
+    var dep = payload.dependability || 'Core Dedicated';
+    var woStatus = payload.status || 'Pending Client Signature';
+    var woNum = String(payload.woNumber || generateNextWoNumber(dep, woStatus));
     var wo = {
       id: uid('wo'),
       woNumber: woNum,
-      headerTitle: 'Work Order # ' + woNum + '  |  ' + (payload.companyName || 'Fair Trade Outsourcing, Inc.') + ' & ' + (payload.clientName || 'Client'),
+      dependability: dep,
+      dependentOnWoId: payload.dependentOnWoId || '',
+      headerTitle: 'Work Order # ' + woNum + '  |  ' + (payload.companyName || 'Solari Staffing') + ' & ' + (payload.clientName || 'Client'),
       date: payload.date || Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
-      clientName: payload.clientName || 'Acme Healthcare Corp.',
-      companyName: payload.companyName || 'Fair Trade Outsourcing, Inc.',
+      clientName: payload.clientName || 'Client',
+      companyName: payload.companyName || 'Solari Staffing',
       incorporatedInto: payload.incorporatedInto || 'That MASTER SERVICE AGREEMENT for DEDICATED STAFF ("Agreement") between the parties',
-      originalContractDated: payload.originalContractDated || 'November 11, 2022',
+      originalContractDated: payload.originalContractDated || 'March 14, 2024',
       deliveryCenter: payload.deliveryCenter || 'Philippines',
       revokesNote: payload.revokesNote || ('WO # ' + woNum),
-      workflowsIntro: 'Fair Trade Outsourcing ("FTO") shall execute the following Client workorders, as agent for and on behalf of client, under its existing contract with Client as referenced above. These workflows shall be:',
+      workflowsIntro: 'Solari Staffing shall execute the following Client workorders, as agent for and on behalf of client, under its existing contract with Client as referenced above. These workflows shall be:',
       workflows: payload.workflows || [],
       kpis: Array.isArray(payload.kpis) ? payload.kpis : [],
       billingContact: payload.billingContact || '',
@@ -1385,21 +1538,173 @@
       staffRows: payload.staffRows || [],
       termsCompliance: payload.termsCompliance || '• Comply with applicable client data privacy and security policies.',
       termsNotAuthorized: payload.termsNotAuthorized || 'N/A',
-      termsSchedule: payload.termsSchedule || '• Operations schedule mutually agreed between Client and FTO.',
+      termsSchedule: payload.termsSchedule || '• Operations schedule mutually agreed between Client and Solari.',
       termsSuperseding: 'When in conflict, the contract shall always precede this Work Order.',
-      termsMisc: 'Work order # is sequential against prior work orders; the original contract signed contained the first work order/scope of work.',
-      executionCompanyRep: payload.executionCompanyRep || 'Mike Dershowitz, CEO',
-      executionCompanySigned: payload.executionCompanySigned || 'Mike Dershowitz (Signed)',
+      termsMisc: 'Work order # is auto-generated from dependability tier and lifecycle status.',
+      executionCompanyRep: payload.executionCompanyRep || getActiveEmployee().name,
+      executionCompanySigned: payload.executionCompanySigned || (getActiveEmployee().name + ' (Signed)'),
       executionCompanyDate: payload.date || Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
       executionClientRep: payload.executionClientRep || 'Client Authorized Representative',
-      executionClientSigned: '',
-      executionClientDate: '',
-      status: 'Pending Client Signature'
+      executionClientSigned: woStatus === 'Executed' ? ((payload.signatoryName || payload.executionClientRep || 'Client') + ' (Signed)') : '',
+      executionClientDate: woStatus === 'Executed' ? (payload.date || Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone)) : '',
+      status: woStatus
     };
     s.workorders.unshift(wo);
     emitAction('addWorkorder', 'WO #' + woNum + ' (' + wo.clientName + ')');
     notifyListeners();
     return wo;
+  }
+
+  function deleteWorkorder(woId) {
+    var s = getState();
+    var before = (s.workorders || []).length;
+    s.workorders = (s.workorders || []).filter(function (w) { return w.id !== woId; });
+    if (s.workorders.length === before) return false;
+    emitAction('deleteWorkorder', woId);
+    notifyListeners();
+    return true;
+  }
+
+  function requestScheduleSwap(payload) {
+    var s = getState();
+    s.scheduleSwaps = s.scheduleSwaps || [];
+    var reqEmp = s.employees.find(function (e) { return e.id === (payload.employeeId || getActiveEmployee().id); }) || getActiveEmployee();
+    var targetEmp = payload.targetEmployeeId ? s.employees.find(function (e) { return e.id === payload.targetEmployeeId; }) : null;
+    var sw = {
+      id: uid('swap'),
+      scheduleId: payload.scheduleId || '',
+      dateKey: payload.dateKey || Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
+      employeeId: reqEmp.id,
+      employeeName: reqEmp.name,
+      type: payload.type === 'Swap' ? 'Swap' : 'Coverage',
+      targetEmployeeId: targetEmp ? targetEmp.id : '',
+      targetEmployeeName: targetEmp ? targetEmp.name : 'Open Pool',
+      reason: (payload.reason || '').trim() || 'Shift coverage request',
+      status: 'Pending',
+      createdAt: nowMs()
+    };
+    s.scheduleSwaps.unshift(sw);
+    emitAction('requestScheduleSwap', sw.employeeName + ' (' + sw.type + ' · ' + sw.dateKey + ')');
+    notifyListeners();
+    return sw;
+  }
+
+  function updateScheduleSwapStatus(swapId, status) {
+    var s = getState();
+    var sw = (s.scheduleSwaps || []).find(function (x) { return x.id === swapId; });
+    if (!sw) return null;
+    sw.status = status;
+    if (status === 'Approved') {
+      var sched = (s.schedules || []).find(function (sc) {
+        return (sw.scheduleId && sc.id === sw.scheduleId) || (sc.employeeId === sw.employeeId && sc.dateKey === sw.dateKey);
+      });
+      if (sched && sw.targetEmployeeId) {
+        var peerSched = sw.type === 'Swap'
+          ? (s.schedules || []).find(function (sc) { return sc.employeeId === sw.targetEmployeeId && sc.dateKey === sw.dateKey; })
+          : null;
+        if (peerSched) {
+          peerSched.employeeId = sw.employeeId;
+        }
+        sched.employeeId = sw.targetEmployeeId;
+      }
+    }
+    emitAction('updateScheduleSwap', sw.employeeName + ' -> ' + status);
+    notifyListeners();
+    return sw;
+  }
+
+  function addManualShiftBatch(employeeId, dates, options) {
+    var list = Array.isArray(dates) ? dates.filter(Boolean) : [];
+    var created = [];
+    var s = getState();
+    var tz = (options && options.timezone) || s.selectedTimezone;
+    list.forEach(function (dateKey) {
+      var startMs = Solari.Time.zonedDateTimeToMs(dateKey, (options && options.startTime) || '09:00', tz);
+      var endMs = Solari.Time.zonedDateTimeToMs(dateKey, (options && options.endTime) || '17:30', tz);
+      if (endMs <= startMs) endMs += 86400000;
+      var sh = addManualShift(employeeId, {
+        clockInMs: startMs,
+        clockOutMs: endMs,
+        projectId: options && options.projectId,
+        unpaidBreakMinutes: options && options.unpaidBreakMinutes,
+        billable: options && options.billable,
+        note: (options && options.note) || ''
+      });
+      if (sh) created.push(sh);
+    });
+    return created;
+  }
+
+  function addWorkspaceLog(payload) {
+    var s = getState();
+    s.workspaceLogs = s.workspaceLogs || [];
+    var active = getActiveEmployee();
+    var item = {
+      id: uid('ws'),
+      employeeId: (payload && payload.employeeId) || active.id,
+      employeeName: active.name,
+      workflowId: (payload && payload.workflowId) || 'ipermit-permit-application',
+      caseNumber: String((payload && payload.caseNumber) || '').trim(),
+      municipality: String((payload && payload.municipality) || '').trim(),
+      status: (payload && payload.status) || 'Completed',
+      notes: String((payload && payload.notes) || '').trim(),
+      checklistDone: Number(payload && payload.checklistDone) || 4,
+      createdAt: nowMs()
+    };
+    if (!item.caseNumber) return null;
+    s.workspaceLogs.unshift(item);
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: active.id,
+      action: 'Workspace Item Logged',
+      detail: item.caseNumber + ' (' + (getProjectById(item.workflowId).name) + ' · ' + item.status + ')',
+      actor: active.name,
+      at: nowMs()
+    });
+    emitAction('workspaceLog', item.caseNumber);
+    notifyListeners();
+    return item;
+  }
+
+  function updateWorkspaceLogStatus(logId, status) {
+    var s = getState();
+    var item = (s.workspaceLogs || []).find(function (l) { return l.id === logId; });
+    if (!item) return null;
+    item.status = status;
+    notifyListeners();
+    return item;
+  }
+
+  function deleteWorkspaceLog(logId) {
+    var s = getState();
+    s.workspaceLogs = (s.workspaceLogs || []).filter(function (l) { return l.id !== logId; });
+    notifyListeners();
+  }
+
+  function sendChatMessage(payload) {
+    var s = getState();
+    s.chatMessages = s.chatMessages || [];
+    var sender = getActiveEmployee();
+    var text = String((payload && payload.text) || '').trim();
+    if (!text) return null;
+    var msg = {
+      id: uid('msg'),
+      channel: (payload && payload.channel) || 'general',
+      fromId: sender.id,
+      fromName: sender.name,
+      fromInitials: sender.initials,
+      toId: (payload && payload.toId) || '',
+      text: text,
+      at: nowMs()
+    };
+    s.chatMessages.push(msg);
+    if (s.chatMessages.length > 250) {
+      s.chatMessages = s.chatMessages.slice(-250);
+    }
+    emitAction('chat', sender.name + ': ' + text.slice(0, 40));
+    notifyListeners();
+    return msg;
   }
 
   function signWorkorderClient(woId, signerName) {
@@ -1511,9 +1816,13 @@
       shifts: s.shifts || [],
       ptoRequests: s.ptoRequests || [],
       schedules: s.schedules || [],
+      scheduleSwaps: s.scheduleSwaps || [],
       announcements: s.announcements || [],
       requisitions: s.requisitions || [],
       candidates: s.candidates || [],
+      contracts: s.contracts || [],
+      workspaceLogs: s.workspaceLogs || [],
+      chatMessages: s.chatMessages || [],
       crmDeals: s.crmDeals || [],
       workorders: s.workorders || [],
       notifications: s.notifications || [],
@@ -1826,6 +2135,7 @@
     updateClient: updateClient,
     getAllProjects: getAllProjects,
     getProjectById: getProjectById,
+    getSolariManagementWorkflows: getSolariManagementWorkflows,
     getEffectiveWorkflowRate: getEffectiveWorkflowRate,
     updateWorkflow: updateWorkflow,
     deleteWorkflow: deleteWorkflow,
@@ -1844,6 +2154,10 @@
     getPrimaryEffectiveRole: getPrimaryEffectiveRole,
     hasPermission: hasPermission,
     isManagerialView: isManagerialView,
+    isManagerOrUp: isManagerOrUp,
+    isSupervisorOrUp: isSupervisorOrUp,
+    isHomeTeamExempt: isHomeTeamExempt,
+    getVisibleEmployeesForHome: getVisibleEmployeesForHome,
     toggleUserRole: toggleUserRole,
     toggleUserStatus: toggleUserStatus,
     deleteUser: deleteUser,
@@ -1878,17 +2192,30 @@
     addScheduleShift: addScheduleShift,
     addScheduleBatch: addScheduleBatch,
     deleteScheduleShift: deleteScheduleShift,
+    requestScheduleSwap: requestScheduleSwap,
+    updateScheduleSwapStatus: updateScheduleSwapStatus,
+    addManualShiftBatch: addManualShiftBatch,
     addCompensationRequest: addCompensationRequest,
     updateCompensationStatus: updateCompensationStatus,
     addAnnouncement: addAnnouncement,
     moveCandidateStage: moveCandidateStage,
     addCandidate: addCandidate,
+    deleteCandidate: deleteCandidate,
+    saveCandidateContract: saveCandidateContract,
     addRequisition: addRequisition,
+    updateRequisition: updateRequisition,
+    deleteRequisition: deleteRequisition,
     moveCrmDealStage: moveCrmDealStage,
     addCrmDeal: addCrmDeal,
     addCrmStage: addCrmStage,
+    generateNextWoNumber: generateNextWoNumber,
     addWorkorder: addWorkorder,
+    deleteWorkorder: deleteWorkorder,
     signWorkorderClient: signWorkorderClient,
+    addWorkspaceLog: addWorkspaceLog,
+    updateWorkspaceLogStatus: updateWorkspaceLogStatus,
+    deleteWorkspaceLog: deleteWorkspaceLog,
+    sendChatMessage: sendChatMessage,
     syncAuthenticatedUser: syncAuthenticatedUser,
     configureCloudSync: configureCloudSync,
     applyRemoteState: applyRemoteState,

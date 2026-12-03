@@ -356,6 +356,135 @@
     return guessUtc - offsetMs;
   }
 
+  function getCutoffPeriod(refNowMs, timeZone) {
+    var tz = timeZone || 'Asia/Manila';
+    var todayKey = getDateKeyInZone(refNowMs || now(), tz);
+    var parts = todayKey.split('-').map(Number);
+    var y = parts[0];
+    var m = parts[1];
+    var d = parts[2];
+    var mmStr = String(m).padStart(2, '0');
+    var startKey, endKey, paydayKey;
+    if (d <= 15) {
+      startKey = y + '-' + mmStr + '-01';
+      endKey = y + '-' + mmStr + '-15';
+      paydayKey = y + '-' + mmStr + '-20';
+    } else {
+      var lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      startKey = y + '-' + mmStr + '-16';
+      endKey = y + '-' + mmStr + '-' + String(lastDay).padStart(2, '0');
+      var nextM = m === 12 ? 1 : m + 1;
+      var nextY = m === 12 ? y + 1 : y;
+      paydayKey = nextY + '-' + String(nextM).padStart(2, '0') + '-05';
+    }
+    var workdays = 0;
+    var cur = startKey;
+    while (cur <= endKey) {
+      if (!isWeekendDateKey(cur)) workdays++;
+      cur = shiftDateKey(cur, 1);
+    }
+    return {
+      todayKey: todayKey,
+      startKey: startKey,
+      endKey: endKey,
+      paydayKey: paydayKey,
+      workdays: Math.max(10, workdays),
+      label: formatDateKeyReadable(startKey).replace(/,\s*\d{4}$/, '') + ' – ' + formatDateKeyReadable(endKey).replace(/,\s*\d{4}$/, ''),
+      paydayLabel: formatDateKeyReadable(paydayKey).replace(/,\s*\d{4}$/, '')
+    };
+  }
+
+  function computeCutoffPayroll(employees, shifts, ptoRequests, refNowMs, timeZone) {
+    var ref = refNowMs || now();
+    var tz = timeZone || 'Asia/Manila';
+    var period = getCutoffPeriod(ref, tz);
+    var totalEarnedPhp = 0;
+    var totalSemiMonthlyCap = 0;
+    var totalHoursInCutoff = 0;
+    var perEmployee = {};
+
+    (employees || []).forEach(function (emp) {
+      if (!emp || emp.status === 'Terminated' || emp.status === 'Revoked') return;
+      var monthlyPhp = Number(emp.monthlyCompensation || emp.monthlySalary || 32000);
+      var semiMonthlyCap = monthlyPhp / 2;
+      var targetHours = period.workdays * 8;
+      var empShifts = (shifts || []).filter(function (sh) {
+        if (sh.employeeId !== emp.id) return false;
+        var dk = getDateKeyInZone(sh.clockInMs, tz);
+        return dk >= period.startKey && dk <= period.endKey;
+      });
+      var empNetHours = summarizeShifts(empShifts, ref).netWorkedMs / 3600000;
+      var empPtoHours = 0;
+      (ptoRequests || []).forEach(function (req) {
+        if (req.employeeId !== emp.id || req.status !== 'Approved') return;
+        if (req.endDate >= period.startKey && req.startDate <= period.endKey) {
+          empPtoHours += Number(req.hours || 0);
+        }
+      });
+      var hourlyEquiv = semiMonthlyCap / Math.max(1, targetHours);
+      var earnedPhp = Math.min(semiMonthlyCap, Math.round((empNetHours + empPtoHours) * hourlyEquiv * 100) / 100);
+      totalEarnedPhp += earnedPhp;
+      totalSemiMonthlyCap += semiMonthlyCap;
+      totalHoursInCutoff += empNetHours;
+      perEmployee[emp.id] = {
+        earnedPhp: earnedPhp,
+        semiMonthlyCap: semiMonthlyCap,
+        hours: Math.round(empNetHours * 100) / 100
+      };
+    });
+
+    return {
+      period: period,
+      totalEarnedPhp: Math.round(totalEarnedPhp * 100) / 100,
+      totalSemiMonthlyCap: Math.round(totalSemiMonthlyCap * 100) / 100,
+      totalHoursInCutoff: Math.round(totalHoursInCutoff * 100) / 100,
+      perEmployee: perEmployee
+    };
+  }
+
+  function computeScheduleCellStatus(emp, schedItem, dateKey, shifts, ptoRequests, todayKey, refNowMs, timeZone) {
+    var tz = timeZone || 'Asia/Manila';
+    if (isDateOnApprovedPto(ptoRequests, emp.id, dateKey)) {
+      return { color: 'pto', label: 'Approved PTO' };
+    }
+    var dayShifts = (shifts || []).filter(function (sh) {
+      return sh.employeeId === emp.id && getDateKeyInZone(sh.clockInMs, tz) === dateKey;
+    });
+    if (schedItem) {
+      if (dayShifts.length) {
+        if (schedItem.flexible) {
+          return { color: 'green', label: 'Clocked In' };
+        }
+        var earliest = dayShifts.reduce(function (minSh, cur) {
+          return cur.clockInMs < minSh.clockInMs ? cur : minSh;
+        }, dayShifts[0]);
+        var late = isLateClockIn(earliest.clockInMs, schedItem.start || emp.scheduledStart || '09:00', tz);
+        return late
+          ? { color: 'orange', label: 'Late (>10m)' }
+          : { color: 'green', label: 'On Time' };
+      }
+      if (dateKey < todayKey) {
+        return { color: 'red', label: 'Missed / No Clock-In' };
+      }
+      if (dateKey === todayKey) {
+        var curMins = getMinutesSinceMidnightInZone(refNowMs || now(), tz);
+        var eParts = String(schedItem.end || '18:00').split(':').map(Number);
+        var endMins = (eParts[0] || 18) * 60 + (eParts[1] || 0);
+        if (curMins > endMins) {
+          return { color: 'red', label: 'Missed / No Clock-In' };
+        }
+      }
+      return { color: 'white', label: 'Upcoming Schedule' };
+    }
+    if (dayShifts.length) {
+      return { color: 'green', label: 'Logged Shift' };
+    }
+    if (dateKey < todayKey) {
+      return { color: 'gray', label: 'Past Date' };
+    }
+    return { color: 'white', label: 'Future / Off' };
+  }
+
   Solari.Time = {
     now: now,
     setClockOffsetMs: setClockOffsetMs,
@@ -377,6 +506,9 @@
     isWeekendDateKey: isWeekendDateKey,
     isDateOnApprovedPto: isDateOnApprovedPto,
     computePtoBalance: computePtoBalance,
+    getCutoffPeriod: getCutoffPeriod,
+    computeCutoffPayroll: computeCutoffPayroll,
+    computeScheduleCellStatus: computeScheduleCellStatus,
     zonedDateTimeToMs: zonedDateTimeToMs
   };
 })(window);

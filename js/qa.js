@@ -302,8 +302,8 @@
       var newUser = Solari.Store.addEmployee({ name: 'RBAC Test User', roles: ['Supervisor'], selectAfterAdd: false });
       var adminDeleteUser = newUser && Solari.Store.deleteUser(newUser.id).ok;
       Solari.Store.setRolePreview(null);
-      check('RBAC enforces all 7 access levels, CEO limits, and Admin user management',
-        Solari.Data.ACCESS_ROLES.length === 7 && agentDenied && ceoCanViewAccess && ceoBlockedAdmin && adminGrantHr && adminDeleteUser);
+      check('RBAC enforces all 9 access levels (incl. Director & Executive), CEO limits, and Admin user management',
+        Solari.Data.ACCESS_ROLES.length === 9 && agentDenied && ceoCanViewAccess && ceoBlockedAdmin && adminGrantHr && adminDeleteUser);
 
       // Clock in -> switch segment -> break -> end break -> clock out
       var sh = Solari.Store.clockIn(emp.id, { projectId: 'ipermit-permit-application', billable: true, note: 'QA Test' });
@@ -607,6 +607,15 @@
         billingContact: 'ap@northstar.test',
         accountOwner: 'JP Zapanta'
       });
+      var qaIpermitWo = Solari.Store.addWorkorder({
+        clientName: 'iPermit',
+        dependability: 'Core Dedicated',
+        status: 'Executed',
+        staffRows: [
+          { num: 1, workflow: 'Permit Application', ftes: 3, location: 'Philippines', minHoursWk: 120, hourlyRate: 105.00, monthlyBudget: 54495.00, billingPeriod: 'monthly', startDate: '12/1/2026' },
+          { num: 2, workflow: 'Auditing', ftes: 2, location: 'Philippines', minHoursWk: 80, hourlyRate: 95.00, monthlyBudget: 32870.00, billingPeriod: 'monthly', startDate: '12/1/2026' }
+        ]
+      });
       Solari.Store.setRolePreview('Admin');
       Solari.UI.setView('client-profiles');
       var cpHtmlBeforeRate = document.getElementById('main-content').innerHTML;
@@ -632,6 +641,7 @@
         cpHtml.indexOf('MTD Actual Pacing') !== -1 &&
         Math.round(rateCheckShift.revenue) === 240 &&
         billHtml.indexOf('Timesheet →') !== -1;
+      if (qaIpermitWo) Solari.Store.deleteWorkorder(qaIpermitWo.id);
       Solari.Store.setRolePreview(null);
 
       check('WVA removed, Clock-In/Timeclock hide per-workflow rates & scope to assigned workflows, and Client Profiles compute FTE/estimates',
@@ -649,6 +659,71 @@
       check('Clerk auto-provisioning API & Overview button render for unlinked employees',
         Boolean(typeof Solari.Store.provisionClerkUser === 'function' && provPromise && typeof provPromise.then === 'function' && hasProvisionBtn),
         'api=' + (typeof Solari.Store.provisionClerkUser === 'function') + ',btn=' + hasProvisionBtn);
+
+      // Verify Solari Management workflows, Running Payroll cutoff (5th & 20th), Schedule status colors + Swaps, Timesheets gating, Recruitment CRUD/Contracts, Workorder clean/delete, Workspace & Chat
+      var mgmtList = Solari.Store.getSolariManagementWorkflows ? Solari.Store.getSolariManagementWorkflows() : [];
+      var mgmtProj = Solari.Store.getProjectById('solari-mgmt-ops');
+      var cleanSeedWos = Solari.Data.createSeedState({ withDemo: true }).workorders;
+      var cutoff = Solari.Time.getCutoffPeriod(Solari.Time.now(), 'Asia/Manila');
+      var payrollCalc = Solari.Time.computeCutoffPayroll([emp], Solari.Store.getState().shifts, [], Solari.Time.now(), 'Asia/Manila');
+      var autoWoNum = Solari.Store.generateNextWoNumber('Core Dedicated', 'Executed');
+
+      // Home scoping & Timesheets gating (Supervisor vs Manager/Director/Executive)
+      Solari.Store.setRolePreview('Supervisor');
+      var supExempt = Solari.Store.isHomeTeamExempt();
+      var supCanApprove = Solari.Store.isSupervisorOrUp();
+      Solari.UI.setView('wfm-timesheets');
+      var supTsHtml = document.getElementById('main-content').innerHTML;
+      Solari.Store.setRolePreview('Director');
+      var dirExempt = Solari.Store.isHomeTeamExempt();
+      var dirCanEditEmp = Solari.Store.isManagerOrUp();
+      Solari.UI.setView('wfm-timesheets');
+      var dirTsHtml = document.getElementById('main-content').innerHTML;
+      Solari.Store.setRolePreview(null);
+
+      // Schedule color rules & swaps
+      var pastKey = Solari.Time.shiftDateKey(nyKey, -2);
+      var futureKey2 = Solari.Time.shiftDateKey(nyKey, 3);
+      var onTimeSt = Solari.Time.computeScheduleCellStatus(emp, { dateKey: nyKey, start: '09:00', end: '18:00' }, nyKey, [{ employeeId: emp.id, clockInMs: Solari.Time.zonedDateTimeToMs(nyKey, '09:05', 'America/New_York') }], [], nyKey, Solari.Time.now(), 'America/New_York');
+      var lateSt = Solari.Time.computeScheduleCellStatus(emp, { dateKey: nyKey, start: '09:00', end: '18:00' }, nyKey, [{ employeeId: emp.id, clockInMs: Solari.Time.zonedDateTimeToMs(nyKey, '09:15', 'America/New_York') }], [], nyKey, Solari.Time.now(), 'America/New_York');
+      var redSt = Solari.Time.computeScheduleCellStatus(emp, { dateKey: pastKey, start: '09:00', end: '18:00' }, pastKey, [], [], nyKey, Solari.Time.now(), 'America/New_York');
+      var graySt = Solari.Time.computeScheduleCellStatus(emp, null, pastKey, [], [], nyKey, Solari.Time.now(), 'America/New_York');
+      var whiteSt = Solari.Time.computeScheduleCellStatus(emp, { dateKey: futureKey2, start: '09:00', end: '18:00' }, futureKey2, [], [], nyKey, Solari.Time.now(), 'America/New_York');
+      var swReq = Solari.Store.requestScheduleSwap({ employeeId: emp.id, dateKey: futureKey2, type: 'Coverage', reason: 'QA swap check' });
+      Solari.Store.updateScheduleSwapStatus(swReq.id, 'Approved');
+
+      // Recruitment skillset/stipend/edit/delete/contract + Workspace + Chat + Delete Record
+      var qaReq = Solari.Store.addRequisition({ title: 'QA Voice Spec', skillset: 'Voice', salaryOffered: 40000, includeInternetStipend: true, internetStipendAmount: 1500 });
+      Solari.Store.updateRequisition(qaReq.id, { skillset: 'Non-Voice' });
+      var qaCand = Solari.Store.addCandidate({ name: 'Contract Cand', email: 'cc@test.local', reqId: qaReq.id, resumeName: 'cv.pdf' });
+      var ctr = Solari.Store.saveCandidateContract(qaCand.id, { salaryOffered: 40000, signedByCandidate: 'Contract Cand' });
+      Solari.Store.deleteCandidate(qaCand.id);
+      Solari.Store.deleteRequisition(qaReq.id);
+
+      var wsLog = Solari.Store.addWorkspaceLog({ workflowId: 'ipermit-final-inspection', caseNumber: 'FI-101', status: 'Completed' });
+      Solari.UI.setView('agent-workspace');
+      var wsHtml = document.getElementById('main-content').innerHTML;
+      var chatMsg = Solari.Store.sendChatMessage({ channel: 'general', text: 'QA Ping' });
+      Solari.UI.setView('emp-chat');
+      var chatHtml = document.getElementById('main-content').innerHTML;
+
+      Solari.Store.setRolePreview('Manager');
+      var delScoped = Solari.Store.deleteUser(scopedEmp.id, { fromLifecycle: true });
+      Solari.Store.setRolePreview(null);
+
+      var allNewOk = mgmtList.length >= 5 && mgmtProj && mgmtProj.client === 'Solari Management' &&
+        cleanSeedWos.length === 0 && (cutoff.paydayKey.endsWith('-05') || cutoff.paydayKey.endsWith('-20')) &&
+        typeof payrollCalc.totalEarnedPhp === 'number' && autoWoNum.indexOf('WO-COR-EXE-') === 0 &&
+        !supExempt && supCanApprove && supTsHtml.indexOf('Est. Billable Revenue') === -1 &&
+        dirExempt && dirCanEditEmp && dirTsHtml.indexOf('Est. Billable Revenue') !== -1 &&
+        onTimeSt.color === 'green' && lateSt.color === 'orange' && redSt.color === 'red' && graySt.color === 'gray' && whiteSt.color === 'white' &&
+        swReq.status === 'Approved' && ctr && ctr.status === 'Signed' &&
+        wsLog && wsHtml.indexOf('Final Inspection') !== -1 && wsHtml.indexOf('Permit Application') !== -1 &&
+        chatMsg && chatHtml.indexOf('QA Ping') !== -1 && delScoped && delScoped.ok;
+
+      check('Management workflows, 5th/20th Payroll cutoff, Calendar color codes & swaps, Timesheet RBAC, Recruitment contracts, Workspace & Chat pass',
+        Boolean(allNewOk),
+        'mgmt=' + mgmtList.length + ',cleanWos=' + cleanSeedWos.length + ',wo=' + autoWoNum + ',colors=' + [onTimeSt.color, lateSt.color, redSt.color, graySt.color, whiteSt.color].join('/') + ',del=' + Boolean(delScoped && delScoped.ok));
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

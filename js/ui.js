@@ -92,7 +92,7 @@
   }
 
   function isViewAllowed(view) {
-    if (view === 'home' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'notifications') return true;
+    if (view === 'home' || view === 'agent-workspace' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'emp-chat' || view === 'notifications') return true;
     if (view === 'emp-directory') return Solari.Store.hasPermission('view_employees');
     if (view === 'emp-add') return Solari.Store.hasPermission('add_users');
     if (view === 'emp-recruitment') return Solari.Store.hasPermission('view_recruitment');
@@ -301,6 +301,8 @@
 
     if (currentView === 'home') {
       main.innerHTML = Solari.Views.Home.render(state);
+    } else if (currentView === 'agent-workspace') {
+      main.innerHTML = Solari.Views.Workspace.render(state);
     } else if (currentView === 'wfm-timeclock') {
       main.innerHTML = Solari.Views.WFM.renderTimeclock(state);
     } else if (currentView === 'wfm-schedules') {
@@ -313,6 +315,8 @@
       main.innerHTML = Solari.Views.Employees.renderAddEmployee(state);
     } else if (currentView === 'emp-recruitment') {
       main.innerHTML = Solari.Views.Employees.renderRecruitment(state);
+    } else if (currentView === 'emp-chat') {
+      main.innerHTML = Solari.Views.Employees.renderTeamChat(state);
     } else if (currentView === 'client-profiles') {
       main.innerHTML = Solari.Views.Clients.renderClientProfiles(state);
     } else if (currentView === 'crm-pipeline') {

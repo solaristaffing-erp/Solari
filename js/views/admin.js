@@ -29,8 +29,8 @@
     var headerHtml =
       '<div class="page-header">' +
         '<div>' +
-          '<h1 class="page-title">Access Management</h1>' +
-          '<p class="page-subtitle">Administer directory users, assign 7 access levels (Agent, Supervisor, Manager, HR, QA, Admin, CEO), and review permissions &amp; limitations.</p>' +
+          '<h1 class="page-title">Access Level · User Management</h1>' +
+          '<p class="page-subtitle">Administer directory users, assign access levels (Agent, Supervisor, Manager, Director, Executive, HR, QA, Admin, CEO), and review role permissions.</p>' +
         '</div>' +
         '<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">' +
           '<div class="am-tabs">' +
@@ -102,10 +102,11 @@
         '<td class="tabular" style="font-size:12.5px; color:var(--text-secondary);">' + esc(createdStr) + '</td>' +
         '<td>' + roleBadges + '</td>' +
         '<td style="white-space:nowrap;">' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-action="am-select-user" data-emp-id="' + esc(emp.id) + '">' + (isSelected ? 'Inspecting' : 'Configure Roles') + '</button> ' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="provision-clerk-user" data-emp-id="' + esc(emp.id) + '" title="Provision Clerk Login &amp; Invite Email">✉</button> ' +
           (canRevoke
-            ? '<button type="button" class="btn ' + (isRevoked ? 'btn-emerald' : 'btn-secondary') + ' btn-xs" data-action="am-toggle-status" data-emp-id="' + esc(emp.id) + '">' + (isRevoked ? 'Restore' : 'Revoke') + '</button>'
+            ? '<button type="button" class="btn ' + (isRevoked ? 'btn-emerald' : 'btn-secondary') + ' btn-xs" data-action="am-toggle-status" data-emp-id="' + esc(emp.id) + '">' + (isRevoked ? 'Restore' : 'Revoke') + '</button> '
             : '') +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="am-select-user" data-emp-id="' + esc(emp.id) + '" title="Role &amp; Access Settings">' + (isSelected ? 'Inspecting' : '⚙ Roles') + '</button>' +
         '</td>' +
       '</tr>';
     }).join('');

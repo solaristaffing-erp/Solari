@@ -72,6 +72,67 @@
     { id: 'ipermit-permit-application', client: 'iPermit', name: 'Permit Application', defaultBillable: true, rate: 105 }
   ];
 
+  var SOLARI_MANAGEMENT_WORKFLOWS = [
+    { id: 'solari-mgmt-ops', client: 'Solari Management', name: 'Operations & Shift Oversight', defaultBillable: false, rate: 0, internal: true },
+    { id: 'solari-mgmt-coaching', client: 'Solari Management', name: 'Coaching & Performance 1:1', defaultBillable: false, rate: 0, internal: true },
+    { id: 'solari-mgmt-training', client: 'Solari Management', name: 'Training & Calibration', defaultBillable: false, rate: 0, internal: true },
+    { id: 'solari-mgmt-huddle', client: 'Solari Management', name: 'Team Huddle & Admin Sync', defaultBillable: false, rate: 0, internal: true },
+    { id: 'solari-mgmt-hr', client: 'Solari Management', name: 'HR, Recruitment & Onboarding', defaultBillable: false, rate: 0, internal: true }
+  ];
+
+  var WORKSPACE_PLAYBOOKS = {
+    'ipermit-final-inspection': {
+      title: 'Final Inspection',
+      sla: '24h Turnaround · >= 97% QA',
+      steps: [
+        'Verify field inspector sign-off and photo evidence',
+        'Cross-check closed permit packet against municipal checklist',
+        'Upload final inspection clearance & closeout certificate',
+        'Update iPermit status to Inspection Completed'
+      ]
+    },
+    'ipermit-invoice': {
+      title: 'Invoice',
+      sla: 'Same-Day Billing Reconciliation',
+      steps: [
+        'Reconcile municipal permit & review fee schedule',
+        'Verify PO / work order reference and client billing contact',
+        'Generate and transmit invoice packet in billing portal',
+        'Log invoice number and remittance tracking status'
+      ]
+    },
+    'ipermit-auditing': {
+      title: 'Auditing',
+      sla: '12+ Audits / Day · >= 99% Accuracy',
+      steps: [
+        'Audit parcel, owner, and contractor fields against local code',
+        'Inspect required stamps, expirations, and attachment legibility',
+        'Flag compliance defects or missing municipal forms',
+        'Record Audit Pass or Exception Hold disposition'
+      ]
+    },
+    'ipermit-mailing': {
+      title: 'Mailing',
+      sla: 'Same-Day Certified Dispatch',
+      steps: [
+        'Verify municipality street/PO Box destination & recipient desk',
+        'Prepare certified mail / courier manifest & fee check enclosure',
+        'Attach carrier tracking number to the permit case record',
+        'Confirm dispatch timestamp in mailing queue'
+      ]
+    },
+    'ipermit-permit-application': {
+      title: 'Permit Application',
+      sla: '15+ Files / Day · >= 98% First-Pass Rate',
+      steps: [
+        'Validate applicant entity, license numbers & site scope',
+        'Populate municipal jurisdiction permit intake application',
+        'Attach engineered drawings, COI, and authorization letters',
+        'Submit packet and log official jurisdiction tracking # '
+      ]
+    }
+  };
+
   var PTO_TYPES = [
     { id: 'vacation', label: 'Paid Time Off (PTO)', annualHours: 56, capDays: 7, ratePerCycle: 3, noticeDays: 14 },
     { id: 'sick', label: 'Sick Leave (SL)', annualHours: 40, capDays: 5, ratePerCycle: 1.5, noticeDays: 0 }
@@ -107,41 +168,89 @@
       actionCount: 10,
       permissions: [
         'clock_self', 'take_breaks', 'request_pto', 'view_own_timesheet', 'view_own_alerts',
-        'view_team_timesheets', 'view_attendance', 'manage_schedules', 'dispatch_alerts', 'log_manual_shift'
+        'view_team_timesheets', 'view_attendance', 'manage_schedules', 'approve_timesheets', 'dispatch_alerts', 'log_manual_shift'
       ],
       actions: [
         'All Agent actions plus WFM Schedules roster assignment across timezones',
-        'View team timesheets and log manual shifts for missed punches',
-        'Dispatch previous-day total hours notifications to agents'
+        'View and approve/reject team logged timesheets and log manual shifts',
+        'Dispatch previous-day total hours notifications and swap schedule coverage'
       ],
       limitations: [
-        'Cannot approve/decline PTO or approve payroll timesheets',
-        'Cannot toggle billable rates, edit CRM deals, or create Workorders',
-        'Cannot add, revoke, or delete users in Access Management'
+        'Cannot view Est. billable revenue or client billing rates',
+        'Cannot approve/decline PTO or edit Client CRM / Workorders',
+        'Cannot edit employee directory profiles or access User Management'
       ]
     },
     {
       id: 'Manager',
       name: 'Manager',
       badgeClass: 'role-manager',
-      description: 'Operations & Delivery Manager control over schedules, timesheet approvals, billables, and team hiring.',
-      viewCount: 10,
-      actionCount: 15,
+      description: 'Operations & Delivery Manager control over schedules, timesheet approvals, billables, revenue, and employee profiles.',
+      viewCount: 11,
+      actionCount: 17,
       permissions: [
         'clock_self', 'take_breaks', 'request_pto', 'view_own_timesheet', 'view_own_alerts',
         'view_team_timesheets', 'view_attendance', 'manage_schedules', 'approve_timesheets',
-        'view_pto_team', 'approve_pto', 'edit_billable', 'log_manual_shift', 'delete_shift',
-        'dispatch_alerts', 'view_employees', 'add_users', 'view_recruitment', 'view_billables', 'view_crm'
+        'view_pto_team', 'approve_pto', 'edit_billable', 'view_revenue', 'log_manual_shift', 'delete_shift',
+        'dispatch_alerts', 'view_employees', 'edit_employees', 'add_users', 'view_recruitment', 'manage_recruitment',
+        'view_billables', 'view_crm'
       ],
       actions: [
-        'Approve / Reject timesheets and Approve / Decline team PTO requests',
-        'Assign team schedules, toggle billable status, and view Billables & Pipeline CRM',
-        'View Employee Directory, manage Recruitment candidates, and onboard employees'
+        'Unrestricted Home team visibility, Schedules, Timesheet approvals, and Est. billable revenue',
+        'Edit any employee profile, manage Recruitment requisitions/candidates & contracts',
+        'Manage Client Profiles, Billables, and onboard directory users'
       ],
       limitations: [
-        'Cannot revoke/delete user profiles in Access Management',
-        'Cannot grant or revoke Admin, HR, or CEO access levels',
-        'Cannot sign executive Workorders'
+        'Cannot grant or revoke Admin, Executive, Director, or CEO access levels',
+        'Cannot sign executive Workorders or permanently purge User Management logins'
+      ]
+    },
+    {
+      id: 'Director',
+      name: 'Director',
+      badgeClass: 'role-director',
+      description: 'Senior Operations Director with full org-wide team visibility, billable revenue analytics, CRM, and User Management access.',
+      viewCount: 12,
+      actionCount: 20,
+      permissions: [
+        'clock_self', 'take_breaks', 'request_pto', 'view_own_timesheet', 'view_own_alerts',
+        'view_team_timesheets', 'view_attendance', 'manage_schedules', 'approve_timesheets',
+        'view_pto_team', 'approve_pto', 'edit_billable', 'view_revenue', 'log_manual_shift', 'delete_shift',
+        'dispatch_alerts', 'view_employees', 'edit_employees', 'view_recruitment', 'manage_recruitment',
+        'post_announcements', 'view_crm', 'manage_crm', 'view_billables', 'view_workorders', 'manage_workorders',
+        'view_access_management', 'add_users', 'revoke_users', 'manage_business_roles'
+      ],
+      actions: [
+        'Org-wide Home presence, Est. billable revenue, Client Profiles, CRM, and Workorders',
+        'Full Employee Profile editing, Recruitment contracts, and PTO/Timesheet approvals',
+        'Open Access Level User Management to add/revoke users and assign operational roles'
+      ],
+      limitations: [
+        'Cannot grant or revoke Admin or CEO system roles'
+      ]
+    },
+    {
+      id: 'Executive',
+      name: 'Executive',
+      badgeClass: 'role-executive',
+      description: 'Executive Leadership visibility across org-wide revenue, active logins, Workorders, Recruitment, and User Management.',
+      viewCount: 12,
+      actionCount: 20,
+      permissions: [
+        'clock_self', 'take_breaks', 'request_pto', 'view_own_timesheet', 'view_own_alerts',
+        'view_team_timesheets', 'view_attendance', 'manage_schedules', 'approve_timesheets',
+        'view_pto_team', 'approve_pto', 'edit_billable', 'view_revenue', 'log_manual_shift', 'delete_shift',
+        'dispatch_alerts', 'view_employees', 'edit_employees', 'view_recruitment', 'manage_recruitment',
+        'post_announcements', 'view_crm', 'manage_crm', 'view_billables', 'view_workorders', 'manage_workorders',
+        'view_access_management', 'add_users', 'revoke_users', 'manage_business_roles'
+      ],
+      actions: [
+        'Exempt executive visibility of all logged-in employees, activities, and revenue KPIs',
+        'Execute Workorders, approve leaves/timesheets, and govern operational roles',
+        'Full access to Recruitment Hub, Client Profiles, Pipeline CRM, and User Management'
+      ],
+      limitations: [
+        'Separation of duties: cannot purge Admin/CEO user profiles without Admin clearance'
       ]
     },
     {
@@ -149,12 +258,12 @@
       name: 'HR',
       badgeClass: 'role-hr',
       description: 'People Operations governance for Employee Directory, Recruitment Hub, PTO, announcements, and onboarding.',
-      viewCount: 9,
-      actionCount: 13,
+      viewCount: 10,
+      actionCount: 15,
       permissions: [
         'clock_self', 'take_breaks', 'request_pto', 'view_own_timesheet', 'view_own_alerts',
         'view_attendance', 'view_pto_team', 'approve_pto', 'dispatch_alerts',
-        'view_employees', 'view_recruitment', 'manage_recruitment', 'post_announcements',
+        'view_employees', 'edit_employees', 'view_recruitment', 'manage_recruitment', 'post_announcements',
         'view_access_management', 'add_users', 'revoke_users'
       ],
       actions: [
@@ -199,15 +308,15 @@
       permissions: [
         'clock_self', 'take_breaks', 'request_pto', 'view_own_timesheet', 'view_own_alerts',
         'view_team_timesheets', 'view_attendance', 'manage_schedules', 'approve_timesheets',
-        'view_pto_team', 'approve_pto', 'edit_billable', 'log_manual_shift', 'delete_shift',
-        'dispatch_alerts', 'view_employees', 'view_recruitment', 'manage_recruitment',
+        'view_pto_team', 'approve_pto', 'edit_billable', 'view_revenue', 'log_manual_shift', 'delete_shift',
+        'dispatch_alerts', 'view_employees', 'edit_employees', 'view_recruitment', 'manage_recruitment',
         'post_announcements', 'view_crm', 'manage_crm', 'view_billables', 'view_workorders',
         'manage_workorders', 'view_access_management', 'add_users', 'revoke_users',
         'manage_all_roles', 'delete_users'
       ],
       actions: [
         'Full access to all Home, WFM, Employee Management, and Client Management modules',
-        'Add users, grant/revoke any of the 7 access levels, and revoke/restore/delete profiles',
+        'Add users, grant/revoke any access level, and revoke/restore/delete profiles',
         'Create/manage Workorders, Pipeline CRM deals, Billables, and system resets'
       ],
       limitations: [
@@ -219,13 +328,13 @@
       name: 'CEO',
       badgeClass: 'role-ceo',
       description: 'Executive visibility across org-wide revenue, CRM pipeline, Workorders, headcount, and business roles.',
-      viewCount: 11,
-      actionCount: 18,
+      viewCount: 12,
+      actionCount: 20,
       permissions: [
         'clock_self', 'take_breaks', 'request_pto', 'view_own_timesheet', 'view_own_alerts',
         'view_team_timesheets', 'view_attendance', 'manage_schedules', 'approve_timesheets',
-        'view_pto_team', 'approve_pto', 'edit_billable', 'dispatch_alerts',
-        'view_employees', 'view_recruitment', 'post_announcements',
+        'view_pto_team', 'approve_pto', 'edit_billable', 'view_revenue', 'dispatch_alerts',
+        'view_employees', 'edit_employees', 'view_recruitment', 'manage_recruitment', 'post_announcements',
         'view_crm', 'manage_crm', 'view_billables', 'view_workorders', 'manage_workorders',
         'view_access_management', 'add_users', 'manage_business_roles'
       ],
@@ -357,12 +466,16 @@
       shifts: [],
       ptoRequests: [],
       schedules: [],
+      scheduleSwaps: [],
       announcements: [],
       clientTools: [],
       compensationRequests: [],
       auditTrail: [],
       requisitions: [],
       candidates: [],
+      contracts: [],
+      workspaceLogs: [],
+      chatMessages: [],
       crmStages: ['Lead In', 'Contact Made', 'Proposal Sent', 'Negotiation', 'Won', 'Lost'],
       crmDeals: [],
       workorders: [],
@@ -1024,44 +1137,7 @@
       { id: 'deal-5', title: 'iPermit WO #12 — Dedicated Permitting Renewal', client: 'iPermit', value: 87365, stage: 'Won', closeDate: dateKeyOffset(-3, defaultTz), owner: 'Mike Dershowitz', activity: 'Executed & Live' }
     ];
 
-    var workorders = [
-      {
-        id: 'wo-12',
-        woNumber: '12',
-        headerTitle: 'Work Order # 12  |  Fair Trade Outsourcing, Inc. & iPermit',
-        date: '11/15/2026',
-        clientName: 'iPermit',
-        companyName: 'Fair Trade Outsourcing, Inc.',
-        incorporatedInto: 'That MASTER SERVICE AGREEMENT for DEDICATED STAFF ("Agreement") between the parties',
-        originalContractDated: 'March 14, 2024',
-        deliveryCenter: 'Philippines',
-        revokesNote: 'WO # 12 (Active Scope — Municipal Permitting Pod)',
-        workflowsIntro: 'Fair Trade Outsourcing ("FTO") shall execute the following Client workorders, as agent for and on behalf of client, under its existing contract with Client as referenced above. These workflows shall be:',
-        workflows: [
-          { num: 1, name: 'Permit Application', branch: 'Manila - Remote', rate: '$105/hour', prodKpi: '15 files/day', qualKpi: '98%', otherKpi: 'Attendance KPI 95%' },
-          { num: 2, name: 'Auditing', branch: 'Iloilo', rate: '$95/hour', prodKpi: '12 audits/day', qualKpi: '99%', otherKpi: 'Attendance KPI 95%' },
-          { num: 3, name: 'Final Inspection', branch: 'Iloilo', rate: '$95/hour', prodKpi: '24 hr SLA', qualKpi: '97%', otherKpi: 'Attendance KPI 95%' }
-        ],
-        penalties: 'SLA breach across two consecutive monthly billing cycles triggers remediation review within 15 business days.',
-        staffIntro: 'We\'ll provide the following staff with the following skills, and rates:',
-        staffRows: [
-          { num: 1, workflow: 'Permit Application', ftes: 3, location: 'Philippines', minHoursWk: 120, hourlyRate: 105.00, monthlyBudget: 54495.00, billingPeriod: 'monthly', startDate: '12/1/2026' },
-          { num: 2, workflow: 'Auditing', ftes: 2, location: 'Philippines', minHoursWk: 80, hourlyRate: 95.00, monthlyBudget: 32870.00, billingPeriod: 'monthly', startDate: '12/1/2026' }
-        ],
-        termsCompliance: '• Strict adherence to municipal privacy policies and document retention schedules.',
-        termsNotAuthorized: 'N/A',
-        termsSchedule: '• Standard Operations: 8:00 AM - 5:00 PM PST (Philippines), Mon - Fri',
-        termsSuperseding: 'When in conflict, the contract shall always precede this Work Order.',
-        termsMisc: 'Work order # is sequential against prior work orders.',
-        executionCompanyRep: 'Mike Dershowitz, CEO',
-        executionCompanySigned: 'Mike Dershowitz (Signed)',
-        executionCompanyDate: '11/15/2026',
-        executionClientRep: 'Claire Bennett, VP of Permitting',
-        executionClientSigned: 'Claire Bennett (Signed)',
-        executionClientDate: '11/16/2026',
-        status: 'Executed'
-      }
-    ];
+    var workorders = [];
 
     return {
       version: 3,
@@ -1078,12 +1154,18 @@
       shifts: shifts,
       ptoRequests: ptoRequests,
       schedules: schedules,
+      scheduleSwaps: [],
       announcements: announcements,
       clientTools: clientTools,
       compensationRequests: compensationRequests,
       auditTrail: auditTrail,
       requisitions: requisitions,
       candidates: candidates,
+      contracts: [],
+      workspaceLogs: [],
+      chatMessages: [
+        { id: 'msg-welcome', channel: 'general', fromId: 'emp-maya', fromName: 'Abigail Rodrigo', toId: '', text: 'Welcome to Solari Internal Team Chat! Use this channel for shift handoffs and floor support.', at: Date.now() - 3600000 }
+      ],
       crmStages: crmStages,
       crmDeals: crmDeals,
       workorders: workorders,
@@ -1101,6 +1183,8 @@
     BREAK_TYPES: BREAK_TYPES,
     CLIENTS: CLIENTS,
     PROJECTS: PROJECTS,
+    SOLARI_MANAGEMENT_WORKFLOWS: SOLARI_MANAGEMENT_WORKFLOWS,
+    WORKSPACE_PLAYBOOKS: WORKSPACE_PLAYBOOKS,
     PTO_TYPES: PTO_TYPES,
     ACCESS_ROLES: ACCESS_ROLES,
     localTimezone: localTz,

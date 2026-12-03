@@ -276,6 +276,7 @@
           '<tr><th>Delivery Center</th><td>' + esc(wo.deliveryCenter) + '</td></tr>' +
           (wo.billingContact ? '<tr><th>Client Billing Contact</th><td>' + esc(wo.billingContact) + '</td></tr>' : '') +
           '<tr><th>Work order ("WO") #/SOW # (WO#/SOW# this revokes)</th><td>' + esc(wo.revokesNote) + '</td></tr>' +
+          (wo.dependability ? '<tr><th>Dependability / Staffing Tier</th><td>' + esc(wo.dependability) + '</td></tr>' : '') +
         '</tbody>' +
       '</table>' +
 
@@ -353,7 +354,10 @@
 
   function renderWorkorders(state) {
     var list = state.workorders || [];
-    var canManage = Solari.Store.hasPermission('manage_workorders');
+    var canManage = Solari.Store.hasPermission('manage_workorders') || (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp());
+    if (clientUi.selectedWoId && !list.some(function (w) { return w.id === clientUi.selectedWoId; })) {
+      clientUi.selectedWoId = list.length ? list[0].id : null;
+    }
     if (!clientUi.selectedWoId && list.length) clientUi.selectedWoId = list[0].id;
     var selectedWo = list.find(function (w) { return w.id === clientUi.selectedWoId; }) || list[0];
 
@@ -362,13 +366,17 @@
       var budget = (w.staffRows || []).reduce(function (s, r) { return s + Number(r.monthlyBudget || 0); }, 0);
       var isSel = selectedWo && selectedWo.id === w.id;
       return '<tr' + (isSel ? ' style="background:var(--primary-soft);"' : '') + '>' +
-        '<td class="tabular"><strong>WO # ' + esc(w.woNumber) + '</strong></td>' +
+        '<td class="tabular"><strong>' + esc(w.woNumber) + '</strong></td>' +
         '<td>' + esc(w.clientName) + '</td>' +
+        '<td>' + esc(w.dependability || 'Core Dedicated') + '</td>' +
         '<td class="tabular">' + esc(w.date) + '</td>' +
         '<td class="tabular">' + ftes + ' FTEs</td>' +
         '<td class="tabular"><strong>' + esc(formatUsd(budget)) + '</strong>/mo</td>' +
         '<td><span class="status-pill ' + (w.status === 'Executed' ? 'status-in' : 'status-break') + '">' + esc(w.status) + '</span></td>' +
-        '<td><button type="button" class="btn btn-secondary btn-xs" data-action="wo-select" data-wo-id="' + esc(w.id) + '">' + (isSel ? 'Viewing' : 'View Document') + '</button></td>' +
+        '<td style="white-space:nowrap;">' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="wo-select" data-wo-id="' + esc(w.id) + '">' + (isSel ? 'Viewing' : 'View') + '</button> ' +
+          (canManage ? '<button type="button" class="btn btn-danger btn-xs" data-action="wo-delete" data-wo-id="' + esc(w.id) + '">Delete</button>' : '') +
+        '</td>' +
       '</tr>';
     }).join('');
 
@@ -376,7 +384,7 @@
       '<div class="page-header no-print">' +
         '<div>' +
           '<h1 class="page-title">Client Management · Workorders</h1>' +
-          '<p class="page-subtitle">Outsourced Services Work Orders, SLA schedules, FTE monthly budgets, and execution signatures</p>' +
+          '<p class="page-subtitle">Outsourced Services Work Orders, auto-generated WO numbers by dependability &amp; status, and deletion controls</p>' +
         '</div>' +
         '<div style="display:flex; gap:8px;">' +
           '<button type="button" class="btn btn-secondary btn-sm" data-action="wo-print">Print / Export PDF</button>' +
@@ -388,8 +396,8 @@
         '<div class="card-header"><h2 class="card-title">Work Orders Registry (' + list.length + ')</h2></div>' +
         '<div class="table-wrap">' +
           '<table>' +
-            '<thead><tr><th>WO #</th><th>Client</th><th>Date</th><th>Staffing</th><th>Expected Monthly Budget</th><th>Status</th><th>Action</th></tr></thead>' +
-            '<tbody>' + (listRows || '<tr><td colspan="7" class="empty-state">No work orders yet. Click "+ Generate Work Order" to create one.</td></tr>') + '</tbody>' +
+            '<thead><tr><th>WO #</th><th>Client</th><th>Dependability</th><th>Date</th><th>Staffing</th><th>Expected Monthly Budget</th><th>Status</th><th>Actions</th></tr></thead>' +
+            '<tbody>' + (listRows || '<tr><td colspan="8" class="empty-state">No work orders yet. Click "+ Add Work Order" to auto-generate one.</td></tr>') + '</tbody>' +
           '</table>' +
         '</div>' +
       '</div>' +

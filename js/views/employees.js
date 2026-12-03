@@ -120,7 +120,7 @@
     if (monthlyPhp > 0 && monthlyPhp < 5000 && emp.usdToPhpRate) {
       monthlyPhp = monthlyPhp * Number(emp.usdToPhpRate);
     }
-    var canEditEmp = Solari.Store.hasPermission('add_users') || Solari.Store.hasPermission('edit_billable');
+    var canEditEmp = (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp()) || Solari.Store.hasPermission('edit_employees') || Solari.Store.hasPermission('add_users') || Solari.Store.hasPermission('edit_billable');
     var isAdmin = Solari.Store.hasPermission('manage_all_roles');
 
     var idLockBadge = emp.idAutoAssigned
@@ -332,7 +332,10 @@
             '<input id="el-term-reason" class="input" type="text" placeholder="Voluntary resignation, end of contract, performance separation..." value="' + esc(emp.terminationReason || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
           '</div>' +
           (canEditEmp
-            ? '<div class="modal-actions" style="margin-top:12px;"><button type="submit" class="btn btn-primary btn-sm">Update Employment Lifecycle</button></div>'
+            ? '<div class="modal-actions" style="margin-top:12px; justify-content:space-between; flex-wrap:wrap; gap:8px;">' +
+                '<button type="button" class="btn btn-danger btn-sm" data-action="emp-delete-record" data-emp-id="' + esc(emp.id) + '">Delete Record</button>' +
+                '<button type="submit" class="btn btn-primary btn-sm">Update Employment Lifecycle</button>' +
+              '</div>'
             : '') +
         '</form>';
     }
@@ -639,18 +642,32 @@
     var reqs = state.requisitions || [];
     var cands = state.candidates || [];
     var stages = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired'];
-    var canManage = Solari.Store.hasPermission('manage_recruitment') || Solari.Store.hasPermission('add_users');
+    var canManage = Solari.Store.hasPermission('manage_recruitment') || Solari.Store.hasPermission('add_users') || (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp());
 
     var reqCards = reqs.map(function (r) {
       var count = cands.filter(function (c) { return c.reqId === r.id; }).length;
+      var salaryStr = r.salaryOffered ? formatPhp(r.salaryOffered) + '/mo' : '₱32,000.00/mo';
       return '<div class="card kpi-card">' +
         '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">' +
-          '<span class="status-pill status-billable">' + esc(r.status) + '</span>' +
+          '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+            '<span class="status-pill status-billable">' + esc(r.status) + '</span>' +
+            '<span class="status-pill status-in">' + esc(r.skillset || 'Non-Voice') + '</span>' +
+          '</div>' +
           '<span class="tabular" style="font-size:12px; color:var(--text-muted);">' + r.openings + ' openings</span>' +
         '</div>' +
         '<div style="font-weight:700; font-size:14.5px; margin-top:4px;">' + esc(r.title) + '</div>' +
         '<div class="kpi-meta">' + esc(r.client) + ' · ' + esc(r.location) + '</div>' +
+        '<div class="kpi-meta tabular" style="margin-top:4px;">Salary: <strong>' + esc(salaryStr) + '</strong>' +
+          (r.includeInternetStipend ? ' · +Internet Stipend (' + esc(formatPhp(r.internetStipendAmount || 1500)) + ')' : '') +
+        '</div>' +
         '<div class="kpi-meta" style="margin-top:4px;">Hiring Mgr: <strong>' + esc(r.hiringManager) + '</strong> · ' + count + ' candidates</div>' +
+        (r.resumeAttachmentName ? '<div class="kpi-meta" style="margin-top:2px;">📎 JD/Resume Spec: <strong>' + esc(r.resumeAttachmentName) + '</strong></div>' : '') +
+        (canManage
+          ? '<div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="open-edit-req-modal" data-req-id="' + esc(r.id) + '">Edit</button>' +
+              '<button type="button" class="btn btn-danger btn-xs" data-action="delete-req" data-req-id="' + esc(r.id) + '">Delete</button>' +
+            '</div>'
+          : '') +
       '</div>';
     }).join('');
 
@@ -661,6 +678,9 @@
         var stageOpts = stages.map(function (st) {
           return '<option value="' + esc(st) + '"' + (st === c.stage ? ' selected' : '') + '>' + esc(st) + '</option>';
         }).join('');
+        var ctrBadge = c.contract
+          ? '<span class="status-pill ' + (c.contract.status === 'Signed' ? 'status-in' : 'status-break') + '" style="padding:1px 6px; font-size:10px;">Contract: ' + esc(c.contract.status) + '</span>'
+          : '';
         return '<div class="kanban-card">' +
           '<div style="display:flex; justify-content:space-between; gap:6px;">' +
             '<strong style="font-size:13px;">' + esc(c.name) + '</strong>' +
@@ -668,8 +688,14 @@
           '</div>' +
           '<div style="font-size:11.5px; color:var(--text-muted);">' + esc(req ? req.title : 'General Pool') + '</div>' +
           '<div style="font-size:11.5px; color:var(--text-secondary);">' + esc(c.interviewStatus) + '</div>' +
+          (c.resumeName ? '<div style="font-size:11px; color:var(--primary); margin-top:2px;">📎 Resume: ' + esc(c.resumeName) + '</div>' : '') +
+          (ctrBadge ? '<div style="margin-top:3px;">' + ctrBadge + '</div>' : '') +
           (canManage
-            ? '<select class="select" style="padding:4px 6px; font-size:11.5px; margin-top:4px;" data-action="ats-move-stage" data-cand-id="' + esc(c.id) + '">' + stageOpts + '</select>'
+            ? '<select class="select" style="padding:4px 6px; font-size:11.5px; margin-top:4px;" data-action="ats-move-stage" data-cand-id="' + esc(c.id) + '">' + stageOpts + '</select>' +
+              '<div style="display:flex; gap:6px; margin-top:6px; flex-wrap:wrap;">' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="open-contract-modal" data-cand-id="' + esc(c.id) + '">' + (c.contract && c.contract.status === 'Signed' ? 'View Contract' : 'Generate Contract') + '</button>' +
+                '<button type="button" class="btn btn-danger btn-xs" data-action="delete-cand" data-cand-id="' + esc(c.id) + '">Delete</button>' +
+              '</div>'
             : '') +
         '</div>';
       }).join('');
@@ -684,7 +710,7 @@
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">Recruitment Hub (ATS)</h1>' +
-          '<p class="page-subtitle">Open job requisitions, candidate pipeline stages, and interview tracking</p>' +
+          '<p class="page-subtitle">Open job requisitions, skillset &amp; stipend packages, resumes, contracts &amp; candidate stages</p>' +
         '</div>' +
         (canManage
           ? '<div style="display:flex; gap:8px;">' +
@@ -694,8 +720,80 @@
           : '') +
       '</div>' +
 
-      '<div class="grid-3">' + reqCards + '</div>' +
+      '<div class="grid-3">' + (reqCards || '<div class="card" style="grid-column:1 / -1;"><div class="empty-state">No requisitions created yet. Click "+ New Requisition" to post one.</div></div>') + '</div>' +
       '<div class="card"><div class="card-header"><h2 class="card-title">Candidate Pipeline Stages</h2></div><div class="kanban-board">' + candCols + '</div></div>';
+  }
+
+  var chatUi = {
+    channel: 'general',
+    toId: ''
+  };
+
+  function getDmChannelId(idA, idB) {
+    return [idA, idB].sort().join('::');
+  }
+
+  function renderTeamChat(state) {
+    var active = Solari.Store.getActiveEmployee();
+    var tz = state.selectedTimezone;
+    var allEmps = state.employees || [];
+    var canLead = Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp();
+
+    var dmPeer = chatUi.toId ? allEmps.find(function (e) { return e.id === chatUi.toId; }) : null;
+    var activeChannelKey = dmPeer ? ('dm:' + getDmChannelId(active.id, dmPeer.id)) : (chatUi.channel || 'general');
+    var activeTitle = dmPeer ? ('Direct Message · ' + dmPeer.name) : (activeChannelKey === 'leadership' ? '#leadership (Supervisors & Managers+)' : '#general (Company-Wide)');
+
+    var messages = (state.chatMessages || []).filter(function (m) {
+      return m.channel === activeChannelKey;
+    });
+
+    var msgsHtml = messages.map(function (m) {
+      var isSelf = m.fromId === active.id;
+      return '<div class="chat-bubble' + (isSelf ? ' self' : '') + '">' +
+        '<div class="chat-meta"><strong>' + esc(m.fromName || 'Team Member') + '</strong> · <span class="tabular">' + esc(Solari.Time.formatTimeInZone(m.at || Date.now(), tz, false)) + '</span></div>' +
+        '<div class="chat-text">' + esc(m.text) + '</div>' +
+      '</div>';
+    }).join('');
+
+    var peerButtons = allEmps.filter(function (e) { return e.id !== active.id; }).map(function (e) {
+      var isOpen = !!Solari.Store.getOpenShift(e.id);
+      var sel = dmPeer && dmPeer.id === e.id;
+      return '<button type="button" class="chat-channel-btn' + (sel ? ' active' : '') + '" data-action="chat-select-dm" data-emp-id="' + esc(e.id) + '">' +
+        '<span class="dot" style="background:' + (isOpen ? 'var(--emerald)' : '#94a3b8') + '; display:inline-block; width:8px; height:8px; border-radius:999px; margin-right:6px;"></span>' +
+        esc(e.name) +
+      '</button>';
+    }).join('');
+
+    return '' +
+      '<div class="page-header">' +
+        '<div>' +
+          '<h1 class="page-title">Employee Management · Internal Chat</h1>' +
+          '<p class="page-subtitle">Real-time team channels &amp; direct messaging for floor coordination and HR follow-ups</p>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="chat-layout">' +
+        '<aside class="card chat-sidebar">' +
+          '<div class="field-label" style="margin-bottom:6px;">Channels</div>' +
+          '<button type="button" class="chat-channel-btn' + (!dmPeer && chatUi.channel === 'general' ? ' active' : '') + '" data-action="chat-select-channel" data-channel="general"># general</button>' +
+          (canLead
+            ? '<button type="button" class="chat-channel-btn' + (!dmPeer && chatUi.channel === 'leadership' ? ' active' : '') + '" data-action="chat-select-channel" data-channel="leadership"># leadership</button>'
+            : '') +
+          '<div class="field-label" style="margin:14px 0 6px;">Direct Messages</div>' +
+          '<div style="display:flex; flex-direction:column; gap:4px;">' + (peerButtons || '<div style="font-size:12px; color:var(--text-muted);">No colleagues added yet.</div>') + '</div>' +
+        '</aside>' +
+
+        '<section class="card chat-main">' +
+          '<div class="card-header"><h2 class="card-title">' + esc(activeTitle) + '</h2><span class="status-pill status-in tabular">' + messages.length + ' messages</span></div>' +
+          '<div id="chat-thread-box" class="chat-thread">' +
+            (msgsHtml || '<div class="empty-state">No messages in ' + esc(activeTitle) + ' yet. Say hello!</div>') +
+          '</div>' +
+          '<form id="form-emp-chat" class="chat-compose" data-channel="' + esc(activeChannelKey) + '" data-to-id="' + esc(dmPeer ? dmPeer.id : '') + '">' +
+            '<input id="chat-msg-input" class="input" type="text" placeholder="Message ' + esc(activeTitle) + '..." autocomplete="off" required />' +
+            '<button type="submit" class="btn btn-primary btn-sm">Send</button>' +
+          '</form>' +
+        '</section>' +
+      '</div>';
   }
 
   Solari.Views = Solari.Views || {};
@@ -703,6 +801,9 @@
     renderDirectory: renderDirectory,
     renderAddEmployee: renderAddEmployee,
     renderRecruitment: renderRecruitment,
+    renderTeamChat: renderTeamChat,
+    selectChatChannel: function (ch) { chatUi.channel = ch || 'general'; chatUi.toId = ''; },
+    selectChatDm: function (empId) { chatUi.toId = empId || ''; },
     setSubTab: function (t) { dirState.subTab = t; dirState.selectedEmpId = null; },
     openProfile: function (id) { dirState.selectedEmpId = id; dirState.profileTab = 'overview'; },
     closeProfile: function () { dirState.selectedEmpId = null; },

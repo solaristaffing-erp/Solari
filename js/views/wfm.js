@@ -5,6 +5,7 @@
 
   var wfmFilter = {
     scheduleMode: 'weekly',
+    scheduleOffset: 0,
     payPeriod: '14d',
     tsStatus: 'All',
     tsEmployeeId: 'All'
@@ -61,9 +62,13 @@
       statusPillHtml = '<span class="status-pill status-in"><span class="dot"></span>Clocked In · Active</span>';
     }
 
-    var allProjects = Solari.Store.getAssignedWorkflowsForEmployee
+    var assignedProjects = Solari.Store.getAssignedWorkflowsForEmployee
       ? Solari.Store.getAssignedWorkflowsForEmployee(emp)
       : Solari.Store.getAllProjects();
+    var mgmtProjects = Solari.Store.getSolariManagementWorkflows
+      ? Solari.Store.getSolariManagementWorkflows()
+      : [];
+    var allProjects = assignedProjects.concat(mgmtProjects);
     if (activeSegment) {
       var curSegProj = getProject(activeSegment.projectId);
       if (curSegProj && !allProjects.some(function (p) { return p.id === curSegProj.id; })) {
@@ -74,6 +79,9 @@
     allProjects.forEach(function (p) { assignedClientsMap[p.client] = true; });
     var assignedClients = (Solari.Store.getClients ? Solari.Store.getClients() : Solari.Data.CLIENTS)
       .filter(function (c) { return assignedClientsMap[c.name]; });
+    if (assignedClientsMap['Solari Management'] && !assignedClients.some(function (c) { return c.name === 'Solari Management'; })) {
+      assignedClients.push({ name: 'Solari Management' });
+    }
     if (!assignedClients.length && allProjects.length) {
       assignedClients = [{ name: allProjects[0].client }];
     }
@@ -215,9 +223,41 @@
       }).join('');
     }
 
-    var utilPct = weekSummary.netWorkedMs > 0
-      ? Math.round((weekSummary.billableMs / weekSummary.netWorkedMs) * 100)
-      : 0;
+    var payrollScope = Solari.Store.isManagerOrUp() ? state.employees : [emp];
+    var payrollInfo = Solari.Time.computeCutoffPayroll(payrollScope, state.shifts, state.ptoRequests, now, tz);
+    var runningPayrollStr = '₱' + payrollInfo.totalEarnedPhp.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    // Live Status Dashboard moved from Schedules to Timeclock
+    var liveScopeEmps = Solari.Store.getVisibleEmployeesForHome
+      ? Solari.Store.getVisibleEmployeesForHome(emp)
+      : [emp];
+    var liveActiveCount = 0;
+    var liveStatusRows = liveScopeEmps.map(function (te) {
+      var tOpen = Solari.Store.getOpenShift(te.id);
+      var onPto = Solari.Time.isDateOnApprovedPto(state.ptoRequests, te.id, todayKey);
+      var badge = '<span class="status-pill status-out"><span class="dot"></span>Off Shift</span>';
+      var wfText = '—';
+      var durText = '—';
+      if (tOpen) {
+        liveActiveCount++;
+        var tBrk = (tOpen.breaks || []).find(function (b) { return !b.endMs; });
+        var tSeg = tOpen.segments && tOpen.segments.length ? tOpen.segments[tOpen.segments.length - 1] : null;
+        var tProj = tSeg ? getProject(tSeg.projectId) : null;
+        wfText = tProj ? (tProj.client + ' · ' + tProj.name) : 'Assigned Workflow';
+        durText = Solari.Time.formatDuration(now - tOpen.clockInMs, false);
+        badge = tBrk
+          ? '<span class="status-pill status-break"><span class="dot"></span>On Break · ' + esc(tBrk.name) + '</span>'
+          : '<span class="status-pill status-in"><span class="dot"></span>' + esc(tOpen.loginStatus || 'Work') + '</span>';
+      } else if (onPto) {
+        badge = '<span class="status-pill status-pto"><span class="dot"></span>Approved PTO</span>';
+      }
+      return '<tr>' +
+        '<td><strong>' + esc(te.name) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(te.location) + ' · ' + esc(te.timezone) + '</div></td>' +
+        '<td>' + badge + '</td>' +
+        '<td>' + esc(wfText) + '</td>' +
+        '<td class="tabular">' + esc(durText) + '</td>' +
+      '</tr>';
+    }).join('');
 
     return '' +
       '<div class="page-header">' +
@@ -236,8 +276,8 @@
       '<div class="grid-4">' +
         '<div class="card kpi-card"><div class="kpi-label">Today Net Worked</div><div class="kpi-value tabular" data-live-today-net>' + esc(Solari.Time.formatDuration(todaySummary.netWorkedMs, false)) + '</div><div class="kpi-meta tabular">Unpaid breaks: ' + esc(Solari.Time.formatDuration(todaySummary.unpaidBreakMs, false)) + '</div></div>' +
         '<div class="card kpi-card"><div class="kpi-label">Yesterday Total</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(prevDaySummary.netWorkedMs, false)) + '</div><div class="kpi-meta">' + esc(prevDaySummary.formattedDate) + '</div></div>' +
-        '<div class="card kpi-card"><div class="kpi-label">7-Day Billable</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(weekSummary.billableMs, false)) + '</div><div class="kpi-meta tabular">' + utilPct + '% billable utilization</div></div>' +
-        '<div class="card kpi-card"><div class="kpi-label">Available PTO</div><div class="kpi-value tabular">' + ptoBalance.vacation.remaining + 'h</div><div class="kpi-meta tabular">Sick: ' + ptoBalance.sick.remaining + 'h · Personal: ' + ptoBalance.personal.remaining + 'h</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Running Payroll Amount</div><div class="kpi-value tabular">' + esc(runningPayrollStr) + '</div><div class="kpi-meta tabular">' + esc(payrollInfo.period.label) + ' · Payday ' + esc(payrollInfo.period.paydayLabel) + '</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Available PTO</div><div class="kpi-value tabular">' + ptoBalance.vacation.remaining + 'h</div><div class="kpi-meta tabular">Sick: ' + ptoBalance.sick.remaining + 'h · Cycles: ' + ptoBalance.cyclesWorked + '</div></div>' +
       '</div>' +
 
       '<div class="grid-main">' +
@@ -275,6 +315,11 @@
             '<button type="button" class="btn btn-secondary btn-sm" data-action="notify-single-prev-day" style="width:100%; margin-top:12px;">Notify ' + esc(emp.name) + ' Now</button>' +
           '</div>' +
         '</div>' +
+      '</div>' +
+
+      '<div class="card">' +
+        '<div class="card-header"><h2 class="card-title">Live Status Dashboard</h2><span class="status-pill status-in tabular">' + liveActiveCount + ' / ' + liveScopeEmps.length + ' Active</span></div>' +
+        '<div class="table-wrap"><table><thead><tr><th>Employee</th><th>Live Status</th><th>Workflow</th><th>Duration</th></tr></thead><tbody>' + liveStatusRows + '</tbody></table></div>' +
       '</div>';
   }
 
@@ -282,89 +327,183 @@
     var tz = state.selectedTimezone;
     var now = Solari.Time.now();
     var todayKey = Solari.Time.getDateKeyInZone(now, tz);
+    var anchorKey = Solari.Time.shiftDateKey(todayKey, wfmFilter.scheduleOffset || 0);
     var activeEmp = Solari.Store.getActiveEmployee();
     var canManage = Solari.Store.hasPermission('manage_schedules');
     var canSeeTeam = Solari.Store.hasPermission('view_attendance') || Solari.Store.hasPermission('view_team_timesheets');
     var visibleEmployees = canSeeTeam ? state.employees : [activeEmp];
+    var mode = wfmFilter.scheduleMode || 'weekly';
 
-    var dayCount = wfmFilter.scheduleMode === 'monthly' ? 14 : 7;
-    var dayKeys = [];
-    for (var i = 0; i < dayCount; i++) {
-      dayKeys.push(Solari.Time.shiftDateKey(todayKey, i - 1));
-    }
+    var legendHtml =
+      '<div style="display:flex; flex-wrap:wrap; gap:10px; font-size:12px; align-items:center;">' +
+        '<span class="cal-legend-pill cal-green">On Time</span>' +
+        '<span class="cal-legend-pill cal-orange">Late (&gt;10m)</span>' +
+        '<span class="cal-legend-pill cal-red">Missed / No Clock-In</span>' +
+        '<span class="cal-legend-pill cal-gray">Past Date (Off)</span>' +
+        '<span class="cal-legend-pill cal-white">Future Scheduled</span>' +
+        '<span class="cal-legend-pill cal-pto">Approved PTO</span>' +
+      '</div>';
 
-    var rosterRows = visibleEmployees.map(function (emp) {
-      var openShift = Solari.Store.getOpenShift(emp.id);
-      var onPtoToday = Solari.Time.isDateOnApprovedPto(state.ptoRequests, emp.id, todayKey);
-      var liveStatus = '<span class="status-pill status-out"><span class="dot"></span>Off Shift</span>';
-      if (openShift) {
-        var activeBrk = (openShift.breaks || []).find(function (b) { return !b.endMs; });
-        liveStatus = activeBrk
-          ? '<span class="status-pill status-break"><span class="dot"></span>On Break</span>'
-          : '<span class="status-pill status-in"><span class="dot"></span>Working</span>';
-      } else if (onPtoToday) {
-        liveStatus = '<span class="status-pill status-pto"><span class="dot"></span>Approved PTO</span>';
+    var calendarBodyHtml = '';
+
+    if (mode === 'monthly') {
+      var ym = anchorKey.split('-').map(Number);
+      var firstDay = new Date(Date.UTC(ym[0], ym[1] - 1, 1, 12, 0, 0));
+      var startWeekday = firstDay.getUTCDay();
+      var daysInMonth = new Date(Date.UTC(ym[0], ym[1], 0, 12, 0, 0)).getUTCDate();
+      var monthLabel = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' })
+        .format(firstDay);
+      var monthCells = [];
+      for (var b = 0; b < startWeekday; b++) monthCells.push(null);
+      for (var d = 1; d <= daysInMonth; d++) {
+        monthCells.push(ym[0] + '-' + String(ym[1]).padStart(2, '0') + '-' + String(d).padStart(2, '0'));
       }
-
-      var cells = dayKeys.map(function (dk) {
-        var items = (state.schedules || []).filter(function (s) {
-          return s.employeeId === emp.id && s.dateKey === dk;
+      var calBoxesHtml = monthCells.map(function (dk) {
+        if (!dk) return '<div class="sched-month-cell empty"></div>';
+        var dayItems = [];
+        var dominantColor = dk < todayKey ? 'gray' : 'white';
+        visibleEmployees.forEach(function (emp) {
+          var empScheds = (state.schedules || []).filter(function (s) { return s.employeeId === emp.id && s.dateKey === dk; });
+          if (empScheds.length) {
+            empScheds.forEach(function (it) {
+              var st = Solari.Time.computeScheduleCellStatus(emp, it, dk, state.shifts, state.ptoRequests, todayKey, now, tz);
+              if (st.color === 'red') dominantColor = 'red';
+              else if (st.color === 'orange' && dominantColor !== 'red') dominantColor = 'orange';
+              else if (st.color === 'green' && dominantColor !== 'red' && dominantColor !== 'orange') dominantColor = 'green';
+              else if (st.color === 'pto' && dominantColor === 'white') dominantColor = 'pto';
+              var lbl = it.flexible ? ('Flex · ' + (it.targetHours || 8) + ' hrs/' + (String(it.targetUnit || '').indexOf('week') !== -1 ? 'wk' : 'day')) : (it.start + '–' + it.end);
+              dayItems.push('<div class="cal-chip cal-' + st.color + '" title="' + esc(st.label) + '">' +
+                '<strong>' + esc(emp.name.split(' ')[0]) + '</strong> ' + esc(lbl) +
+              '</div>');
+            });
+          } else if (Solari.Time.isDateOnApprovedPto(state.ptoRequests, emp.id, dk)) {
+            dayItems.push('<div class="cal-chip cal-pto">' + esc(emp.name.split(' ')[0]) + ' PTO</div>');
+          }
         });
-        if (Solari.Time.isDateOnApprovedPto(state.ptoRequests, emp.id, dk)) {
-          return '<td><span class="att-badge att-pto">PTO</span></td>';
-        }
-        if (items.length) {
-          return '<td>' + items.map(function (it) {
-            var timeLabel = it.flexible
-              ? ('Flex · ' + (it.targetHours || 8) + ' hrs/' + (String(it.targetUnit || '').indexOf('week') !== -1 ? 'wk' : 'day'))
-              : (esc(it.start) + '–' + esc(it.end));
-            var badgeBg = it.flexible ? 'var(--emerald-soft)' : 'var(--primary-soft)';
-            var badgeColor = it.flexible ? '#047857' : 'var(--primary)';
-            return '<div style="font-size:11px; padding:3px 6px; border-radius:6px; background:' + badgeBg + '; color:' + badgeColor + '; margin-bottom:3px;">' +
-              '<strong>' + timeLabel + '</strong><div>' + esc(String(it.workflow || '').split('·').pop().trim()) + '</div>' +
-            '</div>';
-          }).join('') + '</td>';
-        }
-        if (Solari.Time.isWeekendDateKey(dk)) {
-          return '<td><span class="att-badge att-off">Off</span></td>';
-        }
-        return '<td style="color:var(--text-muted); font-size:11.5px;">—</td>';
+        return '<div class="sched-month-cell cal-' + dominantColor + (dk === todayKey ? ' is-today' : '') + '">' +
+          '<div class="sched-month-num tabular">' + Number(dk.slice(8)) + (dk === todayKey ? ' · Today' : '') + '</div>' +
+          '<div class="sched-month-items">' + (dayItems.join('') || '<span style="font-size:11px; color:var(--text-muted);">No shift</span>') + '</div>' +
+        '</div>';
       }).join('');
 
-      return '<tr>' +
-        '<td><strong>' + esc(emp.name) + '</strong><div style="font-size:11.5px; color:var(--text-muted);">' + esc(emp.location) + ' · ' + esc(emp.timezone) + '</div></td>' +
-        '<td>' + liveStatus + '</td>' +
-        cells +
-      '</tr>';
-    }).join('');
+      calendarBodyHtml =
+        '<div class="card">' +
+          '<div class="card-header"><h2 class="card-title">Monthly Calendar · ' + esc(monthLabel) + '</h2>' + legendHtml + '</div>' +
+          '<div class="sched-month-grid">' +
+            '<div class="sched-month-head">Sun</div><div class="sched-month-head">Mon</div><div class="sched-month-head">Tue</div>' +
+            '<div class="sched-month-head">Wed</div><div class="sched-month-head">Thu</div><div class="sched-month-head">Fri</div><div class="sched-month-head">Sat</div>' +
+            calBoxesHtml +
+          '</div>' +
+        '</div>';
+    } else {
+      var dayKeys = [];
+      if (mode === 'daily') {
+        dayKeys = [anchorKey];
+      } else {
+        for (var i = 0; i < 7; i++) {
+          dayKeys.push(Solari.Time.shiftDateKey(anchorKey, i - 1));
+        }
+      }
 
-    var headers = dayKeys.map(function (dk) {
-      return '<th class="tabular">' + esc(dk.slice(5)) + (dk === todayKey ? ' (Today)' : '') + '</th>';
+      var rosterRows = visibleEmployees.map(function (emp) {
+        var cells = dayKeys.map(function (dk) {
+          var items = (state.schedules || []).filter(function (s) {
+            return s.employeeId === emp.id && s.dateKey === dk;
+          });
+          if (items.length) {
+            return '<td class="sched-cell">' + items.map(function (it) {
+              var st = Solari.Time.computeScheduleCellStatus(emp, it, dk, state.shifts, state.ptoRequests, todayKey, now, tz);
+              var timeLabel = it.flexible
+                ? ('Flex · ' + (it.targetHours || 8) + ' hrs/' + (String(it.targetUnit || '').indexOf('week') !== -1 ? 'wk' : 'day'))
+                : (esc(it.start) + '–' + esc(it.end));
+              var canSwapThis = (emp.id === activeEmp.id || canManage) && dk >= todayKey;
+              return '<div class="cal-shift-card cal-' + st.color + '" title="' + esc(st.label) + '">' +
+                '<div><strong>' + timeLabel + '</strong> <span style="font-size:10px; opacity:0.85;">(' + esc(st.label) + ')</span></div>' +
+                '<div style="font-size:11px;">' + esc(String(it.workflow || '').split('·').pop().trim()) + '</div>' +
+                (canSwapThis
+                  ? '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">' +
+                      '<button type="button" class="btn-ghost btn-xs" style="padding:1px 6px; font-size:10.5px; background:rgba(255,255,255,0.65);" data-action="open-swap-modal" data-sched-id="' + esc(it.id) + '" data-date-key="' + esc(dk) + '" data-emp-id="' + esc(emp.id) + '">Swap / Cover</button>' +
+                    '</div>'
+                  : '') +
+              '</div>';
+            }).join('') + '</td>';
+          }
+          var emptySt = Solari.Time.computeScheduleCellStatus(emp, null, dk, state.shifts, state.ptoRequests, todayKey, now, tz);
+          return '<td class="sched-cell cal-' + emptySt.color + '">' +
+            '<span class="tabular" style="font-size:11px; color:var(--text-muted);">' + esc(emptySt.label) + '</span>' +
+          '</td>';
+        }).join('');
+
+        return '<tr>' +
+          '<td><strong>' + esc(emp.name) + '</strong><div style="font-size:11.5px; color:var(--text-muted);">' + esc(emp.location) + ' · ' + esc(emp.timezone) + '</div></td>' +
+          cells +
+        '</tr>';
+      }).join('');
+
+      var headers = dayKeys.map(function (dk) {
+        return '<th class="tabular">' + esc(dk) + (dk === todayKey ? ' (Today)' : '') + '</th>';
+      }).join('');
+
+      calendarBodyHtml =
+        '<div class="card">' +
+          '<div class="card-header"><h2 class="card-title">' + (mode === 'daily' ? 'Daily Schedule · ' + esc(anchorKey) : 'Weekly Calendar Grid') + '</h2>' + legendHtml + '</div>' +
+          '<div class="table-wrap">' +
+            '<table>' +
+              '<thead><tr><th>Employee</th>' + headers + '</tr></thead>' +
+              '<tbody>' + rosterRows + '</tbody>' +
+            '</table>' +
+          '</div>' +
+        '</div>';
+    }
+
+    var swapList = (state.scheduleSwaps || []).filter(function (sw) {
+      return canSeeTeam || sw.employeeId === activeEmp.id || sw.targetEmployeeId === activeEmp.id;
+    });
+    var swapRows = swapList.map(function (sw) {
+      var stCls = sw.status === 'Approved' ? 'status-in' : (sw.status === 'Declined' ? 'status-late' : 'status-break');
+      return '<tr>' +
+        '<td class="tabular">' + esc(sw.dateKey) + '</td>' +
+        '<td><strong>' + esc(sw.employeeName) + '</strong></td>' +
+        '<td><span class="status-pill status-billable">' + esc(sw.type) + '</span></td>' +
+        '<td>' + esc(sw.targetEmployeeName || 'Open Coverage Pool') + '</td>' +
+        '<td>' + esc(sw.reason) + '</td>' +
+        '<td><span class="status-pill ' + stCls + '">' + esc(sw.status) + '</span></td>' +
+        '<td style="white-space:nowrap;">' +
+          (sw.status === 'Pending' && (Solari.Store.isSupervisorOrUp() || canManage)
+            ? '<button type="button" class="btn btn-emerald btn-xs" data-action="swap-approve" data-swap-id="' + esc(sw.id) + '">Approve</button> ' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="swap-decline" data-swap-id="' + esc(sw.id) + '">Decline</button>'
+            : '<span style="font-size:12px; color:var(--text-muted);">' + esc(sw.status) + '</span>') +
+        '</td>' +
+      '</tr>';
     }).join('');
 
     return '' +
       '<div class="page-header">' +
         '<div>' +
-          '<h1 class="page-title">WFM · Schedules &amp; Roster</h1>' +
-          '<p class="page-subtitle">Shift management and multi-timezone coverage displayed in <strong>' + esc(tz) + '</strong></p>' +
+          '<h1 class="page-title">WFM · Schedules &amp; Calendar</h1>' +
+          '<p class="page-subtitle">Attendance-coded schedules (Green on-time, Orange &gt;10m late, Red missed, Gray past, White future) in <strong>' + esc(tz) + '</strong></p>' +
         '</div>' +
-        '<div style="display:flex; gap:8px; align-items:center;">' +
+        '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
           '<div class="am-tabs">' +
-            '<button type="button" class="am-tab' + (wfmFilter.scheduleMode === 'weekly' ? ' active' : '') + '" data-action="wfm-sched-mode" data-mode="weekly">Weekly (7d)</button>' +
-            '<button type="button" class="am-tab' + (wfmFilter.scheduleMode === 'monthly' ? ' active' : '') + '" data-action="wfm-sched-mode" data-mode="monthly">Bi-Weekly / Month (14d)</button>' +
+            '<button type="button" class="am-tab' + (mode === 'daily' ? ' active' : '') + '" data-action="wfm-sched-mode" data-mode="daily">Daily</button>' +
+            '<button type="button" class="am-tab' + (mode === 'weekly' ? ' active' : '') + '" data-action="wfm-sched-mode" data-mode="weekly">Weekly</button>' +
+            '<button type="button" class="am-tab' + (mode === 'monthly' ? ' active' : '') + '" data-action="wfm-sched-mode" data-mode="monthly">Monthly</button>' +
           '</div>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="wfm-sched-prev">← Prev</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="wfm-sched-today">Today</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="wfm-sched-next">Next →</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="open-swap-modal">⇄ Swap / Coverage</button>' +
           (canManage ? '<button type="button" class="btn btn-primary btn-sm" data-action="open-schedule-modal">+ Add Schedule</button>' : '') +
         '</div>' +
       '</div>' +
 
+      calendarBodyHtml +
+
       '<div class="card">' +
-        '<div class="card-header"><h2 class="card-title">Shift Roster Grid</h2></div>' +
-        '<div class="table-wrap">' +
-          '<table>' +
-            '<thead><tr><th>Employee</th><th>Live Status</th>' + headers + '</tr></thead>' +
-            '<tbody>' + rosterRows + '</tbody>' +
-          '</table>' +
-        '</div>' +
+        '<div class="card-header"><h2 class="card-title">Schedule Swaps &amp; Coverage Requests (' + swapList.length + ')</h2></div>' +
+        '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Requester</th><th>Type</th><th>Swap / Cover With</th><th>Reason</th><th>Status</th><th>Review</th></tr></thead><tbody>' +
+          (swapRows || '<tr><td colspan="7" class="empty-state">No swap or coverage requests yet.</td></tr>') +
+        '</tbody></table></div>' +
       '</div>';
   }
 
@@ -395,7 +534,8 @@
     var now = Solari.Time.now();
     var activeEmp = Solari.Store.getActiveEmployee();
     var showAll = Solari.Store.hasPermission('view_team_timesheets');
-    var canApprove = Solari.Store.hasPermission('approve_timesheets');
+    var canApprove = Solari.Store.isSupervisorOrUp() || Solari.Store.hasPermission('approve_timesheets');
+    var canSeeRevenue = Solari.Store.isManagerOrUp() || Solari.Store.hasPermission('view_revenue');
     var canEditBillable = Solari.Store.hasPermission('edit_billable');
     var canDeleteShift = Solari.Store.hasPermission('delete_shift');
     var canManualShift = Solari.Store.hasPermission('log_manual_shift');
@@ -469,11 +609,11 @@
         '</div>' +
       '</div>' +
 
-      '<div class="grid-4">' +
+      '<div class="' + (canSeeRevenue ? 'grid-4' : 'grid-3') + '">' +
         '<div class="card kpi-card"><div class="kpi-label">Filtered Net Hours</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(totals.netWorkedMs, false)) + '</div><div class="kpi-meta">' + totals.shiftCount + ' entries</div></div>' +
         '<div class="card kpi-card"><div class="kpi-label">Billable Hours</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(totals.billableMs, false)) + '</div><div class="kpi-meta tabular">Non-billable: ' + esc(Solari.Time.formatDuration(totals.nonBillableMs, false)) + '</div></div>' +
         '<div class="card kpi-card"><div class="kpi-label">Pending Approval</div><div class="kpi-value tabular">' + shifts.filter(function (s) { return (s.approvalStatus || 'Pending') === 'Pending'; }).length + '</div><div class="kpi-meta">Timesheet records</div></div>' +
-        '<div class="card kpi-card"><div class="kpi-label">Est. Billable Revenue</div><div class="kpi-value tabular">$' + totals.revenue.toFixed(2) + '</div><div class="kpi-meta">Per Client Profile workflow rates</div></div>' +
+        (canSeeRevenue ? '<div class="card kpi-card"><div class="kpi-label">Est. Billable Revenue</div><div class="kpi-value tabular">$' + totals.revenue.toFixed(2) + '</div><div class="kpi-meta">Per Client Profile workflow rates</div></div>' : '') +
       '</div>' +
 
       '<div class="card">' +
@@ -525,6 +665,8 @@
     renderTimesheets: renderTimesheets,
     getFilteredShifts: getFilteredShifts,
     setScheduleMode: function (m) { wfmFilter.scheduleMode = m; },
+    shiftScheduleOffset: function (deltaDays) { wfmFilter.scheduleOffset = (wfmFilter.scheduleOffset || 0) + deltaDays; },
+    resetScheduleOffset: function () { wfmFilter.scheduleOffset = 0; },
     setPayPeriod: function (p) { wfmFilter.payPeriod = p; },
     setStatusFilter: function (s) { wfmFilter.tsStatus = s; },
     setEmployeeFilter: function (id) { wfmFilter.tsEmployeeId = id; }

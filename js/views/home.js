@@ -143,58 +143,64 @@
       '</a>';
     }).join('') || '<div class="empty-state" style="grid-column:1 / -1;">No client tools configured yet.</div>';
 
-    // CEO & Admin Live Team Presence & Activity Card
-    var effRoles = Solari.Store.getEffectiveRoles ? Solari.Store.getEffectiveRoles() : [];
-    var isExecOrAdmin = effRoles.indexOf('CEO') !== -1 || effRoles.indexOf('Admin') !== -1 || Solari.Store.hasPermission('view_access_management');
-    var teamPresenceHtml = '';
-    if (isExecOrAdmin) {
-      var loggedInCount = 0;
-      var presenceRows = (state.employees || []).map(function (e) {
-        var sh = Solari.Store.getOpenShift(e.id);
-        var activeSeg = sh && sh.segments && sh.segments.length ? sh.segments[sh.segments.length - 1] : null;
-        var activeBrk = sh && sh.breaks ? sh.breaks.find(function (b) { return !b.endMs; }) : null;
-        var proj = activeSeg ? Solari.Store.getProjectById(activeSeg.projectId) : null;
-        var statusHtml = '<span class="status-pill status-out"><span class="dot"></span>Off Shift</span>';
-        if (sh) {
-          loggedInCount++;
-          if (activeBrk) {
-            statusHtml = '<span class="status-pill status-break"><span class="dot"></span>On Break · ' + esc(activeBrk.name) + '</span>';
-          } else {
-            var ls = sh.loginStatus || 'Work';
-            var cls = ls === 'Coaching' ? 'status-billable' : (ls === 'Training' || ls === 'Huddle' ? 'status-pto' : 'status-in');
-            statusHtml = '<span class="status-pill ' + cls + '"><span class="dot"></span>' + esc(ls) + '</span>';
-          }
+    // Visible Employee Login & Live Activities (scoped to assigned employees; Exempt: Manager, Director, Executive, Admin, CEO)
+    var isHomeExempt = Solari.Store.isHomeTeamExempt ? Solari.Store.isHomeTeamExempt() : false;
+    var visibleTeamEmps = Solari.Store.getVisibleEmployeesForHome
+      ? Solari.Store.getVisibleEmployeesForHome(emp)
+      : [emp];
+    var visibleIdSet = {};
+    visibleTeamEmps.forEach(function (e) { visibleIdSet[e.id] = true; });
+
+    var loggedInCount = 0;
+    var presenceRows = visibleTeamEmps.map(function (e) {
+      var sh = Solari.Store.getOpenShift(e.id);
+      var activeSeg = sh && sh.segments && sh.segments.length ? sh.segments[sh.segments.length - 1] : null;
+      var activeBrk = sh && sh.breaks ? sh.breaks.find(function (b) { return !b.endMs; }) : null;
+      var proj = activeSeg ? Solari.Store.getProjectById(activeSeg.projectId) : null;
+      var statusHtml = '<span class="status-pill status-out"><span class="dot"></span>Off Shift</span>';
+      if (sh) {
+        loggedInCount++;
+        if (activeBrk) {
+          statusHtml = '<span class="status-pill status-break"><span class="dot"></span>On Break · ' + esc(activeBrk.name) + '</span>';
+        } else {
+          var ls = sh.loginStatus || 'Work';
+          var cls = ls === 'Coaching' ? 'status-billable' : (ls === 'Training' || ls === 'Huddle' ? 'status-pto' : 'status-in');
+          statusHtml = '<span class="status-pill ' + cls + '"><span class="dot"></span>' + esc(ls) + '</span>';
         }
-        var elapsedStr = sh ? Solari.Time.formatDuration(now - sh.clockInMs, false) : '—';
-        return '<tr>' +
-          '<td><strong>' + esc(e.name) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(e.employeeId) + ' · ' + esc((e.roles || []).join(', ')) + '</div></td>' +
-          '<td>' + statusHtml + '</td>' +
-          '<td>' + (proj ? esc(proj.client + ' · ' + proj.name) : '<span style="color:var(--text-muted);">—</span>') + '</td>' +
-          '<td class="tabular">' + esc(elapsedStr) + '</td>' +
-        '</tr>';
-      }).join('');
+      }
+      var elapsedStr = sh ? Solari.Time.formatDuration(now - sh.clockInMs, false) : '—';
+      return '<tr>' +
+        '<td><strong>' + esc(e.name) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(e.employeeId) + ' · ' + esc((e.roles || []).join(', ')) + '</div></td>' +
+        '<td>' + statusHtml + '</td>' +
+        '<td>' + (proj ? esc(proj.client + ' · ' + proj.name) : '<span style="color:var(--text-muted);">—</span>') + '</td>' +
+        '<td class="tabular">' + esc(elapsedStr) + '</td>' +
+      '</tr>';
+    }).join('');
 
-      var recentActivities = (state.auditTrail || []).slice(0, 6).map(function (a) {
-        return '<div style="display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid var(--border); font-size:12px;">' +
-          '<div><strong>' + esc(a.action) + '</strong> · ' + esc(a.detail) + '<div style="font-size:11px; color:var(--text-muted);">Actor: ' + esc(a.actor) + '</div></div>' +
-          '<span class="tabular" style="color:var(--text-muted); white-space:nowrap;">' + esc(Solari.Time.formatTimeInZone(a.at, tz, false)) + '</span>' +
-        '</div>';
-      }).join('');
+    var filteredAudits = (state.auditTrail || []).filter(function (a) {
+      if (isHomeExempt) return true;
+      return Boolean((a.employeeId && visibleIdSet[a.employeeId]) || a.actor === emp.name);
+    });
+    var recentActivities = filteredAudits.slice(0, 6).map(function (a) {
+      return '<div style="display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid var(--border); font-size:12px;">' +
+        '<div><strong>' + esc(a.action) + '</strong> · ' + esc(a.detail) + '<div style="font-size:11px; color:var(--text-muted);">Actor: ' + esc(a.actor) + '</div></div>' +
+        '<span class="tabular" style="color:var(--text-muted); white-space:nowrap;">' + esc(Solari.Time.formatTimeInZone(a.at, tz, false)) + '</span>' +
+      '</div>';
+    }).join('');
 
-      teamPresenceHtml =
-        '<div class="card">' +
-          '<div class="card-header">' +
-            '<h2 class="card-title">All Logged-In Employees &amp; Live Activities (CEO / Admin View)</h2>' +
-            '<span class="status-pill status-in tabular">' + loggedInCount + ' / ' + (state.employees || []).length + ' Active</span>' +
-          '</div>' +
-          '<div class="table-wrap" style="margin-bottom:12px;">' +
-            '<table><thead><tr><th>Employee</th><th>Login Status</th><th>Workflow</th><th>Duration</th></tr></thead><tbody>' + presenceRows + '</tbody></table>' +
-          '</div>' +
-          (recentActivities
-            ? '<div class="field-label" style="margin-bottom:6px;">Recent Activity Feed</div>' + recentActivities
-            : '<div style="font-size:12px; color:var(--text-muted);">No activity events logged yet.</div>') +
-        '</div>';
-    }
+    var teamPresenceHtml =
+      '<div class="card">' +
+        '<div class="card-header">' +
+          '<h2 class="card-title">' + (isHomeExempt ? 'All Employee Logins &amp; Live Activities' : 'Assigned Employee Logins &amp; Live Activities') + '</h2>' +
+          '<span class="status-pill status-in tabular">' + loggedInCount + ' / ' + visibleTeamEmps.length + ' Active</span>' +
+        '</div>' +
+        '<div class="table-wrap" style="margin-bottom:12px;">' +
+          '<table><thead><tr><th>Employee</th><th>Login Status</th><th>Workflow</th><th>Duration</th></tr></thead><tbody>' + presenceRows + '</tbody></table>' +
+        '</div>' +
+        (recentActivities
+          ? '<div class="field-label" style="margin-bottom:6px;">Recent Activity Feed</div>' + recentActivities
+          : '<div style="font-size:12px; color:var(--text-muted);">No recent activity events for your visible scope yet.</div>') +
+      '</div>';
 
     return '' +
       '<div class="home-hero-card">' +
