@@ -91,8 +91,27 @@
     setView(raw, { skipHash: false });
   }
 
+  function notifyDesktop(title, body) {
+    if (typeof global === 'undefined') return false;
+    var cleanTitle = String(title || 'Solari Workforce');
+    var cleanBody = String(body || '');
+    if ('Notification' in global && global.Notification) {
+      if (global.Notification.permission === 'granted') {
+        try {
+          new global.Notification(cleanTitle, { body: cleanBody });
+          return true;
+        } catch (e) {
+          // ignore desktop notification failure
+        }
+      }
+    }
+    return false;
+  }
+
   function isViewAllowed(view) {
-    if (view === 'home' || view === 'agent-workspace' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'emp-chat' || view === 'notifications') return true;
+    if (view === 'home' || view === 'agent-workspace' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'approval-disputes' || view === 'emp-chat' || view === 'notifications') return true;
+    if (view === 'approval-timesheets') return Solari.Store.hasPermission('approve_timesheets') || Solari.Store.isSupervisorOrUp();
+    if (view === 'approval-leave') return Solari.Store.hasPermission('approve_pto') || Solari.Store.hasPermission('approve_timesheets') || Solari.Store.isSupervisorOrUp();
     if (view === 'emp-directory') return Solari.Store.hasPermission('view_employees');
     if (view === 'emp-add') return Solari.Store.hasPermission('add_users');
     if (view === 'emp-recruitment') return Solari.Store.hasPermission('view_recruitment');
@@ -233,11 +252,36 @@
     }
 
     // Badges
-    var pendingPtoCount = state.ptoRequests.filter(function (r) { return r.status === 'Pending'; }).length;
+    var pendingPtoCount = (state.ptoRequests || []).filter(function (r) { return r.status === 'Pending'; }).length;
+    var pendingSwapCount = (state.scheduleSwaps || []).filter(function (sw) { return sw.status === 'Pending'; }).length;
+    var pendingLeaveTotal = pendingPtoCount + pendingSwapCount;
+    var pendingBillableTsCount = (state.shifts || []).filter(function (sh) {
+      if (!sh || !sh.clockOutMs) return false;
+      var hasBill = (sh.segments || []).some(function (seg) { return seg.billable && String(seg.projectId || '').indexOf('solari-mgmt-') !== 0; });
+      return hasBill && (!sh.managerSignOff || sh.approvalStatus === 'Pending');
+    }).length;
+    var pendingDisputeTotal = (state.timeclockModifications || []).filter(function (m) { return m.status === 'Pending'; }).length +
+      (state.payrollDisputes || []).filter(function (d) { return d.status === 'Pending'; }).length;
+
     var ptoBadge = document.getElementById('nav-pto-pending');
     if (ptoBadge) {
-      ptoBadge.textContent = String(pendingPtoCount);
-      ptoBadge.hidden = pendingPtoCount === 0;
+      ptoBadge.textContent = String(pendingLeaveTotal);
+      ptoBadge.hidden = pendingLeaveTotal === 0;
+    }
+    var appTsBadge = document.getElementById('nav-approval-ts-pending');
+    if (appTsBadge) {
+      appTsBadge.textContent = String(pendingBillableTsCount);
+      appTsBadge.hidden = pendingBillableTsCount === 0;
+    }
+    var appLeaveBadge = document.getElementById('nav-approval-leave-pending');
+    if (appLeaveBadge) {
+      appLeaveBadge.textContent = String(pendingLeaveTotal);
+      appLeaveBadge.hidden = pendingLeaveTotal === 0;
+    }
+    var appDispBadge = document.getElementById('nav-approval-dispute-pending');
+    if (appDispBadge) {
+      appDispBadge.textContent = String(pendingDisputeTotal);
+      appDispBadge.hidden = pendingDisputeTotal === 0;
     }
 
     var unreadCount = state.notifications.filter(function (n) {
@@ -309,6 +353,12 @@
       main.innerHTML = Solari.Views.WFM.renderSchedules(state);
     } else if (currentView === 'wfm-timesheets') {
       main.innerHTML = Solari.Views.WFM.renderTimesheets(state);
+    } else if (currentView === 'approval-timesheets' && Solari.Views.Approvals) {
+      main.innerHTML = Solari.Views.Approvals.renderTimesheetBillables(state);
+    } else if (currentView === 'approval-leave' && Solari.Views.Approvals) {
+      main.innerHTML = Solari.Views.Approvals.renderLeaveAbsence(state);
+    } else if (currentView === 'approval-disputes' && Solari.Views.Approvals) {
+      main.innerHTML = Solari.Views.Approvals.renderDisputesCorrections(state);
     } else if (currentView === 'emp-directory') {
       main.innerHTML = Solari.Views.Employees.renderDirectory(state);
     } else if (currentView === 'emp-add') {
@@ -383,6 +433,13 @@
       var sum = Solari.Time.summarizeShifts(todayShifts, now);
       todayNetEl.textContent = Solari.Time.formatDuration(sum.netWorkedMs, false);
     }
+
+    document.querySelectorAll('[data-tc-live-elapsed]').forEach(function (el) {
+      var empId = el.getAttribute('data-tc-live-elapsed');
+      if (!empId) return;
+      var osh = Solari.Store.getOpenShift(empId);
+      el.textContent = osh ? Solari.Time.formatDuration(now - osh.clockInMs, false) : '—';
+    });
   }
 
   Solari.UI = {
@@ -393,6 +450,7 @@
     registerView: registerView,
     renderAll: renderAll,
     updateLiveTicks: updateLiveTicks,
+    notifyDesktop: notifyDesktop,
     openModal: openModal,
     closeModal: closeModal,
     isModalBlocking: isModalBlocking,

@@ -119,16 +119,30 @@
       return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
     });
     var annHtml = annList.map(function (ann) {
+      var mentionTags = Array.isArray(ann.mentions) && ann.mentions.length
+        ? '<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;">' +
+            ann.mentions.map(function (m) {
+              return '<span class="status-pill status-in" style="font-size:10.5px; padding:1px 7px;">@' + esc(m.name) + '</span>';
+            }).join('') +
+          '</div>'
+        : '';
       return '<div style="padding:12px; border:1px solid var(--border); border-radius:10px; background:var(--surface-subtle);">' +
-        '<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; margin-bottom:4px;">' +
+        '<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; margin-bottom:4px; flex-wrap:wrap;">' +
           '<span class="status-pill ' + (ann.pinned ? 'status-billable' : 'status-out') + '" style="font-size:11px;">' +
             (ann.pinned ? 'Pinned · ' : '') + esc(ann.category) +
           '</span>' +
-          '<span class="tabular" style="font-size:11.5px; color:var(--text-muted);">' + esc(ann.dateKey) + '</span>' +
+          '<div style="display:flex; align-items:center; gap:6px;">' +
+            '<span class="tabular" style="font-size:11.5px; color:var(--text-muted);">' + esc(ann.dateKey) + '</span>' +
+            (canPostAnnouncement
+              ? '<button type="button" class="btn-ghost btn-xs" data-action="open-edit-announcement-modal" data-ann-id="' + esc(ann.id) + '">Edit</button>' +
+                '<button type="button" class="btn-ghost btn-xs" style="color:var(--danger);" data-action="delete-announcement" data-ann-id="' + esc(ann.id) + '">Delete</button>'
+              : '') +
+          '</div>' +
         '</div>' +
         '<div style="font-weight:700; font-size:13.5px;">' + esc(ann.title) + '</div>' +
         '<div style="font-size:12.5px; color:var(--text-secondary); margin-top:3px;">' + esc(ann.body) + '</div>' +
-        '<div style="font-size:11.5px; color:var(--text-muted); margin-top:6px;">Posted by ' + esc(ann.author) + '</div>' +
+        mentionTags +
+        '<div style="font-size:11.5px; color:var(--text-muted); margin-top:6px;">Posted by ' + esc(ann.author) + (ann.editedBy ? ' · Edited by ' + esc(ann.editedBy) : '') + '</div>' +
       '</div>';
     }).join('') || '<div class="empty-state">No announcements posted yet.</div>';
 
@@ -171,9 +185,9 @@
       var elapsedStr = sh ? Solari.Time.formatDuration(now - sh.clockInMs, false) : '—';
       return '<tr>' +
         '<td><strong>' + esc(e.name) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(e.employeeId) + ' · ' + esc((e.roles || []).join(', ')) + '</div></td>' +
-        '<td>' + statusHtml + '</td>' +
+        '<td data-home-emp-status="' + esc(e.id) + '">' + statusHtml + '</td>' +
         '<td>' + (proj ? esc(proj.client + ' · ' + proj.name) : '<span style="color:var(--text-muted);">—</span>') + '</td>' +
-        '<td class="tabular">' + esc(elapsedStr) + '</td>' +
+        '<td class="tabular" data-home-emp-elapsed="' + esc(e.id) + '">' + esc(elapsedStr) + '</td>' +
       '</tr>';
     }).join('');
 
@@ -181,8 +195,8 @@
       if (isHomeExempt) return true;
       return Boolean((a.employeeId && visibleIdSet[a.employeeId]) || a.actor === emp.name);
     });
-    var recentActivities = filteredAudits.slice(0, 6).map(function (a) {
-      return '<div style="display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid var(--border); font-size:12px;">' +
+    var recentActivities = filteredAudits.slice(0, 8).map(function (a) {
+      return '<div style="display:flex; justify-content:space-between; gap:8px; padding:7px 0; border-bottom:1px solid var(--border); font-size:12px;">' +
         '<div><strong>' + esc(a.action) + '</strong> · ' + esc(a.detail) + '<div style="font-size:11px; color:var(--text-muted);">Actor: ' + esc(a.actor) + '</div></div>' +
         '<span class="tabular" style="color:var(--text-muted); white-space:nowrap;">' + esc(Solari.Time.formatTimeInZone(a.at, tz, false)) + '</span>' +
       '</div>';
@@ -192,14 +206,25 @@
       '<div class="card">' +
         '<div class="card-header">' +
           '<h2 class="card-title">' + (isHomeExempt ? 'All Employee Logins &amp; Live Activities' : 'Assigned Employee Logins &amp; Live Activities') + '</h2>' +
-          '<span class="status-pill status-in tabular">' + loggedInCount + ' / ' + visibleTeamEmps.length + ' Active</span>' +
+          '<div style="display:flex; align-items:center; gap:6px;">' +
+            '<span class="status-pill status-in tabular">' + loggedInCount + ' / ' + visibleTeamEmps.length + ' Active</span>' +
+            '<button type="button" class="btn-ghost btn-xs" data-action="sync-live-now" title="Refresh live cloud status">↻ Sync</button>' +
+          '</div>' +
         '</div>' +
-        '<div class="table-wrap" style="margin-bottom:12px;">' +
+        '<div class="table-wrap">' +
           '<table><thead><tr><th>Employee</th><th>Login Status</th><th>Workflow</th><th>Duration</th></tr></thead><tbody>' + presenceRows + '</tbody></table>' +
         '</div>' +
+      '</div>';
+
+    var recentActivityCardHtml =
+      '<div class="card" id="home-recent-activity-section">' +
+        '<div class="card-header">' +
+          '<h2 class="card-title">Recent Activity Feed</h2>' +
+          '<span class="status-pill status-out tabular">' + Math.min(filteredAudits.length, 8) + ' recent</span>' +
+        '</div>' +
         (recentActivities
-          ? '<div class="field-label" style="margin-bottom:6px;">Recent Activity Feed</div>' + recentActivities
-          : '<div style="font-size:12px; color:var(--text-muted);">No recent activity events for your visible scope yet.</div>') +
+          ? '<div>' + recentActivities + '</div>'
+          : '<div class="empty-state">No recent activity events for your visible scope yet.</div>') +
       '</div>';
 
     return '' +
@@ -260,6 +285,7 @@
             '</div>' +
             ptoRowsHtml +
           '</div>' +
+          recentActivityCardHtml +
         '</div>' +
       '</div>';
   }
@@ -271,6 +297,12 @@
       var dEl = document.querySelector('[data-home-clock-date="' + z.id + '"]');
       if (tEl) tEl.textContent = Solari.Time.formatTimeInZone(now, z.id, true);
       if (dEl) dEl.textContent = Solari.Time.formatDateInZone(now, z.id);
+    });
+    document.querySelectorAll('[data-home-emp-elapsed]').forEach(function (el) {
+      var empId = el.getAttribute('data-home-emp-elapsed');
+      if (!empId) return;
+      var sh = Solari.Store.getOpenShift(empId);
+      el.textContent = sh ? Solari.Time.formatDuration(now - sh.clockInMs, false) : '—';
     });
   }
 

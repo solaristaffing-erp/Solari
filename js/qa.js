@@ -724,6 +724,65 @@
       check('Management workflows, 5th/20th Payroll cutoff, Calendar color codes & swaps, Timesheet RBAC, Recruitment contracts, Workspace & Chat pass',
         Boolean(allNewOk),
         'mgmt=' + mgmtList.length + ',cleanWos=' + cleanSeedWos.length + ',wo=' + autoWoNum + ',colors=' + [onTimeSt.color, lateSt.color, redSt.color, graySt.color, whiteSt.color].join('/') + ',del=' + Boolean(delScoped && delScoped.ok));
+
+      // Verify Production Upgrade: Admin Tasks workflow strictly non-billable, Leave accrual cap, Announcement Edit & Mentions,
+      // Auto Clock-Out (>9h idle), Schedule Edit/Delete/General TZ/Drilldown, Timesheet Cadence filter/Delete tombstone/Manager Edit, & Approval Center
+      Solari.Store.setRolePreview('Admin');
+      var adminTaskProj = Solari.Store.getProjectById('solari-mgmt-admin');
+      var mgmtClk = Solari.Store.clockIn(emp.id, { projectId: 'solari-mgmt-admin', billable: true });
+      var mgmtBillableForcedOff = Boolean(mgmtClk && mgmtClk.segments[0] && mgmtClk.segments[0].billable === false && mgmtClk.segments[0].rate === 0);
+      if (mgmtClk) Solari.Store.clockOut(emp.id);
+
+      var excessPto = Solari.Store.requestPto({ employeeId: emp.id, type: 'vacation', startDate: Solari.Time.shiftDateKey(nyKey, 20), endDate: Solari.Time.shiftDateKey(nyKey, 20), hours: 999, enforceNotice: true, reason: 'Over cap' });
+      var capBlocked = Boolean(excessPto && excessPto.ok === false);
+
+      var annCreated = Solari.Store.addAnnouncement({ category: 'WFM Policy', pinned: true, title: 'Ping @Abigail', body: 'Hello @Abigail please review' });
+      var annEdited = annCreated ? Solari.Store.updateAnnouncement(annCreated.id, { title: 'Updated @Abigail' }) : null;
+      var annHasMention = Boolean(annEdited && annEdited.title === 'Updated @Abigail' && annEdited.mentions && annEdited.mentions.length >= 1);
+
+      var genSched = Solari.Store.addScheduleShift({ employeeId: emp.id, dateKey: futureKey2, start: '09:00', end: '18:00', workflow: 'iPermit · Auditing' });
+      var updGenSched = Solari.Store.updateScheduleShift(genSched.id, { start: '10:00', end: '19:00' });
+      var generalTzDefault = genSched.timezone === 'General' && updGenSched.ok && updGenSched.schedule.start === '10:00';
+      Solari.Store.deleteScheduleShift(genSched.id);
+      var schedDeleted = (Solari.Store.getState().deletedScheduleIds || []).indexOf(genSched.id) !== -1;
+
+      Solari.Store.setRolePreview('Agent');
+      var agentEditBlocked = Solari.Store.updateShift(closed.id, { note: 'Hack' });
+      Solari.Store.setRolePreview('Manager');
+      var mgrEditOk = Solari.Store.updateShift(closed.id, { note: 'Mgr verified edit' });
+      var modReq = Solari.Store.requestTimeclockModification({ shiftId: closed.id, employeeId: emp.id, dateKey: nyKey, requestedClockInMs: closed.clockInMs, requestedClockOutMs: closed.clockInMs + 8 * 3600000, requestedUnpaidBreakMinutes: 30, reason: 'QA mod check' });
+      var modRes = Solari.Store.resolveTimeclockModification(modReq.id, 'Approved', 'Verified by mgr');
+      var billSignRes = Solari.Store.signOffBillableShift(closed.id, 'Manager QA sign-off');
+      var dispReq = Solari.Store.submitPayrollDispute({ employeeId: emp.id, dateKey: nyKey, category: 'Hours Discrepancy', claimedHours: 1, claimedAmountPhp: 500, reason: 'QA dispute' });
+      var dispRes = Solari.Store.resolvePayrollDispute(dispReq.id, 'Approved', { approvedHours: 1, approvedAmountPhp: 500, note: 'Settled' });
+
+      // Auto clock-out >9h idle test
+      var idleOpen = Solari.Store.clockIn(emp.id, { projectId: 'ipermit-auditing', billable: true });
+      var autoClosedList = Solari.Store.enforceIdleClockOuts({ nowMs: idleOpen.clockInMs + (9 * 3600000) + (20 * 60000), idleWindowMs: 15 * 60000 });
+      var autoOutWorked = autoClosedList.length >= 1 && Boolean(idleOpen.autoClockOut && idleOpen.clockOutMs);
+
+      Solari.Store.deleteShift(idleOpen.id);
+      var delShiftTomb = (Solari.Store.getState().deletedShiftIds || []).indexOf(idleOpen.id) !== -1;
+
+      Solari.UI.setView('home');
+      var homeHtmlNew = document.getElementById('main-content').innerHTML;
+      Solari.UI.setView('approval-timesheets');
+      var appTsHtml = document.getElementById('main-content').innerHTML;
+      Solari.UI.setView('approval-disputes');
+      var appDispHtml = document.getElementById('main-content').innerHTML;
+      Solari.Store.setRolePreview(null);
+
+      var prodUpgradesOk = Boolean(adminTaskProj && adminTaskProj.name === 'Administrative Tasks' &&
+        mgmtBillableForcedOff && capBlocked && annHasMention && generalTzDefault && schedDeleted &&
+        agentEditBlocked && !agentEditBlocked.ok && mgrEditOk && mgrEditOk.ok &&
+        modRes && modRes.ok && billSignRes && billSignRes.ok && dispRes && dispRes.ok &&
+        autoOutWorked && delShiftTomb &&
+        homeHtmlNew.indexOf('home-recent-activity-section') !== -1 &&
+        appTsHtml.indexOf('Approval Manager Sign-Off') !== -1 &&
+        appDispHtml.indexOf('Payroll Dispute Review') !== -1);
+      check('Production upgrades (Admin Tasks non-billable, accrual cap, @mention edit, >9h idle auto-out, Schedule TZ/CRUD, Manager timeclock edit/tombstone & Approval Center) pass',
+        prodUpgradesOk,
+        'adm=' + Boolean(adminTaskProj) + ',cap=' + capBlocked + ',ann=' + annHasMention + ',tz=' + generalTzDefault + ',idle=' + autoOutWorked + ',app=' + Boolean(modRes && modRes.ok && billSignRes && billSignRes.ok && dispRes && dispRes.ok));
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

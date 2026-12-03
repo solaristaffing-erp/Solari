@@ -6,8 +6,10 @@
   var wfmFilter = {
     scheduleMode: 'weekly',
     scheduleOffset: 0,
-    payPeriod: '14d',
+    scheduleEmployeeId: '',
+    payPeriod: 'all',
     tsStatus: 'All',
+    tsCadence: 'All',
     tsEmployeeId: 'All'
   };
 
@@ -135,7 +137,8 @@
       var curProj = getProject(activeSegment ? activeSegment.projectId : allProjects[0].id);
       var curProjId = curProj.id;
       var curClient = curProj.client;
-      var curBillable = activeSegment ? !!activeSegment.billable : !!curProj.defaultBillable;
+      var isMgmtCur = curClient === 'Solari Management' || String(curProjId || '').indexOf('solari-mgmt-') === 0;
+      var curBillable = isMgmtCur ? false : (activeSegment ? !!activeSegment.billable : !!curProj.defaultBillable);
       var clientOptionsHtml = assignedClients.map(function (c) {
         return '<option value="' + esc(c.name) + '"' + (c.name === curClient ? ' selected' : '') + '>' + esc(c.name) + '</option>';
       }).join('');
@@ -162,8 +165,8 @@
             '<select id="switch-project" class="select">' + projectOptionsHtml(curProjId, curClient) + '</select>' +
           '</div>' +
           '<label class="checkbox-pill">' +
-            '<input id="switch-billable" type="checkbox"' + (curBillable ? ' checked' : '') + ' />' +
-            '<span>Billable</span>' +
+            '<input id="switch-billable" type="checkbox"' + (curBillable ? ' checked' : '') + (isMgmtCur ? ' disabled' : '') + ' />' +
+            '<span>' + (isMgmtCur ? 'Non-Billable (Internal)' : 'Billable') + '</span>' +
           '</label>' +
         '</div>' +
         '<div class="form-group">' +
@@ -255,7 +258,7 @@
         '<td><strong>' + esc(te.name) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(te.location) + ' · ' + esc(te.timezone) + '</div></td>' +
         '<td>' + badge + '</td>' +
         '<td>' + esc(wfText) + '</td>' +
-        '<td class="tabular">' + esc(durText) + '</td>' +
+        '<td class="tabular" data-tc-live-elapsed="' + esc(te.id) + '">' + esc(durText) + '</td>' +
       '</tr>';
     }).join('');
 
@@ -263,9 +266,10 @@
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">WFM · Timeclock</h1>' +
-          '<p class="page-subtitle">Tracking for <strong>' + esc(emp.name) + '</strong> in <strong>' + esc(tz) + '</strong> (' + esc(Solari.Time.getZoneOffsetLabel(now, tz)) + ')</p>' +
+          '<p class="page-subtitle">Tracking for <strong>' + esc(emp.name) + '</strong> in <strong>' + esc(tz) + '</strong> (' + esc(Solari.Time.getZoneOffsetLabel(now, tz)) + ') · Auto clock-out active for &gt;9h working &amp; idle</p>' +
         '</div>' +
-        '<div style="display:flex; gap:8px;">' +
+        '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="open-timeclock-mod-modal">✎ Request Timeclock Mod</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-action="open-pto-modal">+ Request PTO</button>' +
           (Solari.Store.hasPermission('dispatch_alerts')
             ? '<button type="button" class="btn btn-primary btn-sm" data-action="notify-all-prev-day">Send Yesterday\'s Hours Alerts</button>'
@@ -329,10 +333,17 @@
     var todayKey = Solari.Time.getDateKeyInZone(now, tz);
     var anchorKey = Solari.Time.shiftDateKey(todayKey, wfmFilter.scheduleOffset || 0);
     var activeEmp = Solari.Store.getActiveEmployee();
-    var canManage = Solari.Store.hasPermission('manage_schedules');
+    var canAddSched = Solari.Store.isSupervisorOrUp() || Solari.Store.hasPermission('manage_schedules');
+    var canEditSched = Solari.Store.isManagerOrUp();
     var canSeeTeam = Solari.Store.hasPermission('view_attendance') || Solari.Store.hasPermission('view_team_timesheets');
     var visibleEmployees = canSeeTeam ? state.employees : [activeEmp];
     var mode = wfmFilter.scheduleMode || 'weekly';
+    if (wfmFilter.scheduleEmployeeId && !visibleEmployees.some(function (e) { return e.id === wfmFilter.scheduleEmployeeId; })) {
+      wfmFilter.scheduleEmployeeId = '';
+    }
+    var drillEmp = wfmFilter.scheduleEmployeeId
+      ? visibleEmployees.find(function (e) { return e.id === wfmFilter.scheduleEmployeeId; })
+      : null;
 
     var legendHtml =
       '<div style="display:flex; flex-wrap:wrap; gap:10px; font-size:12px; align-items:center;">' +
@@ -416,13 +427,15 @@
               var timeLabel = it.flexible
                 ? ('Flex · ' + (it.targetHours || 8) + ' hrs/' + (String(it.targetUnit || '').indexOf('week') !== -1 ? 'wk' : 'day'))
                 : (esc(it.start) + '–' + esc(it.end));
-              var canSwapThis = (emp.id === activeEmp.id || canManage) && dk >= todayKey;
+              var canSwapThis = (emp.id === activeEmp.id || canAddSched) && dk >= todayKey;
               return '<div class="cal-shift-card cal-' + st.color + '" title="' + esc(st.label) + '">' +
                 '<div><strong>' + timeLabel + '</strong> <span style="font-size:10px; opacity:0.85;">(' + esc(st.label) + ')</span></div>' +
-                '<div style="font-size:11px;">' + esc(String(it.workflow || '').split('·').pop().trim()) + '</div>' +
-                (canSwapThis
+                '<div style="font-size:11px;">' + esc(String(it.workflow || '').split('·').pop().trim()) + ' · <span style="opacity:0.75;">' + esc(it.timezone || 'General') + '</span></div>' +
+                ((canSwapThis || canEditSched)
                   ? '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">' +
-                      '<button type="button" class="btn-ghost btn-xs" style="padding:1px 6px; font-size:10.5px; background:rgba(255,255,255,0.65);" data-action="open-swap-modal" data-sched-id="' + esc(it.id) + '" data-date-key="' + esc(dk) + '" data-emp-id="' + esc(emp.id) + '">Swap / Cover</button>' +
+                      (canSwapThis ? '<button type="button" class="btn-ghost btn-xs" style="padding:1px 6px; font-size:10.5px; background:rgba(255,255,255,0.65);" data-action="open-swap-modal" data-sched-id="' + esc(it.id) + '" data-date-key="' + esc(dk) + '" data-emp-id="' + esc(emp.id) + '">Swap / Cover</button>' : '') +
+                      (canEditSched ? '<button type="button" class="btn-ghost btn-xs" style="padding:1px 6px; font-size:10.5px; background:rgba(255,255,255,0.75);" data-action="open-edit-schedule-modal" data-sched-id="' + esc(it.id) + '">Edit</button>' : '') +
+                      (canEditSched ? '<button type="button" class="btn-ghost btn-xs danger-text" style="padding:1px 6px; font-size:10.5px; background:rgba(255,255,255,0.75);" data-action="delete-schedule" data-sched-id="' + esc(it.id) + '">Del</button>' : '') +
                     '</div>'
                   : '') +
               '</div>';
@@ -435,7 +448,10 @@
         }).join('');
 
         return '<tr>' +
-          '<td><strong>' + esc(emp.name) + '</strong><div style="font-size:11.5px; color:var(--text-muted);">' + esc(emp.location) + ' · ' + esc(emp.timezone) + '</div></td>' +
+          '<td>' +
+            '<button type="button" class="btn-ghost btn-xs" style="padding:0; font-weight:700; font-size:13px; text-align:left;" data-action="wfm-sched-drill" data-emp-id="' + esc(emp.id) + '" title="Drill down into all schedules & timeclocks">' + esc(emp.name) + ' ▸</button>' +
+            '<div style="font-size:11.5px; color:var(--text-muted);">' + esc(emp.location) + ' · ' + esc(emp.timezone) + '</div>' +
+          '</td>' +
           cells +
         '</tr>';
       }).join('');
@@ -456,6 +472,76 @@
         '</div>';
     }
 
+    var drillOpts = '<option value="">-- Select Employee to Drill Down --</option>' + visibleEmployees.map(function (e) {
+      return '<option value="' + esc(e.id) + '"' + (wfmFilter.scheduleEmployeeId === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';
+    }).join('');
+
+    var drillDownHtml = '';
+    if (drillEmp) {
+      var empAllScheds = (state.schedules || []).filter(function (s) { return s.employeeId === drillEmp.id; }).slice().sort(function (a, b) {
+        return String(b.dateKey || '').localeCompare(String(a.dateKey || ''));
+      });
+      var empAllShifts = (state.shifts || []).filter(function (sh) { return sh.employeeId === drillEmp.id; }).slice().sort(function (a, b) {
+        return b.clockInMs - a.clockInMs;
+      });
+      var schedDetailRows = empAllScheds.map(function (sc) {
+        var st = Solari.Time.computeScheduleCellStatus(drillEmp, sc, sc.dateKey, state.shifts, state.ptoRequests, todayKey, now, tz);
+        var winStr = sc.flexible ? ('Flex · ' + (sc.targetHours || 8) + ' ' + (sc.targetUnit || 'hrs/day')) : (sc.start + ' – ' + sc.end);
+        return '<tr>' +
+          '<td class="tabular">' + esc(sc.dateKey) + '</td>' +
+          '<td class="tabular"><strong>' + esc(winStr) + '</strong></td>' +
+          '<td>' + esc(sc.timezone || 'General') + '</td>' +
+          '<td>' + esc(sc.workflow || '—') + '</td>' +
+          '<td><span class="status-pill cal-' + st.color + '">' + esc(st.label) + '</span></td>' +
+          '<td style="white-space:nowrap;">' +
+            (canEditSched
+              ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-edit-schedule-modal" data-sched-id="' + esc(sc.id) + '">Edit</button> ' +
+                '<button type="button" class="btn-ghost btn-xs danger-text" data-action="delete-schedule" data-sched-id="' + esc(sc.id) + '">Delete</button>'
+              : '<span style="font-size:11.5px; color:var(--text-muted);">' + esc(sc.kind || 'Shift') + '</span>') +
+          '</td>' +
+        '</tr>';
+      }).join('');
+
+      var shiftDetailRows = empAllShifts.map(function (sh) {
+        var m = Solari.Time.getShiftMetrics(sh, now);
+        var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
+        var pProj = sh.segments && sh.segments[0] ? getProject(sh.segments[0].projectId) : Solari.Data.PROJECTS[0];
+        return '<tr>' +
+          '<td class="tabular">' + esc(dk) + '</td>' +
+          '<td class="tabular">' + esc(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + ' → ' + (sh.clockOutMs ? esc(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : 'Active') + '</td>' +
+          '<td>' + esc(pProj.client + ' · ' + pProj.name) + '</td>' +
+          '<td class="tabular">' + esc(Solari.Time.formatDuration(m.netWorkedMs, false)) + '</td>' +
+          '<td class="tabular">' + esc(Solari.Time.formatDuration(m.billableMs, false)) + '</td>' +
+          '<td><span class="status-pill status-out">' + esc(sh.approvalStatus || 'Pending') + '</span></td>' +
+        '</tr>';
+      }).join('');
+
+      drillDownHtml =
+        '<div class="card" id="wfm-sched-drilldown">' +
+          '<div class="card-header">' +
+            '<div>' +
+              '<h2 class="card-title">Schedule &amp; Timeclock Drill-Down · ' + esc(drillEmp.name) + '</h2>' +
+              '<div style="font-size:12px; color:var(--text-muted);">All assigned schedules (' + empAllScheds.length + ') &amp; logged timeclocks (' + empAllShifts.length + ')</div>' +
+            '</div>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="wfm-sched-drill-clear">Close Drill-Down</button>' +
+          '</div>' +
+          '<div class="grid-2">' +
+            '<div>' +
+              '<div class="field-label" style="margin-bottom:6px;">All Schedules (' + empAllScheds.length + ')</div>' +
+              '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Window</th><th>TZ</th><th>Workflow</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
+                (schedDetailRows || '<tr><td colspan="6" class="empty-state">No schedules recorded for this user.</td></tr>') +
+              '</tbody></table></div>' +
+            '</div>' +
+            '<div>' +
+              '<div class="field-label" style="margin-bottom:6px;">All Logged Timeclocks (' + empAllShifts.length + ')</div>' +
+              '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Clock In/Out</th><th>Workflow</th><th>Net</th><th>Billable</th><th>Status</th></tr></thead><tbody>' +
+                (shiftDetailRows || '<tr><td colspan="6" class="empty-state">No timeclocks logged for this user.</td></tr>') +
+              '</tbody></table></div>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
+
     var swapList = (state.scheduleSwaps || []).filter(function (sw) {
       return canSeeTeam || sw.employeeId === activeEmp.id || sw.targetEmployeeId === activeEmp.id;
     });
@@ -469,9 +555,8 @@
         '<td>' + esc(sw.reason) + '</td>' +
         '<td><span class="status-pill ' + stCls + '">' + esc(sw.status) + '</span></td>' +
         '<td style="white-space:nowrap;">' +
-          (sw.status === 'Pending' && (Solari.Store.isSupervisorOrUp() || canManage)
-            ? '<button type="button" class="btn btn-emerald btn-xs" data-action="swap-approve" data-swap-id="' + esc(sw.id) + '">Approve</button> ' +
-              '<button type="button" class="btn btn-secondary btn-xs" data-action="swap-decline" data-swap-id="' + esc(sw.id) + '">Decline</button>'
+          (sw.status === 'Pending' && Solari.Store.isSupervisorOrUp()
+            ? '<button type="button" class="btn-ghost btn-xs" data-view-jump="approval-leave">Review in Approval Center →</button>'
             : '<span style="font-size:12px; color:var(--text-muted);">' + esc(sw.status) + '</span>') +
         '</td>' +
       '</tr>';
@@ -481,9 +566,10 @@
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">WFM · Schedules &amp; Calendar</h1>' +
-          '<p class="page-subtitle">Attendance-coded schedules (Green on-time, Orange &gt;10m late, Red missed, Gray past, White future) in <strong>' + esc(tz) + '</strong></p>' +
+          '<p class="page-subtitle">Real-time attendance-coded schedules in <strong>' + esc(tz) + '</strong> · Select any user below to drill down</p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+          '<select id="wfm-sched-emp" class="select" style="width:auto;">' + drillOpts + '</select>' +
           '<div class="am-tabs">' +
             '<button type="button" class="am-tab' + (mode === 'daily' ? ' active' : '') + '" data-action="wfm-sched-mode" data-mode="daily">Daily</button>' +
             '<button type="button" class="am-tab' + (mode === 'weekly' ? ' active' : '') + '" data-action="wfm-sched-mode" data-mode="weekly">Weekly</button>' +
@@ -493,14 +579,17 @@
           '<button type="button" class="btn btn-secondary btn-xs" data-action="wfm-sched-today">Today</button>' +
           '<button type="button" class="btn btn-secondary btn-xs" data-action="wfm-sched-next">Next →</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-action="open-swap-modal">⇄ Swap / Coverage</button>' +
-          (canManage ? '<button type="button" class="btn btn-primary btn-sm" data-action="open-schedule-modal">+ Add Schedule</button>' : '') +
+          (canAddSched ? '<button type="button" class="btn btn-primary btn-sm" data-action="open-schedule-modal">+ Add Schedule</button>' : '') +
         '</div>' +
       '</div>' +
 
       calendarBodyHtml +
+      drillDownHtml +
 
       '<div class="card">' +
-        '<div class="card-header"><h2 class="card-title">Schedule Swaps &amp; Coverage Requests (' + swapList.length + ')</h2></div>' +
+        '<div class="card-header"><h2 class="card-title">Schedule Swaps &amp; Coverage Requests (' + swapList.length + ')</h2>' +
+          (Solari.Store.isSupervisorOrUp() ? '<button type="button" class="btn-ghost btn-xs" data-view-jump="approval-leave">Leave &amp; Swap Approvals →</button>' : '') +
+        '</div>' +
         '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Requester</th><th>Type</th><th>Swap / Cover With</th><th>Reason</th><th>Status</th><th>Review</th></tr></thead><tbody>' +
           (swapRows || '<tr><td colspan="7" class="empty-state">No swap or coverage requests yet.</td></tr>') +
         '</tbody></table></div>' +
@@ -516,13 +605,18 @@
     var daysBack = wfmFilter.payPeriod === '7d' ? 7 : (wfmFilter.payPeriod === '14d' ? 14 : (wfmFilter.payPeriod === '30d' ? 30 : 3650));
     var minKey = Solari.Time.shiftDateKey(todayKey, -daysBack);
 
-    return state.shifts.filter(function (sh) {
+    return (state.shifts || []).filter(function (sh) {
       if (!showAll && sh.employeeId !== activeEmp.id) return false;
       if (showAll && wfmFilter.tsEmployeeId !== 'All' && sh.employeeId !== wfmFilter.tsEmployeeId) return false;
       var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
       if (dk < minKey) return false;
       var st = sh.approvalStatus || 'Pending';
       if (wfmFilter.tsStatus !== 'All' && st !== wfmFilter.tsStatus) return false;
+      if (wfmFilter.tsCadence && wfmFilter.tsCadence !== 'All') {
+        var shEmp = getEmployee(state, sh.employeeId);
+        var effCad = String(sh.approvalCadence || (shEmp && shEmp.approvalCadence) || 'Daily');
+        if (effCad.toLowerCase() !== String(wfmFilter.tsCadence).toLowerCase()) return false;
+      }
       return true;
     }).slice().sort(function (a, b) {
       return b.clockInMs - a.clockInMs;
@@ -536,15 +630,15 @@
     var showAll = Solari.Store.hasPermission('view_team_timesheets');
     var canApprove = Solari.Store.isSupervisorOrUp() || Solari.Store.hasPermission('approve_timesheets');
     var canSeeRevenue = Solari.Store.isManagerOrUp() || Solari.Store.hasPermission('view_revenue');
+    var canEditShift = Solari.Store.isManagerOrUp();
     var canEditBillable = Solari.Store.hasPermission('edit_billable');
     var canDeleteShift = Solari.Store.hasPermission('delete_shift');
     var canManualShift = Solari.Store.hasPermission('log_manual_shift');
-    var canApprovePto = Solari.Store.hasPermission('approve_pto');
 
     var shifts = getFilteredShifts(state);
 
     var totals = Solari.Time.summarizeShifts(shifts, now);
-    var empOpts = '<option value="All">All Employees</option>' + state.employees.map(function (e) {
+    var empOpts = '<option value="All"' + (wfmFilter.tsEmployeeId === 'All' ? ' selected' : '') + '>All Users</option>' + state.employees.map(function (e) {
       return '<option value="' + esc(e.id) + '"' + (wfmFilter.tsEmployeeId === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';
     }).join('');
 
@@ -555,43 +649,28 @@
       var primaryProj = sh.segments && sh.segments[0] ? getProject(sh.segments[0].projectId) : Solari.Data.PROJECTS[0];
       var status = sh.approvalStatus || 'Pending';
       var statusBadge = status === 'Approved' ? 'status-in' : (status === 'Rejected' ? 'status-late' : 'status-break');
+      var cadence = sh.approvalCadence || (emp && emp.approvalCadence) || 'Daily';
+      var signOffNote = sh.managerSignOff && sh.managerSignOff.by
+        ? '<div style="font-size:10.5px; color:#047857; margin-top:2px;">Signed off · ' + esc(sh.managerSignOff.by) + '</div>'
+        : '';
 
       return '<tr>' +
-        (showAll ? '<td><strong>' + esc(emp.name) + '</strong></td>' : '') +
-        '<td class="tabular">' + esc(dateKey) + '</td>' +
+        (showAll ? '<td><strong>' + esc(emp.name) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(cadence) + '</div></td>' : '') +
+        '<td class="tabular">' + esc(dateKey) + (!showAll ? '<div style="font-size:11px; color:var(--text-muted);">' + esc(cadence) + '</div>' : '') + '</td>' +
         '<td class="tabular">' + esc(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + ' → ' +
-          (sh.clockOutMs ? esc(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : '<span class="status-pill status-in">Active</span>') + '</td>' +
+          (sh.clockOutMs ? esc(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : '<span class="status-pill status-in">Active</span>') +
+          (sh.autoClockOut ? '<div style="font-size:10.5px; color:#b45309;">Auto Clock-Out (&gt;9h Idle)</div>' : '') +
+        '</td>' +
         '<td>' + esc(primaryProj.client) + '<div style="font-size:11.5px; color:var(--text-muted);">' + esc(primaryProj.name) + '</div></td>' +
         '<td class="tabular">' + esc(Solari.Time.formatDuration(m.unpaidBreakMs, false)) + ' unpaid</td>' +
         '<td class="tabular"><strong>' + esc(Solari.Time.formatDuration(m.netWorkedMs, false)) + '</strong></td>' +
         '<td class="tabular">' + esc(Solari.Time.formatDuration(m.billableMs, false)) + '</td>' +
-        '<td><span class="status-pill ' + statusBadge + '">' + esc(status) + '</span></td>' +
+        '<td><span class="status-pill ' + statusBadge + '">' + esc(status) + '</span>' + signOffNote + '</td>' +
         '<td style="white-space:nowrap;">' +
-          (canApprove && status !== 'Approved' ? '<button type="button" class="btn btn-emerald btn-xs" data-action="ts-approve" data-shift-id="' + esc(sh.id) + '">Approve</button> ' : '') +
-          (canApprove && status !== 'Rejected' ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ts-reject" data-shift-id="' + esc(sh.id) + '">Reject</button> ' : '') +
-          (canEditBillable ? '<button type="button" class="btn-ghost btn-xs" data-action="toggle-billable" data-shift-id="' + esc(sh.id) + '">Billable</button>' : '') +
+          (canEditShift ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-edit-shift-modal" data-shift-id="' + esc(sh.id) + '">Edit</button> ' : '') +
+          '<button type="button" class="btn-ghost btn-xs" data-action="open-timeclock-mod-modal" data-shift-id="' + esc(sh.id) + '">Request Mod</button> ' +
+          (canEditBillable && (!primaryProj || primaryProj.client !== 'Solari Management') ? '<button type="button" class="btn-ghost btn-xs" data-action="toggle-billable" data-shift-id="' + esc(sh.id) + '">Billable</button> ' : '') +
           (canDeleteShift ? '<button type="button" class="btn-ghost btn-xs danger-text" data-action="delete-shift" data-shift-id="' + esc(sh.id) + '">Delete</button>' : '') +
-        '</td>' +
-      '</tr>';
-    }).join('');
-
-    var ptoRequests = state.ptoRequests.filter(function (r) {
-      return Solari.Store.hasPermission('view_pto_team') ? true : r.employeeId === activeEmp.id;
-    });
-    var ptoRowsHtml = ptoRequests.map(function (req) {
-      var emp = getEmployee(state, req.employeeId);
-      var badgeClass = req.status === 'Approved' ? 'status-in' : (req.status === 'Pending' ? 'status-break' : 'status-late');
-      return '<tr>' +
-        '<td><strong>' + esc(emp.name) + '</strong></td>' +
-        '<td>' + esc(req.type) + '</td>' +
-        '<td class="tabular">' + esc(req.startDate) + (req.endDate !== req.startDate ? ' → ' + esc(req.endDate) : '') + '</td>' +
-        '<td class="tabular">' + req.hours + 'h</td>' +
-        '<td>' + esc(req.reason) + '</td>' +
-        '<td><span class="status-pill ' + badgeClass + '">' + esc(req.status) + '</span></td>' +
-        '<td>' +
-          (req.status === 'Pending' && canApprovePto
-            ? '<button type="button" class="btn btn-emerald btn-xs" data-action="pto-approve" data-pto-id="' + esc(req.id) + '">Approve</button> <button type="button" class="btn btn-danger btn-xs" data-action="pto-decline" data-pto-id="' + esc(req.id) + '">Decline</button>'
-            : '<span style="color:var(--text-muted); font-size:12px;">' + esc(req.status) + '</span>') +
         '</td>' +
       '</tr>';
     }).join('');
@@ -599,11 +678,13 @@
     return '' +
       '<div class="page-header">' +
         '<div>' +
-          '<h1 class="page-title">WFM · Timesheets &amp; Leave Approvals</h1>' +
-          '<p class="page-subtitle">Pay-period logged hours, approval workflows, and PTO requests in <strong>' + esc(tz) + '</strong></p>' +
+          '<h1 class="page-title">WFM · Timesheets</h1>' +
+          '<p class="page-subtitle">Filterable by user &amp; cadence in <strong>' + esc(tz) + '</strong> · Approvals managed in Approval Center</p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+          (canApprove ? '<button type="button" class="btn btn-emerald btn-sm" data-view-jump="approval-timesheets">Approval Center →</button>' : '') +
           (Solari.Store.hasPermission('view_billables') ? '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="client-billables">Linked Billables →</button>' : '') +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="open-payroll-dispute-modal">+ Submit Dispute</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-action="open-pto-modal">+ Request Leave</button>' +
           (canManualShift ? '<button type="button" class="btn btn-primary btn-sm" data-action="open-manual-shift">+ Add Manual Shift</button>' : '') +
         '</div>' +
@@ -619,14 +700,15 @@
       '<div class="card">' +
         '<div class="am-toolbar">' +
           '<div class="am-toolbar-left">' +
-            '<h2 class="card-title" style="margin:0;">Logged Timesheets</h2>' +
+            '<h2 class="card-title" style="margin:0;">Logged Timesheets (' + shifts.length + ')</h2>' +
           '</div>' +
           '<div class="am-toolbar-right">' +
-            '<select id="wfm-ts-period" class="select" style="width:auto;">' +
-              '<option value="7d"' + (wfmFilter.payPeriod === '7d' ? ' selected' : '') + '>Last 7 Days</option>' +
-              '<option value="14d"' + (wfmFilter.payPeriod === '14d' ? ' selected' : '') + '>Pay Period (14 Days)</option>' +
-              '<option value="30d"' + (wfmFilter.payPeriod === '30d' ? ' selected' : '') + '>Last 30 Days</option>' +
-              '<option value="all"' + (wfmFilter.payPeriod === 'all' ? ' selected' : '') + '>All History</option>' +
+            (showAll ? '<select id="wfm-ts-emp" class="select" style="width:auto;">' + empOpts + '</select>' : '') +
+            '<select id="wfm-ts-cadence" class="select" style="width:auto;">' +
+              '<option value="All"' + (wfmFilter.tsCadence === 'All' ? ' selected' : '') + '>All Cadences</option>' +
+              '<option value="Daily"' + (wfmFilter.tsCadence === 'Daily' ? ' selected' : '') + '>Daily</option>' +
+              '<option value="Weekly"' + (wfmFilter.tsCadence === 'Weekly' ? ' selected' : '') + '>Weekly</option>' +
+              '<option value="Monthly"' + (wfmFilter.tsCadence === 'Monthly' ? ' selected' : '') + '>Monthly</option>' +
             '</select>' +
             '<select id="wfm-ts-status" class="select" style="width:auto;">' +
               '<option value="All"' + (wfmFilter.tsStatus === 'All' ? ' selected' : '') + '>All Statuses</option>' +
@@ -634,7 +716,12 @@
               '<option value="Approved"' + (wfmFilter.tsStatus === 'Approved' ? ' selected' : '') + '>Approved</option>' +
               '<option value="Rejected"' + (wfmFilter.tsStatus === 'Rejected' ? ' selected' : '') + '>Rejected</option>' +
             '</select>' +
-            (showAll ? '<select id="wfm-ts-emp" class="select" style="width:auto;">' + empOpts + '</select>' : '') +
+            '<select id="wfm-ts-period" class="select" style="width:auto;">' +
+              '<option value="all"' + (wfmFilter.payPeriod === 'all' ? ' selected' : '') + '>All History</option>' +
+              '<option value="7d"' + (wfmFilter.payPeriod === '7d' ? ' selected' : '') + '>Last 7 Days</option>' +
+              '<option value="14d"' + (wfmFilter.payPeriod === '14d' ? ' selected' : '') + '>Pay Period (14 Days)</option>' +
+              '<option value="30d"' + (wfmFilter.payPeriod === '30d' ? ' selected' : '') + '>Last 30 Days</option>' +
+            '</select>' +
             '<button type="button" class="btn btn-primary btn-sm" data-action="export-xlsx-btn">Export to Excel (.xlsx)</button>' +
             '<button type="button" class="btn btn-secondary btn-sm" data-action="export-csv-btn">Export CSV</button>' +
           '</div>' +
@@ -643,16 +730,6 @@
           '<table>' +
             '<thead><tr>' + (showAll ? '<th>Employee</th>' : '') + '<th>Date</th><th>Window</th><th>Client / Workflow</th><th>Breaks</th><th>Net Hours</th><th>Billable</th><th>Approval</th><th>Actions</th></tr></thead>' +
             '<tbody>' + (rowsHtml || '<tr><td colspan="9" class="empty-state">No timesheet records match the current filters.</td></tr>') + '</tbody>' +
-          '</table>' +
-        '</div>' +
-      '</div>' +
-
-      '<div class="card">' +
-        '<div class="card-header"><h2 class="card-title">PTO &amp; Leave Requests</h2></div>' +
-        '<div class="table-wrap">' +
-          '<table>' +
-            '<thead><tr><th>Employee</th><th>Type</th><th>Dates</th><th>Hours</th><th>Reason</th><th>Status</th><th>Review</th></tr></thead>' +
-            '<tbody>' + (ptoRowsHtml || '<tr><td colspan="7" class="empty-state">No PTO requests.</td></tr>') + '</tbody>' +
           '</table>' +
         '</div>' +
       '</div>';
@@ -667,8 +744,10 @@
     setScheduleMode: function (m) { wfmFilter.scheduleMode = m; },
     shiftScheduleOffset: function (deltaDays) { wfmFilter.scheduleOffset = (wfmFilter.scheduleOffset || 0) + deltaDays; },
     resetScheduleOffset: function () { wfmFilter.scheduleOffset = 0; },
+    setScheduleEmployeeFilter: function (id) { wfmFilter.scheduleEmployeeId = id || ''; },
     setPayPeriod: function (p) { wfmFilter.payPeriod = p; },
     setStatusFilter: function (s) { wfmFilter.tsStatus = s; },
+    setCadenceFilter: function (c) { wfmFilter.tsCadence = c || 'All'; },
     setEmployeeFilter: function (id) { wfmFilter.tsEmployeeId = id; }
   };
 })(window);

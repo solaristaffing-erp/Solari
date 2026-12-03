@@ -1,0 +1,376 @@
+(function (global) {
+  'use strict';
+
+  var Solari = (global.Solari = global.Solari || {});
+
+  var approvalFilter = {
+    billableStatus: 'All',
+    leaveStatus: 'All',
+    disputeStatus: 'All'
+  };
+
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function getEmployee(state, empId) {
+    return (state.employees || []).find(function (e) { return e.id === empId; }) || {
+      id: empId,
+      name: empId || 'Unknown',
+      roles: ['Agent'],
+      assignedClient: ''
+    };
+  }
+
+  function isBillableShift(sh, now) {
+    if (!sh) return false;
+    var m = Solari.Time.getShiftMetrics(sh, now);
+    if (m.billableMs > 0) return true;
+    return (sh.segments || []).some(function (seg) {
+      return seg.billable && String(seg.projectId || '').indexOf('solari-mgmt-') !== 0;
+    });
+  }
+
+  function renderTimesheetBillables(state) {
+    var tz = state.selectedTimezone;
+    var now = Solari.Time.now();
+    var canApprove = Solari.Store.isSupervisorOrUp() || Solari.Store.hasPermission('approve_timesheets');
+    var isManager = Solari.Store.isManagerOrUp();
+
+    var billableShifts = (state.shifts || []).filter(function (sh) {
+      return isBillableShift(sh, now);
+    }).slice().sort(function (a, b) {
+      return b.clockInMs - a.clockInMs;
+    });
+
+    var filtered = billableShifts.filter(function (sh) {
+      if (approvalFilter.billableStatus === 'PendingSignOff') {
+        return !sh.managerSignOff || (sh.approvalStatus || 'Pending') === 'Pending';
+      }
+      if (approvalFilter.billableStatus === 'SignedOff') {
+        return Boolean(sh.managerSignOff && sh.managerSignOff.by);
+      }
+      return true;
+    });
+
+    var totals = Solari.Time.summarizeShifts(filtered, now);
+    var pendingCount = billableShifts.filter(function (sh) {
+      return !sh.managerSignOff || (sh.approvalStatus || 'Pending') === 'Pending';
+    }).length;
+    var signedCount = billableShifts.filter(function (sh) {
+      return Boolean(sh.managerSignOff && sh.managerSignOff.by);
+    }).length;
+
+    var rowsHtml = filtered.map(function (sh) {
+      var emp = getEmployee(state, sh.employeeId);
+      var m = Solari.Time.getShiftMetrics(sh, now);
+      var dateKey = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
+      var primaryProj = sh.segments && sh.segments[0] ? Solari.Store.getProjectById(sh.segments[0].projectId) : Solari.Data.PROJECTS[0];
+      var status = sh.approvalStatus || 'Pending';
+      var stCls = status === 'Approved' ? 'status-in' : (status === 'Rejected' ? 'status-late' : 'status-break');
+      var signOff = sh.managerSignOff && sh.managerSignOff.by ? sh.managerSignOff : null;
+
+      return '<tr>' +
+        '<td><strong>' + esc(emp.name) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(emp.approvalCadence || 'Daily') + ' cadence</div></td>' +
+        '<td class="tabular">' + esc(dateKey) + '</td>' +
+        '<td class="tabular">' + esc(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + ' → ' +
+          (sh.clockOutMs ? esc(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : '<span class="status-pill status-in">Active</span>') +
+        '</td>' +
+        '<td>' + esc(primaryProj.client) + '<div style="font-size:11.5px; color:var(--text-muted);">' + esc(primaryProj.name) + '</div></td>' +
+        '<td class="tabular"><strong>' + esc(Solari.Time.formatDuration(m.billableMs, false)) + '</strong></td>' +
+        (isManager ? '<td class="tabular">$' + m.revenue.toFixed(2) + '</td>' : '') +
+        '<td><span class="status-pill ' + stCls + '">' + esc(status) + '</span></td>' +
+        '<td>' +
+          (signOff
+            ? '<div><span class="status-pill status-in">✓ Signed Off</span></div>' +
+              '<div style="font-size:11px; color:var(--text-muted); margin-top:2px;">' + esc(signOff.by) + ' (' + esc(signOff.role || 'Manager') + ')' +
+                (signOff.note ? ' · ' + esc(signOff.note) : '') +
+              '</div>'
+            : '<span class="status-pill status-out">Awaiting Manager Sign-Off</span>') +
+        '</td>' +
+        '<td style="white-space:nowrap;">' +
+          (canApprove && status !== 'Approved'
+            ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ts-approve" data-shift-id="' + esc(sh.id) + '">Pre-Approve</button> '
+            : '') +
+          (canApprove && status !== 'Rejected'
+            ? '<button type="button" class="btn-ghost btn-xs danger-text" data-action="ts-reject" data-shift-id="' + esc(sh.id) + '">Reject</button> '
+            : '') +
+          (isManager
+            ? '<button type="button" class="btn btn-emerald btn-xs" data-action="open-billable-signoff-modal" data-shift-id="' + esc(sh.id) + '">' +
+                (signOff ? 'Update Sign-Off' : 'Manager Sign-Off') +
+              '</button>'
+            : '') +
+        '</td>' +
+      '</tr>';
+    }).join('');
+
+    return '' +
+      '<div class="page-header">' +
+        '<div>' +
+          '<h1 class="page-title">Approval Center · Timesheet &amp; Billables</h1>' +
+          '<p class="page-subtitle">Billable-hour timeclock verification &amp; mandatory Approval Manager Sign-Off in <strong>' + esc(tz) + '</strong></p>' +
+        '</div>' +
+        '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="wfm-timesheets">← All Timesheets</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="approval-disputes">Dispute &amp; Correction →</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="' + (isManager ? 'grid-4' : 'grid-3') + '">' +
+        '<div class="card kpi-card"><div class="kpi-label">Pending Manager Sign-Off</div><div class="kpi-value tabular">' + pendingCount + '</div><div class="kpi-meta">Billable shifts awaiting sign-off</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Signed-Off Billables</div><div class="kpi-value tabular">' + signedCount + '</div><div class="kpi-meta">Manager verified</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Filtered Billable Hours</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(totals.billableMs, false)) + '</div><div class="kpi-meta">Billable hours only</div></div>' +
+        (isManager ? '<div class="card kpi-card"><div class="kpi-label">Est. Billable Total</div><div class="kpi-value tabular">$' + totals.revenue.toFixed(2) + '</div><div class="kpi-meta">Signed + pending billable segments</div></div>' : '') +
+      '</div>' +
+
+      '<div class="card">' +
+        '<div class="am-toolbar">' +
+          '<div class="am-toolbar-left">' +
+            '<h2 class="card-title" style="margin:0;">Billable Timeclocks Queue (' + filtered.length + ')</h2>' +
+          '</div>' +
+          '<div class="am-toolbar-right">' +
+            '<select id="app-billable-filter" class="select" style="width:auto;">' +
+              '<option value="All"' + (approvalFilter.billableStatus === 'All' ? ' selected' : '') + '>All Billable Timeclocks</option>' +
+              '<option value="PendingSignOff"' + (approvalFilter.billableStatus === 'PendingSignOff' ? ' selected' : '') + '>Pending Approval / Sign-Off</option>' +
+              '<option value="SignedOff"' + (approvalFilter.billableStatus === 'SignedOff' ? ' selected' : '') + '>Manager Signed Off</option>' +
+            '</select>' +
+          '</div>' +
+        '</div>' +
+        '<div class="table-wrap">' +
+          '<table>' +
+            '<thead><tr><th>Employee</th><th>Date</th><th>Shift Window</th><th>Client / Workflow</th><th>Billable Hrs</th>' +
+              (isManager ? '<th>Est. Value</th>' : '') +
+              '<th>Status</th><th>Approval Manager Sign-Off</th><th>Actions</th></tr></thead>' +
+            '<tbody>' + (rowsHtml || '<tr><td colspan="9" class="empty-state">No billable timeclock entries match this filter.</td></tr>') + '</tbody>' +
+          '</table>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function renderLeaveAbsence(state) {
+    var tz = state.selectedTimezone;
+    var activeEmp = Solari.Store.getActiveEmployee();
+    var canApprovePto = Solari.Store.hasPermission('approve_pto') || Solari.Store.isSupervisorOrUp();
+    var canApproveSwap = Solari.Store.isSupervisorOrUp() || Solari.Store.hasPermission('manage_schedules');
+
+    var ptoRequests = (state.ptoRequests || []).filter(function (r) {
+      if (approvalFilter.leaveStatus !== 'All' && r.status !== approvalFilter.leaveStatus) return false;
+      return canApprovePto ? true : r.employeeId === activeEmp.id;
+    }).slice().sort(function (a, b) {
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
+
+    var swapList = (state.scheduleSwaps || []).filter(function (sw) {
+      if (approvalFilter.leaveStatus !== 'All' && sw.status !== approvalFilter.leaveStatus) return false;
+      return canApproveSwap ? true : (sw.employeeId === activeEmp.id || sw.targetEmployeeId === activeEmp.id);
+    });
+
+    var pendingPto = (state.ptoRequests || []).filter(function (r) { return r.status === 'Pending'; }).length;
+    var pendingSwaps = (state.scheduleSwaps || []).filter(function (sw) { return sw.status === 'Pending'; }).length;
+
+    var ptoRowsHtml = ptoRequests.map(function (req) {
+      var emp = getEmployee(state, req.employeeId);
+      var bal = Solari.Time.computePtoBalance(emp, state.ptoRequests || []);
+      var bucket = req.type === 'sick' ? bal.sick : (req.type === 'personal' ? bal.personal : bal.vacation);
+      var rem = bucket ? bucket.remaining : 0;
+      var badgeCls = req.status === 'Approved' ? 'status-in' : (req.status === 'Pending' ? 'status-break' : 'status-late');
+      return '<tr>' +
+        '<td><strong>' + esc(emp.name) + '</strong></td>' +
+        '<td><span class="status-pill status-billable">' + esc(req.type) + '</span></td>' +
+        '<td class="tabular">' + esc(req.startDate) + (req.endDate !== req.startDate ? ' → ' + esc(req.endDate) : '') + '</td>' +
+        '<td class="tabular"><strong>' + req.hours + 'h</strong></td>' +
+        '<td class="tabular">' + rem + 'h available</td>' +
+        '<td>' + esc(req.reason) + '</td>' +
+        '<td><span class="status-pill ' + badgeCls + '">' + esc(req.status) + '</span></td>' +
+        '<td style="white-space:nowrap;">' +
+          (req.status === 'Pending' && canApprovePto
+            ? '<button type="button" class="btn btn-emerald btn-xs" data-action="pto-approve" data-pto-id="' + esc(req.id) + '">Approve</button> ' +
+              '<button type="button" class="btn btn-danger btn-xs" data-action="pto-decline" data-pto-id="' + esc(req.id) + '">Decline</button>'
+            : '<span style="color:var(--text-muted); font-size:12px;">' + esc(req.status) + '</span>') +
+        '</td>' +
+      '</tr>';
+    }).join('');
+
+    var swapRowsHtml = swapList.map(function (sw) {
+      var stCls = sw.status === 'Approved' ? 'status-in' : (sw.status === 'Declined' ? 'status-late' : 'status-break');
+      return '<tr>' +
+        '<td class="tabular">' + esc(sw.dateKey) + '</td>' +
+        '<td><strong>' + esc(sw.employeeName) + '</strong></td>' +
+        '<td><span class="status-pill status-billable">' + esc(sw.type) + '</span></td>' +
+        '<td>' + esc(sw.targetEmployeeName || 'Open Coverage Pool') + '</td>' +
+        '<td>' + esc(sw.reason) + '</td>' +
+        '<td><span class="status-pill ' + stCls + '">' + esc(sw.status) + '</span></td>' +
+        '<td style="white-space:nowrap;">' +
+          (sw.status === 'Pending' && canApproveSwap
+            ? '<button type="button" class="btn btn-emerald btn-xs" data-action="swap-approve" data-swap-id="' + esc(sw.id) + '">Approve</button> ' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="swap-decline" data-swap-id="' + esc(sw.id) + '">Decline</button>'
+            : '<span style="color:var(--text-muted); font-size:12px;">' + esc(sw.status) + '</span>') +
+        '</td>' +
+      '</tr>';
+    }).join('');
+
+    return '' +
+      '<div class="page-header">' +
+        '<div>' +
+          '<h1 class="page-title">Approval Center · Leave &amp; Absence</h1>' +
+          '<p class="page-subtitle">Time-off (PTO / SL) accrual-verified approvals and shift swap / coverage decisions in <strong>' + esc(tz) + '</strong></p>' +
+        '</div>' +
+        '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+          '<select id="app-leave-filter" class="select" style="width:auto;">' +
+            '<option value="All"' + (approvalFilter.leaveStatus === 'All' ? ' selected' : '') + '>All Requests</option>' +
+            '<option value="Pending"' + (approvalFilter.leaveStatus === 'Pending' ? ' selected' : '') + '>Pending Only</option>' +
+            '<option value="Approved"' + (approvalFilter.leaveStatus === 'Approved' ? ' selected' : '') + '>Approved</option>' +
+            '<option value="Declined"' + (approvalFilter.leaveStatus === 'Declined' ? ' selected' : '') + '>Declined</option>' +
+          '</select>' +
+          '<button type="button" class="btn btn-primary btn-sm" data-action="open-pto-modal">+ Request Leave</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="open-swap-modal">⇄ Request Swap / Coverage</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="grid-3">' +
+        '<div class="card kpi-card"><div class="kpi-label">Pending Time-Off Requests</div><div class="kpi-value tabular">' + pendingPto + '</div><div class="kpi-meta">PTO / Sick Leave</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Pending Shift Swaps</div><div class="kpi-value tabular">' + pendingSwaps + '</div><div class="kpi-meta">Coverage &amp; Swap queue</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Total Pending Leave Items</div><div class="kpi-value tabular">' + (pendingPto + pendingSwaps) + '</div><div class="kpi-meta">Awaiting supervisor / manager</div></div>' +
+      '</div>' +
+
+      '<div class="card">' +
+        '<div class="card-header"><h2 class="card-title">Time-Off Approvals (' + ptoRequests.length + ')</h2></div>' +
+        '<div class="table-wrap">' +
+          '<table>' +
+            '<thead><tr><th>Employee</th><th>Type</th><th>Dates</th><th>Hours</th><th>Accrued Remaining</th><th>Reason</th><th>Status</th><th>Review</th></tr></thead>' +
+            '<tbody>' + (ptoRowsHtml || '<tr><td colspan="8" class="empty-state">No time-off requests match this filter.</td></tr>') + '</tbody>' +
+          '</table>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="card">' +
+        '<div class="card-header"><h2 class="card-title">Shift Swap &amp; Coverage Approvals (' + swapList.length + ')</h2></div>' +
+        '<div class="table-wrap">' +
+          '<table>' +
+            '<thead><tr><th>Date</th><th>Requester</th><th>Type</th><th>Swap / Cover With</th><th>Reason</th><th>Status</th><th>Review</th></tr></thead>' +
+            '<tbody>' + (swapRowsHtml || '<tr><td colspan="7" class="empty-state">No swap or coverage requests match this filter.</td></tr>') + '</tbody>' +
+          '</table>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function renderDisputesCorrections(state) {
+    var tz = state.selectedTimezone;
+    var activeEmp = Solari.Store.getActiveEmployee();
+    var isManager = Solari.Store.isManagerOrUp();
+
+    var mods = (state.timeclockModifications || []).filter(function (m) {
+      if (approvalFilter.disputeStatus !== 'All' && m.status !== approvalFilter.disputeStatus) return false;
+      return isManager ? true : m.employeeId === activeEmp.id;
+    });
+
+    var disputes = (state.payrollDisputes || []).filter(function (d) {
+      if (approvalFilter.disputeStatus !== 'All' && d.status !== approvalFilter.disputeStatus) return false;
+      return isManager ? true : d.employeeId === activeEmp.id;
+    });
+
+    var pendingMods = (state.timeclockModifications || []).filter(function (m) { return m.status === 'Pending'; }).length;
+    var pendingDisp = (state.payrollDisputes || []).filter(function (d) { return d.status === 'Pending'; }).length;
+
+    var modRowsHtml = mods.map(function (req) {
+      var stCls = req.status === 'Approved' ? 'status-in' : (req.status === 'Declined' ? 'status-late' : 'status-break');
+      var proj = req.requestedProjectId ? Solari.Store.getProjectById(req.requestedProjectId) : null;
+      return '<tr>' +
+        '<td><strong>' + esc(req.employeeName) + '</strong></td>' +
+        '<td class="tabular">' + esc(req.dateKey) + '</td>' +
+        '<td class="tabular">' + esc(Solari.Time.formatTimeInZone(req.requestedClockInMs, tz, false)) + ' → ' +
+          (req.requestedClockOutMs ? esc(Solari.Time.formatTimeInZone(req.requestedClockOutMs, tz, false)) : '—') +
+          '<div style="font-size:11px; color:var(--text-muted);">Break: ' + (req.requestedUnpaidBreakMinutes || 0) + 'm</div>' +
+        '</td>' +
+        '<td>' + (proj ? esc(proj.client + ' · ' + proj.name) : '—') + '</td>' +
+        '<td>' + esc(req.reason) + (req.reviewNote ? '<div style="font-size:11px; color:var(--text-muted);">Reviewer: ' + esc(req.reviewNote) + '</div>' : '') + '</td>' +
+        '<td><span class="status-pill ' + stCls + '">' + esc(req.status) + '</span>' +
+          (req.reviewedBy ? '<div style="font-size:10.5px; color:var(--text-muted); margin-top:2px;">by ' + esc(req.reviewedBy) + '</div>' : '') +
+        '</td>' +
+        '<td style="white-space:nowrap;">' +
+          (req.status === 'Pending' && isManager
+            ? '<button type="button" class="btn btn-emerald btn-xs" data-action="mod-approve" data-mod-id="' + esc(req.id) + '">Approve &amp; Apply</button> ' +
+              '<button type="button" class="btn btn-danger btn-xs" data-action="mod-decline" data-mod-id="' + esc(req.id) + '">Decline</button>'
+            : '<span style="font-size:12px; color:var(--text-muted);">' + (req.status === 'Pending' ? 'Awaiting Manager+' : esc(req.status)) + '</span>') +
+        '</td>' +
+      '</tr>';
+    }).join('');
+
+    var disputeRowsHtml = disputes.map(function (d) {
+      var stCls = d.status === 'Approved' ? 'status-in' : (d.status === 'Rejected' ? 'status-late' : 'status-break');
+      return '<tr>' +
+        '<td><strong>' + esc(d.employeeName) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(d.cutoffLabel) + '</div></td>' +
+        '<td class="tabular">' + esc(d.dateKey) + '</td>' +
+        '<td><span class="status-pill status-billable">' + esc(d.category) + '</span></td>' +
+        '<td class="tabular">' + Number(d.claimedHours || 0).toFixed(2) + 'h · ₱' + Number(d.claimedAmountPhp || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</td>' +
+        '<td>' + esc(d.reason) + (d.resolutionNote ? '<div style="font-size:11px; color:var(--text-muted);">Resolution: ' + esc(d.resolutionNote) + '</div>' : '') + '</td>' +
+        '<td><span class="status-pill ' + stCls + '">' + esc(d.status) + '</span>' +
+          (d.reviewedBy ? '<div style="font-size:10.5px; color:var(--text-muted); margin-top:2px;">by ' + esc(d.reviewedBy) + '</div>' : '') +
+        '</td>' +
+        '<td style="white-space:nowrap;">' +
+          (d.status === 'Pending' && isManager
+            ? '<button type="button" class="btn btn-emerald btn-xs" data-action="open-dispute-review-modal" data-dispute-id="' + esc(d.id) + '">Review &amp; Approve</button>'
+            : '<span style="font-size:12px; color:var(--text-muted);">' + (d.status === 'Pending' ? 'Awaiting Manager+' : esc(d.status)) + '</span>') +
+        '</td>' +
+      '</tr>';
+    }).join('');
+
+    return '' +
+      '<div class="page-header">' +
+        '<div>' +
+          '<h1 class="page-title">Approval Center · Dispute &amp; Correction</h1>' +
+          '<p class="page-subtitle">Timecard / timesheet correction requests &amp; payroll dispute review (Manager and up approval) in <strong>' + esc(tz) + '</strong></p>' +
+        '</div>' +
+        '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+          '<select id="app-dispute-filter" class="select" style="width:auto;">' +
+            '<option value="All"' + (approvalFilter.disputeStatus === 'All' ? ' selected' : '') + '>All Items</option>' +
+            '<option value="Pending"' + (approvalFilter.disputeStatus === 'Pending' ? ' selected' : '') + '>Pending Only</option>' +
+            '<option value="Approved"' + (approvalFilter.disputeStatus === 'Approved' ? ' selected' : '') + '>Approved</option>' +
+            '<option value="Declined"' + (approvalFilter.disputeStatus === 'Declined' ? ' selected' : '') + '>Declined / Rejected</option>' +
+          '</select>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="open-timeclock-mod-modal">✎ Request Timecard Correction</button>' +
+          '<button type="button" class="btn btn-primary btn-sm" data-action="open-payroll-dispute-modal">+ Submit Payroll Dispute</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="grid-3">' +
+        '<div class="card kpi-card"><div class="kpi-label">Pending Timecard Corrections</div><div class="kpi-value tabular">' + pendingMods + '</div><div class="kpi-meta">Manager+ approval updates timesheet</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Pending Payroll Disputes</div><div class="kpi-value tabular">' + pendingDisp + '</div><div class="kpi-meta">Payroll review &amp; adjustment</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Your Review Authority</div><div class="kpi-value" style="font-size:18px;">' + (isManager ? 'Manager+ (Approver)' : 'Requester (View Own)') + '</div><div class="kpi-meta">Timeclock mods &amp; disputes require Manager+</div></div>' +
+      '</div>' +
+
+      '<div class="card">' +
+        '<div class="card-header"><h2 class="card-title">Timecard / Timesheet Correction Approvals (' + mods.length + ')</h2></div>' +
+        '<div class="table-wrap">' +
+          '<table>' +
+            '<thead><tr><th>Employee</th><th>Date</th><th>Requested Window &amp; Break</th><th>Workflow</th><th>Reason</th><th>Status</th><th>Manager Decision</th></tr></thead>' +
+            '<tbody>' + (modRowsHtml || '<tr><td colspan="7" class="empty-state">No timecard modification requests submitted yet.</td></tr>') + '</tbody>' +
+          '</table>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="card">' +
+        '<div class="card-header"><h2 class="card-title">Payroll Dispute Review &amp; Approval (' + disputes.length + ')</h2></div>' +
+        '<div class="table-wrap">' +
+          '<table>' +
+            '<thead><tr><th>Employee / Cutoff</th><th>Date</th><th>Category</th><th>Claimed Impact</th><th>Explanation / Resolution</th><th>Status</th><th>Review</th></tr></thead>' +
+            '<tbody>' + (disputeRowsHtml || '<tr><td colspan="7" class="empty-state">No payroll disputes filed yet.</td></tr>') + '</tbody>' +
+          '</table>' +
+        '</div>' +
+      '</div>';
+  }
+
+  Solari.Views = Solari.Views || {};
+  Solari.Views.Approvals = {
+    renderTimesheetBillables: renderTimesheetBillables,
+    renderLeaveAbsence: renderLeaveAbsence,
+    renderDisputesCorrections: renderDisputesCorrections,
+    setBillableFilter: function (v) { approvalFilter.billableStatus = v || 'All'; },
+    setLeaveFilter: function (v) { approvalFilter.leaveStatus = v || 'All'; },
+    setDisputeFilter: function (v) { approvalFilter.disputeStatus = v || 'All'; }
+  };
+})(window);

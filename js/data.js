@@ -74,6 +74,7 @@
 
   var SOLARI_MANAGEMENT_WORKFLOWS = [
     { id: 'solari-mgmt-ops', client: 'Solari Management', name: 'Operations & Shift Oversight', defaultBillable: false, rate: 0, internal: true },
+    { id: 'solari-mgmt-admin', client: 'Solari Management', name: 'Administrative Tasks', defaultBillable: false, rate: 0, internal: true },
     { id: 'solari-mgmt-coaching', client: 'Solari Management', name: 'Coaching & Performance 1:1', defaultBillable: false, rate: 0, internal: true },
     { id: 'solari-mgmt-training', client: 'Solari Management', name: 'Training & Calibration', defaultBillable: false, rate: 0, internal: true },
     { id: 'solari-mgmt-huddle', client: 'Solari Management', name: 'Team Huddle & Admin Sync', defaultBillable: false, rate: 0, internal: true },
@@ -483,6 +484,11 @@
       customClients: [],
       workflowOverrides: {},
       deletedWorkflowIds: [],
+      deletedShiftIds: [],
+      deletedScheduleIds: [],
+      deletedAnnouncementIds: [],
+      timeclockModifications: [],
+      payrollDisputes: [],
       notifications: [],
       dismissedBannerKeys: {}
     };
@@ -1171,6 +1177,11 @@
       workorders: workorders,
       customWorkflows: [],
       customClients: [],
+      deletedShiftIds: [],
+      deletedScheduleIds: [],
+      deletedAnnouncementIds: [],
+      timeclockModifications: [],
+      payrollDisputes: [],
       notifications: [],
       dismissedBannerKeys: {}
     };

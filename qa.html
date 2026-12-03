@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="qa.css" />
   <script>
+    window.SOLARI_ENV = 'qa';
     window.SOLARI_STORAGE_KEY = 'solari_workforce_qa_v1';
     window.SOLARI_AUTH_PROVIDER = 'clerk';
     var isHostedQa = Boolean(window.location && window.location.hostname === 'qa.solaristaffing.net');
@@ -131,7 +132,23 @@
         <button class="nav-item" data-view="wfm-timesheets" data-group="wfm" data-tooltip="Timesheets">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
           <span class="nav-label">Timesheets</span>
-          <span class="nav-pill" id="nav-pto-pending" hidden>0</span>
+        </button>
+
+        <div class="nav-group-label" data-nav-group="approvals">Approval Center</div>
+        <button class="nav-item" data-view="approval-timesheets" data-group="approvals" data-tooltip="Timesheet & Billables">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          <span class="nav-label">Timesheet &amp; Billables</span>
+          <span class="nav-pill" id="nav-approval-ts-pending" hidden>0</span>
+        </button>
+        <button class="nav-item" data-view="approval-leave" data-group="approvals" data-tooltip="Leave & Absence">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span class="nav-label">Leave &amp; Absence</span>
+          <span class="nav-pill" id="nav-approval-leave-pending" hidden>0</span>
+        </button>
+        <button class="nav-item" data-view="approval-disputes" data-group="approvals" data-tooltip="Dispute & Correction">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
+          <span class="nav-label">Dispute &amp; Correction</span>
+          <span class="nav-pill" id="nav-approval-dispute-pending" hidden>0</span>
         </button>
 
         <div class="nav-group-label" data-nav-group="emp">Employee Management</div>
@@ -305,10 +322,12 @@
   <script defer src="js/auth.js"></script>
   <script defer src="js/views/home.js"></script>
   <script defer src="js/views/wfm.js"></script>
+  <script defer src="js/views/approvals.js"></script>
   <script defer src="js/views/employees.js"></script>
   <script defer src="js/views/clients.js"></script>
   <script defer src="js/views/admin.js"></script>
   <script defer src="js/views/workspace.js"></script>
+  <script defer src="js/views/fi-simulator.js"></script>
   <script defer src="js/ui.js"></script>
   <script defer src="js/qa.js"></script>
   <script defer src="js/app.js"></script>

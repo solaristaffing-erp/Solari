@@ -168,7 +168,12 @@
           segUnpaidBreak += overlapMs(seg.startMs, sEnd, iv.startMs, iv.endMs);
         });
         var segNet = Math.max(0, segGross - segUnpaidBreak);
-        if (seg.billable) {
+        var segProj = (seg.projectId && Solari.Store && typeof Solari.Store.getProjectById === 'function')
+          ? Solari.Store.getProjectById(seg.projectId)
+          : null;
+        var isSolariMgmt = String(seg.projectId || '').indexOf('solari-mgmt-') === 0 ||
+          (segProj && segProj.client === 'Solari Management');
+        if (seg.billable && !isSolariMgmt) {
           billableMs += segNet;
           var effRate = (seg.projectId && Solari.Store && typeof Solari.Store.getEffectiveWorkflowRate === 'function')
             ? Solari.Store.getEffectiveWorkflowRate(seg.projectId, seg.rate)

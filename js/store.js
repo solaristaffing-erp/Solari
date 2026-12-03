@@ -14,6 +14,9 @@
   var cloudPushQueued = false;
   var suppressCloudPush = false;
   var pendingDeletedEmployeeIds = [];
+  var pendingDeletedShiftIds = [];
+  var pendingDeletedScheduleIds = [];
+  var seenNotificationIds = {};
   var lastRemoteSignature = '';
   var cloudSyncStatus = { state: 'idle', lastSyncedAt: null, error: null };
 
@@ -31,11 +34,27 @@
       'schedules', 'scheduleSwaps', 'announcements', 'clientTools', 'compensationRequests',
       'auditTrail', 'requisitions', 'candidates', 'contracts', 'workspaceLogs', 'chatMessages',
       'crmStages', 'crmDeals', 'workorders', 'customWorkflows', 'customClients',
-      'deletedWorkflowIds', 'notifications'
+      'deletedWorkflowIds', 'deletedShiftIds', 'deletedScheduleIds', 'deletedAnnouncementIds',
+      'timeclockModifications', 'payrollDisputes', 'notifications'
     ];
     arrayKeys.forEach(function (k) {
       if (!Array.isArray(parsed[k])) parsed[k] = seed[k] || [];
     });
+    if (parsed.deletedShiftIds.length && Array.isArray(parsed.shifts)) {
+      var delShMap = {};
+      parsed.deletedShiftIds.forEach(function (id) { delShMap[id] = true; });
+      parsed.shifts = parsed.shifts.filter(function (sh) { return sh && !delShMap[sh.id]; });
+    }
+    if (parsed.deletedScheduleIds.length && Array.isArray(parsed.schedules)) {
+      var delScMap = {};
+      parsed.deletedScheduleIds.forEach(function (id) { delScMap[id] = true; });
+      parsed.schedules = parsed.schedules.filter(function (sc) { return sc && !delScMap[sc.id]; });
+    }
+    if (parsed.deletedAnnouncementIds.length && Array.isArray(parsed.announcements)) {
+      var delAnMap = {};
+      parsed.deletedAnnouncementIds.forEach(function (id) { delAnMap[id] = true; });
+      parsed.announcements = parsed.announcements.filter(function (an) { return an && !delAnMap[an.id]; });
+    }
     if (!parsed.workflowOverrides || typeof parsed.workflowOverrides !== 'object' || Array.isArray(parsed.workflowOverrides)) {
       parsed.workflowOverrides = {};
     }
@@ -52,6 +71,12 @@
     (parsed.shifts || []).forEach(function (sh) {
       if (!sh.approvalStatus) sh.approvalStatus = sh.clockOutMs ? 'Approved' : 'Pending';
       if (!sh.loginStatus) sh.loginStatus = 'Work';
+      (sh.segments || []).forEach(function (seg) {
+        if (String(seg.projectId || '').indexOf('solari-mgmt-') === 0) {
+          seg.billable = false;
+          seg.rate = 0;
+        }
+      });
     });
     (parsed.employees || []).forEach(function (emp, idx) {
       if (!Array.isArray(emp.roles) || !emp.roles.length) emp.roles = ['Agent'];
@@ -267,10 +292,20 @@
     return (Solari.Data.SOLARI_MANAGEMENT_WORKFLOWS || []).slice();
   }
 
+  function isSolariManagementWorkflow(projOrId) {
+    if (!projOrId) return false;
+    if (typeof projOrId === 'string') {
+      if (projOrId.indexOf('solari-mgmt-') === 0) return true;
+      var found = getProjectById(projOrId);
+      return Boolean(found && found.client === 'Solari Management');
+    }
+    return String(projOrId.id || '').indexOf('solari-mgmt-') === 0 || projOrId.client === 'Solari Management';
+  }
+
   function getEffectiveWorkflowRate(projectId, fallbackRate) {
     var proj = getProjectById(projectId);
     if (!proj) return Number(fallbackRate || 0);
-    if (proj.defaultBillable === false) return 0;
+    if (isSolariManagementWorkflow(proj) || proj.defaultBillable === false) return 0;
     if (proj.rate !== undefined && proj.rate !== null && !isNaN(Number(proj.rate))) {
       return Number(proj.rate);
     }
@@ -282,9 +317,10 @@
     if (!wfId || !patch) return null;
     s.customWorkflows = s.customWorkflows || [];
     s.workflowOverrides = s.workflowOverrides || {};
+    var isMgmt = isSolariManagementWorkflow(wfId);
     var cleanName = patch.name !== undefined ? String(patch.name || '').trim() : undefined;
-    var nextBillable = patch.defaultBillable !== undefined ? Boolean(patch.defaultBillable) : undefined;
-    var nextRate = patch.rate !== undefined ? Math.max(0, Number(patch.rate) || 0) : undefined;
+    var nextBillable = isMgmt ? false : (patch.defaultBillable !== undefined ? Boolean(patch.defaultBillable) : undefined);
+    var nextRate = isMgmt ? 0 : (patch.rate !== undefined ? Math.max(0, Number(patch.rate) || 0) : undefined);
 
     var customWf = s.customWorkflows.find(function (w) { return w.id === wfId; });
     if (customWf) {
@@ -503,8 +539,9 @@
     var now = nowMs();
     var opts = options || {};
     var project = getProjectById(opts.projectId);
-    var billable = typeof opts.billable === 'boolean' ? opts.billable : project.defaultBillable;
-    var rate = billable ? (Number(opts.rate) || project.rate || getActiveEmployee().hourlyRate || 0) : 0;
+    var isMgmt = isSolariManagementWorkflow(project);
+    var billable = isMgmt ? false : (typeof opts.billable === 'boolean' ? opts.billable : project.defaultBillable);
+    var rate = (billable && !isMgmt) ? (Number(opts.rate) || project.rate || getActiveEmployee().hourlyRate || 0) : 0;
 
     var loginStatus = opts.loginStatus || 'Work';
     var shift = {
@@ -512,6 +549,7 @@
       employeeId: employeeId,
       clockInMs: now,
       clockOutMs: null,
+      lastActivityMs: now,
       loginStatus: loginStatus,
       breaks: [],
       segments: [
@@ -541,9 +579,11 @@
     var now = nowMs();
     var opts = options || {};
     var project = getProjectById(opts.projectId);
-    var billable = typeof opts.billable === 'boolean' ? opts.billable : project.defaultBillable;
-    var rate = billable ? (Number(opts.rate) || project.rate || 0) : 0;
+    var isMgmt = isSolariManagementWorkflow(project);
+    var billable = isMgmt ? false : (typeof opts.billable === 'boolean' ? opts.billable : project.defaultBillable);
+    var rate = (billable && !isMgmt) ? (Number(opts.rate) || project.rate || 0) : 0;
     if (opts.loginStatus) shift.loginStatus = opts.loginStatus;
+    shift.lastActivityMs = now;
 
     (shift.segments || []).forEach(function (seg) {
       if (!seg.endMs) seg.endMs = now;
@@ -569,6 +609,7 @@
     var shift = getOpenShift(employeeId);
     if (!shift) return null;
     var now = nowMs();
+    shift.lastActivityMs = now;
     (shift.breaks || []).forEach(function (b) {
       if (!b.endMs) b.endMs = now;
     });
@@ -652,9 +693,12 @@
     }
 
     var project = getProjectById(payload.projectId);
+    var isMgmt = isSolariManagementWorkflow(project);
+    var billable = isMgmt ? false : !!payload.billable;
     var shift = {
       id: uid('sh'),
       employeeId: employeeId,
+      approvalStatus: 'Pending',
       clockInMs: startMs,
       clockOutMs: endMs,
       breaks: breaks,
@@ -662,8 +706,8 @@
         {
           id: uid('seg'),
           projectId: project.id,
-          billable: !!payload.billable,
-          rate: payload.billable ? (Number(payload.rate) || project.rate || 0) : 0,
+          billable: billable,
+          rate: billable ? (Number(payload.rate) || project.rate || 0) : 0,
           startMs: startMs,
           endMs: endMs,
           note: (payload.note || '').trim()
@@ -684,6 +728,11 @@
     var fallbackRate = emp ? emp.hourlyRate : 90;
 
     (shift.segments || []).forEach(function (seg) {
+      if (isSolariManagementWorkflow(seg.projectId)) {
+        seg.billable = false;
+        seg.rate = 0;
+        return;
+      }
       seg.billable = !seg.billable;
       if (seg.billable && !seg.rate) {
         var proj = getProjectById(seg.projectId);
@@ -693,15 +742,202 @@
     notifyListeners();
   }
 
+  function recordShiftActivity(employeeId) {
+    var s = getState();
+    var targetId = employeeId || (getActiveEmployee() && getActiveEmployee().id);
+    if (!targetId) return false;
+    var sh = getOpenShift(targetId);
+    if (!sh) return false;
+    var now = nowMs();
+    if (sh.lastActivityMs && now - sh.lastActivityMs < 60000) return false;
+    sh.lastActivityMs = now;
+    save();
+    return true;
+  }
+
+  function enforceIdleClockOuts(opts) {
+    var s = getState();
+    var options = opts || {};
+    var now = Number(options.nowMs) || nowMs();
+    var maxWorkMs = Number(options.maxWorkMs) || (9 * 3600000);
+    var idleWindowMs = options.idleWindowMs !== undefined ? Number(options.idleWindowMs) : (15 * 60000);
+    var closed = [];
+
+    (s.shifts || []).forEach(function (sh) {
+      if (!sh || sh.clockOutMs) return;
+      var lastAct = Number(sh.lastActivityMs) || sh.clockInMs;
+      var workedMs = now - sh.clockInMs;
+      var idleMs = now - lastAct;
+      if (workedMs > maxWorkMs && idleMs >= idleWindowMs) {
+        (sh.breaks || []).forEach(function (b) {
+          if (!b.endMs) b.endMs = now;
+        });
+        (sh.segments || []).forEach(function (seg) {
+          if (!seg.endMs) seg.endMs = now;
+        });
+        sh.clockOutMs = now;
+        sh.autoClockOut = true;
+        sh.autoClockOutReason = 'Automatic clock-out (>9h working & idle)';
+        var emp = (s.employees || []).find(function (e) { return e.id === sh.employeeId; });
+        s.auditTrail = s.auditTrail || [];
+        s.auditTrail.unshift({
+          id: uid('aud'),
+          employeeId: sh.employeeId,
+          action: 'Auto Clock-Out (>9h Idle)',
+          detail: (emp ? emp.name : sh.employeeId) + ' automatically clocked out after exceeding 9 hours working while idle.',
+          actor: 'System WFM Watchdog',
+          at: now
+        });
+        s.notifications = s.notifications || [];
+        s.notifications.unshift({
+          id: uid('notif'),
+          dedupeKey: 'auto-clockout::' + sh.id,
+          employeeId: sh.employeeId,
+          employeeName: emp ? emp.name : '',
+          dateKey: Solari.Time.getDateKeyInZone(now, s.selectedTimezone),
+          timeZone: (emp && emp.timezone) || s.selectedTimezone,
+          title: 'Automatic Clock-Out (>9h Working & Idle)',
+          message: (emp ? emp.name + ' was' : 'You were') + ' automatically clocked out after working over 9 hours while idle.',
+          channel: 'System WFM Watchdog',
+          read: false,
+          dispatchedAt: now
+        });
+        closed.push(sh);
+      }
+    });
+
+    if (closed.length) {
+      emitAction('autoClockOut', closed.length + ' idle shift(s) >9h closed');
+      notifyListeners();
+    }
+    return closed;
+  }
+
+  function updateShift(shiftId, payload, options) {
+    var s = getState();
+    var opts = options || {};
+    if (!opts.approvedCorrection && !isManagerOrUp()) {
+      return { ok: false, error: 'Only Managers and up can edit timeclocks directly.' };
+    }
+    var sh = (s.shifts || []).find(function (item) { return item.id === shiftId; });
+    if (!sh) return { ok: false, error: 'Shift record not found.' };
+    if (payload.clockInMs) sh.clockInMs = Number(payload.clockInMs);
+    if (payload.clockOutMs !== undefined) {
+      sh.clockOutMs = payload.clockOutMs ? Number(payload.clockOutMs) : null;
+    }
+    if (sh.clockOutMs && sh.clockOutMs <= sh.clockInMs) {
+      sh.clockOutMs = sh.clockInMs + 60000;
+    }
+    if (payload.unpaidBreakMinutes !== undefined) {
+      var mins = Math.max(0, Number(payload.unpaidBreakMinutes) || 0);
+      var paidBreaks = (sh.breaks || []).filter(function (b) { return b.paid; });
+      if (mins > 0) {
+        var bStart = sh.clockInMs + Math.floor(((sh.clockOutMs || nowMs()) - sh.clockInMs) / 2);
+        var bEnd = Math.min(sh.clockOutMs || (bStart + mins * 60000), bStart + mins * 60000);
+        paidBreaks.push({
+          id: uid('brk'),
+          typeId: 'lunch-30',
+          name: 'Unpaid Break (Edited)',
+          paid: false,
+          startMs: bStart,
+          endMs: bEnd
+        });
+      }
+      sh.breaks = paidBreaks;
+    }
+    if (payload.projectId) {
+      var proj = getProjectById(payload.projectId);
+      var isMgmt = isSolariManagementWorkflow(proj);
+      var segBillable = isMgmt ? false : (payload.billable !== undefined ? !!payload.billable : !!proj.defaultBillable);
+      var segRate = (segBillable && !isMgmt) ? (Number(payload.rate) || proj.rate || 0) : 0;
+      if (!Array.isArray(sh.segments) || !sh.segments.length) {
+        sh.segments = [{
+          id: uid('seg'),
+          projectId: proj.id,
+          billable: segBillable,
+          rate: segRate,
+          startMs: sh.clockInMs,
+          endMs: sh.clockOutMs,
+          note: (payload.note || '').trim()
+        }];
+      } else {
+        sh.segments[0].projectId = proj.id;
+        sh.segments[0].billable = segBillable;
+        sh.segments[0].rate = segRate;
+        sh.segments[0].startMs = sh.clockInMs;
+        if (sh.segments.length === 1) sh.segments[0].endMs = sh.clockOutMs;
+        if (payload.note !== undefined) sh.segments[0].note = String(payload.note || '').trim();
+        for (var i = 1; i < sh.segments.length; i++) {
+          if (sh.clockOutMs && (!sh.segments[i].endMs || i === sh.segments.length - 1)) {
+            sh.segments[i].endMs = sh.clockOutMs;
+          }
+        }
+      }
+    } else if (payload.billable !== undefined || payload.note !== undefined) {
+      (sh.segments || []).forEach(function (seg, idx) {
+        var mgmt = isSolariManagementWorkflow(seg.projectId);
+        if (payload.billable !== undefined) {
+          seg.billable = mgmt ? false : !!payload.billable;
+          if (!seg.billable) seg.rate = 0;
+          else if (!seg.rate) seg.rate = getEffectiveWorkflowRate(seg.projectId, 0);
+        }
+        if (idx === 0 && payload.note !== undefined) seg.note = String(payload.note || '').trim();
+        if (idx === 0) seg.startMs = sh.clockInMs;
+        if (idx === sh.segments.length - 1 && sh.clockOutMs) seg.endMs = sh.clockOutMs;
+      });
+    }
+    var actor = getActiveEmployee();
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: sh.employeeId,
+      action: opts.approvedCorrection ? 'Timecard Correction Applied' : 'Timeclock Edited',
+      detail: 'Updated shift ' + shiftId + ' (' + Solari.Time.getDateKeyInZone(sh.clockInMs, s.selectedTimezone) + ')',
+      actor: actor ? actor.name : 'Manager',
+      at: nowMs()
+    });
+    emitAction('updateShift', shiftId);
+    notifyListeners();
+    return { ok: true, shift: sh };
+  }
+
   function deleteShift(shiftId) {
     var s = getState();
-    s.shifts = s.shifts.filter(function (sh) { return sh.id !== shiftId; });
+    s.shifts = (s.shifts || []).filter(function (sh) { return sh.id !== shiftId; });
+    s.deletedShiftIds = s.deletedShiftIds || [];
+    if (s.deletedShiftIds.indexOf(shiftId) === -1) {
+      s.deletedShiftIds.push(shiftId);
+    }
+    if (pendingDeletedShiftIds.indexOf(shiftId) === -1) {
+      pendingDeletedShiftIds.push(shiftId);
+    }
+    emitAction('deleteShift', shiftId);
     notifyListeners();
+    if (isCloudSyncEnabled()) {
+      pushStateToCloud();
+    }
   }
 
   function requestPto(payload) {
     var s = getState();
+    var emp = (s.employees || []).find(function (e) { return e.id === payload.employeeId; }) || getActiveEmployee();
     var todayDk = Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone);
+    var reqHours = Number(payload.hours) || 0;
+    if (reqHours <= 0) {
+      return { ok: false, error: 'Leave hours must be greater than 0.' };
+    }
+    if (emp && Solari.Time && typeof Solari.Time.computePtoBalance === 'function') {
+      var bal = Solari.Time.computePtoBalance(emp, s.ptoRequests || []);
+      var bucket = payload.type === 'sick' ? bal.sick : (payload.type === 'personal' ? bal.personal : bal.vacation);
+      var avail = Math.max(0, Math.round(((bucket ? bucket.remaining : 0) - (bucket ? bucket.pending : 0)) * 100) / 100);
+      if (!payload.bypassAccrualCheck && reqHours > avail) {
+        var typeName = payload.type === 'sick' ? 'Sick Leave (SL)' : (payload.type === 'personal' ? 'Personal Leave' : 'Paid Time Off (PTO)');
+        return {
+          ok: false,
+          error: 'Requested ' + reqHours + 'h exceeds your available accrued ' + typeName + ' balance (' + avail + 'h remaining).'
+        };
+      }
+    }
     if (payload.enforceNotice && payload.type === 'vacation' && payload.startDate) {
       var minAllowedDk = Solari.Time.shiftDateKey(todayDk, 14);
       if (payload.startDate < minAllowedDk) {
@@ -717,13 +953,13 @@
       type: payload.type,
       startDate: payload.startDate,
       endDate: payload.endDate,
-      hours: Number(payload.hours) || 8,
+      hours: reqHours,
       status: payload.autoApprove ? 'Approved' : 'Pending',
       reason: (payload.reason || '').trim() || 'Time off request',
       createdAt: nowMs()
     };
     s.ptoRequests.unshift(req);
-    emitAction('requestPto', payload.employeeId + ' (' + payload.hours + 'h ' + payload.type + ')');
+    emitAction('requestPto', payload.employeeId + ' (' + reqHours + 'h ' + payload.type + ')');
     notifyListeners();
     return req;
   }
@@ -1092,13 +1328,37 @@
     notifyListeners();
   }
 
-  function setShiftApprovalStatus(shiftId, status) {
+  function setShiftApprovalStatus(shiftId, status, opts) {
     var s = getState();
     var sh = s.shifts.find(function (item) { return item.id === shiftId; });
     if (!sh) return;
     sh.approvalStatus = status;
+    var options = opts || {};
+    var actor = getActiveEmployee();
+    sh.approvedBy = actor ? actor.name : '';
+    sh.approvedAt = nowMs();
+    if (options.signOff && isManagerOrUp()) {
+      sh.managerSignOff = {
+        by: actor ? actor.name : 'Manager',
+        employeeId: actor ? actor.id : '',
+        role: getPrimaryEffectiveRole(),
+        at: nowMs(),
+        note: String(options.note || '').trim() || 'Billable hours verified & signed off'
+      };
+    }
     emitAction('timesheetApproval', shiftId + ' -> ' + status);
     notifyListeners();
+  }
+
+  function signOffBillableShift(shiftId, note) {
+    if (!isManagerOrUp()) {
+      return { ok: false, error: 'Only Managers and up can execute Approval Manager Sign-Off.' };
+    }
+    var s = getState();
+    var sh = (s.shifts || []).find(function (item) { return item.id === shiftId; });
+    if (!sh) return { ok: false, error: 'Shift not found.' };
+    setShiftApprovalStatus(shiftId, 'Approved', { signOff: true, note: note });
+    return { ok: true, shift: sh };
   }
 
   function addScheduleShift(payload) {
@@ -1114,13 +1374,14 @@
       targetHours: Number(payload.targetHours) || 8,
       targetUnit: payload.targetUnit || 'hrs/day',
       mode: payload.mode || 'daily',
-      timezone: payload.timezone || s.selectedTimezone,
+      timezone: payload.timezone || 'General',
       workflow: payload.workflow || 'iPermit · Permit Application',
       kind: payload.kind || 'Shift'
     };
     s.schedules.unshift(item);
     emitAction('addSchedule', item.employeeId + ' (' + item.dateKey + ')');
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return item;
   }
 
@@ -1147,7 +1408,7 @@
         targetHours: Number(payload.targetHours) || (mode === 'weekly' ? 40 : 8),
         targetUnit: payload.targetUnit || (mode === 'weekly' ? 'hrs/week' : 'hrs/day'),
         mode: mode,
-        timezone: payload.timezone || s.selectedTimezone,
+        timezone: payload.timezone || 'General',
         workflow: payload.workflow || 'iPermit · Permit Application',
         kind: payload.kind || 'Shift'
       };
@@ -1157,7 +1418,31 @@
     }
     emitAction('addScheduleBatch', mode + ' · ' + created.length + ' shifts');
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return created;
+  }
+
+  function updateScheduleShift(scheduleId, patch) {
+    if (!isManagerOrUp()) {
+      return { ok: false, error: 'Only Managers and up can edit schedules.' };
+    }
+    var s = getState();
+    var item = (s.schedules || []).find(function (sc) { return sc.id === scheduleId; });
+    if (!item) return { ok: false, error: 'Schedule entry not found.' };
+    if (patch.employeeId) item.employeeId = patch.employeeId;
+    if (patch.dateKey) item.dateKey = patch.dateKey;
+    if (typeof patch.flexible === 'boolean') item.flexible = patch.flexible;
+    if (patch.targetHours !== undefined) item.targetHours = Number(patch.targetHours) || item.targetHours || 8;
+    if (patch.targetUnit !== undefined) item.targetUnit = patch.targetUnit;
+    if (patch.start !== undefined) item.start = item.flexible ? 'Flex' : (patch.start || '09:00');
+    if (patch.end !== undefined) item.end = item.flexible ? (item.targetHours + ' ' + (item.targetUnit || 'hrs/day')) : (patch.end || '18:00');
+    if (patch.timezone !== undefined) item.timezone = patch.timezone || 'General';
+    if (patch.workflow !== undefined) item.workflow = patch.workflow;
+    if (patch.kind !== undefined) item.kind = patch.kind;
+    emitAction('updateSchedule', item.id + ' (' + item.dateKey + ')');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, schedule: item };
   }
 
   function updateEmployeeOverview(empId, payload) {
@@ -1265,7 +1550,12 @@
   function deleteScheduleShift(scheduleId) {
     var s = getState();
     s.schedules = (s.schedules || []).filter(function (item) { return item.id !== scheduleId; });
+    s.deletedScheduleIds = s.deletedScheduleIds || [];
+    if (s.deletedScheduleIds.indexOf(scheduleId) === -1) s.deletedScheduleIds.push(scheduleId);
+    if (pendingDeletedScheduleIds.indexOf(scheduleId) === -1) pendingDeletedScheduleIds.push(scheduleId);
+    emitAction('deleteSchedule', scheduleId);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
   }
 
   function addCompensationRequest(payload) {
@@ -1297,6 +1587,53 @@
     notifyListeners();
   }
 
+  function dispatchAnnouncementMentions(s, ann, excludePrevious) {
+    var text = ((ann.title || '') + ' ' + (ann.body || '')).toLowerCase();
+    var employees = s.employees || [];
+    var matched = [];
+    var prevIds = Array.isArray(excludePrevious) ? excludePrevious : [];
+    var mentionAll = /(^|\s)@(all|everyone)\b/i.test(text);
+
+    employees.forEach(function (emp) {
+      if (!emp || emp.status === 'Terminated' || emp.status === 'Revoked') return;
+      var full = String(emp.name || '').trim().toLowerCase();
+      var first = String(emp.firstName || full.split(/\s+/)[0] || '').trim().toLowerCase();
+      var emailPrefix = String(emp.email || '').split('@')[0].trim().toLowerCase();
+      var isHit = mentionAll ||
+        (full && text.indexOf('@' + full) !== -1) ||
+        (first && first.length >= 2 && new RegExp('(^|[\\s,(])@' + first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(text)) ||
+        (emailPrefix && emailPrefix.length >= 2 && text.indexOf('@' + emailPrefix) !== -1);
+      if (isHit) {
+        matched.push({ employeeId: emp.id, name: emp.name });
+      }
+    });
+
+    ann.mentions = matched;
+    s.notifications = s.notifications || [];
+    var createdNotifs = [];
+    var todayDk = Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone);
+    matched.forEach(function (m) {
+      if (prevIds.indexOf(m.employeeId) !== -1) return;
+      var n = {
+        id: uid('notif'),
+        dedupeKey: 'ann-mention::' + ann.id + '::' + m.employeeId + '::' + nowMs(),
+        announcementId: ann.id,
+        employeeId: m.employeeId,
+        employeeName: m.name,
+        dateKey: todayDk,
+        timeZone: s.selectedTimezone,
+        title: 'Mentioned in Announcement: ' + ann.title,
+        message: ann.author + ': ' + (ann.body || ann.title).slice(0, 160),
+        channel: 'Announcement Mention',
+        read: false,
+        dispatchedAt: nowMs()
+      };
+      s.notifications.unshift(n);
+      createdNotifs.push(n);
+    });
+    return createdNotifs;
+  }
+
   function addAnnouncement(payload) {
     var s = getState();
     s.announcements = s.announcements || [];
@@ -1307,13 +1644,172 @@
       title: (payload.title || '').trim(),
       body: (payload.body || '').trim(),
       author: getActiveEmployee().name + ' · ' + getPrimaryEffectiveRole(),
-      dateKey: Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone)
+      dateKey: Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
+      updatedAt: nowMs()
     };
     if (!ann.title) return null;
+    dispatchAnnouncementMentions(s, ann, []);
     s.announcements.unshift(ann);
     emitAction('addAnnouncement', ann.title);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return ann;
+  }
+
+  function updateAnnouncement(annId, payload) {
+    var s = getState();
+    var ann = (s.announcements || []).find(function (a) { return a.id === annId; });
+    if (!ann) return null;
+    var prevMentionIds = (ann.mentions || []).map(function (m) { return m.employeeId; });
+    if (payload.category !== undefined) ann.category = payload.category || ann.category;
+    if (payload.title !== undefined && String(payload.title).trim()) ann.title = String(payload.title).trim();
+    if (payload.body !== undefined) ann.body = String(payload.body || '').trim();
+    if (payload.pinned !== undefined) ann.pinned = !!payload.pinned;
+    ann.editedBy = getActiveEmployee().name;
+    ann.updatedAt = nowMs();
+    dispatchAnnouncementMentions(s, ann, prevMentionIds);
+    emitAction('updateAnnouncement', ann.title);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return ann;
+  }
+
+  function deleteAnnouncement(annId) {
+    var s = getState();
+    s.announcements = (s.announcements || []).filter(function (a) { return a.id !== annId; });
+    s.deletedAnnouncementIds = s.deletedAnnouncementIds || [];
+    if (s.deletedAnnouncementIds.indexOf(annId) === -1) s.deletedAnnouncementIds.push(annId);
+    emitAction('deleteAnnouncement', annId);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+  }
+
+  function requestTimeclockModification(payload) {
+    var s = getState();
+    s.timeclockModifications = s.timeclockModifications || [];
+    var emp = (s.employees || []).find(function (e) { return e.id === (payload.employeeId || getActiveEmployee().id); }) || getActiveEmployee();
+    var sh = (s.shifts || []).find(function (item) { return item.id === payload.shiftId; }) || null;
+    var req = {
+      id: uid('tcmod'),
+      shiftId: payload.shiftId || (sh ? sh.id : ''),
+      employeeId: emp.id,
+      employeeName: emp.name,
+      dateKey: payload.dateKey || (sh ? Solari.Time.getDateKeyInZone(sh.clockInMs, s.selectedTimezone) : Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone)),
+      requestedClockInMs: Number(payload.requestedClockInMs) || (sh ? sh.clockInMs : nowMs()),
+      requestedClockOutMs: payload.requestedClockOutMs ? Number(payload.requestedClockOutMs) : (sh ? sh.clockOutMs : null),
+      requestedUnpaidBreakMinutes: payload.requestedUnpaidBreakMinutes !== undefined ? Math.max(0, Number(payload.requestedUnpaidBreakMinutes) || 0) : 0,
+      requestedProjectId: payload.requestedProjectId || ((sh && sh.segments && sh.segments[0]) ? sh.segments[0].projectId : ''),
+      requestedBillable: payload.requestedBillable !== undefined ? !!payload.requestedBillable : true,
+      reason: String(payload.reason || '').trim() || 'Timeclock correction requested',
+      status: 'Pending',
+      createdAt: nowMs()
+    };
+    if (isSolariManagementWorkflow(req.requestedProjectId)) req.requestedBillable = false;
+    s.timeclockModifications.unshift(req);
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: emp.id,
+      action: 'Timeclock Modification Requested',
+      detail: emp.name + ' requested timecard edit for ' + req.dateKey + ' (' + req.reason + ')',
+      actor: emp.name,
+      at: nowMs()
+    });
+    emitAction('requestTimeclockModification', emp.name + ' (' + req.dateKey + ')');
+    notifyListeners();
+    return req;
+  }
+
+  function resolveTimeclockModification(modId, decision, note) {
+    if (!isManagerOrUp()) {
+      return { ok: false, error: 'Only Managers and up can approve or decline timeclock modification requests.' };
+    }
+    var s = getState();
+    var req = (s.timeclockModifications || []).find(function (m) { return m.id === modId; });
+    if (!req) return { ok: false, error: 'Modification request not found.' };
+    var actor = getActiveEmployee();
+    req.status = decision === 'Approved' ? 'Approved' : 'Declined';
+    req.reviewedBy = actor ? actor.name : 'Manager';
+    req.reviewedRole = getPrimaryEffectiveRole();
+    req.reviewedAt = nowMs();
+    req.reviewNote = String(note || '').trim();
+    if (req.status === 'Approved' && req.shiftId) {
+      updateShift(req.shiftId, {
+        clockInMs: req.requestedClockInMs,
+        clockOutMs: req.requestedClockOutMs,
+        unpaidBreakMinutes: req.requestedUnpaidBreakMinutes,
+        projectId: req.requestedProjectId || undefined,
+        billable: req.requestedBillable,
+        note: req.reason
+      }, { approvedCorrection: true });
+    } else {
+      notifyListeners();
+    }
+    emitAction('resolveTimeclockModification', req.employeeName + ' -> ' + req.status);
+    return { ok: true, request: req };
+  }
+
+  function submitPayrollDispute(payload) {
+    var s = getState();
+    s.payrollDisputes = s.payrollDisputes || [];
+    var emp = (s.employees || []).find(function (e) { return e.id === (payload.employeeId || getActiveEmployee().id); }) || getActiveEmployee();
+    var item = {
+      id: uid('disp'),
+      employeeId: emp.id,
+      employeeName: emp.name,
+      shiftId: payload.shiftId || '',
+      dateKey: payload.dateKey || Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
+      cutoffLabel: String(payload.cutoffLabel || Solari.Time.getCutoffPeriod(nowMs(), s.selectedTimezone).label),
+      category: String(payload.category || 'Hours Discrepancy'),
+      claimedHours: Number(payload.claimedHours) || 0,
+      claimedAmountPhp: Number(payload.claimedAmountPhp) || 0,
+      reason: String(payload.reason || '').trim() || 'Payroll dispute filed',
+      status: 'Pending',
+      createdAt: nowMs()
+    };
+    s.payrollDisputes.unshift(item);
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: emp.id,
+      action: 'Payroll Dispute Submitted',
+      detail: emp.name + ' · ' + item.category + ' (' + item.cutoffLabel + '): ' + item.reason,
+      actor: emp.name,
+      at: nowMs()
+    });
+    emitAction('submitPayrollDispute', emp.name + ' (' + item.category + ')');
+    notifyListeners();
+    return item;
+  }
+
+  function resolvePayrollDispute(disputeId, decision, opts) {
+    if (!isManagerOrUp()) {
+      return { ok: false, error: 'Only Managers and up can review and resolve payroll disputes.' };
+    }
+    var s = getState();
+    var disp = (s.payrollDisputes || []).find(function (d) { return d.id === disputeId; });
+    if (!disp) return { ok: false, error: 'Dispute record not found.' };
+    var actor = getActiveEmployee();
+    var options = opts || {};
+    disp.status = decision === 'Approved' ? 'Approved' : 'Rejected';
+    disp.reviewedBy = actor ? actor.name : 'Manager';
+    disp.reviewedRole = getPrimaryEffectiveRole();
+    disp.reviewedAt = nowMs();
+    disp.approvedHours = options.approvedHours !== undefined ? Number(options.approvedHours) : disp.claimedHours;
+    disp.approvedAmountPhp = options.approvedAmountPhp !== undefined ? Number(options.approvedAmountPhp) : disp.claimedAmountPhp;
+    disp.resolutionNote = String(options.note || '').trim() || (disp.status === 'Approved' ? 'Dispute approved for payroll adjustment' : 'Dispute rejected after review');
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: disp.employeeId,
+      action: 'Payroll Dispute ' + disp.status,
+      detail: disp.employeeName + ' · ' + disp.category + ' -> ' + disp.status + ' by ' + disp.reviewedBy,
+      actor: disp.reviewedBy,
+      at: nowMs()
+    });
+    emitAction('resolvePayrollDispute', disp.employeeName + ' -> ' + disp.status);
+    notifyListeners();
+    return { ok: true, dispute: disp };
   }
 
   function moveCandidateStage(candId, stage) {
@@ -1814,10 +2310,16 @@
     return JSON.stringify({
       employees: s.employees || [],
       shifts: s.shifts || [],
+      deletedShiftIds: s.deletedShiftIds || [],
       ptoRequests: s.ptoRequests || [],
       schedules: s.schedules || [],
+      deletedScheduleIds: s.deletedScheduleIds || [],
       scheduleSwaps: s.scheduleSwaps || [],
       announcements: s.announcements || [],
+      deletedAnnouncementIds: s.deletedAnnouncementIds || [],
+      auditTrail: (s.auditTrail || []).slice(0, 60),
+      timeclockModifications: s.timeclockModifications || [],
+      payrollDisputes: s.payrollDisputes || [],
       requisitions: s.requisitions || [],
       candidates: s.candidates || [],
       contracts: s.contracts || [],
@@ -1870,6 +2372,16 @@
     var opts = options || {};
     var current = getState();
     var normalized = normalizeState(JSON.parse(JSON.stringify(remoteState)));
+    if (pendingDeletedShiftIds.length) {
+      normalized.shifts = (normalized.shifts || []).filter(function (sh) {
+        return pendingDeletedShiftIds.indexOf(sh.id) === -1;
+      });
+    }
+    if (pendingDeletedScheduleIds.length) {
+      normalized.schedules = (normalized.schedules || []).filter(function (sc) {
+        return pendingDeletedScheduleIds.indexOf(sc.id) === -1;
+      });
+    }
     var sig = buildRemoteSignature(normalized);
 
     if (!opts.forceRender && sig === lastRemoteSignature) {
@@ -1892,13 +2404,30 @@
     if (syncedEmp) {
       var empRoles = Array.isArray(syncedEmp.roles) ? syncedEmp.roles : [syncedEmp.role];
       var privileged = empRoles.some(function (r) {
-        return r === 'Admin' || r === 'CEO' || r === 'HR' || r === 'Manager';
+        return r === 'Admin' || r === 'CEO' || r === 'HR' || r === 'Manager' || r === 'Director' || r === 'Executive';
       });
       normalized.workspaceRole = privileged ? 'manager' : 'agent';
     }
 
+    // Fire desktop notifications for newly arrived unread targeted alerts/mentions
+    var incomingNotifs = (normalized.notifications || []).filter(function (n) {
+      if (!n || n.read || seenNotificationIds[n.id]) return false;
+      return !n.employeeId || n.employeeId === targetActiveId;
+    });
+    (normalized.notifications || []).forEach(function (n) {
+      if (n && n.id) seenNotificationIds[n.id] = true;
+    });
+
     state = normalized;
     save();
+
+    if (incomingNotifs.length && Solari.UI && typeof Solari.UI.notifyDesktop === 'function') {
+      incomingNotifs.slice(0, 2).forEach(function (n) {
+        if (n.channel === 'Announcement Mention' || n.channel === 'System WFM Watchdog') {
+          Solari.UI.notifyDesktop(n.title || 'Solari Notification', n.message || '');
+        }
+      });
+    }
 
     if (opts.forceRender || !hasFocusedFormControl()) {
       suppressCloudPush = true;
@@ -1967,16 +2496,30 @@
     }
     cloudPushInFlight = true;
     var deletedCopy = pendingDeletedEmployeeIds.slice();
+    var deletedShiftCopy = pendingDeletedShiftIds.slice();
+    var deletedScheduleCopy = pendingDeletedScheduleIds.slice();
     var currentState = getState();
     var activeEmp = getActiveEmployee();
     return cloudFetchJson('/api/state', 'PUT', {
       callerEmail: (cloudProfile && cloudProfile.email) || (activeEmp && activeEmp.email) || '',
       deletedEmployeeIds: deletedCopy,
+      deletedShiftIds: deletedShiftCopy,
+      deletedScheduleIds: deletedScheduleCopy,
       state: currentState
     }).then(function (res) {
       if (deletedCopy.length) {
         pendingDeletedEmployeeIds = pendingDeletedEmployeeIds.filter(function (id) {
           return deletedCopy.indexOf(id) === -1;
+        });
+      }
+      if (deletedShiftCopy.length) {
+        pendingDeletedShiftIds = pendingDeletedShiftIds.filter(function (id) {
+          return deletedShiftCopy.indexOf(id) === -1;
+        });
+      }
+      if (deletedScheduleCopy.length) {
+        pendingDeletedScheduleIds = pendingDeletedScheduleIds.filter(function (id) {
+          return deletedScheduleCopy.indexOf(id) === -1;
         });
       }
       cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
@@ -2165,6 +2708,7 @@
     isSupervisorOrUp: isSupervisorOrUp,
     isHomeTeamExempt: isHomeTeamExempt,
     getVisibleEmployeesForHome: getVisibleEmployeesForHome,
+    isSolariManagementWorkflow: isSolariManagementWorkflow,
     toggleUserRole: toggleUserRole,
     toggleUserStatus: toggleUserStatus,
     deleteUser: deleteUser,
@@ -2174,7 +2718,10 @@
     setShiftAuxState: setShiftAuxState,
     endBreak: endBreak,
     clockOut: clockOut,
+    recordShiftActivity: recordShiftActivity,
+    enforceIdleClockOuts: enforceIdleClockOuts,
     addManualShift: addManualShift,
+    updateShift: updateShift,
     toggleShiftBillable: toggleShiftBillable,
     deleteShift: deleteShift,
     requestPto: requestPto,
@@ -2196,8 +2743,10 @@
     setTheme: setTheme,
     toggleSidebarCollapsed: toggleSidebarCollapsed,
     setShiftApprovalStatus: setShiftApprovalStatus,
+    signOffBillableShift: signOffBillableShift,
     addScheduleShift: addScheduleShift,
     addScheduleBatch: addScheduleBatch,
+    updateScheduleShift: updateScheduleShift,
     deleteScheduleShift: deleteScheduleShift,
     requestScheduleSwap: requestScheduleSwap,
     updateScheduleSwapStatus: updateScheduleSwapStatus,
@@ -2205,6 +2754,12 @@
     addCompensationRequest: addCompensationRequest,
     updateCompensationStatus: updateCompensationStatus,
     addAnnouncement: addAnnouncement,
+    updateAnnouncement: updateAnnouncement,
+    deleteAnnouncement: deleteAnnouncement,
+    requestTimeclockModification: requestTimeclockModification,
+    resolveTimeclockModification: resolveTimeclockModification,
+    submitPayrollDispute: submitPayrollDispute,
+    resolvePayrollDispute: resolvePayrollDispute,
     moveCandidateStage: moveCandidateStage,
     addCandidate: addCandidate,
     deleteCandidate: deleteCandidate,
