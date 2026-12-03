@@ -6,10 +6,8 @@
   <title>Solari Staffing — Workforce, Employee &amp; Client Management</title>
   <link rel="stylesheet" href="styles.css" />
   <script>
-    var isProdCfHost = Boolean(window.location && window.location.hostname === 'erp.solaristaffing.net');
     window.SOLARI_REQUIRE_AUTH = true;
-    window.SOLARI_AUTH_PROVIDER = isProdCfHost ? 'cloudflare' : 'clerk';
-    window.SOLARI_API_BASE_URL = isProdCfHost ? window.location.origin : '';
+    window.SOLARI_AUTH_PROVIDER = 'clerk';
   </script>
 </head>
 <body>
@@ -55,7 +53,6 @@
       <div id="auth-error-panel" class="auth-panel" hidden>
         <div id="auth-error-msg" class="auth-error-box"></div>
         <div style="display:flex; gap:8px; margin-top:10px; justify-content:center; flex-wrap:wrap;">
-          <a href="/cdn-cgi/access/login" class="btn btn-primary btn-sm">Sign In with Cloudflare Access</a>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-auth-retry">Retry</button>
           <button type="button" class="btn-ghost btn-sm" id="btn-auth-err-reset" hidden>Change Key</button>
         </div>
