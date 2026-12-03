@@ -2092,6 +2092,9 @@
     if (!isCloudSyncEnabled()) {
       return Promise.resolve({ ok: false, provisioned: false, reason: 'disabled' });
     }
+    var redirectUrl = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
+      ? (global.location.origin + '/')
+      : 'https://erp.solaristaffing.net/';
     return cloudFetchJson('/api/provision-clerk-user', 'POST', {
       employeeId: payload.id || '',
       empNumber: payload.employeeId || '',
@@ -2100,7 +2103,11 @@
       lastName: payload.lastName || '',
       name: payload.name || '',
       role: payload.role || 'Staff',
-      roles: Array.isArray(payload.roles) ? payload.roles : [payload.role || 'Staff']
+      roles: Array.isArray(payload.roles) ? payload.roles : [payload.role || 'Staff'],
+      assignedClient: payload.assignedClient || 'iPermit',
+      manager: payload.manager || '',
+      redirectUrl: redirectUrl,
+      sendInviteEmail: true
     }).then(function (res) {
       if (res && res.clerkUserId) {
         var targetEmail = String(payload.email || '').trim().toLowerCase();

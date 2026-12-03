@@ -283,7 +283,7 @@
           '<strong>' + safeName + '</strong> (' + safeEmail + ') has been provisioned in Solari ERP and an access notification entry was logged.' +
         '</div>' +
         '<div id="cp-auto-status" style="padding:10px 12px; border-radius:var(--radius-sm); background:var(--surface-subtle); border:1px solid var(--border); font-size:12.5px; color:var(--text-secondary);">' +
-          'Checking &amp; provisioning Clerk login automatically via Cloudflare Worker...' +
+          'Checking Clerk provisioning &amp; sending invitation email via Cloudflare Worker...' +
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
           '<a class="btn btn-emerald btn-sm" id="cp-send-email" href="' + mailtoUrl + '">✉ Send ERP Access Email</a>' +
@@ -311,13 +311,20 @@
           box.style.background = 'var(--emerald-soft)';
           box.style.borderColor = 'var(--emerald-border)';
           box.style.color = '#065f46';
-          var label = res.status === 'existing' ? 'Linked existing Clerk account automatically' : 'Created Clerk login account automatically';
-          box.innerHTML = '<strong>✅ ' + label + ':</strong> <code>' + String(res.clerkUserId || '').replace(/</g, '&lt;') + '</code>. User can sign in right away.';
+          var idRef = String(res.clerkUserId || res.invitationId || '').replace(/</g, '&lt;');
+          if (res.emailSent) {
+            box.innerHTML = '<strong>✅ Provisioned in Clerk &amp; invitation email sent automatically to ' + safeEmail + '</strong>' +
+              (idRef ? ' (<code>' + idRef + '</code>)' : '') + '.';
+          } else {
+            var label = res.status === 'existing' ? 'Linked existing Clerk account' : 'Created Clerk login account';
+            box.innerHTML = '<strong>✅ ' + label + ':</strong> <code>' + idRef + '</code>. ' +
+              (res.emailNote ? String(res.emailNote).replace(/</g, '&lt;') : 'Click "Send ERP Access Email" below to send a personalized welcome note.');
+          }
         } else if (res && res.reason === 'missing_secret') {
           box.style.background = 'rgba(245, 158, 11, 0.1)';
           box.style.borderColor = 'rgba(245, 158, 11, 0.35)';
           box.style.color = '#92400e';
-          box.innerHTML = '<strong>Cloudflare <code>CLERK_SECRET_KEY</code> not configured yet:</strong> Add your Clerk Secret Key (<code>sk_test_...</code> / <code>sk_live_...</code>) as a Worker Secret on <code>solari-sync-api</code>, <code>solari-qa-site</code>, and <code>solari-prod-site</code> in Cloudflare Dashboard to enable 1-click auto-creation. Use the manual fallback below until then.';
+          box.innerHTML = '<strong>⚠ Automatic email &amp; Clerk invite not active yet:</strong> Cloudflare Worker Secret <code>CLERK_SECRET_KEY</code> (or optional <code>RESEND_API_KEY</code>) is not configured on <code>solari-sync-api</code>, <code>solari-prod-site</code>, and <code>solari-qa-site</code>. Add <code>CLERK_SECRET_KEY</code> in Cloudflare Dashboard → Workers → Settings → Variables and Secrets so Clerk sends invite emails automatically. Until then, click <strong>✉ Send ERP Access Email</strong> below.';
         } else if (res && res.reason === 'disabled') {
           box.innerHTML = 'Local QA / offline mode — automatic Clerk user creation runs on live Cloudflare deployments.';
         } else {
