@@ -411,8 +411,13 @@
       if (mode === 'daily') {
         dayKeys = [anchorKey];
       } else {
-        for (var i = 0; i < 7; i++) {
-          dayKeys.push(Solari.Time.shiftDateKey(anchorKey, i - 1));
+        var akParts = anchorKey.split('-').map(Number);
+        var akDate = new Date(Date.UTC(akParts[0], akParts[1] - 1, akParts[2], 12, 0, 0));
+        var wd = akDate.getUTCDay();
+        var diffToMon = wd === 0 ? -6 : (1 - wd);
+        var mondayKey = Solari.Time.shiftDateKey(anchorKey, diffToMon);
+        for (var i = 0; i < 5; i++) {
+          dayKeys.push(Solari.Time.shiftDateKey(mondayKey, i));
         }
       }
 
@@ -457,12 +462,15 @@
       }).join('');
 
       var headers = dayKeys.map(function (dk) {
-        return '<th class="tabular">' + esc(dk) + (dk === todayKey ? ' (Today)' : '') + '</th>';
+        var hp = dk.split('-').map(Number);
+        var hd = new Date(Date.UTC(hp[0], hp[1] - 1, hp[2], 12, 0, 0));
+        var wkName = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][hd.getUTCDay()] || '';
+        return '<th class="tabular">' + esc(wkName + ' · ' + dk) + (dk === todayKey ? ' (Today)' : '') + '</th>';
       }).join('');
 
       calendarBodyHtml =
         '<div class="card">' +
-          '<div class="card-header"><h2 class="card-title">' + (mode === 'daily' ? 'Daily Schedule · ' + esc(anchorKey) : 'Weekly Calendar Grid') + '</h2>' + legendHtml + '</div>' +
+          '<div class="card-header"><h2 class="card-title">' + (mode === 'daily' ? 'Daily Schedule · ' + esc(anchorKey) : 'Weekly Calendar Grid (Mon – Fri)') + '</h2>' + legendHtml + '</div>' +
           '<div class="table-wrap">' +
             '<table>' +
               '<thead><tr><th>Employee</th>' + headers + '</tr></thead>' +
@@ -472,75 +480,11 @@
         '</div>';
     }
 
-    var drillOpts = '<option value="">-- Select Employee to Drill Down --</option>' + visibleEmployees.map(function (e) {
+    var drillOpts = '<option value="">-- Open User Drill-Down Popup --</option>' + visibleEmployees.map(function (e) {
       return '<option value="' + esc(e.id) + '"' + (wfmFilter.scheduleEmployeeId === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';
     }).join('');
 
     var drillDownHtml = '';
-    if (drillEmp) {
-      var empAllScheds = (state.schedules || []).filter(function (s) { return s.employeeId === drillEmp.id; }).slice().sort(function (a, b) {
-        return String(b.dateKey || '').localeCompare(String(a.dateKey || ''));
-      });
-      var empAllShifts = (state.shifts || []).filter(function (sh) { return sh.employeeId === drillEmp.id; }).slice().sort(function (a, b) {
-        return b.clockInMs - a.clockInMs;
-      });
-      var schedDetailRows = empAllScheds.map(function (sc) {
-        var st = Solari.Time.computeScheduleCellStatus(drillEmp, sc, sc.dateKey, state.shifts, state.ptoRequests, todayKey, now, tz);
-        var winStr = sc.flexible ? ('Flex · ' + (sc.targetHours || 8) + ' ' + (sc.targetUnit || 'hrs/day')) : (sc.start + ' – ' + sc.end);
-        return '<tr>' +
-          '<td class="tabular">' + esc(sc.dateKey) + '</td>' +
-          '<td class="tabular"><strong>' + esc(winStr) + '</strong></td>' +
-          '<td>' + esc(sc.timezone || 'General') + '</td>' +
-          '<td>' + esc(sc.workflow || '—') + '</td>' +
-          '<td><span class="status-pill cal-' + st.color + '">' + esc(st.label) + '</span></td>' +
-          '<td style="white-space:nowrap;">' +
-            (canEditSched
-              ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-edit-schedule-modal" data-sched-id="' + esc(sc.id) + '">Edit</button> ' +
-                '<button type="button" class="btn-ghost btn-xs danger-text" data-action="delete-schedule" data-sched-id="' + esc(sc.id) + '">Delete</button>'
-              : '<span style="font-size:11.5px; color:var(--text-muted);">' + esc(sc.kind || 'Shift') + '</span>') +
-          '</td>' +
-        '</tr>';
-      }).join('');
-
-      var shiftDetailRows = empAllShifts.map(function (sh) {
-        var m = Solari.Time.getShiftMetrics(sh, now);
-        var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
-        var pProj = sh.segments && sh.segments[0] ? getProject(sh.segments[0].projectId) : Solari.Data.PROJECTS[0];
-        return '<tr>' +
-          '<td class="tabular">' + esc(dk) + '</td>' +
-          '<td class="tabular">' + esc(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + ' → ' + (sh.clockOutMs ? esc(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : 'Active') + '</td>' +
-          '<td>' + esc(pProj.client + ' · ' + pProj.name) + '</td>' +
-          '<td class="tabular">' + esc(Solari.Time.formatDuration(m.netWorkedMs, false)) + '</td>' +
-          '<td class="tabular">' + esc(Solari.Time.formatDuration(m.billableMs, false)) + '</td>' +
-          '<td><span class="status-pill status-out">' + esc(sh.approvalStatus || 'Pending') + '</span></td>' +
-        '</tr>';
-      }).join('');
-
-      drillDownHtml =
-        '<div class="card" id="wfm-sched-drilldown">' +
-          '<div class="card-header">' +
-            '<div>' +
-              '<h2 class="card-title">Schedule &amp; Timeclock Drill-Down · ' + esc(drillEmp.name) + '</h2>' +
-              '<div style="font-size:12px; color:var(--text-muted);">All assigned schedules (' + empAllScheds.length + ') &amp; logged timeclocks (' + empAllShifts.length + ')</div>' +
-            '</div>' +
-            '<button type="button" class="btn btn-secondary btn-xs" data-action="wfm-sched-drill-clear">Close Drill-Down</button>' +
-          '</div>' +
-          '<div class="grid-2">' +
-            '<div>' +
-              '<div class="field-label" style="margin-bottom:6px;">All Schedules (' + empAllScheds.length + ')</div>' +
-              '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Window</th><th>TZ</th><th>Workflow</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
-                (schedDetailRows || '<tr><td colspan="6" class="empty-state">No schedules recorded for this user.</td></tr>') +
-              '</tbody></table></div>' +
-            '</div>' +
-            '<div>' +
-              '<div class="field-label" style="margin-bottom:6px;">All Logged Timeclocks (' + empAllShifts.length + ')</div>' +
-              '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Clock In/Out</th><th>Workflow</th><th>Net</th><th>Billable</th><th>Status</th></tr></thead><tbody>' +
-                (shiftDetailRows || '<tr><td colspan="6" class="empty-state">No timeclocks logged for this user.</td></tr>') +
-              '</tbody></table></div>' +
-            '</div>' +
-          '</div>' +
-        '</div>';
-    }
 
     var swapList = (state.scheduleSwaps || []).filter(function (sw) {
       return canSeeTeam || sw.employeeId === activeEmp.id || sw.targetEmployeeId === activeEmp.id;

@@ -25,32 +25,55 @@
     var canDelete = Solari.Store.hasPermission('delete_users');
     var canAllRoles = Solari.Store.hasPermission('manage_all_roles');
     var canBizRoles = Solari.Store.hasPermission('manage_business_roles');
+    var canEditRolesPerms = Solari.Store.canEditRolesAndPermissions ? Solari.Store.canEditRolesAndPermissions() : (canAllRoles || canBizRoles);
+    var allPermsList = [
+      'clock_self', 'take_breaks', 'request_pto', 'view_own_timesheet', 'view_own_alerts',
+      'manage_schedules', 'approve_timesheets', 'edit_billable', 'delete_shift', 'approve_pto',
+      'view_employees', 'edit_employees', 'view_recruitment', 'manage_recruitment', 'post_announcements',
+      'view_crm', 'view_billables', 'view_workorders', 'manage_workorders',
+      'view_access_management', 'add_users', 'revoke_users', 'manage_business_roles', 'manage_all_roles', 'delete_users'
+    ];
 
     var headerHtml =
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">Access Level · User Management</h1>' +
-          '<p class="page-subtitle">Administer directory users, assign access levels (Agent, Supervisor, Manager, Director, Executive, HR, QA, Admin, CEO), and review role permissions.</p>' +
+          '<p class="page-subtitle">Administer directory users, assign access levels, and edit Roles &amp; Permissions (HR, Admin, and up).</p>' +
         '</div>' +
         '<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">' +
           '<div class="am-tabs">' +
             '<button type="button" class="am-tab' + (accessUi.tab === 'directory' ? ' active' : '') + '" data-action="am-tab" data-tab="directory">Users Directory</button>' +
             '<button type="button" class="am-tab' + (accessUi.tab === 'policies' ? ' active' : '') + '" data-action="am-tab" data-tab="policies">Roles &amp; Permissions</button>' +
           '</div>' +
-          (canAdd ? '<button type="button" class="btn btn-primary btn-sm" data-action="open-add-user">+ Add User</button>' : '') +
+          (canAdd ? '<button type="button" class="btn btn-primary btn-sm" data-view-jump="emp-add">+ Add User</button>' : '') +
         '</div>' +
       '</div>';
 
     if (accessUi.tab === 'policies') {
       var policyCards = (Solari.Data.ACCESS_ROLES || []).map(function (role) {
+        var effPerms = Solari.Store.getRolePermissions ? Solari.Store.getRolePermissions(role.id) : (role.permissions || []);
+        var canEditThisRole = canEditRolesPerms && (canAllRoles || (role.id !== 'Admin' && role.id !== 'CEO'));
+        var permPillsHtml = allPermsList.map(function (perm) {
+          var enabled = effPerms.indexOf(perm) !== -1;
+          return '<label class="checkbox-pill" style="font-size:11px; padding:3px 7px;' + (canEditThisRole ? '' : ' opacity:0.65;') + '">' +
+            '<input type="checkbox" data-action="am-toggle-perm" data-role-id="' + esc(role.id) + '" data-perm="' + esc(perm) + '"' +
+              (enabled ? ' checked' : '') + (canEditThisRole ? '' : ' disabled') + ' />' +
+            '<span>' + esc(perm.replace(/_/g, ' ')) + '</span>' +
+          '</label>';
+        }).join('');
+
         return '<div class="card">' +
           '<div class="card-header" style="margin-bottom:10px;">' +
             '<div style="display:flex; align-items:center; gap:8px;">' +
               '<span class="role-pill ' + esc(role.badgeClass) + '" style="font-size:12.5px; padding:3px 11px;">' + esc(role.name) + '</span>' +
-              '<span style="font-size:12px; color:var(--text-muted);">' + role.viewCount + ' views · ' + role.actionCount + ' actions</span>' +
+              '<span style="font-size:12px; color:var(--text-muted);">' + effPerms.length + ' permissions · ' + role.viewCount + ' views</span>' +
             '</div>' +
           '</div>' +
           '<p style="font-size:13px; color:var(--text-secondary); margin:0 0 12px;">' + esc(role.description) + '</p>' +
+          '<div style="margin-bottom:12px;">' +
+            '<div class="field-label" style="color:var(--primary); margin-bottom:6px;">Editable Permissions ' + (canEditThisRole ? '(HR, Admin+)' : '(Locked)') + '</div>' +
+            '<div style="display:flex; flex-wrap:wrap; gap:5px;">' + permPillsHtml + '</div>' +
+          '</div>' +
           '<div style="margin-bottom:10px;">' +
             '<div class="field-label" style="color:var(--emerald);">Allowed Actions &amp; Functionalities</div>' +
             '<ul class="policy-list">' + role.actions.map(function (a) { return '<li>' + esc(a) + '</li>'; }).join('') + '</ul>' +
@@ -92,7 +115,7 @@
             '<div class="avatar-dot">' + esc(emp.initials) + '</div>' +
             '<div>' +
               '<div style="display:flex; align-items:center; gap:6px;">' +
-                '<strong>' + esc(emp.name) + '</strong>' +
+                '<button type="button" class="btn-ghost btn-xs" style="padding:0; font-weight:700; font-size:13.5px; text-align:left;" data-action="am-open-emp-overview" data-emp-id="' + esc(emp.id) + '" title="Open Employee Overview &amp; Identity">' + esc(emp.name) + ' →</button>' +
                 '<span class="status-pill ' + (isRevoked ? 'status-late' : 'status-in') + '" style="padding:1px 7px; font-size:11px;">' + esc(emp.status || 'Active') + '</span>' +
               '</div>' +
               '<div style="font-size:11.5px; color:var(--text-muted);">' + esc(emp.email) + '</div>' +

@@ -783,6 +783,63 @@
       check('Production upgrades (Admin Tasks non-billable, accrual cap, @mention edit, >9h idle auto-out, Schedule TZ/CRUD, Manager timeclock edit/tombstone & Approval Center) pass',
         prodUpgradesOk,
         'adm=' + Boolean(adminTaskProj) + ',cap=' + capBlocked + ',ann=' + annHasMention + ',tz=' + generalTzDefault + ',idle=' + autoOutWorked + ',app=' + Boolean(modRes && modRes.ok && billSignRes && billSignRes.ok && dispRes && dispRes.ok));
+
+      // Verify Latest Production Wave: Mon-Fri Weekly Grid, Cadence Filter & Drill-Down in Approval Center,
+      // Manager Overview/Identity Edit, Solari Staffing Workflow Assignment, Auto Billing Cycles, HR Roles/Permissions, & ATS Offer/Exam/Hired Linking
+      Solari.Store.setRolePreview('Admin');
+      Solari.UI.setView('wfm-schedules');
+      var schedPageHtml = document.getElementById('main-content').innerHTML;
+      var hasMonFriGrid = schedPageHtml.indexOf('Weekly Calendar Grid (Mon – Fri)') !== -1 && schedPageHtml.indexOf('Mon · ') !== -1 && schedPageHtml.indexOf('Fri · ') !== -1 && schedPageHtml.indexOf('Sat · ') === -1;
+
+      Solari.UI.setView('approval-timesheets');
+      var appBillHtml = document.getElementById('main-content').innerHTML;
+      var hasCadenceAndDrill = appBillHtml.indexOf('app-billable-cadence') !== -1 && appBillHtml.indexOf('data-action="wfm-sched-drill"') !== -1;
+
+      var solariStaffBoxes = Solari.Views.Employees.buildWorkflowCheckboxesHtml('ob-workflows', 'Solari Staffing', ['solari-mgmt-admin']);
+      var hasSolariStaffingWf = solariStaffBoxes.indexOf('solari-mgmt-admin') !== -1;
+
+      Solari.Store.setRolePreview('Manager');
+      var updIdRes = Solari.Store.updateEmployeeOverview(emp.id, {
+        firstName: 'UpdatedFirst',
+        lastName: 'UpdatedLast',
+        email: 'updated.emp@solaristaffing.net',
+        assignedClient: 'Solari Staffing',
+        assignedWorkflows: ['solari-mgmt-admin']
+      });
+      var mgrEditedIdentity = Boolean(updIdRes && updIdRes.firstName === 'UpdatedFirst' && updIdRes.assignedWorkflows[0] === 'solari-mgmt-admin');
+
+      var autoCyclesJan = Solari.Time.computeCompletedBillingCycles('2026-01-01', Solari.Time.zonedDateTimeToMs('2026-03-02', '10:00', 'Asia/Manila'), 'Asia/Manila');
+
+      Solari.Store.setRolePreview('HR');
+      var hrCanEditRoles = Boolean(Solari.Store.canEditRolesAndPermissions && Solari.Store.canEditRolesAndPermissions());
+      var hrPermToggle = Solari.Store.toggleRolePermission('Supervisor', 'post_announcements');
+      var hrPermOk = Boolean(hrCanEditRoles && hrPermToggle && hrPermToggle.ok);
+
+      // Recruitment Offer contract gate, Interview exam attachment/approval & Hired auto-link draft
+      var atsCand = Solari.Store.addCandidate({ name: 'Wave Cand', email: 'wave@test.local', reqId: 'req-1', resumeName: 'wave_cv.pdf' });
+      var offerBlocked = Solari.Store.moveCandidateStage(atsCand.id, 'Offer');
+      var intMoved = Solari.Store.moveCandidateStage(atsCand.id, 'Interview');
+      Solari.Store.attachCandidateExam(atsCand.id, { name: 'fi_exam.pdf', score: '96%' });
+      Solari.Store.reviewCandidateExam(atsCand.id, 'Approved', '96%');
+      var hireBlockedWithoutCtr = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
+      Solari.Store.saveCandidateContract(atsCand.id, { salaryOffered: 38000, signedByCandidate: 'Wave Cand', targetStage: 'Offer' });
+      var hiredOk = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
+      var hiredDraft = Solari.Store.getHiredCandidateOnboardDraft(atsCand.id);
+      Solari.Store.deleteCandidate(atsCand.id);
+      Solari.Store.setRolePreview(null);
+
+      var wave2Ok = Boolean(
+        hasMonFriGrid && hasCadenceAndDrill && hasSolariStaffingWf && mgrEditedIdentity &&
+        autoCyclesJan === 4 && hrPermOk &&
+        offerBlocked && offerBlocked.reason === 'contract_required' &&
+        intMoved && intMoved.ok &&
+        hireBlockedWithoutCtr && hireBlockedWithoutCtr.reason === 'requirements_incomplete' &&
+        hiredOk && hiredOk.ok &&
+        hiredDraft && hiredDraft.firstName === 'Wave' && hiredDraft.requirementAttachments.length >= 2
+      );
+      check('Mon-Fri grid, Approval Cadence/Drilldown, Manager Overview/Solari Staffing WFs, Auto Cycles, HR Role Permissions & ATS Offer/Exam/Hired flow pass',
+        wave2Ok,
+        'monFri=' + hasMonFriGrid + ',cad=' + hasCadenceAndDrill + ',staff=' + hasSolariStaffingWf + ',id=' + mgrEditedIdentity + ',cyc=' + autoCyclesJan + ',hr=' + hrPermOk + ',ats=' + Boolean(offerBlocked && !offerBlocked.ok && hiredOk && hiredOk.ok));
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

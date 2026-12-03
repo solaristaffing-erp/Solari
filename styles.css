@@ -2090,17 +2090,20 @@ tr:last-child td {
 
 .timeline-event {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-left: 12px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
   border-left: 3px solid var(--primary);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
   font-size: 12.5px;
 }
 
+.timeline-event.emerald { border-left-color: var(--emerald); }
 .timeline-event.amber { border-left-color: var(--amber); }
 .timeline-event.rose { border-left-color: var(--rose); }
-.timeline-event.emerald { border-left-color: var(--emerald); }
 
 .kpi-builder-row {
   display: grid;
@@ -2156,13 +2159,20 @@ tr:last-child td {
 
 .timeline-track {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .timeline-track {
+    grid-template-columns: 1fr;
+  }
 }
 
 .timeline-dot {
   width: 10px;
   height: 10px;
+  margin-top: 4px;
   border-radius: 999px;
   flex-shrink: 0;
   background: var(--primary);

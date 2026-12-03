@@ -58,6 +58,9 @@
     if (!parsed.workflowOverrides || typeof parsed.workflowOverrides !== 'object' || Array.isArray(parsed.workflowOverrides)) {
       parsed.workflowOverrides = {};
     }
+    if (!parsed.rolePermissionOverrides || typeof parsed.rolePermissionOverrides !== 'object' || Array.isArray(parsed.rolePermissionOverrides)) {
+      parsed.rolePermissionOverrides = {};
+    }
     parsed.customClients = (parsed.customClients || []).filter(function (c) {
       return c && c.name !== 'Wisconsin Vision Associates, Inc.' && c.name !== 'Solari';
     });
@@ -99,11 +102,13 @@
       if (!Array.isArray(emp.assignedWorkflows)) emp.assignedWorkflows = [];
       emp.assignedWorkflows = emp.assignedWorkflows.filter(function (wfId) {
         var idStr = String(wfId || '');
+        if (idStr.indexOf('solari-mgmt-') === 0) return true;
         return idStr.indexOf('wva-') !== 0 && idStr.indexOf('solari-') !== 0;
       });
       if (!emp.assignedWorkflows.length && emp.assignedClient === 'iPermit') {
         emp.assignedWorkflows = ['ipermit-permit-application', 'ipermit-auditing'];
       }
+      if (!Array.isArray(emp.requirementAttachments)) emp.requirementAttachments = [];
       emp.payType = 'Salary';
       if (typeof emp.monthlyCompensation !== 'number' || emp.monthlyCompensation <= 0) {
         emp.monthlyCompensation = Number(emp.monthlySalary) || 32000;
@@ -365,12 +370,14 @@
 
   function getAssignedWorkflowsForEmployee(emp) {
     var all = getAllProjects();
+    var mgmt = getSolariManagementWorkflows();
+    var pool = all.concat(mgmt);
     var target = emp || getActiveEmployee();
     if (!target) return all;
 
     var assignedIds = Array.isArray(target.assignedWorkflows) ? target.assignedWorkflows : [];
     if (assignedIds.length > 0) {
-      var filtered = all.filter(function (p) { return assignedIds.indexOf(p.id) !== -1; });
+      var filtered = pool.filter(function (p) { return assignedIds.indexOf(p.id) !== -1; });
       if (filtered.length > 0) return filtered;
     }
 
@@ -378,10 +385,14 @@
       ? target.allocations.map(function (a) { return String(a.workflow || '').toLowerCase(); }).filter(Boolean)
       : [];
     if (allocNames.length > 0) {
-      var byAlloc = all.filter(function (p) {
+      var byAlloc = pool.filter(function (p) {
         return allocNames.indexOf(String(p.name || '').toLowerCase()) !== -1;
       });
       if (byAlloc.length > 0) return byAlloc;
+    }
+
+    if (target.assignedClient === 'Solari Staffing' || target.assignedClient === 'Solari Management') {
+      return mgmt;
     }
 
     if (target.assignedClient) {
@@ -466,12 +477,46 @@
     return roles[0] || 'Agent';
   }
 
+  function getRolePermissions(roleId) {
+    var s = getState();
+    var ov = (s.rolePermissionOverrides && typeof s.rolePermissionOverrides === 'object') ? s.rolePermissionOverrides : {};
+    if (Array.isArray(ov[roleId])) return ov[roleId].slice();
+    var def = (Solari.Data.ACCESS_ROLES || []).find(function (r) { return r.id === roleId; });
+    return def && Array.isArray(def.permissions) ? def.permissions.slice() : [];
+  }
+
   function hasPermission(perm) {
     var roles = getEffectiveRoles();
     return roles.some(function (roleId) {
-      var def = (Solari.Data.ACCESS_ROLES || []).find(function (r) { return r.id === roleId; });
-      return def && def.permissions.indexOf(perm) !== -1;
+      return getRolePermissions(roleId).indexOf(perm) !== -1;
     });
+  }
+
+  function canEditRolesAndPermissions() {
+    return hasPermission('manage_all_roles') || hasPermission('manage_business_roles');
+  }
+
+  function toggleRolePermission(roleId, perm) {
+    var s = getState();
+    if (!canEditRolesAndPermissions()) {
+      return { ok: false, error: 'Only HR, Admin, and up can edit Roles & Permissions.' };
+    }
+    var isFullAdmin = hasPermission('manage_all_roles');
+    if (!isFullAdmin && (roleId === 'Admin' || roleId === 'CEO')) {
+      return { ok: false, error: 'Only Admin can modify Admin or CEO role permissions.' };
+    }
+    s.rolePermissionOverrides = s.rolePermissionOverrides || {};
+    var current = getRolePermissions(roleId);
+    var idx = current.indexOf(perm);
+    if (idx !== -1) {
+      current.splice(idx, 1);
+    } else {
+      current.push(perm);
+    }
+    s.rolePermissionOverrides[roleId] = current;
+    emitAction('toggleRolePermission', roleId + ' (' + perm + ')');
+    notifyListeners();
+    return { ok: true, permissions: current };
   }
 
   function isManagerialView() {
@@ -1005,9 +1050,12 @@
     var billRate = 0;
     var compHrRate = 0;
     var monthlyComp = payload.monthlyCompensation !== undefined ? Number(payload.monthlyCompensation) : 32000;
-    var cyclesWorked = payload.billingCyclesWorked !== undefined && payload.billingCyclesWorked !== ''
-      ? Math.max(0, Number(payload.billingCyclesWorked) || 0)
-      : undefined;
+    var resolvedActiveStart = payload.activeStartDate || payload.hireDate || todayDk;
+    var hasExplicitCycles = payload.billingCyclesWorked !== undefined && payload.billingCyclesWorked !== '';
+    var autoCycles = (Solari.Time && typeof Solari.Time.computeCompletedBillingCycles === 'function')
+      ? Solari.Time.computeCompletedBillingCycles(resolvedActiveStart, nowMs(), s.selectedTimezone)
+      : 0;
+    var cyclesWorked = hasExplicitCycles ? Math.max(0, Number(payload.billingCyclesWorked) || 0) : autoCycles;
     var emp = {
       id: uid('emp'),
       employeeId: empNum,
@@ -1029,7 +1077,7 @@
       assignedClient: (payload.assignedClient || getDefaultClientName()).trim(),
       assignedWorkflows: Array.isArray(payload.assignedWorkflows) ? payload.assignedWorkflows.slice() : [],
       hireDate: payload.hireDate || todayDk,
-      activeStartDate: payload.activeStartDate || payload.hireDate || todayDk,
+      activeStartDate: resolvedActiveStart,
       suspensionStart: payload.suspensionStart || '',
       suspensionEnd: payload.suspensionEnd || '',
       suspensionReason: payload.suspensionReason || '',
@@ -1052,10 +1100,12 @@
       compHourlyRate: compHrRate,
       monthlyCompensation: monthlyComp,
       billingCyclesWorked: cyclesWorked,
+      billingCyclesManual: hasExplicitCycles && isManagerOrUp(),
       ptoAllowance: { vacation: 0, sick: 0, personal: 0 },
       notifyChannel: payload.notifyChannel || 'In-App + Email Notification',
       email: (payload.email || '').trim() || (name.toLowerCase().replace(/\s+/g, '.') + '@solaristaffing.net'),
       certifications: Array.isArray(payload.certifications) ? payload.certifications : [],
+      requirementAttachments: Array.isArray(payload.requirementAttachments) ? payload.requirementAttachments.slice() : [],
       allocations: Array.isArray(payload.allocations) ? payload.allocations : []
     };
     s.employees.push(emp);
@@ -1449,19 +1499,35 @@
     var s = getState();
     var emp = s.employees.find(function (e) { return e.id === empId; });
     if (!emp) return null;
-    if (payload.employeeId !== undefined && hasPermission('manage_all_roles')) {
+    var canEditIdentity = isManagerOrUp() || hasPermission('edit_employees') || hasPermission('manage_all_roles');
+    if (canEditIdentity) {
+      if (payload.firstName !== undefined) emp.firstName = String(payload.firstName || '').trim() || emp.firstName;
+      if (payload.lastName !== undefined) emp.lastName = String(payload.lastName || '').trim() || emp.lastName;
+      if (payload.firstName !== undefined || payload.lastName !== undefined) {
+        emp.name = (emp.firstName + ' ' + emp.lastName).trim();
+        emp.initials = ((emp.firstName[0] || '') + (emp.lastName[0] || '')).toUpperCase() || emp.initials;
+      }
+      if (payload.email !== undefined && String(payload.email).trim()) emp.email = String(payload.email).trim();
+      if (payload.location !== undefined) emp.location = String(payload.location || '').trim();
+      if (payload.country !== undefined) emp.country = String(payload.country || '').trim();
+      if (payload.department !== undefined) emp.department = String(payload.department || '').trim();
+      if (payload.role !== undefined && String(payload.role).trim()) emp.role = String(payload.role).trim();
+      if (payload.approvalCadence !== undefined && payload.approvalCadence) emp.approvalCadence = payload.approvalCadence;
+    }
+    if (payload.employeeId !== undefined && (hasPermission('manage_all_roles') || isManagerOrUp())) {
       var cleanId = String(payload.employeeId || '').trim();
       if (cleanId) emp.employeeId = cleanId;
     }
     if (payload.manager !== undefined) emp.manager = String(payload.manager || '—').trim();
     if (payload.assignedClient !== undefined) emp.assignedClient = String(payload.assignedClient || getDefaultClientName()).trim();
     if (Array.isArray(payload.assignedWorkflows)) emp.assignedWorkflows = payload.assignedWorkflows.slice();
+    if (Array.isArray(payload.requirementAttachments)) emp.requirementAttachments = payload.requirementAttachments.slice();
     s.auditTrail = s.auditTrail || [];
     s.auditTrail.unshift({
       id: uid('aud'),
       employeeId: emp.id,
-      action: 'Overview & Assignments Updated',
-      detail: 'ID: ' + emp.employeeId + ' · Manager: ' + emp.manager + ' · Client: ' + emp.assignedClient + ' (' + emp.assignedWorkflows.length + ' workflows)',
+      action: 'Overview & Identity Updated',
+      detail: emp.name + ' (' + emp.employeeId + ') · Client: ' + emp.assignedClient + ' (' + emp.assignedWorkflows.length + ' workflows)',
       actor: getActiveEmployee().name,
       at: nowMs()
     });
@@ -1477,8 +1543,9 @@
     if (payload.monthlyCompensation !== undefined) {
       emp.monthlyCompensation = Math.max(0, Number(payload.monthlyCompensation) || 0);
     }
-    if (payload.billingCyclesWorked !== undefined && !isNaN(Number(payload.billingCyclesWorked))) {
+    if (payload.billingCyclesWorked !== undefined && !isNaN(Number(payload.billingCyclesWorked)) && isManagerOrUp()) {
       emp.billingCyclesWorked = Math.max(0, Number(payload.billingCyclesWorked));
+      emp.billingCyclesManual = true;
     }
     emp.payType = 'Salary';
     s.auditTrail = s.auditTrail || [];
@@ -1812,14 +1879,130 @@
     return { ok: true, dispute: disp };
   }
 
-  function moveCandidateStage(candId, stage) {
+  function moveCandidateStage(candId, stage, options) {
     var s = getState();
     var c = (s.candidates || []).find(function (item) { return item.id === candId; });
-    if (!c) return;
+    if (!c) return { ok: false, error: 'Candidate not found.' };
+    var opts = options || {};
+
+    if (stage === 'Offer' && !opts.force && !c.contract) {
+      return {
+        ok: false,
+        reason: 'contract_required',
+        error: 'Contract Template must be generated & attached before moving candidate to Offer.'
+      };
+    }
+
+    if (stage === 'Hired' && !opts.force) {
+      var missing = [];
+      if (c.examApprovalStatus !== 'Approved') missing.push('Interview Exam Attachment & Approval');
+      if (!c.contract || c.contract.status !== 'Signed') missing.push('Signed Contractor Agreement');
+      if (missing.length) {
+        return {
+          ok: false,
+          reason: 'requirements_incomplete',
+          missing: missing,
+          error: 'Cannot mark Hired until requirements are met: ' + missing.join(', ')
+        };
+      }
+    }
+
     c.stage = stage;
-    c.interviewStatus = stage === 'Hired' ? 'Offer Accepted · Onboarding' : ('Moved to ' + stage);
+    if (stage === 'Interview') {
+      if (!c.examApprovalStatus || c.examApprovalStatus === 'Not Requested') {
+        c.examApprovalStatus = 'Pending Exam';
+      }
+      c.interviewStatus = c.examApprovalStatus === 'Approved'
+        ? 'Interview & Exam Approved'
+        : (c.examAttachmentName ? 'Exam Attached · Pending Approval' : 'Interview · Exam Attachment Requested');
+    } else if (stage === 'Offer') {
+      c.interviewStatus = 'Offer Extended (' + ((c.contract && c.contract.status) || 'Draft') + ')';
+    } else if (stage === 'Hired') {
+      c.interviewStatus = 'Hired · All Requirements Verified';
+    } else {
+      c.interviewStatus = 'Moved to ' + stage;
+    }
+
     emitAction('atsMove', c.name + ' -> ' + stage);
     notifyListeners();
+    return { ok: true, candidate: c };
+  }
+
+  function attachCandidateExam(candId, payload) {
+    var s = getState();
+    var c = (s.candidates || []).find(function (item) { return item.id === candId; });
+    if (!c) return null;
+    c.examAttachmentName = String((payload && payload.name) || 'Assessment_Exam.pdf').trim();
+    c.examAttachmentData = (payload && payload.data) || '';
+    c.examScore = payload && payload.score ? String(payload.score) : (c.examScore || '—');
+    c.examApprovalStatus = 'Pending Approval';
+    c.interviewStatus = 'Exam Attached (' + c.examAttachmentName + ') · Pending Approval';
+    emitAction('attachCandidateExam', c.name + ' (' + c.examAttachmentName + ')');
+    notifyListeners();
+    return c;
+  }
+
+  function reviewCandidateExam(candId, decision, score, note) {
+    var s = getState();
+    var c = (s.candidates || []).find(function (item) { return item.id === candId; });
+    if (!c) return null;
+    var actor = getActiveEmployee();
+    c.examApprovalStatus = decision === 'Approved' ? 'Approved' : 'Rejected';
+    if (score) {
+      c.examScore = String(score);
+      c.score = String(score);
+    }
+    c.examReviewedBy = actor ? actor.name : 'Manager';
+    c.examReviewNote = String(note || '').trim();
+    c.interviewStatus = c.examApprovalStatus === 'Approved'
+      ? ('Exam Approved (' + (c.examScore || 'Passed') + ')')
+      : 'Exam Rejected — Resubmission Needed';
+    emitAction('reviewCandidateExam', c.name + ' -> ' + c.examApprovalStatus);
+    notifyListeners();
+    return c;
+  }
+
+  function getHiredCandidateOnboardDraft(candId) {
+    var s = getState();
+    var cand = (s.candidates || []).find(function (c) { return c.id === candId; });
+    if (!cand) return null;
+    var req = (s.requisitions || []).find(function (r) { return r.id === cand.reqId; }) || {};
+    var ctr = cand.contract || {};
+    var nameParts = String(cand.name || '').trim().split(/\s+/);
+    var first = nameParts[0] || '';
+    var last = nameParts.slice(1).join(' ') || '';
+    var clientName = ctr.client || req.client || 'iPermit';
+    var attachments = [];
+    if (cand.resumeName) attachments.push({ id: uid('att'), name: cand.resumeName, category: 'Resume', data: cand.resumeData || '' });
+    if (cand.examAttachmentName) attachments.push({ id: uid('att'), name: cand.examAttachmentName, category: 'Interview Exam', data: cand.examAttachmentData || '' });
+    if (ctr.contractAttachmentName) attachments.push({ id: uid('att'), name: ctr.contractAttachmentName, category: 'Signed Contract', data: ctr.contractAttachmentData || '' });
+    else if (ctr.id) attachments.push({ id: uid('att'), name: 'Independent_Contractor_Agreement_' + cand.name.replace(/\s+/g, '_') + '.html', category: 'Signed Contract', data: '' });
+    return {
+      candidateId: cand.id,
+      firstName: first,
+      lastName: last,
+      email: cand.email || '',
+      status: 'Hired',
+      role: ctr.roleTitle || req.title || 'Final Inspections Scheduler',
+      department: req.department || 'Delivery',
+      location: req.location || 'Iloilo',
+      assignedClient: clientName === 'Solari Staffing' ? 'Solari Staffing' : clientName,
+      monthlyCompensation: Number(ctr.salaryOffered || req.salaryOffered || 32000),
+      activeStartDate: ctr.startDate || Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
+      roles: ['Agent'],
+      requirementAttachments: attachments
+    };
+  }
+
+  function linkHiredCandidateToEmployee(candId, empId) {
+    var s = getState();
+    var cand = (s.candidates || []).find(function (c) { return c.id === candId; });
+    if (!cand || !empId) return null;
+    cand.linkedEmployeeId = empId;
+    cand.interviewStatus = 'Hired · Linked to Employee Directory';
+    emitAction('linkCandidateEmployee', cand.name + ' -> ' + empId);
+    notifyListeners();
+    return cand;
   }
 
   function addCandidate(payload) {
@@ -1830,11 +2013,18 @@
       reqId: payload.reqId,
       name: (payload.name || '').trim(),
       email: (payload.email || '').trim(),
+      address: (payload.address || '').trim(),
       stage: payload.stage || 'Applied',
       interviewStatus: payload.interviewStatus || 'Application Received',
       score: payload.score || '—',
       resumeName: (payload.resumeName || '').trim(),
       resumeData: payload.resumeData || '',
+      examAttachmentName: '',
+      examAttachmentData: '',
+      examApprovalStatus: payload.stage === 'Interview' ? 'Pending Exam' : 'Not Requested',
+      examScore: '',
+      examReviewedBy: '',
+      linkedEmployeeId: '',
       contract: null,
       appliedDate: Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone)
     };
@@ -1860,28 +2050,36 @@
     s.contracts = s.contracts || [];
     var cand = (s.candidates || []).find(function (c) { return c.id === candId; });
     if (!cand) return null;
+    if (payload.contractorAddress) cand.address = String(payload.contractorAddress).trim();
     var contract = {
       id: uid('ctr'),
       candidateId: cand.id,
       candidateName: cand.name,
       candidateEmail: cand.email || '',
-      roleTitle: (payload.roleTitle || 'Contractor Specialist').trim(),
-      client: (payload.client || 'iPermit').trim(),
+      contractorAddress: (payload.contractorAddress || cand.address || 'The Philippines').trim(),
+      roleTitle: (payload.roleTitle || 'Final Inspections Scheduler').trim(),
+      client: (payload.client || 'Solari Staffing').trim(),
       skillset: payload.skillset || 'Non-Voice',
       salaryOffered: Number(payload.salaryOffered) || 32000,
-      includeInternetStipend: !!payload.includeInternetStipend,
-      internetStipendAmount: payload.includeInternetStipend ? (Number(payload.internetStipendAmount) || 1500) : 0,
+      includeInternetStipend: payload.includeInternetStipend !== undefined ? !!payload.includeInternetStipend : true,
+      internetStipendAmount: payload.includeInternetStipend === false ? 0 : (Number(payload.internetStipendAmount) || 2000),
       startDate: payload.startDate || Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
       companyRep: (payload.companyRep || getActiveEmployee().name).trim(),
+      companyRepTitle: (payload.companyRepTitle || getPrimaryEffectiveRole() || 'Authorized Representative').trim(),
       signedByCandidate: (payload.signedByCandidate || '').trim(),
-      signedAt: payload.signedByCandidate ? nowMs() : null,
-      status: payload.signedByCandidate ? 'Signed' : 'Pending Signature',
+      contractAttachmentName: (payload.contractAttachmentName || '').trim(),
+      contractAttachmentData: payload.contractAttachmentData || '',
+      signedAt: (payload.signedByCandidate || payload.contractAttachmentName) ? nowMs() : null,
+      status: (payload.signedByCandidate || payload.contractAttachmentName) ? 'Signed' : 'Pending Signature',
       createdAt: nowMs()
     };
     cand.contract = contract;
-    if (contract.status === 'Signed' && cand.stage === 'Offer') {
+    if (payload.targetStage === 'Offer' && cand.stage !== 'Offer' && cand.stage !== 'Hired') {
+      cand.stage = 'Offer';
+      cand.interviewStatus = 'Offer Extended (' + contract.status + ')';
+    } else if (contract.status === 'Signed' && cand.stage === 'Offer' && cand.examApprovalStatus === 'Approved') {
       cand.stage = 'Hired';
-      cand.interviewStatus = 'Contract Signed · Ready for Onboarding';
+      cand.interviewStatus = 'Contract Signed & Exam Approved · Ready for Onboarding';
     }
     s.contracts = [contract].concat((s.contracts || []).filter(function (x) { return x.candidateId !== cand.id; }));
     emitAction('saveContract', cand.name + ' (' + contract.status + ')');
@@ -2331,6 +2529,7 @@
       customWorkflows: s.customWorkflows || [],
       customClients: s.customClients || [],
       workflowOverrides: s.workflowOverrides || {},
+      rolePermissionOverrides: s.rolePermissionOverrides || {},
       deletedWorkflowIds: s.deletedWorkflowIds || []
     });
   }
@@ -2702,7 +2901,10 @@
     canSwitchAccess: canSwitchAccess,
     getEffectiveRoles: getEffectiveRoles,
     getPrimaryEffectiveRole: getPrimaryEffectiveRole,
+    getRolePermissions: getRolePermissions,
     hasPermission: hasPermission,
+    canEditRolesAndPermissions: canEditRolesAndPermissions,
+    toggleRolePermission: toggleRolePermission,
     isManagerialView: isManagerialView,
     isManagerOrUp: isManagerOrUp,
     isSupervisorOrUp: isSupervisorOrUp,
@@ -2761,6 +2963,10 @@
     submitPayrollDispute: submitPayrollDispute,
     resolvePayrollDispute: resolvePayrollDispute,
     moveCandidateStage: moveCandidateStage,
+    attachCandidateExam: attachCandidateExam,
+    reviewCandidateExam: reviewCandidateExam,
+    getHiredCandidateOnboardDraft: getHiredCandidateOnboardDraft,
+    linkHiredCandidateToEmployee: linkHiredCandidateToEmployee,
     addCandidate: addCandidate,
     deleteCandidate: deleteCandidate,
     saveCandidateContract: saveCandidateContract,

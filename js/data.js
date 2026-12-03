@@ -265,12 +265,12 @@
         'clock_self', 'take_breaks', 'request_pto', 'view_own_timesheet', 'view_own_alerts',
         'view_attendance', 'view_pto_team', 'approve_pto', 'dispatch_alerts',
         'view_employees', 'edit_employees', 'view_recruitment', 'manage_recruitment', 'post_announcements',
-        'view_access_management', 'add_users', 'revoke_users'
+        'view_access_management', 'add_users', 'revoke_users', 'manage_business_roles'
       ],
       actions: [
         'Full access to Employee Directory, profiles, compensation requests, and ESS audit trail',
         'Manage Recruitment Hub job requisitions and candidate interview stages',
-        'Approve/decline PTO, post company announcements, and onboard/revoke employees'
+        'Approve/decline PTO, post company announcements, onboard/revoke employees, and edit User Roles & Permissions'
       ],
       limitations: [
         'Cannot toggle client billable rates, edit CRM Pipeline deals, or approve client Workorders',
@@ -483,6 +483,7 @@
       customWorkflows: [],
       customClients: [],
       workflowOverrides: {},
+      rolePermissionOverrides: {},
       deletedWorkflowIds: [],
       deletedShiftIds: [],
       deletedScheduleIds: [],
@@ -1177,6 +1178,7 @@
       workorders: workorders,
       customWorkflows: [],
       customClients: [],
+      rolePermissionOverrides: {},
       deletedShiftIds: [],
       deletedScheduleIds: [],
       deletedAnnouncementIds: [],

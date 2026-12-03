@@ -361,6 +361,29 @@
     return guessUtc - offsetMs;
   }
 
+  function computeCompletedBillingCycles(startDateKey, refNowMs, timeZone) {
+    var tz = timeZone || 'Asia/Manila';
+    var ref = refNowMs || now();
+    var todayKey = getDateKeyInZone(ref, tz);
+    var curYear = Number(todayKey.slice(0, 4));
+    var effStart = (startDateKey && /^\d{4}-\d{2}-\d{2}$/.test(startDateKey)) ? startDateKey : (curYear + '-01-01');
+    var yearStart = curYear + '-01-01';
+    if (effStart < yearStart) effStart = yearStart;
+    if (effStart >= todayKey) return 0;
+
+    var completed = 0;
+    for (var m = 1; m <= 12; m++) {
+      var mm = String(m).padStart(2, '0');
+      var lastDay = new Date(Date.UTC(curYear, m, 0)).getUTCDate();
+      var p1End = curYear + '-' + mm + '-15';
+      var p2Start = curYear + '-' + mm + '-16';
+      var p2End = curYear + '-' + mm + '-' + String(lastDay).padStart(2, '0');
+      if (effStart <= p1End && todayKey > p1End) completed++;
+      if (effStart <= p2End && todayKey > p2End) completed++;
+    }
+    return Math.min(24, Math.max(0, completed));
+  }
+
   function getCutoffPeriod(refNowMs, timeZone) {
     var tz = timeZone || 'Asia/Manila';
     var todayKey = getDateKeyInZone(refNowMs || now(), tz);
@@ -512,6 +535,7 @@
     isDateOnApprovedPto: isDateOnApprovedPto,
     computePtoBalance: computePtoBalance,
     getCutoffPeriod: getCutoffPeriod,
+    computeCompletedBillingCycles: computeCompletedBillingCycles,
     computeCutoffPayroll: computeCutoffPayroll,
     computeScheduleCellStatus: computeScheduleCellStatus,
     zonedDateTimeToMs: zonedDateTimeToMs

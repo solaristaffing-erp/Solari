@@ -5,6 +5,7 @@
 
   var approvalFilter = {
     billableStatus: 'All',
+    billableCadence: 'All',
     leaveStatus: 'All',
     disputeStatus: 'All'
   };
@@ -49,10 +50,14 @@
 
     var filtered = billableShifts.filter(function (sh) {
       if (approvalFilter.billableStatus === 'PendingSignOff') {
-        return !sh.managerSignOff || (sh.approvalStatus || 'Pending') === 'Pending';
+        if (sh.managerSignOff && (sh.approvalStatus || 'Pending') !== 'Pending') return false;
+      } else if (approvalFilter.billableStatus === 'SignedOff') {
+        if (!sh.managerSignOff || !sh.managerSignOff.by) return false;
       }
-      if (approvalFilter.billableStatus === 'SignedOff') {
-        return Boolean(sh.managerSignOff && sh.managerSignOff.by);
+      if (approvalFilter.billableCadence && approvalFilter.billableCadence !== 'All') {
+        var empCad = getEmployee(state, sh.employeeId);
+        var effCad = String(sh.approvalCadence || (empCad && empCad.approvalCadence) || 'Daily');
+        if (effCad.toLowerCase() !== String(approvalFilter.billableCadence).toLowerCase()) return false;
       }
       return true;
     });
@@ -75,7 +80,10 @@
       var signOff = sh.managerSignOff && sh.managerSignOff.by ? sh.managerSignOff : null;
 
       return '<tr>' +
-        '<td><strong>' + esc(emp.name) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(emp.approvalCadence || 'Daily') + ' cadence</div></td>' +
+        '<td>' +
+          '<button type="button" class="btn-ghost btn-xs" style="padding:0; font-weight:700; font-size:13px; text-align:left;" data-action="wfm-sched-drill" data-emp-id="' + esc(emp.id) + '" title="Open Schedule &amp; Timeclock Drill-Down">' + esc(emp.name) + ' ↗</button>' +
+          '<div style="font-size:11px; color:var(--text-muted);">' + esc(sh.approvalCadence || emp.approvalCadence || 'Daily') + ' cadence</div>' +
+        '</td>' +
         '<td class="tabular">' + esc(dateKey) + '</td>' +
         '<td class="tabular">' + esc(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + ' → ' +
           (sh.clockOutMs ? esc(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : '<span class="status-pill status-in">Active</span>') +
@@ -133,6 +141,12 @@
             '<h2 class="card-title" style="margin:0;">Billable Timeclocks Queue (' + filtered.length + ')</h2>' +
           '</div>' +
           '<div class="am-toolbar-right">' +
+            '<select id="app-billable-cadence" class="select" style="width:auto;">' +
+              '<option value="All"' + (approvalFilter.billableCadence === 'All' ? ' selected' : '') + '>All Cadences</option>' +
+              '<option value="Daily"' + (approvalFilter.billableCadence === 'Daily' ? ' selected' : '') + '>Daily</option>' +
+              '<option value="Weekly"' + (approvalFilter.billableCadence === 'Weekly' ? ' selected' : '') + '>Weekly</option>' +
+              '<option value="Monthly"' + (approvalFilter.billableCadence === 'Monthly' ? ' selected' : '') + '>Monthly</option>' +
+            '</select>' +
             '<select id="app-billable-filter" class="select" style="width:auto;">' +
               '<option value="All"' + (approvalFilter.billableStatus === 'All' ? ' selected' : '') + '>All Billable Timeclocks</option>' +
               '<option value="PendingSignOff"' + (approvalFilter.billableStatus === 'PendingSignOff' ? ' selected' : '') + '>Pending Approval / Sign-Off</option>' +
@@ -370,6 +384,7 @@
     renderLeaveAbsence: renderLeaveAbsence,
     renderDisputesCorrections: renderDisputesCorrections,
     setBillableFilter: function (v) { approvalFilter.billableStatus = v || 'All'; },
+    setBillableCadence: function (v) { approvalFilter.billableCadence = v || 'All'; },
     setLeaveFilter: function (v) { approvalFilter.leaveStatus = v || 'All'; },
     setDisputeFilter: function (v) { approvalFilter.disputeStatus = v || 'All'; }
   };
