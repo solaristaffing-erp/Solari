@@ -8,7 +8,9 @@
   var scriptLoadPromise = null;
   var userButtonMounted = false;
   var signInMounted = false;
-  var authMode = 'signin';
+  var authMode = (global.location && global.location.search && global.location.search.indexOf('__clerk_ticket=') !== -1)
+    ? 'signup'
+    : 'signin';
   var listenerBound = false;
   var syncPollTimer = null;
   var cfCurrentUser = null;
