@@ -247,12 +247,15 @@
         '<div style="padding:10px 12px; border-radius:var(--radius-sm); background:var(--emerald-soft); border:1px solid var(--emerald-border); font-size:12.5px; color:#065f46;">' +
           '<strong>' + safeName + '</strong> (' + safeEmail + ') has been provisioned in Solari ERP and an access notification entry was logged.' +
         '</div>' +
+        '<div id="cp-auto-status" style="padding:10px 12px; border-radius:var(--radius-sm); background:var(--surface-subtle); border:1px solid var(--border); font-size:12.5px; color:var(--text-secondary);">' +
+          'Checking &amp; provisioning Clerk login automatically via Cloudflare Worker...' +
+        '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
           '<a class="btn btn-emerald btn-sm" id="cp-send-email" href="' + mailtoUrl + '">✉ Send ERP Access Email</a>' +
           '<button type="button" class="btn btn-secondary btn-sm" id="cp-copy-email">Copy Invite Email Text</button>' +
         '</div>' +
         '<div style="font-size:12.5px; color:var(--text-secondary);">' +
-          'To also pre-create their Clerk login (so Sign In works immediately without clicking <em>Activate / Sign Up</em>):' +
+          'Manual Clerk fallback (if automatic provisioning is not configured yet):' +
           '<ol style="margin:6px 0 0; padding-left:18px; display:flex; flex-direction:column; gap:5px;">' +
             '<li>Add <code>' + safeEmail + '</code> in <a href="https://dashboard.clerk.com/apps/app_3MvrAukCJv7cHpXLvuBR3jXXhjy/instances/ins_3MvrAo4qbdI6PSYjg2zTFvBXq1K/users" target="_blank" rel="noopener noreferrer"><strong>Clerk Dashboard → Users</strong></a> with <code>publicMetadata: {"role":"' + primaryRole + '"}</code>, or</li>' +
             '<li>Run this Clerk CLI command:</li>' +
@@ -265,6 +268,32 @@
         '</div>' +
       '</div>'
     );
+    if (Solari.Store && typeof Solari.Store.provisionClerkUser === 'function') {
+      Solari.Store.provisionClerkUser(emp).then(function (res) {
+        var box = document.getElementById('cp-auto-status');
+        if (!box) return;
+        if (res && res.provisioned) {
+          box.style.background = 'var(--emerald-soft)';
+          box.style.borderColor = 'var(--emerald-border)';
+          box.style.color = '#065f46';
+          var label = res.status === 'existing' ? 'Linked existing Clerk account automatically' : 'Created Clerk login account automatically';
+          box.innerHTML = '<strong>✅ ' + label + ':</strong> <code>' + String(res.clerkUserId || '').replace(/</g, '&lt;') + '</code>. User can sign in right away.';
+        } else if (res && res.reason === 'missing_secret') {
+          box.style.background = 'rgba(245, 158, 11, 0.1)';
+          box.style.borderColor = 'rgba(245, 158, 11, 0.35)';
+          box.style.color = '#92400e';
+          box.innerHTML = '<strong>Cloudflare <code>CLERK_SECRET_KEY</code> not configured yet:</strong> Add your Clerk Secret Key (<code>sk_test_...</code> / <code>sk_live_...</code>) as a Worker Secret on <code>solari-sync-api</code>, <code>solari-qa-site</code>, and <code>solari-prod-site</code> in Cloudflare Dashboard to enable 1-click auto-creation. Use the manual fallback below until then.';
+        } else if (res && res.reason === 'disabled') {
+          box.innerHTML = 'Local QA / offline mode — automatic Clerk user creation runs on live Cloudflare deployments.';
+        } else {
+          box.style.background = 'rgba(239, 68, 68, 0.08)';
+          box.style.borderColor = 'rgba(239, 68, 68, 0.3)';
+          box.style.color = '#991b1b';
+          var errText = (res && res.error) ? String(res.error).replace(/</g, '&lt;') : 'Automatic Clerk provisioning unavailable; use the manual fallback below.';
+          box.innerHTML = '<strong>Clerk Auto-Provision Note:</strong> ' + errText;
+        }
+      });
+    }
     document.getElementById('cp-copy-email').addEventListener('click', function () {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText('To: ' + (emp.email || '') + '\nSubject: ' + subject + '\n\n' + emailBody);
@@ -1259,6 +1288,11 @@
         Solari.UI.showToast('User profile permanently deleted.');
       } else {
         Solari.UI.showToast(delRes.error);
+      }
+    } else if (action === 'provision-clerk-user') {
+      var targetEmp = Solari.Store.getState().employees.find(function (e) { return e.id === target.dataset.empId; });
+      if (targetEmp) {
+        openClerkProvisionModal(targetEmp);
       }
     }
   }

@@ -1770,6 +1770,50 @@
     return cloudSyncStatus;
   }
 
+  function provisionClerkUser(empOrPayload) {
+    var payload = null;
+    if (typeof empOrPayload === 'string') {
+      payload = state.employees.find(function (e) { return e.id === empOrPayload; }) || null;
+    } else if (empOrPayload && typeof empOrPayload === 'object') {
+      payload = empOrPayload;
+    }
+    if (!payload || !payload.email) {
+      return Promise.resolve({ ok: false, provisioned: false, reason: 'invalid_employee', error: 'Employee email is required.' });
+    }
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, provisioned: false, reason: 'disabled' });
+    }
+    return cloudFetchJson('/api/provision-clerk-user', 'POST', {
+      employeeId: payload.id || '',
+      empNumber: payload.employeeId || '',
+      email: payload.email || '',
+      firstName: payload.firstName || '',
+      lastName: payload.lastName || '',
+      name: payload.name || '',
+      role: payload.role || 'Staff',
+      roles: Array.isArray(payload.roles) ? payload.roles : [payload.role || 'Staff']
+    }).then(function (res) {
+      if (res && res.clerkUserId) {
+        var targetEmail = String(payload.email || '').trim().toLowerCase();
+        var targetEmp = state.employees.find(function (e) {
+          return (payload.id && e.id === payload.id) || (targetEmail && String(e.email || '').trim().toLowerCase() === targetEmail);
+        });
+        if (targetEmp && targetEmp.clerkUserId !== res.clerkUserId) {
+          targetEmp.clerkUserId = res.clerkUserId;
+          notifyListeners();
+        }
+      }
+      return res || { ok: false, provisioned: false, reason: 'empty_response' };
+    }).catch(function (err) {
+      return {
+        ok: false,
+        provisioned: false,
+        reason: 'error',
+        error: (err && err.message) || 'Clerk provisioning request failed.'
+      };
+    });
+  }
+
   Solari.Store = {
     load: load,
     save: save,
@@ -1851,6 +1895,7 @@
     fetchCloudState: fetchCloudState,
     pushStateToCloud: pushStateToCloud,
     syncUserWithCloud: syncUserWithCloud,
-    getCloudSyncStatus: getCloudSyncStatus
+    getCloudSyncStatus: getCloudSyncStatus,
+    provisionClerkUser: provisionClerkUser
   };
 })(window);

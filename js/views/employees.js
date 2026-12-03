@@ -137,7 +137,16 @@
       });
       bodyHtml =
         '<div class="card" style="margin-bottom:14px;">' +
-          '<div class="card-header"><h3 class="card-title">Overview &amp; Identity</h3>' + idLockBadge + '</div>' +
+          '<div class="card-header"><h3 class="card-title">Overview &amp; Identity</h3>' +
+            '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
+              (emp.clerkUserId
+                ? '<span class="badge badge-emerald" title="' + esc(emp.clerkUserId) + '">Clerk Linked</span>'
+                : ((canEditEmp || isAdmin)
+                    ? '<button type="button" class="btn btn-primary btn-xs" data-action="provision-clerk-user" data-emp-id="' + esc(emp.id) + '">Provision Clerk Login</button>'
+                    : '<span class="badge">Clerk Pending</span>')) +
+              idLockBadge +
+            '</div>' +
+          '</div>' +
           '<div class="info-grid-5" style="grid-template-columns:repeat(3, minmax(0, 1fr));">' +
             '<div><div class="info-cell-label">Employee ID</div><div class="info-cell-val tabular">' + esc(emp.employeeId || 'Unassigned') + '</div></div>' +
             '<div><div class="info-cell-label">Work Email</div><div class="info-cell-val">' + esc(emp.email) + '</div></div>' +

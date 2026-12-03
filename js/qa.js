@@ -637,6 +637,18 @@
       check('WVA removed, Clock-In/Timeclock hide per-workflow rates & scope to assigned workflows, and Client Profiles compute FTE/estimates',
         Boolean(!hasWvaClient && !hasWvaProj && assignedList.length === 1 && assignedList[0].id === 'ipermit-auditing' && !tcHasRate && cpOk),
         'noWva=' + (!hasWvaClient && !hasWvaProj) + ',scopedLen=' + assignedList.length + ',tcRate=' + tcHasRate + ',cpView=' + cpView + ',cpOk=' + cpOk);
+
+      Solari.Store.setRolePreview('Admin');
+      Solari.Views.Employees.openProfile(scopedEmp.id);
+      Solari.UI.setView('emp-directory');
+      var dirHtml = document.getElementById('main-content').innerHTML;
+      var provPromise = Solari.Store.provisionClerkUser ? Solari.Store.provisionClerkUser(scopedEmp) : null;
+      var hasProvisionBtn = dirHtml.indexOf('data-action="provision-clerk-user"') !== -1;
+      Solari.Views.Employees.closeProfile();
+      Solari.Store.setRolePreview(null);
+      check('Clerk auto-provisioning API & Overview button render for unlinked employees',
+        Boolean(typeof Solari.Store.provisionClerkUser === 'function' && provPromise && typeof provPromise.then === 'function' && hasProvisionBtn),
+        'api=' + (typeof Solari.Store.provisionClerkUser === 'function') + ',btn=' + hasProvisionBtn);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
