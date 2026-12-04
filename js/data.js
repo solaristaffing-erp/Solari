@@ -1081,20 +1081,11 @@
 
     var announcements = [
       {
-        id: 'ann-rel-qa-v4',
+        id: 'ann-rel-day3',
         pinned: true,
         category: 'ERP Releases',
-        title: 'QA Preview v4 — Dual-Signature E-Sign Contracts, Google Docs Bridge & Slack Sync',
-        body: 'Currently live in QA for testing:\n• Recruitment Requisitions now support Skillset (Non-Voice, Voice, Hybrid) & Assigned Workflow, plus automated Google Doc creation & Gmail dispatch (CC: daryl@solaristaffing.com, jp@solaristaffing.com).\n• Built-in Tokenized E-Sign Portal (?sign=) with drawn signatures and Dual-Signature enforcement (Contractor + CEO Counter-Signature required before Hired status).\n• Upgraded Team Chat with Floating/Pop-Out window, unread badges, @mention alert banner, Slack API importer, Slack-to-ERP employee sync, and channel member management.\n• Added FI02 Final Inspection training simulator and WFM 8h cap / zero-OT / break billability rules.',
-        author: 'Solari ERP Team · QA Release Notes',
-        dateKey: dateKeyOffset(0, defaultTz)
-      },
-      {
-        id: 'ann-rel-day3',
-        pinned: false,
-        category: 'ERP Releases',
-        title: 'Release v3 — Executive Branding, Interactive Schedules, Formal Contracts & CEO Invoice Sign-Off',
-        body: 'Highlights from our latest Production release:\n• SOLARI STAFFING ERP branding with Topbar Role Impersonation (Admin/CEO preview) and Supervisor Live Status controls.\n• Interactive Weekly Schedules supporting drag-and-drop, copy/paste, and US Holiday scheduling.\n• Formal Independent Contractor Agreement PDF generator with customizable workflow scope.\n• Client Profile FTE & Work Order links plus 40-hour cap and Executive Invoice Sign-Off workflow.',
+        title: 'Release v3 — Executive Branding, Interactive Schedules, Formal Contracts & Upgraded Team Chat',
+        body: 'Highlights from our latest Production releases:\n• Upgraded Team Chat with Floating/Pop-Out window, unread badges, @mention & desktop alerts, Slack Web API importer, Slack-to-ERP employee sync, and channel member management.\n• SOLARI STAFFING ERP branding with Topbar Role Impersonation (Admin/CEO preview) and Supervisor Live Status controls.\n• Interactive Weekly Schedules supporting drag-and-drop, copy/paste, and US Holiday scheduling.\n• Formal Independent Contractor Agreement PDF generator with customizable workflow scope, Client Profile FTE & Work Order links, and 40-hour cap + Executive Invoice Sign-Off workflow.',
         author: 'Solari ERP Team · Release Notes',
         dateKey: dateKeyOffset(0, defaultTz)
       },
