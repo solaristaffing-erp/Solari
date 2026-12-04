@@ -840,6 +840,113 @@
       check('Mon-Fri grid, Approval Cadence/Drilldown, Manager Overview/Solari Staffing WFs, Auto Cycles, HR Role Permissions & ATS Offer/Exam/Hired flow pass',
         wave2Ok,
         'monFri=' + hasMonFriGrid + ',cad=' + hasCadenceAndDrill + ',staff=' + hasSolariStaffingWf + ',id=' + mgrEditedIdentity + ',cyc=' + autoCyclesJan + ',hr=' + hrPermOk + ',ats=' + Boolean(offerBlocked && !offerBlocked.ok && hiredOk && hiredOk.ok));
+
+      // Wave 3 checks: SOLARI STAFFING ERP branding, topbar impersonation persistence, Supervisor Live Status change,
+      // US Holidays + Schedule Drag/Drop + Copy/Paste, Contract Scope, Client Profile FTEs/WO links, & 40h Cap + Executive Invoice Sign-Off
+      var brandOk = String(document.title || '').indexOf('SOLARI STAFFING ERP') !== -1 &&
+        Boolean(document.getElementById('topbar-role-preview') && document.getElementById('btn-stop-impersonate'));
+
+      global.SOLARI_REQUIRE_AUTH = true;
+      var ceoAuth = Solari.Store.syncAuthenticatedUser({
+        clerkUserId: 'user_qa_ceo',
+        email: 'ceo.qa@solaristaffing.net',
+        name: 'CEO Impersonator',
+        role: 'Admin'
+      });
+      Solari.Store.setActiveEmployee(emp.id);
+      var canStillSwitchWhileImpersonating = Solari.Store.canSwitchAccess() && Solari.Store.isImpersonating();
+      Solari.Store.stopImpersonating();
+      var restoredCeo = Solari.Store.getActiveEmployee().id === ceoAuth.id && !Solari.Store.isImpersonating();
+      global.SOLARI_REQUIRE_AUTH = savedReqAuth;
+
+      Solari.Store.setRolePreview('Supervisor');
+      var liveToWork = Solari.Store.setEmployeeLiveStatus(emp.id, 'Training');
+      var liveToBrk = Solari.Store.setEmployeeLiveStatus(emp.id, 'short-15');
+      var liveToOut = Solari.Store.setEmployeeLiveStatus(emp.id, 'ClockOut');
+      var supLiveOk = Boolean(liveToWork.ok && liveToBrk.ok && liveToOut.ok && !Solari.Store.getOpenShift(emp.id));
+
+      var usHol2026 = Solari.Time.getUsHolidaysMap(2026);
+      var holidaysOk = Boolean(usHol2026['2026-11-26'] && usHol2026['2026-12-25'] && usHol2026['2026-07-03']);
+      var pastedSch = Solari.Store.copyPasteScheduleEntry(sched.id, Solari.Time.shiftDateKey(nyKey, 2), emp.id);
+      var movedSch = pastedSch.ok ? Solari.Store.rescheduleShiftEntry(pastedSch.schedule.id, Solari.Time.shiftDateKey(nyKey, 3), emp.id) : { ok: false };
+      var schedInteractivityOk = Boolean(pastedSch.ok && movedSch.ok && movedSch.schedule.dateKey === Solari.Time.shiftDateKey(nyKey, 3));
+
+      Solari.Store.setRolePreview('Admin');
+      var newCli = Solari.Store.addClient({ name: 'Wave3 Client', workflowName: 'Custom QA Flow', contractedFtes: 4, defaultRate: 25 });
+      var cliWfs = Solari.Store.getWorkflowsForClient('Wave3 Client');
+      Solari.UI.setView('client-profiles');
+      var cpHtml = document.getElementById('main-content').innerHTML;
+      var clientProfileWave3Ok = Boolean(newCli && cliWfs.length === 1 && cliWfs[0].contractedFtes === 4 && cpHtml.indexOf('Contracted FTEs:') !== -1 && cpHtml.indexOf('+ Additional Workflow') !== -1);
+
+      var invMonth = nyKey.slice(0, 7);
+      var longT0 = Solari.Time.zonedDateTimeToMs(nyKey, '08:00', 'America/New_York');
+      var longSh = Solari.Store.addManualShift(emp.id, {
+        clockInMs: longT0,
+        clockOutMs: longT0 + 45 * 3600000,
+        unpaidBreakMinutes: 0,
+        projectId: 'ipermit-final-inspection',
+        billable: true
+      });
+      var invBeforeExcess = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), invMonth, 'iPermit');
+      Solari.Store.setRolePreview('Manager');
+      var exAppRes = Solari.Store.approveMonthlyExcessHours(invMonth, emp.id, 45);
+      var reqSignRes = Solari.Store.requestMonthlyBillableSignOff(invMonth, 'iPermit');
+      var mgrSignBlocked = Solari.Store.signOffMonthlyBillable(invMonth, 'iPermit', 'Approved');
+      Solari.Store.setRolePreview('CEO');
+      var ceoSignOk = Solari.Store.signOffMonthlyBillable(invMonth, 'iPermit', 'Approved');
+      Solari.UI.setView('client-billables');
+      var billHtml = document.getElementById('main-content').innerHTML;
+      var invoiceWorkflowOk = Boolean(
+        longSh && invBeforeExcess.pendingExcessCount >= 1 && exAppRes.ok && reqSignRes.ok &&
+        mgrSignBlocked && !mgrSignBlocked.ok && ceoSignOk && ceoSignOk.ok &&
+        billHtml.indexOf('data-action="generate-billables-invoice"') !== -1
+      );
+      Solari.Store.setRolePreview(null);
+
+      var wave3Ok = Boolean(brandOk && canStillSwitchWhileImpersonating && restoredCeo && supLiveOk && holidaysOk && schedInteractivityOk && clientProfileWave3Ok && invoiceWorkflowOk);
+      check('ERP branding, Topbar impersonation, Supervisor live status, US Holidays + DnD/Copy-Paste, Client FTEs/WO links & 40h Cap + CEO Invoice Sign-Off pass',
+        wave3Ok,
+        'brand=' + brandOk + ',imp=' + (canStillSwitchWhileImpersonating && restoredCeo) + ',live=' + supLiveOk + ',hol=' + holidaysOk + ',dnd=' + schedInteractivityOk + ',cli=' + clientProfileWave3Ok + ',inv=' + invoiceWorkflowOk);
+
+      // Wave 4 checks: Slack Web API Importer (channels, threads, reactions, pins, idempotent dedupe) & Team Chat UI
+      var slackModReady = Boolean(Solari.SlackImporter && typeof Solari.SlackImporter.buildDemoSlackData === 'function');
+      var customCh = Solari.Store.createChatChannel({ name: 'qa-smoke-room', topic: 'Automated QA channel' });
+      var demoSlack = slackModReady ? Solari.SlackImporter.buildDemoSlackData() : null;
+      var impRun1 = demoSlack ? Solari.Store.importSlackData({
+        workspaceName: demoSlack.workspace.name,
+        workspaceId: demoSlack.workspace.id,
+        users: demoSlack.users,
+        channels: demoSlack.channels,
+        messages: demoSlack.messages
+      }) : { ok: false };
+      var impRun2 = demoSlack ? Solari.Store.importSlackData({
+        workspaceName: demoSlack.workspace.name,
+        workspaceId: demoSlack.workspace.id,
+        users: demoSlack.users,
+        channels: demoSlack.channels,
+        messages: demoSlack.messages
+      }) : { ok: false };
+      var importedMsgs = (Solari.Store.getState().chatMessages || []).filter(function (m) { return m && m.channel === 'ipermit-ops'; });
+      var topImported = importedMsgs.find(function (m) { return !m.parentId; });
+      var thRep = topImported ? Solari.Store.sendChatMessage({ channel: 'ipermit-ops', parentId: topImported.id, text: 'QA thread reply' }) : null;
+      var reactToggled = topImported ? Solari.Store.toggleChatReaction(topImported.id, '🎉') : null;
+      var pinToggled = topImported ? Solari.Store.toggleChatPin(topImported.id) : null;
+      Solari.Views.Employees.selectChatChannel('ipermit-ops');
+      Solari.UI.setView('emp-chat');
+      var slackChatHtml = document.getElementById('main-content').innerHTML;
+      var slackImporterOk = Boolean(
+        slackModReady && customCh && customCh.slug === 'qa-smoke-room' &&
+        impRun1.ok && impRun1.messagesImported >= 7 && impRun1.channelsAdded >= 3 && impRun1.threadsLinked >= 3 &&
+        impRun2.ok && impRun2.messagesImported === 0 && impRun2.messagesSkipped >= 7 &&
+        thRep && thRep.parentId === topImported.id &&
+        reactToggled && pinToggled &&
+        slackChatHtml.indexOf('data-action="slack-open-modal"') !== -1 &&
+        slackChatHtml.indexOf('ipermit-ops') !== -1 &&
+        slackChatHtml.indexOf('Slack') !== -1
+      );
+      check('Slack API Importer (channel creation, thread linking, reactions, pins, idempotent dedupe) & Team Chat UI pass',
+        slackImporterOk,
+        'run1=' + (impRun1.messagesImported || 0) + ',dedupeSkip=' + (impRun2.messagesSkipped || 0) + ',threads=' + (impRun1.threadsLinked || 0) + ',ch=' + (impRun1.channelsAdded || 0));
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

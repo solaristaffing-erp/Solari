@@ -19,6 +19,7 @@
   var seenNotificationIds = {};
   var lastRemoteSignature = '';
   var cloudSyncStatus = { state: 'idle', lastSyncedAt: null, error: null };
+  var authenticatedEmployeeId = '';
 
   function nowMs() {
     return (Solari.Time && typeof Solari.Time.now === 'function') ? Solari.Time.now() : Date.now();
@@ -32,7 +33,7 @@
     var seed = Solari.Data.createSeedState();
     var arrayKeys = [
       'schedules', 'scheduleSwaps', 'announcements', 'clientTools', 'compensationRequests',
-      'auditTrail', 'requisitions', 'candidates', 'contracts', 'workspaceLogs', 'chatMessages',
+      'auditTrail', 'requisitions', 'candidates', 'contracts', 'workspaceLogs', 'chatChannels', 'chatMessages', 'slackImportHistory',
       'crmStages', 'crmDeals', 'workorders', 'customWorkflows', 'customClients',
       'deletedWorkflowIds', 'deletedShiftIds', 'deletedScheduleIds', 'deletedAnnouncementIds',
       'timeclockModifications', 'payrollDisputes', 'notifications'
@@ -40,6 +41,20 @@
     arrayKeys.forEach(function (k) {
       if (!Array.isArray(parsed[k])) parsed[k] = seed[k] || [];
     });
+    if (!parsed.chatChannels.some(function (c) { return c && c.slug === 'general'; })) {
+      parsed.chatChannels.unshift({
+        id: 'ch-general', slug: 'general', name: 'general',
+        description: 'Company-wide announcements and shift handoffs',
+        topic: 'Company-Wide', isPrivate: false, source: 'solari', createdAt: nowMs()
+      });
+    }
+    if (!parsed.chatChannels.some(function (c) { return c && c.slug === 'leadership'; })) {
+      parsed.chatChannels.splice(1, 0, {
+        id: 'ch-leadership', slug: 'leadership', name: 'leadership',
+        description: 'Supervisors, Managers, HR, and Leadership coordination',
+        topic: 'Supervisors & Managers+', isPrivate: true, leadOnly: true, source: 'solari', createdAt: nowMs()
+      });
+    }
     if (parsed.deletedShiftIds.length && Array.isArray(parsed.shifts)) {
       var delShMap = {};
       parsed.deletedShiftIds.forEach(function (id) { delShMap[id] = true; });
@@ -60,6 +75,12 @@
     }
     if (!parsed.rolePermissionOverrides || typeof parsed.rolePermissionOverrides !== 'object' || Array.isArray(parsed.rolePermissionOverrides)) {
       parsed.rolePermissionOverrides = {};
+    }
+    if (!parsed.monthlyBillableApprovals || typeof parsed.monthlyBillableApprovals !== 'object' || Array.isArray(parsed.monthlyBillableApprovals)) {
+      parsed.monthlyBillableApprovals = {};
+    }
+    if (!parsed.excessHourApprovals || typeof parsed.excessHourApprovals !== 'object' || Array.isArray(parsed.excessHourApprovals)) {
+      parsed.excessHourApprovals = {};
     }
     parsed.customClients = (parsed.customClients || []).filter(function (c) {
       return c && c.name !== 'Wisconsin Vision Associates, Inc.' && c.name !== 'Solari';
@@ -236,10 +257,11 @@
     if (existing) {
       return updateClient(existing.name, payload);
     }
+    var wfName = String((payload && (payload.workflowName || payload.subtitle)) || 'Dedicated Client Operations').trim();
     var client = {
       id: uid('client'),
       name: cleanName,
-      subtitle: String((payload && payload.subtitle) || 'Dedicated Client Operations').trim(),
+      subtitle: wfName,
       status: String((payload && payload.status) || 'Active').trim(),
       defaultBillable: payload && typeof payload.defaultBillable === 'boolean' ? payload.defaultBillable : true,
       defaultRate: Number((payload && payload.defaultRate) || 0),
@@ -250,6 +272,13 @@
       health: String((payload && payload.health) || 'Healthy').trim()
     };
     s.customClients.push(client);
+    if (payload && payload.workflowName && String(payload.workflowName).trim()) {
+      addCustomWorkflow(client.name, String(payload.workflowName).trim(), {
+        billable: client.defaultBillable,
+        rate: client.defaultRate,
+        contractedFtes: Number(payload.contractedFtes) || 0
+      });
+    }
     emitAction('addClient', client.name);
     notifyListeners();
     return client;
@@ -326,18 +355,21 @@
     var cleanName = patch.name !== undefined ? String(patch.name || '').trim() : undefined;
     var nextBillable = isMgmt ? false : (patch.defaultBillable !== undefined ? Boolean(patch.defaultBillable) : undefined);
     var nextRate = isMgmt ? 0 : (patch.rate !== undefined ? Math.max(0, Number(patch.rate) || 0) : undefined);
+    var nextFtes = patch.contractedFtes !== undefined ? Math.max(0, Number(patch.contractedFtes) || 0) : undefined;
 
     var customWf = s.customWorkflows.find(function (w) { return w.id === wfId; });
     if (customWf) {
       if (cleanName) customWf.name = cleanName;
       if (nextBillable !== undefined) customWf.defaultBillable = nextBillable;
       if (nextRate !== undefined) customWf.rate = nextRate;
+      if (nextFtes !== undefined) customWf.contractedFtes = nextFtes;
     } else {
       var prevOv = s.workflowOverrides[wfId] || {};
       var nextOv = Object.assign({}, prevOv);
       if (cleanName) nextOv.name = cleanName;
       if (nextBillable !== undefined) nextOv.defaultBillable = nextBillable;
       if (nextRate !== undefined) nextOv.rate = nextRate;
+      if (nextFtes !== undefined) nextOv.contractedFtes = nextFtes;
       s.workflowOverrides[wfId] = nextOv;
     }
     var updated = getProjectById(wfId);
@@ -422,6 +454,7 @@
       name: cleanName,
       defaultBillable: typeof opts.billable === 'boolean' ? opts.billable : (clientDef ? clientDef.defaultBillable : false),
       rate: Number(opts.rate) || (clientDef ? clientDef.defaultRate : 0),
+      contractedFtes: Math.max(0, Number(opts.contractedFtes) || 0),
       isBpoPractice: clientName === 'Solari'
     };
     s.customWorkflows.push(wf);
@@ -456,6 +489,23 @@
     notifyListeners();
   }
 
+  function getAuthenticatedEmployee() {
+    var s = getState();
+    if (authenticatedEmployeeId) {
+      var found = (s.employees || []).find(function (e) { return e.id === authenticatedEmployeeId; });
+      if (found) return found;
+    }
+    if (cloudProfile) {
+      var mail = String(cloudProfile.email || '').trim().toLowerCase();
+      var byCloud = (s.employees || []).find(function (e) {
+        return (cloudProfile.clerkUserId && e.clerkUserId === cloudProfile.clerkUserId) ||
+          (mail && String(e.email || '').trim().toLowerCase() === mail);
+      });
+      if (byCloud) return byCloud;
+    }
+    return getActiveEmployee();
+  }
+
   function getActualRoles() {
     var emp = getActiveEmployee();
     return (emp && Array.isArray(emp.roles) && emp.roles.length) ? emp.roles : ['Agent'];
@@ -463,7 +513,34 @@
 
   function canSwitchAccess() {
     if (global.SOLARI_REQUIRE_AUTH !== true) return true;
-    return getActualRoles().indexOf('Admin') !== -1;
+    var authEmp = getAuthenticatedEmployee();
+    var authRoles = (authEmp && Array.isArray(authEmp.roles) && authEmp.roles.length) ? authEmp.roles : getActualRoles();
+    return authRoles.indexOf('Admin') !== -1 || authRoles.indexOf('CEO') !== -1;
+  }
+
+  function isImpersonating() {
+    var s = getState();
+    if (s.rolePreview) return true;
+    var authEmp = getAuthenticatedEmployee();
+    return Boolean(authenticatedEmployeeId && authEmp && s.activeEmployeeId && s.activeEmployeeId !== authenticatedEmployeeId);
+  }
+
+  function stopImpersonating() {
+    var s = getState();
+    s.rolePreview = null;
+    if (authenticatedEmployeeId && (s.employees || []).some(function (e) { return e.id === authenticatedEmployeeId; })) {
+      s.activeEmployeeId = authenticatedEmployeeId;
+    }
+    var eff = getEffectiveRoles();
+    s.workspaceRole = (eff.length === 1 && eff[0] === 'Agent') ? 'employee' : 'manager';
+    emitAction('stopImpersonate', getActiveEmployee().name);
+    notifyListeners();
+    return true;
+  }
+
+  function isAdminOrCeo() {
+    var roles = getEffectiveRoles();
+    return roles.indexOf('Admin') !== -1 || roles.indexOf('CEO') !== -1;
   }
 
   function getEffectiveRoles() {
@@ -715,6 +792,37 @@
     emitAction('clockOut', employeeId);
     notifyListeners();
     return shift;
+  }
+
+  function setEmployeeLiveStatus(employeeId, mode) {
+    if (!isSupervisorOrUp()) {
+      return { ok: false, error: 'Supervisor and up access required to change live status.' };
+    }
+    var s = getState();
+    var emp = (s.employees || []).find(function (e) { return e.id === employeeId; });
+    if (!emp) return { ok: false, error: 'Employee not found.' };
+    var cleanMode = String(mode || '').trim();
+    if (!cleanMode || cleanMode === 'ClockOut' || cleanMode === 'Off Shift') {
+      var closed = clockOut(employeeId);
+      return { ok: true, status: 'Off Shift', shift: closed };
+    }
+    var open = getOpenShift(employeeId);
+    if (!open) {
+      var assigned = getAssignedWorkflowsForEmployee(emp);
+      var proj = (assigned && assigned[0]) || getAllProjects()[0];
+      var isAuxLogin = ['Work', 'Training', 'Coaching', 'Huddle'].indexOf(cleanMode) !== -1;
+      open = clockIn(employeeId, {
+        projectId: proj ? proj.id : '',
+        loginStatus: isAuxLogin ? cleanMode : 'Work',
+        note: 'Live status set by ' + getActiveEmployee().name
+      });
+      if (!isAuxLogin && open) {
+        setShiftAuxState(employeeId, cleanMode);
+      }
+      return { ok: true, status: cleanMode, shift: open };
+    }
+    var res = setShiftAuxState(employeeId, cleanMode);
+    return { ok: true, status: cleanMode, detail: res, shift: open };
   }
 
   function addManualShift(employeeId, payload) {
@@ -1411,6 +1519,95 @@
     return { ok: true, shift: sh };
   }
 
+  function approveMonthlyExcessHours(monthKey, employeeId, totalHours) {
+    if (!isManagerOrUp()) {
+      return { ok: false, error: 'Only Managers and up can approve hours exceeding 40h/month.' };
+    }
+    var s = getState();
+    s.excessHourApprovals = s.excessHourApprovals || {};
+    var key = monthKey + '::' + employeeId;
+    var hrs = Number(totalHours) || 0;
+    s.excessHourApprovals[key] = {
+      status: 'Approved',
+      monthKey: monthKey,
+      employeeId: employeeId,
+      totalHours: Math.round(hrs * 100) / 100,
+      excessHours: Math.max(0, Math.round((hrs - 40) * 100) / 100),
+      approvedBy: getActiveEmployee().name,
+      approvedRole: getPrimaryEffectiveRole(),
+      approvedAt: nowMs()
+    };
+    emitAction('approveMonthlyExcessHours', employeeId + ' (' + monthKey + ')');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, record: s.excessHourApprovals[key] };
+  }
+
+  function revokeMonthlyExcessHours(monthKey, employeeId) {
+    if (!isManagerOrUp()) {
+      return { ok: false, error: 'Only Managers and up can modify excess hour approvals.' };
+    }
+    var s = getState();
+    s.excessHourApprovals = s.excessHourApprovals || {};
+    delete s.excessHourApprovals[monthKey + '::' + employeeId];
+    emitAction('revokeMonthlyExcessHours', employeeId + ' (' + monthKey + ')');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true };
+  }
+
+  function requestMonthlyBillableSignOff(monthKey, clientName, summary) {
+    if (!isManagerOrUp()) {
+      return { ok: false, error: 'Only Managers and up can request Admin/CEO sign-off for monthly billables.' };
+    }
+    var s = getState();
+    s.monthlyBillableApprovals = s.monthlyBillableApprovals || {};
+    var key = monthKey + '::' + clientName;
+    var prev = s.monthlyBillableApprovals[key] || {};
+    s.monthlyBillableApprovals[key] = Object.assign({}, prev, {
+      status: 'Requested',
+      monthKey: monthKey,
+      clientName: clientName,
+      requestedBy: getActiveEmployee().name,
+      requestedRole: getPrimaryEffectiveRole(),
+      requestedAt: nowMs(),
+      summary: summary || prev.summary || null
+    });
+    emitAction('requestMonthlyBillableSignOff', clientName + ' (' + monthKey + ')');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, record: s.monthlyBillableApprovals[key] };
+  }
+
+  function signOffMonthlyBillable(monthKey, clientName, decision, note) {
+    if (!isAdminOrCeo()) {
+      return { ok: false, error: 'Only Admin or CEO can sign off monthly billables to authorize invoice generation.' };
+    }
+    var s = getState();
+    s.monthlyBillableApprovals = s.monthlyBillableApprovals || {};
+    var key = monthKey + '::' + clientName;
+    var prev = s.monthlyBillableApprovals[key] || {};
+    var nextStatus = decision === 'Rejected' ? 'Rejected' : 'Approved';
+    var invSeq = Object.keys(s.monthlyBillableApprovals).filter(function (k) {
+      return s.monthlyBillableApprovals[k] && s.monthlyBillableApprovals[k].invoiceNumber;
+    }).length + 1;
+    var invNum = prev.invoiceNumber || ('INV-' + String(monthKey || '2026-01').replace(/-/g, '') + '-' + String(invSeq).padStart(3, '0'));
+    s.monthlyBillableApprovals[key] = Object.assign({}, prev, {
+      status: nextStatus,
+      monthKey: monthKey,
+      clientName: clientName,
+      approvedBy: getActiveEmployee().name,
+      approvedRole: getPrimaryEffectiveRole(),
+      approvedAt: nowMs(),
+      note: String(note || '').trim() || (nextStatus === 'Approved' ? 'Monthly billables verified & authorized for invoicing' : 'Returned for revision'),
+      invoiceNumber: nextStatus === 'Approved' ? invNum : ''
+    });
+    emitAction('signOffMonthlyBillable', clientName + ' (' + monthKey + ' -> ' + nextStatus + ')');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, record: s.monthlyBillableApprovals[key] };
+  }
+
   function addScheduleShift(payload) {
     var s = getState();
     s.schedules = s.schedules || [];
@@ -1493,6 +1690,50 @@
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return { ok: true, schedule: item };
+  }
+
+  function rescheduleShiftEntry(scheduleId, targetDateKey, targetEmpId) {
+    if (!isSupervisorOrUp()) {
+      return { ok: false, error: 'Only Supervisors and up can move scheduled shifts.' };
+    }
+    var s = getState();
+    var item = (s.schedules || []).find(function (sc) { return sc.id === scheduleId; });
+    if (!item || !targetDateKey) return { ok: false, error: 'Schedule entry or target date missing.' };
+    item.dateKey = targetDateKey;
+    if (targetEmpId) item.employeeId = targetEmpId;
+    emitAction('rescheduleShift', item.id + ' -> ' + targetDateKey);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, schedule: item };
+  }
+
+  function copyPasteScheduleEntry(sourceScheduleId, targetDateKey, targetEmpId) {
+    if (!isSupervisorOrUp()) {
+      return { ok: false, error: 'Only Supervisors and up can paste scheduled shifts.' };
+    }
+    var s = getState();
+    var src = (s.schedules || []).find(function (sc) { return sc.id === sourceScheduleId; });
+    if (!src || !targetDateKey) return { ok: false, error: 'Source schedule or target date missing.' };
+    var clone = {
+      id: uid('sch'),
+      employeeId: targetEmpId || src.employeeId,
+      dateKey: targetDateKey,
+      start: src.start || '09:00',
+      end: src.end || '18:00',
+      flexible: !!src.flexible,
+      targetHours: src.targetHours || 8,
+      targetUnit: src.targetUnit || 'hrs/day',
+      mode: src.mode || 'daily',
+      timezone: src.timezone || 'General',
+      workflow: src.workflow || 'iPermit · Permit Application',
+      kind: src.kind || 'Shift'
+    };
+    s.schedules = s.schedules || [];
+    s.schedules.unshift(clone);
+    emitAction('pasteSchedule', clone.employeeId + ' (' + targetDateKey + ')');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, schedule: clone };
   }
 
   function updateEmployeeOverview(empId, payload) {
@@ -2058,6 +2299,8 @@
       candidateEmail: cand.email || '',
       contractorAddress: (payload.contractorAddress || cand.address || 'The Philippines').trim(),
       roleTitle: (payload.roleTitle || 'Final Inspections Scheduler').trim(),
+      workflowName: (payload.workflowName || payload.roleTitle || 'Final Inspection').trim(),
+      engagementScope: (payload.engagementScope || '').trim(),
       client: (payload.client || 'Solari Staffing').trim(),
       skillset: payload.skillset || 'Non-Voice',
       salaryOffered: Number(payload.salaryOffered) || 32000,
@@ -2376,6 +2619,58 @@
     notifyListeners();
   }
 
+  function slugifyChannelName(raw) {
+    return String(raw || '')
+      .trim()
+      .toLowerCase()
+      .replace(/^#+/, '')
+      .replace(/[^a-z0-9-_]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 48);
+  }
+
+  function getChatChannels() {
+    var s = getState();
+    s.chatChannels = Array.isArray(s.chatChannels) ? s.chatChannels : [];
+    return s.chatChannels;
+  }
+
+  function createChatChannel(payload) {
+    var s = getState();
+    s.chatChannels = Array.isArray(s.chatChannels) ? s.chatChannels : [];
+    var slug = slugifyChannelName(payload && (payload.slug || payload.name));
+    if (!slug) return null;
+    var existing = s.chatChannels.find(function (c) {
+      return c && ((payload && payload.slackChannelId && c.slackChannelId === payload.slackChannelId) || c.slug === slug);
+    });
+    if (existing) {
+      if (payload && payload.topic) existing.topic = String(payload.topic).slice(0, 180);
+      if (payload && payload.description) existing.description = String(payload.description).slice(0, 260);
+      if (payload && payload.slackChannelId && !existing.slackChannelId) existing.slackChannelId = payload.slackChannelId;
+      notifyListeners();
+      return existing;
+    }
+    var active = getActiveEmployee();
+    var ch = {
+      id: (payload && payload.id) || uid('ch'),
+      slug: slug,
+      name: String((payload && payload.name) || slug).trim().replace(/^#+/, '') || slug,
+      description: String((payload && payload.description) || '').trim().slice(0, 260),
+      topic: String((payload && payload.topic) || '').trim().slice(0, 180),
+      isPrivate: Boolean(payload && payload.isPrivate),
+      leadOnly: Boolean(payload && payload.leadOnly),
+      slackChannelId: (payload && payload.slackChannelId) || '',
+      source: (payload && payload.source) || 'solari',
+      createdBy: active ? active.id : '',
+      createdAt: (payload && payload.createdAt) || nowMs()
+    };
+    s.chatChannels.push(ch);
+    emitAction('chatChannel', '#' + ch.slug);
+    notifyListeners();
+    return ch;
+  }
+
   function sendChatMessage(payload) {
     var s = getState();
     s.chatMessages = s.chatMessages || [];
@@ -2389,16 +2684,345 @@
       fromName: sender.name,
       fromInitials: sender.initials,
       toId: (payload && payload.toId) || '',
+      parentId: (payload && payload.parentId) || '',
       text: text,
+      reactions: [],
+      isPinned: false,
+      source: 'solari',
       at: nowMs()
     };
     s.chatMessages.push(msg);
-    if (s.chatMessages.length > 250) {
-      s.chatMessages = s.chatMessages.slice(-250);
+    if (s.chatMessages.length > 2500) {
+      s.chatMessages = s.chatMessages.slice(-2500);
     }
     emitAction('chat', sender.name + ': ' + text.slice(0, 40));
     notifyListeners();
     return msg;
+  }
+
+  function toggleChatReaction(messageId, emoji) {
+    var s = getState();
+    var msg = (s.chatMessages || []).find(function (m) { return m && m.id === messageId; });
+    var cleanEmoji = String(emoji || '').trim().slice(0, 12);
+    if (!msg || !cleanEmoji) return null;
+    var active = getActiveEmployee();
+    var uidVal = active ? active.id : 'anon';
+    msg.reactions = Array.isArray(msg.reactions) ? msg.reactions : [];
+    var entry = msg.reactions.find(function (r) { return r && r.emoji === cleanEmoji; });
+    if (!entry) {
+      msg.reactions.push({ emoji: cleanEmoji, count: 1, userIds: [uidVal] });
+    } else {
+      entry.userIds = Array.isArray(entry.userIds) ? entry.userIds : [];
+      var idx = entry.userIds.indexOf(uidVal);
+      if (idx === -1) {
+        entry.userIds.push(uidVal);
+        entry.count = Math.max(entry.userIds.length, (entry.count || 0) + 1);
+      } else {
+        entry.userIds.splice(idx, 1);
+        entry.count = Math.max(0, (entry.count || 1) - 1);
+        if (entry.count <= 0 && entry.userIds.length === 0) {
+          msg.reactions = msg.reactions.filter(function (r) { return r !== entry; });
+        }
+      }
+    }
+    notifyListeners();
+    return msg;
+  }
+
+  function toggleChatPin(messageId) {
+    var s = getState();
+    var msg = (s.chatMessages || []).find(function (m) { return m && m.id === messageId; });
+    if (!msg) return null;
+    msg.isPinned = !msg.isPinned;
+    emitAction('chatPin', (msg.isPinned ? 'Pinned' : 'Unpinned') + ' message in #' + msg.channel);
+    notifyListeners();
+    return msg;
+  }
+
+  function deleteChatMessage(messageId) {
+    var s = getState();
+    var active = getActiveEmployee();
+    var msg = (s.chatMessages || []).find(function (m) { return m && m.id === messageId; });
+    if (!msg) return false;
+    var canDelete = (active && msg.fromId === active.id) || (typeof isManagerOrUp === 'function' && isManagerOrUp());
+    if (!canDelete) return false;
+    s.chatMessages = (s.chatMessages || []).filter(function (m) {
+      return m && m.id !== messageId && m.parentId !== messageId;
+    });
+    notifyListeners();
+    return true;
+  }
+
+  function importSlackData(payload) {
+    if (!payload || typeof payload !== 'object') {
+      return { ok: false, error: 'Invalid Slack import payload.' };
+    }
+    var s = getState();
+    s.chatChannels = Array.isArray(s.chatChannels) ? s.chatChannels : [];
+    s.chatMessages = Array.isArray(s.chatMessages) ? s.chatMessages : [];
+    s.slackImportHistory = Array.isArray(s.slackImportHistory) ? s.slackImportHistory : [];
+    s.auditTrail = Array.isArray(s.auditTrail) ? s.auditTrail : [];
+
+    var active = getActiveEmployee();
+    var employees = s.employees || [];
+    var slackUsers = Array.isArray(payload.users) ? payload.users : [];
+    var slackUserMap = {};
+    var matchedUserIds = {};
+
+    slackUsers.forEach(function (su) {
+      if (!su || !su.id) return;
+      var email = String(su.email || '').trim().toLowerCase();
+      var displayName = String(su.realName || su.displayName || su.name || 'Slack User').trim();
+      var matchedEmp = employees.find(function (e) {
+        if (email && String(e.email || '').trim().toLowerCase() === email) return true;
+        if (displayName && String(e.name || '').trim().toLowerCase() === displayName.toLowerCase()) return true;
+        return false;
+      });
+      if (matchedEmp) matchedUserIds[matchedEmp.id] = true;
+      var initials = matchedEmp
+        ? matchedEmp.initials
+        : displayName.split(/\s+/).map(function (p) { return p[0] || ''; }).join('').slice(0, 2).toUpperCase() || 'SL';
+      slackUserMap[su.id] = {
+        solariId: matchedEmp ? matchedEmp.id : ('slack-' + su.id),
+        name: matchedEmp ? matchedEmp.name : displayName,
+        initials: initials,
+        matched: Boolean(matchedEmp),
+        slackId: su.id,
+        email: email
+      };
+    });
+
+    var channelsAdded = 0;
+    var channelsUpdated = 0;
+    var channelSlugBySlackId = {};
+
+    (payload.channels || []).forEach(function (sc) {
+      if (!sc) return;
+      if (sc.isDm) {
+        var peerSlackId = sc.dmPeerSlackId || '';
+        var peerInfo = slackUserMap[peerSlackId];
+        var myId = active ? active.id : 'emp-admin';
+        if (peerInfo && peerInfo.matched && peerInfo.solariId !== myId) {
+          var dmSlug = 'dm:' + [myId, peerInfo.solariId].sort().join('::');
+          channelSlugBySlackId[sc.id] = { slug: dmSlug, toId: peerInfo.solariId };
+          return;
+        }
+        var dmFallbackSlug = slugifyChannelName('slack-dm-' + (sc.name || peerInfo && peerInfo.name || sc.id));
+        channelSlugBySlackId[sc.id] = { slug: dmFallbackSlug, toId: '' };
+        var existingDmCh = s.chatChannels.find(function (c) { return c && (c.slackChannelId === sc.id || c.slug === dmFallbackSlug); });
+        if (!existingDmCh) {
+          s.chatChannels.push({
+            id: uid('ch-sl'),
+            slug: dmFallbackSlug,
+            name: 'dm-' + ((peerInfo && peerInfo.name) || sc.name || sc.id),
+            description: 'Imported Slack direct message history',
+            topic: 'Slack DM',
+            isPrivate: true,
+            slackChannelId: sc.id,
+            source: 'slack',
+            createdAt: nowMs()
+          });
+          channelsAdded++;
+        } else {
+          channelsUpdated++;
+        }
+        return;
+      }
+
+      var slug = slugifyChannelName(sc.name || sc.slug || sc.id);
+      if (!slug) return;
+      channelSlugBySlackId[sc.id] = { slug: slug, toId: '' };
+      var existing = s.chatChannels.find(function (c) {
+        return c && ((sc.id && c.slackChannelId === sc.id) || c.slug === slug);
+      });
+      if (existing) {
+        if (sc.topic) existing.topic = String(sc.topic).slice(0, 180);
+        if (sc.purpose || sc.description) existing.description = String(sc.purpose || sc.description).slice(0, 260);
+        if (sc.id && !existing.slackChannelId) existing.slackChannelId = sc.id;
+        channelsUpdated++;
+      } else {
+        s.chatChannels.push({
+          id: uid('ch-sl'),
+          slug: slug,
+          name: String(sc.name || slug).trim(),
+          description: String(sc.purpose || sc.description || '').trim().slice(0, 260),
+          topic: String(sc.topic || '').trim().slice(0, 180),
+          isPrivate: Boolean(sc.isPrivate),
+          slackChannelId: sc.id || '',
+          source: 'slack',
+          createdBy: active ? active.id : '',
+          createdAt: nowMs()
+        });
+        channelsAdded++;
+      }
+    });
+
+    // Build deduplication & thread lookup indexes
+    var existingBySlackKey = {};
+    var parentIdBySlackKey = {};
+    s.chatMessages.forEach(function (m) {
+      if (m && m.slackChannelId && m.slackTs) {
+        var key = m.slackChannelId + ':' + m.slackTs;
+        existingBySlackKey[key] = m;
+        parentIdBySlackKey[key] = m.id;
+      }
+    });
+
+    var incomingMessages = (payload.messages || []).slice().sort(function (a, b) {
+      return (Number(a.at) || 0) - (Number(b.at) || 0);
+    });
+
+    var messagesImported = 0;
+    var messagesSkipped = 0;
+    var threadsLinked = 0;
+    var reactionsImported = 0;
+
+    // Pass 1: Insert top-level messages first so thread replies can link to parentId
+    var topLevel = [];
+    var replies = [];
+    incomingMessages.forEach(function (im) {
+      if (!im || !String(im.text || '').trim()) return;
+      if (im.threadTs && im.slackTs && im.threadTs !== im.slackTs) {
+        replies.push(im);
+      } else {
+        topLevel.push(im);
+      }
+    });
+
+    function ingestOne(im, isReply) {
+      var chInfo = channelSlugBySlackId[im.slackChannelId] || { slug: slugifyChannelName(im.channel || 'general') || 'general', toId: '' };
+      var dedupeKey = (im.slackChannelId && im.slackTs) ? (im.slackChannelId + ':' + im.slackTs) : '';
+      if (dedupeKey && existingBySlackKey[dedupeKey]) {
+        // Update reactions/pin if newer data has them
+        var existMsg = existingBySlackKey[dedupeKey];
+        if (Array.isArray(im.reactions) && im.reactions.length && (!existMsg.reactions || !existMsg.reactions.length)) {
+          existMsg.reactions = im.reactions;
+        }
+        if (im.isPinned && !existMsg.isPinned) existMsg.isPinned = true;
+        messagesSkipped++;
+        return;
+      }
+
+      var mappedAuthor = im.slackUserId ? slackUserMap[im.slackUserId] : null;
+      var authorName = (mappedAuthor && mappedAuthor.name) || im.fromName || 'Slack User';
+      var authorId = (mappedAuthor && mappedAuthor.solariId) || im.fromId || ('slack-' + (im.slackUserId || 'user'));
+      var authorInitials = (mappedAuthor && mappedAuthor.initials) ||
+        authorName.split(/\s+/).map(function (p) { return p[0] || ''; }).join('').slice(0, 2).toUpperCase() || 'SL';
+
+      var parentId = '';
+      if (isReply && im.slackChannelId && im.threadTs) {
+        var pKey = im.slackChannelId + ':' + im.threadTs;
+        if (parentIdBySlackKey[pKey]) {
+          parentId = parentIdBySlackKey[pKey];
+          threadsLinked++;
+        }
+      }
+
+      var reactions = Array.isArray(im.reactions)
+        ? im.reactions.map(function (r) {
+            var uIds = (r.userIds || []).map(function (uidRaw) {
+              return (slackUserMap[uidRaw] && slackUserMap[uidRaw].solariId) || ('slack-' + uidRaw);
+            });
+            reactionsImported += Number(r.count || uIds.length || 1);
+            return {
+              emoji: String(r.emoji || '👍'),
+              count: Number(r.count || uIds.length || 1),
+              userIds: uIds
+            };
+          })
+        : [];
+
+      var newId = uid('slk');
+      var msgObj = {
+        id: newId,
+        channel: chInfo.slug,
+        fromId: authorId,
+        fromName: authorName,
+        fromInitials: authorInitials,
+        toId: chInfo.toId || '',
+        parentId: parentId,
+        text: String(im.text || '').trim(),
+        reactions: reactions,
+        isPinned: Boolean(im.isPinned),
+        slackTs: im.slackTs || '',
+        slackChannelId: im.slackChannelId || '',
+        slackThreadTs: im.threadTs || '',
+        source: 'slack',
+        at: Number(im.at) || nowMs()
+      };
+      s.chatMessages.push(msgObj);
+      if (dedupeKey) {
+        existingBySlackKey[dedupeKey] = msgObj;
+        parentIdBySlackKey[dedupeKey] = newId;
+      }
+      messagesImported++;
+    }
+
+    topLevel.forEach(function (m) { ingestOne(m, false); });
+    replies.forEach(function (m) { ingestOne(m, true); });
+
+    // Sort chronologically & keep up to 2500 messages
+    s.chatMessages.sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+    if (s.chatMessages.length > 2500) {
+      s.chatMessages = s.chatMessages.slice(-2500);
+    }
+
+    var summary = {
+      ok: true,
+      workspaceName: String(payload.workspaceName || 'Slack Workspace'),
+      workspaceId: String(payload.workspaceId || ''),
+      channelsAdded: channelsAdded,
+      channelsUpdated: channelsUpdated,
+      messagesImported: messagesImported,
+      messagesSkipped: messagesSkipped,
+      threadsLinked: threadsLinked,
+      reactionsImported: reactionsImported,
+      usersMatched: Object.keys(matchedUserIds).length,
+      importedBy: active ? active.name : 'Admin',
+      importedAt: nowMs()
+    };
+
+    s.slackImportHistory.unshift(summary);
+    if (s.slackImportHistory.length > 20) s.slackImportHistory = s.slackImportHistory.slice(0, 20);
+
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: active ? active.id : '',
+      action: 'Slack API Import',
+      detail: summary.workspaceName + ': ' + messagesImported + ' messages imported (' + messagesSkipped + ' duplicates skipped), ' + channelsAdded + ' new channels',
+      actor: active ? active.name : 'Admin',
+      at: nowMs()
+    });
+
+    emitAction('slackImport', summary.workspaceName + ' (+' + messagesImported + ' msgs)');
+    notifyListeners();
+    return summary;
+  }
+
+  function callBackendApi(path, method, payload) {
+    var base = getApiBaseUrl();
+    var targetUrl = (base ? base : '') + path;
+    var headers = { 'Content-Type': 'application/json' };
+    var tokenPromise = (typeof cloudTokenProvider === 'function' && global.SOLARI_REQUIRE_AUTH !== false)
+      ? Promise.resolve().then(function () { return cloudTokenProvider(); }).catch(function () { return null; })
+      : Promise.resolve(null);
+
+    return tokenPromise.then(function (jwt) {
+      if (jwt) headers.Authorization = 'Bearer ' + jwt;
+      return fetch(targetUrl, {
+        method: method || 'POST',
+        headers: headers,
+        body: payload !== undefined ? JSON.stringify(payload) : undefined
+      }).then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) {
+            var errMsg = (data && (data.error || data.message)) || ('Request failed (HTTP ' + res.status + ')');
+            throw new Error(errMsg);
+          }
+          return data;
+        });
+      });
+    });
   }
 
   function signWorkorderClient(woId, signerName) {
@@ -2451,6 +3075,7 @@
         }
       }
       s.activeEmployeeId = matched.id;
+      authenticatedEmployeeId = matched.id;
       s.rolePreview = null;
       emitAction('authSync', matched.name);
       notifyListeners();
@@ -2474,6 +3099,7 @@
     });
     if (created) {
       created.clerkUserId = profile.clerkUserId;
+      authenticatedEmployeeId = created.id;
       s.rolePreview = null;
       notifyListeners();
     }
@@ -2522,7 +3148,9 @@
       candidates: s.candidates || [],
       contracts: s.contracts || [],
       workspaceLogs: s.workspaceLogs || [],
+      chatChannels: s.chatChannels || [],
       chatMessages: s.chatMessages || [],
+      slackImportHistory: s.slackImportHistory || [],
       crmDeals: s.crmDeals || [],
       workorders: s.workorders || [],
       notifications: s.notifications || [],
@@ -2530,6 +3158,8 @@
       customClients: s.customClients || [],
       workflowOverrides: s.workflowOverrides || {},
       rolePermissionOverrides: s.rolePermissionOverrides || {},
+      monthlyBillableApprovals: s.monthlyBillableApprovals || {},
+      excessHourApprovals: s.excessHourApprovals || {},
       deletedWorkflowIds: s.deletedWorkflowIds || []
     });
   }
@@ -2597,7 +3227,19 @@
     var targetActiveId = (opts.syncedEmployee && opts.syncedEmployee.id)
       ? opts.syncedEmployee.id
       : resolveSyncedEmployeeId(normalized.employees, cloudProfile, current.activeEmployeeId);
-    normalized.activeEmployeeId = targetActiveId;
+    if (opts.syncedEmployee && opts.syncedEmployee.id) {
+      authenticatedEmployeeId = opts.syncedEmployee.id;
+    } else if (!authenticatedEmployeeId && targetActiveId) {
+      authenticatedEmployeeId = targetActiveId;
+    }
+    var preservingImpersonation = Boolean(
+      !opts.syncedEmployee &&
+      authenticatedEmployeeId &&
+      current.activeEmployeeId &&
+      current.activeEmployeeId !== authenticatedEmployeeId &&
+      normalized.employees.some(function (e) { return e.id === current.activeEmployeeId; })
+    );
+    normalized.activeEmployeeId = preservingImpersonation ? current.activeEmployeeId : targetActiveId;
 
     var syncedEmp = normalized.employees.find(function (e) { return e.id === targetActiveId; });
     if (syncedEmp) {
@@ -2892,6 +3534,9 @@
     getAssignedWorkflowsForEmployee: getAssignedWorkflowsForEmployee,
     addCustomWorkflow: addCustomWorkflow,
     getActiveEmployee: getActiveEmployee,
+    getAuthenticatedEmployee: getAuthenticatedEmployee,
+    isImpersonating: isImpersonating,
+    stopImpersonating: stopImpersonating,
     getOpenShift: getOpenShift,
     setActiveEmployee: setActiveEmployee,
     setTimezone: setTimezone,
@@ -2899,6 +3544,7 @@
     setRolePreview: setRolePreview,
     getActualRoles: getActualRoles,
     canSwitchAccess: canSwitchAccess,
+    isAdminOrCeo: isAdminOrCeo,
     getEffectiveRoles: getEffectiveRoles,
     getPrimaryEffectiveRole: getPrimaryEffectiveRole,
     getRolePermissions: getRolePermissions,
@@ -2920,6 +3566,7 @@
     setShiftAuxState: setShiftAuxState,
     endBreak: endBreak,
     clockOut: clockOut,
+    setEmployeeLiveStatus: setEmployeeLiveStatus,
     recordShiftActivity: recordShiftActivity,
     enforceIdleClockOuts: enforceIdleClockOuts,
     addManualShift: addManualShift,
@@ -2946,9 +3593,15 @@
     toggleSidebarCollapsed: toggleSidebarCollapsed,
     setShiftApprovalStatus: setShiftApprovalStatus,
     signOffBillableShift: signOffBillableShift,
+    approveMonthlyExcessHours: approveMonthlyExcessHours,
+    revokeMonthlyExcessHours: revokeMonthlyExcessHours,
+    requestMonthlyBillableSignOff: requestMonthlyBillableSignOff,
+    signOffMonthlyBillable: signOffMonthlyBillable,
     addScheduleShift: addScheduleShift,
     addScheduleBatch: addScheduleBatch,
     updateScheduleShift: updateScheduleShift,
+    rescheduleShiftEntry: rescheduleShiftEntry,
+    copyPasteScheduleEntry: copyPasteScheduleEntry,
     deleteScheduleShift: deleteScheduleShift,
     requestScheduleSwap: requestScheduleSwap,
     updateScheduleSwapStatus: updateScheduleSwapStatus,
@@ -2983,7 +3636,14 @@
     addWorkspaceLog: addWorkspaceLog,
     updateWorkspaceLogStatus: updateWorkspaceLogStatus,
     deleteWorkspaceLog: deleteWorkspaceLog,
+    getChatChannels: getChatChannels,
+    createChatChannel: createChatChannel,
     sendChatMessage: sendChatMessage,
+    toggleChatReaction: toggleChatReaction,
+    toggleChatPin: toggleChatPin,
+    deleteChatMessage: deleteChatMessage,
+    importSlackData: importSlackData,
+    callBackendApi: callBackendApi,
     syncAuthenticatedUser: syncAuthenticatedUser,
     configureCloudSync: configureCloudSync,
     applyRemoteState: applyRemoteState,

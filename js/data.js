@@ -65,11 +65,11 @@
   ];
 
   var PROJECTS = [
-    { id: 'ipermit-final-inspection', client: 'iPermit', name: 'Final Inspection', defaultBillable: true, rate: 95 },
-    { id: 'ipermit-auditing', client: 'iPermit', name: 'Auditing', defaultBillable: true, rate: 95 },
-    { id: 'ipermit-invoice', client: 'iPermit', name: 'Invoice', defaultBillable: true, rate: 85 },
-    { id: 'ipermit-mailing', client: 'iPermit', name: 'Mailing', defaultBillable: true, rate: 80 },
-    { id: 'ipermit-permit-application', client: 'iPermit', name: 'Permit Application', defaultBillable: true, rate: 105 }
+    { id: 'ipermit-final-inspection', client: 'iPermit', name: 'Final Inspection', defaultBillable: true, rate: 95, contractedFtes: 8 },
+    { id: 'ipermit-auditing', client: 'iPermit', name: 'Auditing', defaultBillable: true, rate: 95, contractedFtes: 5 },
+    { id: 'ipermit-invoice', client: 'iPermit', name: 'Invoice', defaultBillable: true, rate: 85, contractedFtes: 3 },
+    { id: 'ipermit-mailing', client: 'iPermit', name: 'Mailing', defaultBillable: true, rate: 80, contractedFtes: 2 },
+    { id: 'ipermit-permit-application', client: 'iPermit', name: 'Permit Application', defaultBillable: true, rate: 105, contractedFtes: 10 }
   ];
 
   var SOLARI_MANAGEMENT_WORKFLOWS = [
@@ -476,7 +476,12 @@
       candidates: [],
       contracts: [],
       workspaceLogs: [],
+      chatChannels: [
+        { id: 'ch-general', slug: 'general', name: 'general', description: 'Company-wide announcements and shift handoffs', topic: 'Company-Wide', isPrivate: false, source: 'solari', createdAt: Date.now() },
+        { id: 'ch-leadership', slug: 'leadership', name: 'leadership', description: 'Supervisors, Managers, HR, and Leadership coordination', topic: 'Supervisors & Managers+', isPrivate: true, leadOnly: true, source: 'solari', createdAt: Date.now() }
+      ],
       chatMessages: [],
+      slackImportHistory: [],
       crmStages: ['Lead In', 'Contact Made', 'Proposal Sent', 'Negotiation', 'Won', 'Lost'],
       crmDeals: [],
       workorders: [],
@@ -491,6 +496,8 @@
       timeclockModifications: [],
       payrollDisputes: [],
       notifications: [],
+      monthlyBillableApprovals: {},
+      excessHourApprovals: {},
       dismissedBannerKeys: {}
     };
   }
@@ -1170,9 +1177,14 @@
       candidates: candidates,
       contracts: [],
       workspaceLogs: [],
-      chatMessages: [
-        { id: 'msg-welcome', channel: 'general', fromId: 'emp-maya', fromName: 'Abigail Rodrigo', toId: '', text: 'Welcome to Solari Internal Team Chat! Use this channel for shift handoffs and floor support.', at: Date.now() - 3600000 }
+      chatChannels: [
+        { id: 'ch-general', slug: 'general', name: 'general', description: 'Company-wide announcements and shift handoffs', topic: 'Company-Wide', isPrivate: false, source: 'solari', createdAt: Date.now() - 86400000 },
+        { id: 'ch-leadership', slug: 'leadership', name: 'leadership', description: 'Supervisors, Managers, HR, and Leadership coordination', topic: 'Supervisors & Managers+', isPrivate: true, leadOnly: true, source: 'solari', createdAt: Date.now() - 86400000 }
       ],
+      chatMessages: [
+        { id: 'msg-welcome', channel: 'general', fromId: 'emp-maya', fromName: 'Abigail Rodrigo', fromInitials: 'AR', toId: '', text: 'Welcome to Solari Internal Team Chat! Use this channel for shift handoffs and floor support.', at: Date.now() - 3600000, reactions: [{ emoji: '👋', count: 1, userIds: ['emp-maya'] }], isPinned: true, source: 'solari' }
+      ],
+      slackImportHistory: [],
       crmStages: crmStages,
       crmDeals: crmDeals,
       workorders: workorders,
@@ -1185,6 +1197,8 @@
       timeclockModifications: [],
       payrollDisputes: [],
       notifications: [],
+      monthlyBillableApprovals: {},
+      excessHourApprovals: {},
       dismissedBannerKeys: {}
     };
   }

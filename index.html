@@ -3,7 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Solari Staffing — Workforce, Employee &amp; Client Management</title>
+  <title>SOLARI STAFFING ERP</title>
+  <link rel="icon" type="image/png" href="assets/favicon.png" />
+  <link rel="apple-touch-icon" href="assets/solari-logo.png" />
   <link rel="stylesheet" href="styles.css" />
   <script>
     window.SOLARI_REQUIRE_AUTH = true;
@@ -15,11 +17,11 @@
   <div class="auth-gate" id="auth-gate">
     <div class="auth-card">
       <div class="auth-logo-banner">
-        <img src="assets/solari-logo.png" alt="SolariStaffingPH" />
+        <img src="assets/solari-logo.png" alt="SOLARI STAFFING ERP" />
       </div>
       <div class="auth-brand-row" style="justify-content:center; text-align:center;">
         <div>
-          <div class="brand-name">Solari Staffing Portal</div>
+          <div class="brand-name">SOLARI STAFFING ERP</div>
           <div class="brand-sub">Process · Solutions · Results</div>
         </div>
       </div>
@@ -64,14 +66,11 @@
     <!-- Collapsible Left Sidebar -->
     <aside class="sidebar" id="sidebar">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="9"></circle>
-            <path d="M12 7v5l3.5 2"></path>
-          </svg>
+        <div class="brand-mark brand-mark-img" aria-hidden="true">
+          <img src="assets/favicon.png" alt="SOLARI STAFFING ERP" class="brand-logo-img" />
         </div>
         <div class="brand-text">
-          <div class="brand-name">Solari ERP</div>
+          <div class="brand-name" style="font-size:13.5px; letter-spacing:-0.01em;">SOLARI STAFFING ERP</div>
           <div class="brand-sub">HRIS · WFM · Client Ops</div>
         </div>
         <button type="button" class="icon-btn sidebar-collapse-btn" id="btn-collapse-sidebar" aria-label="Collapse sidebar" title="Collapse / expand sidebar">
@@ -204,10 +203,30 @@
           <button type="button" class="icon-btn mobile-menu-btn" id="btn-mobile-menu" aria-label="Toggle menu">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
           </button>
-          <div class="employee-picker-wrap">
+          <div class="employee-picker-wrap" title="Switch or impersonate employee">
             <label for="active-employee-select" class="sr-only">Active Employee</label>
             <div class="avatar-dot" id="topbar-avatar">AR</div>
             <select id="active-employee-select" class="select-clean"></select>
+          </div>
+          <div class="impersonation-box" id="topbar-impersonation-box" title="Impersonate Role / View Permissions" hidden>
+            <span class="impersonation-label">Role:</span>
+            <label for="topbar-role-preview" class="sr-only">Impersonate Role</label>
+            <select id="topbar-role-preview" class="select-clean">
+              <option value="">Default</option>
+              <option value="Agent">Agent</option>
+              <option value="Supervisor">Supervisor</option>
+              <option value="Manager">Manager</option>
+              <option value="Director">Director</option>
+              <option value="Executive">Executive</option>
+              <option value="HR">HR</option>
+              <option value="QA">QA</option>
+              <option value="Admin">Admin</option>
+              <option value="CEO">CEO</option>
+            </select>
+          </div>
+          <div class="impersonation-banner" id="impersonation-banner" hidden>
+            <span id="impersonation-banner-text">Impersonating</span>
+            <button type="button" class="impersonation-exit-btn" id="btn-stop-impersonate">Exit</button>
           </div>
         </div>
 

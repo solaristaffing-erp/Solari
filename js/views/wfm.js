@@ -7,6 +7,7 @@
     scheduleMode: 'weekly',
     scheduleOffset: 0,
     scheduleEmployeeId: '',
+    copiedScheduleId: '',
     payPeriod: 'all',
     tsStatus: 'All',
     tsCadence: 'All',
@@ -234,6 +235,7 @@
     var liveScopeEmps = Solari.Store.getVisibleEmployeesForHome
       ? Solari.Store.getVisibleEmployeesForHome(emp)
       : [emp];
+    var canChangeLiveStatus = Solari.Store.isSupervisorOrUp();
     var liveActiveCount = 0;
     var liveStatusRows = liveScopeEmps.map(function (te) {
       var tOpen = Solari.Store.getOpenShift(te.id);
@@ -241,6 +243,7 @@
       var badge = '<span class="status-pill status-out"><span class="dot"></span>Off Shift</span>';
       var wfText = '—';
       var durText = '—';
+      var curLiveMode = 'ClockOut';
       if (tOpen) {
         liveActiveCount++;
         var tBrk = (tOpen.breaks || []).find(function (b) { return !b.endMs; });
@@ -248,15 +251,28 @@
         var tProj = tSeg ? getProject(tSeg.projectId) : null;
         wfText = tProj ? (tProj.client + ' · ' + tProj.name) : 'Assigned Workflow';
         durText = Solari.Time.formatDuration(now - tOpen.clockInMs, false);
+        curLiveMode = tBrk ? tBrk.typeId : (tOpen.loginStatus || 'Work');
         badge = tBrk
           ? '<span class="status-pill status-break"><span class="dot"></span>On Break · ' + esc(tBrk.name) + '</span>'
           : '<span class="status-pill status-in"><span class="dot"></span>' + esc(tOpen.loginStatus || 'Work') + '</span>';
       } else if (onPto) {
         badge = '<span class="status-pill status-pto"><span class="dot"></span>Approved PTO</span>';
       }
+      var statusControlHtml = canChangeLiveStatus
+        ? '<select class="select" style="padding:4px 8px; font-size:12px; width:auto;" data-action="live-set-status" data-emp-id="' + esc(te.id) + '" aria-label="Change status for ' + esc(te.name) + '">' +
+            '<option value="Work"' + (curLiveMode === 'Work' ? ' selected' : '') + '>Work (Active)</option>' +
+            '<option value="Training"' + (curLiveMode === 'Training' ? ' selected' : '') + '>Training</option>' +
+            '<option value="Coaching"' + (curLiveMode === 'Coaching' ? ' selected' : '') + '>Coaching</option>' +
+            '<option value="Huddle"' + (curLiveMode === 'Huddle' ? ' selected' : '') + '>Huddle</option>' +
+            '<option value="short-15"' + (curLiveMode === 'short-15' ? ' selected' : '') + '>15-Min Break</option>' +
+            '<option value="lunch-30"' + (curLiveMode === 'lunch-30' ? ' selected' : '') + '>Lunch Break</option>' +
+            '<option value="bio-10"' + (curLiveMode === 'bio-10' ? ' selected' : '') + '>Bio Break</option>' +
+            '<option value="ClockOut"' + (curLiveMode === 'ClockOut' ? ' selected' : '') + '>Off Shift (Clock Out)</option>' +
+          '</select>'
+        : '';
       return '<tr>' +
         '<td><strong>' + esc(te.name) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(te.location) + ' · ' + esc(te.timezone) + '</div></td>' +
-        '<td>' + badge + '</td>' +
+        '<td>' + badge + (statusControlHtml ? '<div style="margin-top:4px;">' + statusControlHtml + '</div>' : '') + '</td>' +
         '<td>' + esc(wfText) + '</td>' +
         '<td class="tabular" data-tc-live-elapsed="' + esc(te.id) + '">' + esc(durText) + '</td>' +
       '</tr>';
@@ -353,7 +369,23 @@
         '<span class="cal-legend-pill cal-gray">Past Date (Off)</span>' +
         '<span class="cal-legend-pill cal-white">Future Scheduled</span>' +
         '<span class="cal-legend-pill cal-pto">Approved PTO</span>' +
+        '<span class="cal-holiday-pill" style="margin:0;">US Holiday</span>' +
       '</div>';
+
+    var anchorYear = Number(anchorKey.slice(0, 4)) || new Date(now).getUTCFullYear();
+    var holidaysMap = Solari.Time.getUsHolidaysMap
+      ? Object.assign({}, Solari.Time.getUsHolidaysMap(anchorYear - 1), Solari.Time.getUsHolidaysMap(anchorYear), Solari.Time.getUsHolidaysMap(anchorYear + 1))
+      : {};
+    var copiedSched = wfmFilter.copiedScheduleId
+      ? (state.schedules || []).find(function (sc) { return sc.id === wfmFilter.copiedScheduleId; })
+      : null;
+    if (!copiedSched) wfmFilter.copiedScheduleId = '';
+    var clipboardBarHtml = copiedSched
+      ? '<div class="sched-clipboard-bar">' +
+          '<div><strong>Copied Shift:</strong> ' + esc(getEmployee(state, copiedSched.employeeId).name) + ' · ' + esc(copiedSched.dateKey) + ' (' + esc(copiedSched.flexible ? ('Flex ' + copiedSched.targetHours + 'h') : (copiedSched.start + '–' + copiedSched.end)) + ') — Click <strong>Paste</strong> on any Weekly/Monthly cell or drag shifts to reschedule.</div>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="wfm-sched-clear-copy">Clear Clipboard</button>' +
+        '</div>'
+      : '';
 
     var calendarBodyHtml = '';
 
@@ -371,6 +403,7 @@
       }
       var calBoxesHtml = monthCells.map(function (dk) {
         if (!dk) return '<div class="sched-month-cell empty"></div>';
+        var holidayName = holidaysMap[dk] || '';
         var dayItems = [];
         var dominantColor = dk < todayKey ? 'gray' : 'white';
         visibleEmployees.forEach(function (emp) {
@@ -383,21 +416,29 @@
               else if (st.color === 'green' && dominantColor !== 'red' && dominantColor !== 'orange') dominantColor = 'green';
               else if (st.color === 'pto' && dominantColor === 'white') dominantColor = 'pto';
               var lbl = it.flexible ? ('Flex · ' + (it.targetHours || 8) + ' hrs/' + (String(it.targetUnit || '').indexOf('week') !== -1 ? 'wk' : 'day')) : (it.start + '–' + it.end);
-              dayItems.push('<div class="cal-chip cal-' + st.color + '" title="' + esc(st.label) + '">' +
+              dayItems.push('<div class="cal-chip cal-' + st.color + (canAddSched ? ' sched-dnd-card' : '') + '"' +
+                (canAddSched ? ' draggable="true" data-sched-id="' + esc(it.id) + '"' : '') +
+                ' title="' + esc(st.label) + (canAddSched ? ' (Drag to reschedule)' : '') + '">' +
                 '<strong>' + esc(emp.name.split(' ')[0]) + '</strong> ' + esc(lbl) +
+                (canAddSched ? ' <button type="button" class="cal-mini-action" data-action="wfm-sched-copy" data-sched-id="' + esc(it.id) + '" title="Copy shift">Copy</button>' : '') +
               '</div>');
             });
           } else if (Solari.Time.isDateOnApprovedPto(state.ptoRequests, emp.id, dk)) {
             dayItems.push('<div class="cal-chip cal-pto">' + esc(emp.name.split(' ')[0]) + ' PTO</div>');
           }
         });
-        return '<div class="sched-month-cell cal-' + dominantColor + (dk === todayKey ? ' is-today' : '') + '">' +
+        var pasteBtnHtml = (canAddSched && copiedSched)
+          ? '<button type="button" class="cal-mini-action" style="margin-top:4px;" data-action="wfm-sched-paste" data-date-key="' + esc(dk) + '">+ Paste</button>'
+          : '';
+        return '<div class="sched-month-cell sched-drop-zone cal-' + dominantColor + (dk === todayKey ? ' is-today' : '') + '" data-drop-date="' + esc(dk) + '">' +
           '<div class="sched-month-num tabular">' + Number(dk.slice(8)) + (dk === todayKey ? ' · Today' : '') + '</div>' +
-          '<div class="sched-month-items">' + (dayItems.join('') || '<span style="font-size:11px; color:var(--text-muted);">No shift</span>') + '</div>' +
+          (holidayName ? '<span class="cal-holiday-pill" title="US Federal Holiday">' + esc(holidayName) + '</span>' : '') +
+          '<div class="sched-month-items">' + (dayItems.join('') || (holidayName ? '' : '<span style="font-size:11px; color:var(--text-muted);">No shift</span>')) + pasteBtnHtml + '</div>' +
         '</div>';
       }).join('');
 
       calendarBodyHtml =
+        clipboardBarHtml +
         '<div class="card">' +
           '<div class="card-header"><h2 class="card-title">Monthly Calendar · ' + esc(monthLabel) + '</h2>' + legendHtml + '</div>' +
           '<div class="sched-month-grid">' +
@@ -423,32 +464,43 @@
 
       var rosterRows = visibleEmployees.map(function (emp) {
         var cells = dayKeys.map(function (dk) {
+          var holidayName = holidaysMap[dk] || '';
           var items = (state.schedules || []).filter(function (s) {
             return s.employeeId === emp.id && s.dateKey === dk;
           });
+          var pasteBtnCell = (canAddSched && copiedSched)
+            ? '<div style="margin-top:4px;"><button type="button" class="cal-mini-action" data-action="wfm-sched-paste" data-date-key="' + esc(dk) + '" data-emp-id="' + esc(emp.id) + '">+ Paste Shift</button></div>'
+            : '';
           if (items.length) {
-            return '<td class="sched-cell">' + items.map(function (it) {
+            return '<td class="sched-cell sched-drop-zone" data-drop-date="' + esc(dk) + '" data-drop-emp="' + esc(emp.id) + '">' +
+              (holidayName ? '<span class="cal-holiday-pill">' + esc(holidayName) + '</span>' : '') +
+              items.map(function (it) {
               var st = Solari.Time.computeScheduleCellStatus(emp, it, dk, state.shifts, state.ptoRequests, todayKey, now, tz);
               var timeLabel = it.flexible
                 ? ('Flex · ' + (it.targetHours || 8) + ' hrs/' + (String(it.targetUnit || '').indexOf('week') !== -1 ? 'wk' : 'day'))
                 : (esc(it.start) + '–' + esc(it.end));
               var canSwapThis = (emp.id === activeEmp.id || canAddSched) && dk >= todayKey;
-              return '<div class="cal-shift-card cal-' + st.color + '" title="' + esc(st.label) + '">' +
+              return '<div class="cal-shift-card cal-' + st.color + (canAddSched ? ' sched-dnd-card' : '') + '"' +
+                (canAddSched ? ' draggable="true" data-sched-id="' + esc(it.id) + '"' : '') +
+                ' title="' + esc(st.label) + (canAddSched ? ' (Drag & Drop supported)' : '') + '">' +
                 '<div><strong>' + timeLabel + '</strong> <span style="font-size:10px; opacity:0.85;">(' + esc(st.label) + ')</span></div>' +
                 '<div style="font-size:11px;">' + esc(String(it.workflow || '').split('·').pop().trim()) + ' · <span style="opacity:0.75;">' + esc(it.timezone || 'General') + '</span></div>' +
-                ((canSwapThis || canEditSched)
-                  ? '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">' +
-                      (canSwapThis ? '<button type="button" class="btn-ghost btn-xs" style="padding:1px 6px; font-size:10.5px; background:rgba(255,255,255,0.65);" data-action="open-swap-modal" data-sched-id="' + esc(it.id) + '" data-date-key="' + esc(dk) + '" data-emp-id="' + esc(emp.id) + '">Swap / Cover</button>' : '') +
-                      (canEditSched ? '<button type="button" class="btn-ghost btn-xs" style="padding:1px 6px; font-size:10.5px; background:rgba(255,255,255,0.75);" data-action="open-edit-schedule-modal" data-sched-id="' + esc(it.id) + '">Edit</button>' : '') +
-                      (canEditSched ? '<button type="button" class="btn-ghost btn-xs danger-text" style="padding:1px 6px; font-size:10.5px; background:rgba(255,255,255,0.75);" data-action="delete-schedule" data-sched-id="' + esc(it.id) + '">Del</button>' : '') +
+                ((canSwapThis || canEditSched || canAddSched)
+                  ? '<div class="cal-shift-actions" style="flex-wrap:wrap;">' +
+                      (canSwapThis ? '<button type="button" class="cal-mini-action" data-action="open-swap-modal" data-sched-id="' + esc(it.id) + '" data-date-key="' + esc(dk) + '" data-emp-id="' + esc(emp.id) + '">Swap / Cover</button>' : '') +
+                      (canAddSched ? '<button type="button" class="cal-mini-action" data-action="wfm-sched-copy" data-sched-id="' + esc(it.id) + '">Copy</button>' : '') +
+                      (canEditSched ? '<button type="button" class="cal-mini-action" data-action="open-edit-schedule-modal" data-sched-id="' + esc(it.id) + '">Edit</button>' : '') +
+                      (canEditSched ? '<button type="button" class="cal-mini-action danger-text" data-action="delete-schedule" data-sched-id="' + esc(it.id) + '">Del</button>' : '') +
                     '</div>'
                   : '') +
               '</div>';
-            }).join('') + '</td>';
+            }).join('') + pasteBtnCell + '</td>';
           }
           var emptySt = Solari.Time.computeScheduleCellStatus(emp, null, dk, state.shifts, state.ptoRequests, todayKey, now, tz);
-          return '<td class="sched-cell cal-' + emptySt.color + '">' +
+          return '<td class="sched-cell sched-drop-zone cal-' + emptySt.color + '" data-drop-date="' + esc(dk) + '" data-drop-emp="' + esc(emp.id) + '">' +
+            (holidayName ? '<span class="cal-holiday-pill">' + esc(holidayName) + '</span>' : '') +
             '<span class="tabular" style="font-size:11px; color:var(--text-muted);">' + esc(emptySt.label) + '</span>' +
+            pasteBtnCell +
           '</td>';
         }).join('');
 
@@ -465,10 +517,14 @@
         var hp = dk.split('-').map(Number);
         var hd = new Date(Date.UTC(hp[0], hp[1] - 1, hp[2], 12, 0, 0));
         var wkName = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][hd.getUTCDay()] || '';
-        return '<th class="tabular">' + esc(wkName + ' · ' + dk) + (dk === todayKey ? ' (Today)' : '') + '</th>';
+        var hName = holidaysMap[dk] || '';
+        return '<th class="tabular">' + esc(wkName + ' · ' + dk) + (dk === todayKey ? ' (Today)' : '') +
+          (hName ? '<div style="font-size:10px; color:#b91c1c; font-weight:700; margin-top:2px;">★ ' + esc(hName) + '</div>' : '') +
+          '</th>';
       }).join('');
 
       calendarBodyHtml =
+        clipboardBarHtml +
         '<div class="card">' +
           '<div class="card-header"><h2 class="card-title">' + (mode === 'daily' ? 'Daily Schedule · ' + esc(anchorKey) : 'Weekly Calendar Grid (Mon – Fri)') + '</h2>' + legendHtml + '</div>' +
           '<div class="table-wrap">' +
@@ -689,6 +745,8 @@
     shiftScheduleOffset: function (deltaDays) { wfmFilter.scheduleOffset = (wfmFilter.scheduleOffset || 0) + deltaDays; },
     resetScheduleOffset: function () { wfmFilter.scheduleOffset = 0; },
     setScheduleEmployeeFilter: function (id) { wfmFilter.scheduleEmployeeId = id || ''; },
+    setCopiedScheduleId: function (id) { wfmFilter.copiedScheduleId = id || ''; },
+    getCopiedScheduleId: function () { return wfmFilter.copiedScheduleId || ''; },
     setPayPeriod: function (p) { wfmFilter.payPeriod = p; },
     setStatusFilter: function (s) { wfmFilter.tsStatus = s; },
     setCadenceFilter: function (c) { wfmFilter.tsCadence = c || 'All'; },

@@ -184,6 +184,24 @@
       roleSel.disabled = !canSwitchAccess;
     }
 
+    var topImpBox = document.getElementById('topbar-impersonation-box');
+    var topRoleSel = document.getElementById('topbar-role-preview');
+    var impBanner = document.getElementById('impersonation-banner');
+    var impBannerText = document.getElementById('impersonation-banner-text');
+    if (topImpBox) topImpBox.hidden = !canSwitchAccess;
+    if (topRoleSel) {
+      var topDefOpt = topRoleSel.querySelector('option[value=""]');
+      if (topDefOpt) topDefOpt.textContent = 'Default (' + empRolesText + ')';
+      topRoleSel.value = canSwitchAccess ? (state.rolePreview || '') : '';
+      topRoleSel.disabled = !canSwitchAccess;
+    }
+    var isImp = Solari.Store.isImpersonating ? Solari.Store.isImpersonating() : Boolean(state.rolePreview);
+    if (impBanner) impBanner.hidden = !isImp;
+    if (impBannerText && isImp) {
+      var effRoleStr = (Solari.Store.getEffectiveRoles ? Solari.Store.getEffectiveRoles() : empRolesList).join(', ');
+      impBannerText.textContent = 'Viewing as ' + activeEmp.name + ' (' + effRoleStr + ')';
+    }
+
     // RBAC Nav Item & Category Visibility
     document.querySelectorAll('.nav-item').forEach(function (btn) {
       btn.hidden = !isViewAllowed(btn.dataset.view);
