@@ -2393,6 +2393,7 @@
       companyRep: (payload.companyRep || getActiveEmployee().name).trim(),
       companyRepTitle: (payload.companyRepTitle || getPrimaryEffectiveRole() || 'Authorized Representative').trim(),
       signedByCandidate: (payload.signedByCandidate || '').trim(),
+      signedSignatureData: payload.signedSignatureData || (cand.contract && cand.contract.signedSignatureData) || '',
       contractAttachmentName: (payload.contractAttachmentName || '').trim(),
       contractAttachmentData: payload.contractAttachmentData || '',
       googleDocUrl: payload.googleDocUrl || (cand.contract && cand.contract.googleDocUrl) || '',
@@ -2400,10 +2401,18 @@
       emailStatus: payload.emailStatus || (cand.contract && cand.contract.emailStatus) || 'Pending',
       emailProvider: payload.emailProvider || (cand.contract && cand.contract.emailProvider) || '',
       emailDispatchedAt: payload.emailDispatchedAt || (cand.contract && cand.contract.emailDispatchedAt) || null,
+      signingToken: '',
+      signingUrl: '',
       signedAt: (payload.signedByCandidate || payload.contractAttachmentName) ? nowMs() : null,
       status: (payload.signedByCandidate || payload.contractAttachmentName) ? 'Signed' : 'Pending Signature',
       createdAt: nowMs()
     };
+    var existingToken = (cand.contract && cand.contract.signingToken) || payload.signingToken || (uid('sig') + '-' + Math.random().toString(36).slice(2, 8));
+    var signBaseUrl = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
+      ? (global.location.origin + (global.location.pathname && global.location.pathname.indexOf('qa.html') !== -1 ? '/qa.html' : '/'))
+      : 'https://qa.solaristaffing.net/';
+    contract.signingToken = existingToken;
+    contract.signingUrl = payload.signingUrl || (cand.contract && cand.contract.signingUrl) || (signBaseUrl + '?sign=' + encodeURIComponent(existingToken));
     if (payload.candidateEmail && String(payload.candidateEmail).trim()) {
       cand.email = String(payload.candidateEmail).trim();
       contract.candidateEmail = cand.email;
@@ -2436,6 +2445,43 @@
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return cand.contract;
+  }
+
+  function signContractByToken(token, payload) {
+    var s = getState();
+    var cleanTok = String(token || '').trim();
+    if (!cleanTok) return { ok: false, error: 'Missing signing token.' };
+    var cand = (s.candidates || []).find(function (c) {
+      return c && c.contract && (c.contract.signingToken === cleanTok || c.contract.id === cleanTok);
+    });
+    if (!cand || !cand.contract) return { ok: false, error: 'Contract not found for this signing token.' };
+    var signerName = String((payload && payload.signedByCandidate) || '').trim();
+    if (!signerName) return { ok: false, error: 'Full legal name is required to sign.' };
+    cand.contract.signedByCandidate = signerName;
+    if (payload && payload.signedSignatureData) cand.contract.signedSignatureData = String(payload.signedSignatureData);
+    cand.contract.signedAt = nowMs();
+    cand.contract.status = 'Signed';
+    if (cand.stage === 'Offer' && cand.examApprovalStatus === 'Approved') {
+      cand.stage = 'Hired';
+      cand.interviewStatus = 'Contract Signed & Exam Approved · Ready for Onboarding';
+    } else if (cand.stage === 'Offer') {
+      cand.interviewStatus = 'Contract Signed (Awaiting Exam Approval / Onboarding)';
+    }
+    var listIdx = (s.contracts || []).findIndex(function (x) { return x.candidateId === cand.id; });
+    if (listIdx >= 0) s.contracts[listIdx] = cand.contract;
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: getActiveEmployee().id,
+      action: 'Contract E-Signed',
+      detail: cand.name + ' electronically signed contract (' + (cand.contract.workflowName || cand.contract.roleTitle) + ')',
+      actor: signerName,
+      at: nowMs()
+    });
+    emitAction('signContract', cand.name);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, contract: cand.contract, candidate: cand };
   }
 
   function setIntegrationConfig(key, value) {
@@ -4010,6 +4056,7 @@
     deleteCandidate: deleteCandidate,
     saveCandidateContract: saveCandidateContract,
     updateCandidateContractDelivery: updateCandidateContractDelivery,
+    signContractByToken: signContractByToken,
     setIntegrationConfig: setIntegrationConfig,
     sendCandidateContractWorkspaceEmail: sendCandidateContractWorkspaceEmail,
     addRequisition: addRequisition,

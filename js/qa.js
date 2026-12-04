@@ -1013,6 +1013,34 @@
       check('Requisition Hybrid skill + Assigned Workflow & Option A Google Doc/Email contract integration pass',
         wave6Ok,
         'skill=' + (hybridReq && hybridReq.skillset) + ',wf=' + (gCtr && gCtr.workflowName));
+
+      // Wave 7 checks: Built-in Tokenized Contractor E-Sign Portal (?sign=token) + Drawn Signature
+      Solari.Store.setRolePreview('Admin');
+      var signCand = Solari.Store.addCandidate({ name: 'ESign Tester', email: 'esign@test.local', reqId: 'req-1' });
+      Solari.Store.moveCandidateStage(signCand.id, 'Interview');
+      Solari.Store.attachCandidateExam(signCand.id, { name: 'exam.pdf', score: '95%' });
+      Solari.Store.reviewCandidateExam(signCand.id, 'Approved', '95%');
+      var signCtr = Solari.Store.saveCandidateContract(signCand.id, { salaryOffered: 34000, targetStage: 'Offer' });
+      var signRes = Solari.Store.signContractByToken(signCtr.signingToken, {
+        signedByCandidate: 'ESign Tester',
+        signedSignatureData: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+      });
+      var signedCandAfter = Solari.Store.getState().candidates.find(function (c) { return c.id === signCand.id; });
+      Solari.UI.setView('emp-recruitment');
+      var recHtmlSign = document.getElementById('main-content').innerHTML;
+      var esignOk = Boolean(
+        signCtr && signCtr.signingToken && signCtr.signingUrl.indexOf('sign=') !== -1 &&
+        signRes && signRes.ok && signRes.contract.status === 'Signed' &&
+        signRes.contract.signedSignatureData.indexOf('data:image/png') === 0 &&
+        signedCandAfter && signedCandAfter.stage === 'Hired' &&
+        recHtmlSign.indexOf('copy-signing-link') !== -1 &&
+        Solari.App && typeof Solari.App.renderPublicSigningPortal === 'function'
+      );
+      Solari.Store.deleteCandidate(signCand.id);
+      Solari.Store.setRolePreview(null);
+      check('Built-in Tokenized E-Sign Portal URL, drawn signature capture & auto-Signed/Hired progression pass',
+        esignOk,
+        'tok=' + Boolean(signCtr && signCtr.signingToken) + ',signed=' + Boolean(signRes && signRes.contract && signRes.contract.status === 'Signed') + ',stage=' + (signedCandAfter && signedCandAfter.stage));
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

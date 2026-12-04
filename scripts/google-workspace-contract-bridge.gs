@@ -117,6 +117,7 @@ function doPost(e) {
     var companyRepTitle = String(payload.companyRepTitle || 'CEO / Authorized Representative').trim();
     var signedByCandidate = String(payload.signedByCandidate || '').trim();
     var ctrStatus = signedByCandidate ? 'Signed' : 'Pending Signature';
+    var signingUrl = String(payload.signingUrl || '').trim();
     var scope = String(payload.engagementScope || '').trim();
 
     var folder = getOrCreateContractsFolder(payload.folderId || '');
@@ -319,7 +320,7 @@ function doPost(e) {
 
     // Two-column Signature Box Table matching Formal PDF
     var sigLeft = 'FOR SOLARI STAFFING (COMPANY)\n\n______________________________\n' + companyRep + '\n' + companyRepTitle + '\nDate: ' + startDate;
-    var sigRight = 'INDEPENDENT CONTRACTOR\n\n' + (signedByCandidate || '______________________________') + '\n' + candidateName + '\n' + (signedByCandidate ? 'Electronically Signed' : 'Pending Contractor Signature') + '\nDate: ' + (signedByCandidate ? startDate : '________________');
+    var sigRight = 'INDEPENDENT CONTRACTOR\n\n' + (signedByCandidate || '______________________________') + '\n' + candidateName + '\n' + (signedByCandidate ? 'Electronically Signed' : ('Pending Signature' + (signingUrl ? ('\nE-Sign Link: ' + signingUrl) : ''))) + '\nDate: ' + (signedByCandidate ? startDate : '________________');
     var sigTbl = body.appendTable([[sigLeft, sigRight]]);
     sigTbl.setBorderColor('#cbd5e1');
     sigTbl.setBorderWidth(1);
@@ -346,19 +347,27 @@ function doPost(e) {
 
     var emailSent = false;
     if (candidateEmail && candidateEmail.indexOf('@') !== -1) {
-      var subject = 'Solari Staffing — Independent Contractor Agreement (' + workflowName + ')';
+      var subject = 'Action Required: Review & E-Sign Independent Contractor Agreement (' + workflowName + ')';
+      var ctaBlock = signingUrl
+        ? ('<div style="margin:18px 0;">' +
+            '<a href="' + signingUrl + '" style="display:inline-block;padding:12px 22px;background:#991b1b;color:#ffffff;text-decoration:none;font-weight:700;border-radius:6px;font-size:14px;">Review &amp; E-Sign Agreement Online &rarr;</a>' +
+           '</div>' +
+           '<p style="font-size:12px;color:#4b5563;">Or copy this signing link into your browser:<br/><a href="' + signingUrl + '">' + signingUrl + '</a></p>')
+        : '';
       var htmlBody =
         '<p>Hi <strong>' + candidateName + '</strong>,</p>' +
-        '<p>Congratulations! Your Independent Contractor Agreement for <strong>' + roleTitle + '</strong> (' + workflowName + ' · ' + skillset + ') has been prepared by Solari Staffing.</p>' +
-        '<p><strong>Document Link:</strong> <a href="' + docUrl + '">Open Contractor Agreement in Google Docs</a><br/>' +
-        'A formal PDF copy is also attached to this email.</p>' +
+        '<p>Your Independent Contractor Agreement for <strong>' + roleTitle + '</strong> (' + workflowName + ' · ' + skillset + ') is ready for your electronic signature.</p>' +
+        ctaBlock +
         '<p><strong>Compensation Summary:</strong> Php ' + salaryPhp + '/month' +
         (stipendNum > 0 ? (' + Php ' + stipendPhp + '/month Internet Stipend') : '') +
         ' · Effective Date: ' + startDate + '</p>' +
-        '<p>Please review the agreement and watch for the Google eSignature request from <strong>' + companyRep + '</strong>.</p>' +
+        '<p><strong>Reference Copy:</strong> <a href="' + docUrl + '">View in Google Docs</a> (a formal PDF copy is also attached).</p>' +
         '<p>Best regards,<br/>Solari Staffing Recruitment Team</p>';
 
-      GmailApp.sendEmail(candidateEmail, subject, 'Please review your Independent Contractor Agreement: ' + docUrl, {
+      var plainText = 'Hi ' + candidateName + ',\n\nPlease review and electronically sign your Independent Contractor Agreement (' + roleTitle + '):\n' +
+        (signingUrl || docUrl) + '\n\nReference Doc: ' + docUrl;
+
+      GmailApp.sendEmail(candidateEmail, subject, plainText, {
         htmlBody: htmlBody,
         attachments: [pdfBlob],
         name: 'Solari Staffing ERP'
