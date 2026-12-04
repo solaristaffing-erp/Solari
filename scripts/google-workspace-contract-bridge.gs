@@ -4,8 +4,24 @@
  * Generates a styled Google Doc & PDF matching the Formal Contract PDF + DOCX Template 1:1.
  */
 var DEFAULT_FOLDER_NAME = 'Solari Contractor Agreements';
-var COMPANY_CC_EMAIL = 'jp@solaristaffing.com';
+var COMPANY_CC_EMAILS = ['daryl@solaristaffing.com', 'jp@solaristaffing.com'];
 var LOGO_URL = 'https://qa.solaristaffing.net/assets/solari-logo.png';
+
+function buildCcString(primaryRecipient, extraList) {
+  var exclude = String(primaryRecipient || '').trim().toLowerCase();
+  var seen = {};
+  var out = [];
+  var pool = (Array.isArray(extraList) && extraList.length ? extraList : COMPANY_CC_EMAILS).concat(COMPANY_CC_EMAILS);
+  for (var i = 0; i < pool.length; i++) {
+    var em = String(pool[i] || '').trim();
+    var low = em.toLowerCase();
+    if (em && low.indexOf('@') !== -1 && low !== exclude && !seen[low]) {
+      seen[low] = true;
+      out.push(em);
+    }
+  }
+  return out.join(',');
+}
 
 function getOrCreateContractsFolder(explicitFolderId) {
   if (explicitFolderId) {
@@ -115,10 +131,41 @@ function doPost(e) {
     var stipendPhp = stipendNum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     var companyRep = String(payload.companyRep || 'JP Zapanta').trim();
     var companyRepTitle = String(payload.companyRepTitle || 'CEO / Authorized Representative').trim();
+    var ceoSignedBy = String(payload.ceoSignedBy || '').trim();
+    var ceoTitle = String(payload.ceoTitle || 'Chief Executive Officer').trim();
     var signedByCandidate = String(payload.signedByCandidate || '').trim();
-    var ctrStatus = signedByCandidate ? 'Signed' : 'Pending Signature';
+    var ctrStatus = (signedByCandidate && ceoSignedBy) ? 'Signed' : (signedByCandidate ? 'Pending CEO Signature' : 'Pending Signature');
     var signingUrl = String(payload.signingUrl || '').trim();
+    var ceoSigningUrl = String(payload.ceoSigningUrl || '').trim();
     var scope = String(payload.engagementScope || '').trim();
+    var actionMode = String(payload.action || 'create_and_send').trim();
+    var ccString = buildCcString(candidateEmail, payload.ccEmails);
+
+    // Lightweight notification triggers when contractor or CEO finishes signing via Solari E-Sign Portal
+    if (actionMode === 'notify_ceo' || actionMode === 'fully_executed') {
+      var notifyHtml = '';
+      var notifySub = '';
+      var notifyTo = '';
+      if (actionMode === 'notify_ceo') {
+        notifyTo = 'jp@solaristaffing.com';
+        notifySub = 'CEO Signature Needed: ' + candidateName + ' Signed Contract (' + workflowName + ')';
+        notifyHtml = '<p><strong>' + candidateName + '</strong> has electronically signed the Independent Contractor Agreement for <strong>' + roleTitle + '</strong> (' + workflowName + ').</p>' +
+          (ceoSigningUrl ? ('<div style="margin:16px 0;"><a href="' + ceoSigningUrl + '" style="display:inline-block;padding:12px 20px;background:#991b1b;color:#ffffff;text-decoration:none;font-weight:700;border-radius:6px;">Counter-Sign as CEO Online &rarr;</a></div>') : '') +
+          '<p>Please counter-sign in QA or via the link above to complete contract execution.</p>';
+      } else {
+        notifyTo = candidateEmail || 'jp@solaristaffing.com';
+        notifySub = 'Fully Executed: Independent Contractor Agreement — ' + candidateName + ' (' + workflowName + ')';
+        notifyHtml = '<p><strong>Notice of Contract Execution:</strong> The Independent Contractor Agreement for <strong>' + candidateName + '</strong> (' + roleTitle + ' · ' + workflowName + ') has now been signed by both <strong>Contractor (' + signedByCandidate + ')</strong> and <strong>CEO (' + ceoSignedBy + ')</strong>.</p>' +
+          (signingUrl ? ('<p><a href="' + signingUrl + '">View Executed Contract &amp; Download Signed PDF &rarr;</a></p>') : '');
+      }
+      if (notifyTo) {
+        var nCc = buildCcString(notifyTo, payload.ccEmails);
+        var mailOpts = { htmlBody: notifyHtml, name: 'Solari Staffing ERP' };
+        if (nCc) mailOpts.cc = nCc;
+        GmailApp.sendEmail(notifyTo, notifySub, notifySub + ' ' + (ceoSigningUrl || signingUrl), mailOpts);
+      }
+      return ContentService.createTextOutput(JSON.stringify({ ok: true, emailSent: true, provider: 'google_workspace' })).setMimeType(ContentService.MimeType.JSON);
+    }
 
     var folder = getOrCreateContractsFolder(payload.folderId || '');
     var docName = candidateName + ' - Independent Contractor Agreement (' + workflowName + ')';
@@ -319,8 +366,8 @@ function doPost(e) {
     styleText(witnessP.editAsText(), { font: 'Georgia', size: 9.8, italic: true, color: '#334155' });
 
     // Two-column Signature Box Table matching Formal PDF
-    var sigLeft = 'FOR SOLARI STAFFING (COMPANY)\n\n______________________________\n' + companyRep + '\n' + companyRepTitle + '\nDate: ' + startDate;
-    var sigRight = 'INDEPENDENT CONTRACTOR\n\n' + (signedByCandidate || '______________________________') + '\n' + candidateName + '\n' + (signedByCandidate ? 'Electronically Signed' : ('Pending Signature' + (signingUrl ? ('\nE-Sign Link: ' + signingUrl) : ''))) + '\nDate: ' + (signedByCandidate ? startDate : '________________');
+    var sigLeft = 'FOR SOLARI STAFFING (COMPANY — CEO)\n\n' + (ceoSignedBy || '______________________________') + '\n' + (ceoSignedBy || companyRep) + '\n' + ceoTitle + '\n' + (ceoSignedBy ? ('CEO Signed: ' + startDate) : ('Pending CEO Signature' + (ceoSigningUrl ? ('\nCEO E-Sign Link: ' + ceoSigningUrl) : '')));
+    var sigRight = 'INDEPENDENT CONTRACTOR\n\n' + (signedByCandidate || '______________________________') + '\n' + candidateName + '\n' + (signedByCandidate ? ('Electronically Signed: ' + startDate) : ('Pending Signature' + (signingUrl ? ('\nE-Sign Link: ' + signingUrl) : ''))) + '\nDate: ' + (signedByCandidate ? startDate : '________________');
     var sigTbl = body.appendTable([[sigLeft, sigRight]]);
     sigTbl.setBorderColor('#cbd5e1');
     sigTbl.setBorderWidth(1);
@@ -329,14 +376,14 @@ function doPost(e) {
     sRow.getCell(1).setWidth(256);
     addStyledTableCell(sRow.getCell(0), sigLeft, { font: 'Arial', size: 9.5, bold: false, color: '#0f172a', bg: '#fafafa' });
     addStyledTableCell(sRow.getCell(1), sigRight, { font: 'Arial', size: 9.5, bold: false, color: '#0f172a', bg: '#fafafa' });
-    sRow.getCell(0).getChild(0).asParagraph().editAsText().setBold(0, 28, true).setForegroundColor(0, 28, '#475569');
+    sRow.getCell(0).getChild(0).asParagraph().editAsText().setBold(0, 34, true).setForegroundColor(0, 34, '#475569');
     sRow.getCell(1).getChild(0).asParagraph().editAsText().setBold(0, 21, true).setForegroundColor(0, 21, '#475569');
 
     doc.saveAndClose();
 
     try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (_) {}
-    if (COMPANY_CC_EMAIL && COMPANY_CC_EMAIL.indexOf('@') !== -1) {
-      try { file.addEditor(COMPANY_CC_EMAIL); } catch (_) {}
+    for (var ci2 = 0; ci2 < COMPANY_CC_EMAILS.length; ci2++) {
+      try { file.addEditor(COMPANY_CC_EMAILS[ci2]); } catch (_) {}
     }
     if (candidateEmail && candidateEmail.indexOf('@') !== -1) {
       try { file.addViewer(candidateEmail); } catch (_) {}
@@ -352,7 +399,7 @@ function doPost(e) {
         ? ('<div style="margin:18px 0;">' +
             '<a href="' + signingUrl + '" style="display:inline-block;padding:12px 22px;background:#991b1b;color:#ffffff;text-decoration:none;font-weight:700;border-radius:6px;font-size:14px;">Review &amp; E-Sign Agreement Online &rarr;</a>' +
            '</div>' +
-           '<p style="font-size:12px;color:#4b5563;">Or copy this signing link into your browser:<br/><a href="' + signingUrl + '">' + signingUrl + '</a></p>')
+           '<p style="font-size:12px;color:#4b5563;">Note: Once you sign, the agreement routes to the CEO for final counter-signature.<br/>Direct E-Sign Link: <a href="' + signingUrl + '">' + signingUrl + '</a></p>')
         : '';
       var htmlBody =
         '<p>Hi <strong>' + candidateName + '</strong>,</p>' +
@@ -367,11 +414,13 @@ function doPost(e) {
       var plainText = 'Hi ' + candidateName + ',\n\nPlease review and electronically sign your Independent Contractor Agreement (' + roleTitle + '):\n' +
         (signingUrl || docUrl) + '\n\nReference Doc: ' + docUrl;
 
-      GmailApp.sendEmail(candidateEmail, subject, plainText, {
+      var sendOpts = {
         htmlBody: htmlBody,
         attachments: [pdfBlob],
         name: 'Solari Staffing ERP'
-      });
+      };
+      if (ccString) sendOpts.cc = ccString;
+      GmailApp.sendEmail(candidateEmail, subject, plainText, sendOpts);
       emailSent = true;
     }
 

@@ -816,9 +816,16 @@
             ? '<div style="font-size:11px; margin-top:3px;"><a href="' + esc(c.contract.googleDocUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:var(--primary); text-decoration:underline;">📄 Google Doc ↗</a></div>'
             : '') +
           (c.contract && c.contract.signingUrl
-            ? '<div style="font-size:11px; margin-top:2px;"><a href="' + esc(c.contract.signingUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:#991b1b; text-decoration:underline;">✍️ E-Sign Link (' + esc(c.contract.status || 'Pending') + ') ↗</a></div>'
+            ? '<div style="font-size:11px; margin-top:2px;"><a href="' + esc(c.contract.signingUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:#991b1b; text-decoration:underline;">✍️ Contractor Sign (' + (c.contract.signedByCandidate ? 'Signed ✓' : 'Pending') + ') ↗</a></div>'
+            : '') +
+          (c.contract && c.contract.requireCeoSignature !== false && c.contract.ceoSigningUrl && Solari.Store.isAdminOrCeo()
+            ? '<div style="font-size:11px; margin-top:2px;"><a href="' + esc(c.contract.ceoSigningUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:#1e40af; text-decoration:underline;">👑 CEO Sign Link (' + (c.contract.ceoSignedBy ? 'Signed ✓' : 'Pending') + ') ↗</a></div>'
             : '') +
           '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">' + examBadge + ctrBadge +
+            (c.contract && c.contract.requireCeoSignature !== false
+              ? '<span class="status-pill ' + (c.contract.signedByCandidate ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10px;">Cand ' + (c.contract.signedByCandidate ? '✓' : 'Pending') + '</span>' +
+                '<span class="status-pill ' + (c.contract.ceoSignedBy ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10px;">CEO ' + (c.contract.ceoSignedBy ? '✓' : 'Pending') + '</span>'
+              : '') +
             (c.contract && c.contract.emailStatus
               ? '<span class="status-pill ' + (String(c.contract.emailStatus).indexOf('Sent') === 0 ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10px;">Email: ' + esc(c.contract.emailStatus) + '</span>'
               : '') +
@@ -836,6 +843,9 @@
                   ? '<button type="button" class="btn btn-emerald btn-xs" data-action="cand-approve-exam" data-cand-id="' + esc(c.id) + '">Approve Exam</button>'
                   : '') +
                 '<button type="button" class="btn btn-secondary btn-xs" data-action="open-contract-modal" data-cand-id="' + esc(c.id) + '">' + (c.contract && c.contract.status === 'Signed' ? 'View Contract' : 'Contract Form') + '</button>' +
+                (c.contract && !c.contract.ceoSignedBy && c.contract.requireCeoSignature !== false && Solari.Store.isAdminOrCeo()
+                  ? '<button type="button" class="btn btn-primary btn-xs" data-action="open-ceo-sign-modal" data-cand-id="' + esc(c.id) + '" title="Counter-Sign Contract as CEO">✍️ CEO Sign</button>'
+                  : '') +
                 (c.contract
                   ? '<button type="button" class="btn btn-secondary btn-xs" data-action="send-contract-google" data-cand-id="' + esc(c.id) + '" title="Create Google Doc & send E-Sign Email">' + (c.contract.emailStatus && String(c.contract.emailStatus).indexOf('Sent') === 0 ? 'Resend E-Sign Email' : 'Send E-Sign Email') + '</button>'
                   : '') +

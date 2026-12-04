@@ -2219,7 +2219,9 @@
     if (stage === 'Hired' && !opts.force) {
       var missing = [];
       if (c.examApprovalStatus !== 'Approved') missing.push('Interview Exam Attachment & Approval');
-      if (!c.contract || c.contract.status !== 'Signed') missing.push('Signed Contractor Agreement');
+      if (!c.contract || c.contract.status !== 'Signed') {
+        missing.push((c.contract && c.contract.status === 'Pending CEO Signature') ? 'CEO Counter-Signature' : 'Signed Contractor & CEO Agreement');
+      }
       if (missing.length) {
         return {
           ok: false,
@@ -2368,6 +2370,17 @@
     return true;
   }
 
+  function computeContractStatus(ctr) {
+    if (!ctr) return 'Pending Signature';
+    var hasCandSig = Boolean(ctr.signedByCandidate || ctr.contractAttachmentName);
+    var reqCeo = ctr.requireCeoSignature !== false;
+    var hasCeoSig = !reqCeo || Boolean(ctr.ceoSignedBy || ctr.contractAttachmentName);
+    if (hasCandSig && hasCeoSig) return 'Signed';
+    if (hasCandSig && !hasCeoSig) return 'Pending CEO Signature';
+    if (!hasCandSig && ctr.ceoSignedBy) return 'Pending Contractor Signature';
+    return 'Pending Signature';
+  }
+
   function saveCandidateContract(candId, payload) {
     var s = getState();
     s.contracts = s.contracts || [];
@@ -2375,6 +2388,7 @@
     if (!cand) return null;
     var req = (s.requisitions || []).find(function (r) { return r.id === cand.reqId; }) || {};
     if (payload.contractorAddress) cand.address = String(payload.contractorAddress).trim();
+    var prevCtr = cand.contract || {};
     var contract = {
       id: uid('ctr'),
       candidateId: cand.id,
@@ -2392,27 +2406,44 @@
       startDate: payload.startDate || Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
       companyRep: (payload.companyRep || getActiveEmployee().name).trim(),
       companyRepTitle: (payload.companyRepTitle || getPrimaryEffectiveRole() || 'Authorized Representative').trim(),
-      signedByCandidate: (payload.signedByCandidate || '').trim(),
-      signedSignatureData: payload.signedSignatureData || (cand.contract && cand.contract.signedSignatureData) || '',
+      requireCeoSignature: payload.requireCeoSignature !== undefined ? !!payload.requireCeoSignature : (prevCtr.requireCeoSignature !== undefined ? !!prevCtr.requireCeoSignature : true),
+      ceoSignedBy: (payload.ceoSignedBy !== undefined ? String(payload.ceoSignedBy || '') : String(prevCtr.ceoSignedBy || '')).trim(),
+      ceoSignatureData: payload.ceoSignatureData || prevCtr.ceoSignatureData || '',
+      ceoTitle: (payload.ceoTitle || prevCtr.ceoTitle || 'Chief Executive Officer').trim(),
+      ceoSignedAt: payload.ceoSignedAt || prevCtr.ceoSignedAt || null,
+      signedByCandidate: (payload.signedByCandidate !== undefined ? String(payload.signedByCandidate || '') : String(prevCtr.signedByCandidate || '')).trim(),
+      signedSignatureData: payload.signedSignatureData || prevCtr.signedSignatureData || '',
       contractAttachmentName: (payload.contractAttachmentName || '').trim(),
       contractAttachmentData: payload.contractAttachmentData || '',
-      googleDocUrl: payload.googleDocUrl || (cand.contract && cand.contract.googleDocUrl) || '',
-      googleDocId: payload.googleDocId || (cand.contract && cand.contract.googleDocId) || '',
-      emailStatus: payload.emailStatus || (cand.contract && cand.contract.emailStatus) || 'Pending',
-      emailProvider: payload.emailProvider || (cand.contract && cand.contract.emailProvider) || '',
-      emailDispatchedAt: payload.emailDispatchedAt || (cand.contract && cand.contract.emailDispatchedAt) || null,
+      googleDocUrl: payload.googleDocUrl || prevCtr.googleDocUrl || '',
+      googleDocId: payload.googleDocId || prevCtr.googleDocId || '',
+      emailStatus: payload.emailStatus || prevCtr.emailStatus || 'Pending',
+      emailProvider: payload.emailProvider || prevCtr.emailProvider || '',
+      emailDispatchedAt: payload.emailDispatchedAt || prevCtr.emailDispatchedAt || null,
       signingToken: '',
       signingUrl: '',
-      signedAt: (payload.signedByCandidate || payload.contractAttachmentName) ? nowMs() : null,
-      status: (payload.signedByCandidate || payload.contractAttachmentName) ? 'Signed' : 'Pending Signature',
+      ceoSigningToken: '',
+      ceoSigningUrl: '',
+      signedAt: null,
+      status: 'Pending Signature',
       createdAt: nowMs()
     };
-    var existingToken = (cand.contract && cand.contract.signingToken) || payload.signingToken || (uid('sig') + '-' + Math.random().toString(36).slice(2, 8));
+    var existingToken = prevCtr.signingToken || payload.signingToken || (uid('sig') + '-' + Math.random().toString(36).slice(2, 8));
+    var existingCeoToken = prevCtr.ceoSigningToken || payload.ceoSigningToken || ('ceo-' + existingToken);
     var signBaseUrl = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
       ? (global.location.origin + (global.location.pathname && global.location.pathname.indexOf('qa.html') !== -1 ? '/qa.html' : '/'))
       : 'https://qa.solaristaffing.net/';
     contract.signingToken = existingToken;
-    contract.signingUrl = payload.signingUrl || (cand.contract && cand.contract.signingUrl) || (signBaseUrl + '?sign=' + encodeURIComponent(existingToken));
+    contract.signingUrl = payload.signingUrl || prevCtr.signingUrl || (signBaseUrl + '?sign=' + encodeURIComponent(existingToken));
+    contract.ceoSigningToken = existingCeoToken;
+    contract.ceoSigningUrl = payload.ceoSigningUrl || prevCtr.ceoSigningUrl || (signBaseUrl + '?sign=' + encodeURIComponent(existingCeoToken) + '&role=ceo');
+    if (contract.signedByCandidate || contract.contractAttachmentName) {
+      contract.signedAt = prevCtr.signedAt || nowMs();
+    }
+    if (contract.ceoSignedBy && !contract.ceoSignedAt) {
+      contract.ceoSignedAt = nowMs();
+    }
+    contract.status = computeContractStatus(contract);
     if (payload.candidateEmail && String(payload.candidateEmail).trim()) {
       cand.email = String(payload.candidateEmail).trim();
       contract.candidateEmail = cand.email;
@@ -2423,7 +2454,9 @@
       cand.interviewStatus = 'Offer Extended (' + contract.status + ')';
     } else if (contract.status === 'Signed' && cand.stage === 'Offer' && cand.examApprovalStatus === 'Approved') {
       cand.stage = 'Hired';
-      cand.interviewStatus = 'Contract Signed & Exam Approved · Ready for Onboarding';
+      cand.interviewStatus = 'Fully Executed (Contractor + CEO) & Exam Approved · Ready for Onboarding';
+    } else if (contract.status === 'Pending CEO Signature') {
+      cand.interviewStatus = 'Contractor Signed · Awaiting CEO Counter-Signature';
     }
     s.contracts = [contract].concat((s.contracts || []).filter(function (x) { return x.candidateId !== cand.id; }));
     emitAction('saveContract', cand.name + ' (' + contract.status + ')');
@@ -2447,25 +2480,17 @@
     return cand.contract;
   }
 
-  function signContractByToken(token, payload) {
-    var s = getState();
-    var cleanTok = String(token || '').trim();
-    if (!cleanTok) return { ok: false, error: 'Missing signing token.' };
-    var cand = (s.candidates || []).find(function (c) {
-      return c && c.contract && (c.contract.signingToken === cleanTok || c.contract.id === cleanTok);
-    });
-    if (!cand || !cand.contract) return { ok: false, error: 'Contract not found for this signing token.' };
-    var signerName = String((payload && payload.signedByCandidate) || '').trim();
-    if (!signerName) return { ok: false, error: 'Full legal name is required to sign.' };
-    cand.contract.signedByCandidate = signerName;
-    if (payload && payload.signedSignatureData) cand.contract.signedSignatureData = String(payload.signedSignatureData);
-    cand.contract.signedAt = nowMs();
-    cand.contract.status = 'Signed';
-    if (cand.stage === 'Offer' && cand.examApprovalStatus === 'Approved') {
+  function applyContractExecutionState(s, cand, signerActor, actionLabel, detailMsg) {
+    cand.contract.status = computeContractStatus(cand.contract);
+    if (cand.contract.status === 'Signed' && cand.stage === 'Offer' && cand.examApprovalStatus === 'Approved') {
       cand.stage = 'Hired';
-      cand.interviewStatus = 'Contract Signed & Exam Approved · Ready for Onboarding';
-    } else if (cand.stage === 'Offer') {
-      cand.interviewStatus = 'Contract Signed (Awaiting Exam Approval / Onboarding)';
+      cand.interviewStatus = 'Fully Executed (Contractor + CEO) & Exam Approved · Ready for Onboarding';
+    } else if (cand.contract.status === 'Pending CEO Signature') {
+      cand.interviewStatus = 'Contractor Signed · Awaiting CEO Counter-Signature';
+    } else if (cand.contract.status === 'Pending Contractor Signature') {
+      cand.interviewStatus = 'CEO Pre-Signed · Awaiting Contractor E-Signature';
+    } else if (cand.contract.status === 'Signed' && cand.stage === 'Offer') {
+      cand.interviewStatus = 'Contract Fully Executed (Awaiting Exam Approval)';
     }
     var listIdx = (s.contracts || []).findIndex(function (x) { return x.candidateId === cand.id; });
     if (listIdx >= 0) s.contracts[listIdx] = cand.contract;
@@ -2473,14 +2498,60 @@
     s.auditTrail.unshift({
       id: uid('aud'),
       employeeId: getActiveEmployee().id,
-      action: 'Contract E-Signed',
-      detail: cand.name + ' electronically signed contract (' + (cand.contract.workflowName || cand.contract.roleTitle) + ')',
-      actor: signerName,
+      action: actionLabel,
+      detail: detailMsg,
+      actor: signerActor,
       at: nowMs()
     });
-    emitAction('signContract', cand.name);
+    emitAction('signContract', cand.name + ' -> ' + cand.contract.status);
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
+  }
+
+  function signContractByToken(token, payload) {
+    var s = getState();
+    var cleanTok = String(token || '').trim();
+    if (!cleanTok) return { ok: false, error: 'Missing signing token.' };
+    var cand = (s.candidates || []).find(function (c) {
+      return c && c.contract && (c.contract.signingToken === cleanTok || c.contract.ceoSigningToken === cleanTok || c.contract.id === cleanTok);
+    });
+    if (!cand || !cand.contract) return { ok: false, error: 'Contract not found for this signing token.' };
+    var isCeoRole = (payload && payload.signerRole === 'ceo') || cand.contract.ceoSigningToken === cleanTok;
+    var signerName = String((payload && (isCeoRole ? (payload.ceoSignedBy || payload.signedByCandidate) : payload.signedByCandidate)) || '').trim();
+    if (!signerName) return { ok: false, error: 'Full legal name is required to sign.' };
+
+    if (isCeoRole) {
+      cand.contract.ceoSignedBy = signerName;
+      if (payload && payload.ceoTitle) cand.contract.ceoTitle = String(payload.ceoTitle).trim();
+      if (payload && (payload.ceoSignatureData || payload.signedSignatureData)) {
+        cand.contract.ceoSignatureData = String(payload.ceoSignatureData || payload.signedSignatureData);
+      }
+      cand.contract.ceoSignedAt = nowMs();
+      applyContractExecutionState(s, cand, signerName, 'CEO Counter-Signed Contract', cand.name + ' agreement counter-signed by CEO ' + signerName);
+    } else {
+      cand.contract.signedByCandidate = signerName;
+      if (payload && payload.signedSignatureData) cand.contract.signedSignatureData = String(payload.signedSignatureData);
+      cand.contract.signedAt = nowMs();
+      applyContractExecutionState(s, cand, signerName, 'Contractor E-Signed Contract', cand.name + ' electronically signed contract (' + (cand.contract.workflowName || cand.contract.roleTitle) + ')');
+    }
+    return { ok: true, contract: cand.contract, candidate: cand, signerRole: isCeoRole ? 'ceo' : 'contractor' };
+  }
+
+  function signContractByCeo(candId, payload) {
+    if (!isAdminOrCeo()) {
+      return { ok: false, error: 'Only Admin or CEO can execute the CEO counter-signature.' };
+    }
+    var s = getState();
+    var cand = (s.candidates || []).find(function (c) { return c.id === candId; });
+    if (!cand || !cand.contract) return { ok: false, error: 'Candidate contract not found.' };
+    var actor = getActiveEmployee();
+    var ceoName = String((payload && payload.ceoSignedBy) || (actor && actor.name) || 'JP Zapanta').trim();
+    var ceoTitle = String((payload && payload.ceoTitle) || 'Chief Executive Officer').trim();
+    cand.contract.ceoSignedBy = ceoName;
+    cand.contract.ceoTitle = ceoTitle;
+    if (payload && payload.ceoSignatureData) cand.contract.ceoSignatureData = String(payload.ceoSignatureData);
+    cand.contract.ceoSignedAt = nowMs();
+    applyContractExecutionState(s, cand, ceoName, 'CEO Counter-Signed Contract', cand.name + ' contract counter-signed by ' + ceoName);
     return { ok: true, contract: cand.contract, candidate: cand };
   }
 
@@ -2503,6 +2574,7 @@
     var integrations = s.integrations || {};
     var body = Object.assign({}, ctr, {
       candidateEmail: ctr.candidateEmail || cand.email || '',
+      ccEmails: ['daryl@solaristaffing.com', 'jp@solaristaffing.com'],
       webhookUrl: integrations.googleContractWebhookUrl || ''
     });
     if (!isCloudSyncEnabled() && !global.SOLARI_API_BASE_URL) {
@@ -4057,6 +4129,7 @@
     saveCandidateContract: saveCandidateContract,
     updateCandidateContractDelivery: updateCandidateContractDelivery,
     signContractByToken: signContractByToken,
+    signContractByCeo: signContractByCeo,
     setIntegrationConfig: setIntegrationConfig,
     sendCandidateContractWorkspaceEmail: sendCandidateContractWorkspaceEmail,
     addRequisition: addRequisition,

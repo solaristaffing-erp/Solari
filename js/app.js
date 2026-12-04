@@ -1491,10 +1491,18 @@
       '&bull; <strong>Entire Agreement:</strong> This Agreement constitutes the entire agreement between the parties regarding its subject matter and supersedes all prior understandings.</p>' +
       '<div class="sig-grid">' +
         '<div class="sig-box">' +
-          '<div style="font-family:system-ui,sans-serif;font-size:9.5pt;font-weight:700;color:#475569;">FOR SOLARI STAFFING (COMPANY)</div>' +
-          '<div class="sig-line">' + esc(ctr.companyRep || '') + '</div>' +
-          '<div><strong>' + esc(ctr.companyRep || '') + '</strong></div>' +
-          '<div style="font-size:9.5pt;color:#475569;">' + esc(ctr.companyRepTitle || 'Authorized Representative') + '</div>' +
+          '<div style="font-family:system-ui,sans-serif;font-size:9.5pt;font-weight:700;color:#475569;">FOR SOLARI STAFFING (COMPANY &mdash; CEO)</div>' +
+          (ctr.ceoSignatureData
+            ? '<div style="margin:8px 0 4px;"><img src="' + esc(ctr.ceoSignatureData) + '" alt="CEO E-Signature" style="max-height:46px; max-width:220px; display:block;" /></div>'
+            : '<div class="sig-line">' + esc(ctr.ceoSignedBy || (ctr.requireCeoSignature !== false ? '__________________________' : (ctr.companyRep || ''))) + '</div>') +
+          '<div><strong>' + esc(ctr.ceoSignedBy || ctr.companyRep || 'JP Zapanta') + '</strong></div>' +
+          '<div style="font-size:9.5pt;color:#475569;">' +
+            (ctr.ceoSignedBy
+              ? ('Electronically Counter-Signed: ' + esc(ctr.ceoSignedBy) + ' (' + esc(ctr.ceoTitle || ctr.companyRepTitle || 'CEO / Founder') + ')')
+              : (ctr.requireCeoSignature !== false
+                  ? 'Pending CEO Counter-Signature'
+                  : esc(ctr.companyRepTitle || 'Authorized Representative'))) +
+          '</div>' +
         '</div>' +
         '<div class="sig-box">' +
           '<div style="font-family:system-ui,sans-serif;font-size:9.5pt;font-weight:700;color:#475569;">INDEPENDENT CONTRACTOR</div>' +
@@ -1688,13 +1696,33 @@
         '</div>' +
         (existing.signingUrl
           ? '<div style="padding:8px 10px; border-radius:var(--radius-sm); background:var(--surface-subtle); border:1px solid var(--border); font-size:12px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
-              '<span><strong>Contractor E-Sign Link:</strong> <a href="' + existing.signingUrl.replace(/"/g, '&quot;') + '" target="_blank" rel="noopener noreferrer" style="color:#991b1b; font-weight:700; text-decoration:underline;">Open E-Sign Portal ↗</a></span>' +
-              '<button type="button" class="btn btn-secondary btn-xs" id="ctr-copy-sign-link">Copy Link</button>' +
+              '<span><strong>Contractor E-Sign:</strong> <a href="' + existing.signingUrl.replace(/"/g, '&quot;') + '" target="_blank" rel="noopener noreferrer" style="color:#991b1b; font-weight:700; text-decoration:underline;">Open Portal ↗</a> (' + (existing.signedByCandidate ? ('Signed by ' + existing.signedByCandidate.replace(/</g, '&lt;')) : 'Pending') + ')</span>' +
+              '<button type="button" class="btn btn-secondary btn-xs" id="ctr-copy-sign-link">Copy Contractor Link</button>' +
+            '</div>'
+          : '') +
+        (existing.requireCeoSignature !== false && Solari.Store.isAdminOrCeo()
+          ? '<div style="padding:8px 10px; border-radius:var(--radius-sm); background:#eff6ff; border:1px solid #bfdbfe; font-size:12px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
+              '<span><strong>CEO Counter-Signature:</strong> ' +
+                (existing.ceoSignedBy
+                  ? ('<span style="color:#047857;font-weight:700;">✓ Signed by ' + existing.ceoSignedBy.replace(/</g, '&lt;') + '</span>')
+                  : '<span style="color:#b45309;font-weight:700;">Pending CEO Signature</span>') +
+                (existing.ceoSigningUrl
+                  ? (' · <a href="' + existing.ceoSigningUrl.replace(/"/g, '&quot;') + '" target="_blank" rel="noopener noreferrer" style="color:#1e40af; font-weight:700; text-decoration:underline;">CEO Portal ↗</a>')
+                  : '') +
+              '</span>' +
+              '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+                (existing.ceoSigningUrl ? '<button type="button" class="btn btn-secondary btn-xs" id="ctr-copy-ceo-link">Copy CEO Link</button>' : '') +
+                (!existing.ceoSignedBy ? '<button type="button" class="btn btn-primary btn-xs" id="ctr-ceo-sign-now">✍️ Counter-Sign as CEO</button>' : '') +
+              '</div>' +
             '</div>'
           : '') +
         '<label class="checkbox-pill" style="align-self:flex-start;">' +
+          '<input id="ctr-req-ceo" type="checkbox"' + (existing.requireCeoSignature === false ? '' : ' checked') + ' />' +
+          '<span>Require CEO Counter-Signature (Contract &amp; Hired status wait until both Contractor &amp; CEO sign · CC: daryl@solaristaffing.com, jp@solaristaffing.com)</span>' +
+        '</label>' +
+        '<label class="checkbox-pill" style="align-self:flex-start;">' +
           '<input id="ctr-auto-dispatch" type="checkbox" checked />' +
-          '<span>Auto-create Google Doc (Drive) &amp; send E-Sign Email to candidate upon saving</span>' +
+          '<span>Auto-create Google Doc (Drive) &amp; send E-Sign Email (CC: daryl@solaristaffing.com, jp@solaristaffing.com) upon saving</span>' +
         '</label>' +
         '<div class="modal-actions">' +
           '<button type="button" class="btn btn-secondary" id="ctr-print">Generate Formal PDF</button>' +
@@ -1730,7 +1758,12 @@
         companyRep: document.getElementById('ctr-rep').value,
         companyRepTitle: repTitle,
         signedByCandidate: document.getElementById('ctr-sign').value,
-        status: document.getElementById('ctr-sign').value.trim() ? 'Signed' : 'Pending Signature'
+        signedSignatureData: existing.signedSignatureData || '',
+        ceoSignedBy: existing.ceoSignedBy || '',
+        ceoSignatureData: existing.ceoSignatureData || '',
+        ceoTitle: existing.ceoTitle || '',
+        requireCeoSignature: Boolean((document.getElementById('ctr-req-ceo') || {}).checked),
+        status: existing.status || (document.getElementById('ctr-sign').value.trim() ? 'Pending CEO Signature' : 'Pending Signature')
       });
     });
 
@@ -1743,11 +1776,27 @@
         }
       });
     }
+    var copyCeoBtn = document.getElementById('ctr-copy-ceo-link');
+    if (copyCeoBtn && existing.ceoSigningUrl) {
+      copyCeoBtn.addEventListener('click', function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(existing.ceoSigningUrl);
+          Solari.UI.showToast('Copied CEO Counter-Sign link to clipboard.');
+        }
+      });
+    }
+    var ceoSignNowBtn = document.getElementById('ctr-ceo-sign-now');
+    if (ceoSignNowBtn) {
+      ceoSignNowBtn.addEventListener('click', function () {
+        openCeoSignModal(cand.id);
+      });
+    }
 
     document.getElementById('ctr-cancel').addEventListener('click', Solari.UI.closeModal);
     document.getElementById('form-contract').addEventListener('submit', function (e) {
       e.preventDefault();
       var autoDispatch = Boolean((document.getElementById('ctr-auto-dispatch') || {}).checked);
+      var reqCeo = Boolean((document.getElementById('ctr-req-ceo') || {}).checked);
       readOptionalFileMeta(document.getElementById('ctr-attach'), function (fm) {
         var ctr = Solari.Store.saveCandidateContract(cand.id, {
           candidateEmail: document.getElementById('ctr-email').value.trim(),
@@ -1764,6 +1813,7 @@
           companyRep: document.getElementById('ctr-rep').value,
           companyRepTitle: repTitle,
           signedByCandidate: document.getElementById('ctr-sign').value,
+          requireCeoSignature: reqCeo,
           contractAttachmentName: (fm && fm.name) || existing.contractAttachmentName || '',
           contractAttachmentData: (fm && fm.data) || existing.contractAttachmentData || '',
           targetStage: options.targetStage || ''
@@ -1785,6 +1835,114 @@
           });
         }
       });
+    });
+  }
+
+  function attachSignatureCanvas(canvasId, clearBtnId) {
+    var canvas = document.getElementById(canvasId);
+    var state = { hasDrawn: false, toDataUrl: function () { return (state.hasDrawn && canvas) ? canvas.toDataURL('image/png') : ''; } };
+    if (!canvas || !canvas.getContext) return state;
+    var ctx = canvas.getContext('2d');
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    var drawing = false;
+    var getPt = function (ev) {
+      var r = canvas.getBoundingClientRect();
+      return {
+        x: ((ev.clientX - r.left) / (r.width || 1)) * canvas.width,
+        y: ((ev.clientY - r.top) / (r.height || 1)) * canvas.height
+      };
+    };
+    canvas.addEventListener('pointerdown', function (ev) {
+      drawing = true;
+      state.hasDrawn = true;
+      var p = getPt(ev);
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+    });
+    canvas.addEventListener('pointermove', function (ev) {
+      if (!drawing) return;
+      var p = getPt(ev);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+    });
+    global.addEventListener('pointerup', function () { drawing = false; });
+    var clrBtn = document.getElementById(clearBtnId);
+    if (clrBtn) {
+      clrBtn.addEventListener('click', function () {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        state.hasDrawn = false;
+      });
+    }
+    return state;
+  }
+
+  function openCeoSignModal(candId) {
+    if (!Solari.Store.isAdminOrCeo()) {
+      return Solari.UI.showToast('Only Admin or CEO can counter-sign contracts.');
+    }
+    var state = Solari.Store.getState();
+    var cand = (state.candidates || []).find(function (c) { return c.id === candId; });
+    if (!cand || !cand.contract) return Solari.UI.showToast('Save the contract before CEO counter-signing.');
+    var ctr = cand.contract;
+    var actor = Solari.Store.getActiveEmployee();
+    var defaultCeoName = ctr.ceoSignedBy || (actor && actor.name) || 'JP Zapanta';
+    var defaultCeoTitle = ctr.ceoTitle || 'Chief Executive Officer';
+    var escHtml = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+
+    Solari.UI.openModal(
+      'CEO Counter-Signature · ' + cand.name,
+      '<form id="form-ceo-sign" style="display:flex;flex-direction:column;gap:12px;">' +
+        '<div style="padding:10px 12px;border-radius:var(--radius-sm);background:var(--surface-subtle);border:1px solid var(--border);font-size:12.5px;line-height:1.5;">' +
+          '<strong>Agreement:</strong> ' + escHtml(ctr.roleTitle || '') + ' (' + escHtml(ctr.client || '') + ') · Php ' + Number(ctr.salaryOffered || 0).toLocaleString('en-US') + '/mo<br/>' +
+          '<strong>Contractor Signature:</strong> ' +
+            (ctr.signedByCandidate
+              ? ('<span style="color:#047857;font-weight:700;">✓ Signed by ' + escHtml(ctr.signedByCandidate) + '</span>')
+              : '<span style="color:#b45309;font-weight:700;">Pending Contractor Signature (CEO can pre-sign now)</span>') +
+        '</div>' +
+        '<div>' +
+          '<label class="form-label" for="ceo-sig-canvas">Draw CEO Signature</label>' +
+          '<canvas id="ceo-sig-canvas" width="420" height="120" style="width:100%;height:120px;background:#fff;border:1px dashed #94a3b8;border-radius:8px;touch-action:none;cursor:crosshair;"></canvas>' +
+          '<button type="button" class="btn btn-secondary btn-xs" id="ceo-sig-clear" style="margin-top:6px;">Clear Signature Pad</button>' +
+        '</div>' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="ceo-sign-name">CEO Full Legal Name</label><input id="ceo-sign-name" class="input" type="text" required value="' + escHtml(defaultCeoName) + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="ceo-sign-title">Official Title</label><input id="ceo-sign-title" class="input" type="text" required value="' + escHtml(defaultCeoTitle) + '" /></div>' +
+        '</div>' +
+        '<div style="font-size:12px;color:var(--text-muted);">Executing notifies &amp; copies <code>daryl@solaristaffing.com</code> and <code>jp@solaristaffing.com</code> once fully signed.</div>' +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-secondary" id="ceo-sign-cancel">Cancel</button>' +
+          '<button type="submit" class="btn btn-primary">✍️ Execute CEO Counter-Signature</button>' +
+        '</div>' +
+      '</form>'
+    );
+
+    var pad = attachSignatureCanvas('ceo-sig-canvas', 'ceo-sig-clear');
+    document.getElementById('ceo-sign-cancel').addEventListener('click', Solari.UI.closeModal);
+    document.getElementById('form-ceo-sign').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var ceoName = document.getElementById('ceo-sign-name').value.trim();
+      var ceoTitle = document.getElementById('ceo-sign-title').value.trim();
+      if (!ceoName) return;
+      var res = Solari.Store.signContractByCeo(cand.id, {
+        ceoSignedBy: ceoName,
+        ceoTitle: ceoTitle,
+        ceoSignatureData: pad.toDataUrl()
+      });
+      if (!res || !res.ok) {
+        return Solari.UI.showToast((res && res.error) || 'Could not execute CEO counter-signature.');
+      }
+      Solari.UI.closeModal();
+      var updated = (Solari.Store.getState().candidates || []).find(function (c) { return c.id === cand.id; });
+      if (updated && updated.stage === 'Hired' && !updated.linkedEmployeeId) {
+        linkAndRedirectHiredCandidate(cand.id);
+      } else {
+        Solari.UI.showToast('CEO signature recorded (' + res.contract.status + ').');
+      }
+      if (res.contract && res.contract.status === 'Signed' && Solari.Store.sendCandidateContractWorkspaceEmail) {
+        Solari.Store.sendCandidateContractWorkspaceEmail(cand.id, Object.assign({}, res.contract, { actionMode: 'fully_executed' }));
+      }
     });
   }
 
@@ -2713,6 +2871,8 @@
           global.prompt('Copy Contractor E-Sign Link:', lnkCand.contract.signingUrl);
         }
       }
+    } else if (action === 'open-ceo-sign-modal') {
+      openCeoSignModal(target.dataset.candId);
     } else if (action === 'onboard-hired-cand') {
       linkAndRedirectHiredCandidate(target.dataset.candId);
     } else if (action === 'emp-remove-att') {
@@ -2965,6 +3125,12 @@
     return m ? decodeURIComponent(m[1]) : '';
   }
 
+  function getPublicSignRoleFromUrl() {
+    if (!global.location || !global.location.search) return '';
+    var m = String(global.location.search).match(/[?&]role=([^&#]+)/);
+    return m ? decodeURIComponent(m[1]).toLowerCase() : '';
+  }
+
   function renderPublicSigningPortal(token) {
     ['auth-gate', 'qa-env-bar', 'app-shell', 'modal-backdrop'].forEach(function (id) {
       var el = document.getElementById(id);
@@ -2983,9 +3149,11 @@
     var esc = function (v) {
       return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     };
+    var urlRole = getPublicSignRoleFromUrl();
+    var isCeoLink = urlRole === 'ceo' || String(token || '').indexOf('ceo-') === 0;
 
     var loadPromise = (global.SOLARI_API_BASE_URL || global.SOLARI_REQUIRE_AUTH === true)
-      ? fetch(((global.SOLARI_API_BASE_URL || '') + '/api/public/contract?token=' + encodeURIComponent(token)))
+      ? fetch(((global.SOLARI_API_BASE_URL || '') + '/api/public/contract?token=' + encodeURIComponent(token) + (isCeoLink ? '&role=ceo' : '')))
           .then(function (r) { return r.json(); })
           .catch(function () { return null; })
       : Promise.resolve(null);
@@ -2995,7 +3163,7 @@
       if (!ctr) {
         var st = Solari.Store.getState();
         var matchCand = (st.candidates || []).find(function (c) {
-          return c && c.contract && (c.contract.signingToken === token || c.contract.id === token);
+          return c && c.contract && (c.contract.signingToken === token || c.contract.ceoSigningToken === token || c.contract.id === token);
         });
         if (matchCand && matchCand.contract) ctr = matchCand.contract;
       }
@@ -3009,20 +3177,41 @@
         return;
       }
 
+      var signerRole = (apiRes && apiRes.signerRole) ? apiRes.signerRole : ((isCeoLink || ctr.ceoSigningToken === token) ? 'ceo' : 'contractor');
+      var reqCeo = ctr.requireCeoSignature !== false;
       var salFmt = Number(ctr.salaryOffered || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       var stipFmt = Number(ctr.internetStipendAmount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       var scopeHtml = String(ctr.engagementScope || getDefaultScopeForWorkflow(ctr.workflowName || ctr.roleTitle, ctr.skillset, ctr.client))
         .split(/\n+/).filter(Boolean).map(function (p) { return '<p style="margin:0 0 8px;">' + esc(p) + '</p>'; }).join('');
-      var isSigned = ctr.status === 'Signed';
+      var isFullyExecuted = ctr.status === 'Signed';
+      var thisPartySigned = signerRole === 'ceo' ? Boolean(ctr.ceoSignedBy) : Boolean(ctr.signedByCandidate);
+
+      var sigSummaryHtml =
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:16px;">' +
+          '<div style="padding:12px 14px;border:1px solid ' + (ctr.ceoSignedBy ? '#a7f3d0' : '#e2e8f0') + ';background:' + (ctr.ceoSignedBy ? '#ecfdf5' : '#fff') + ';border-radius:8px;">' +
+            '<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#475569;">Solari Staffing (CEO Counter-Signature)</div>' +
+            (ctr.ceoSignedBy
+              ? '<div style="margin-top:6px;color:#065f46;font-size:13px;"><strong>✓ ' + esc(ctr.ceoSignedBy) + '</strong> (' + esc(ctr.ceoTitle || 'CEO / Founder') + ')</div>' +
+                (ctr.ceoSignatureData ? '<img src="' + esc(ctr.ceoSignatureData) + '" alt="CEO Signature" style="max-height:42px;margin-top:6px;background:#fff;padding:3px;border:1px solid #cbd5e1;border-radius:4px;" />' : '')
+              : '<div style="margin-top:6px;color:#b45309;font-size:13px;font-weight:600;">' + (reqCeo ? 'Pending CEO Counter-Signature' : 'Optional / Not Required') + '</div>') +
+          '</div>' +
+          '<div style="padding:12px 14px;border:1px solid ' + (ctr.signedByCandidate ? '#a7f3d0' : '#e2e8f0') + ';background:' + (ctr.signedByCandidate ? '#ecfdf5' : '#fff') + ';border-radius:8px;">' +
+            '<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#475569;">Independent Contractor</div>' +
+            (ctr.signedByCandidate
+              ? '<div style="margin-top:6px;color:#065f46;font-size:13px;"><strong>✓ ' + esc(ctr.signedByCandidate) + '</strong></div>' +
+                (ctr.signedSignatureData ? '<img src="' + esc(ctr.signedSignatureData) + '" alt="Contractor Signature" style="max-height:42px;margin-top:6px;background:#fff;padding:3px;border:1px solid #cbd5e1;border-radius:4px;" />' : '')
+              : '<div style="margin-top:6px;color:#b45309;font-size:13px;font-weight:600;">Pending Contractor Signature</div>') +
+          '</div>' +
+        '</div>';
 
       root.innerHTML =
         '<div style="max-width:880px;margin:0 auto;background:#fff;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 10px 30px rgba(15,23,42,0.08);overflow:hidden;">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;padding:18px 28px;border-bottom:3px solid #991b1b;background:#fff;flex-wrap:wrap;gap:12px;">' +
             '<img src="assets/solari-logo.png" alt="Solari Staffing" style="height:54px;width:auto;" />' +
             '<div style="text-align:right;font-size:12.5px;color:#475569;">' +
-              '<strong style="color:#111827;">SOLARI STAFFING PH · E-SIGNATURE PORTAL</strong><br/>' +
+              '<strong style="color:#111827;">SOLARI STAFFING PH · ' + (signerRole === 'ceo' ? 'CEO COUNTER-SIGN PORTAL' : 'E-SIGNATURE PORTAL') + '</strong><br/>' +
               'DTI Registration #8533608 · Effective: ' + esc(ctr.startDate || '') + '<br/>' +
-              'Status: <strong style="color:' + (isSigned ? '#047857' : '#b45309') + ';">' + esc(ctr.status || 'Pending Signature') + '</strong>' +
+              'Status: <strong style="color:' + (isFullyExecuted ? '#047857' : '#b45309') + ';">' + esc(ctr.status || 'Pending Signature') + '</strong>' +
             '</div>' +
           '</div>' +
           '<div style="padding:26px 30px;font-family:Georgia,serif;font-size:14.5px;line-height:1.58;color:#111827;">' +
@@ -3044,17 +3233,29 @@
             '<strong>Non-Solicitation (12 Months) &amp; Data Privacy (RA 10173):</strong> 12-month non-solicitation of Company staff and clients; indefinite confidentiality and Republic Act 10173 compliance under laws of the <strong>Republic of the Philippines</strong>.</p>' +
           '</div>' +
           '<div id="pub-sign-action-box" style="padding:22px 30px;background:#f8fafc;border-top:1px solid #cbd5e1;font-family:system-ui,sans-serif;">' +
-            (isSigned
-              ? '<div style="padding:16px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;color:#065f46;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">' +
+            sigSummaryHtml +
+            (thisPartySigned
+              ? '<div style="padding:16px;background:' + (isFullyExecuted ? '#ecfdf5' : '#eff6ff') + ';border:1px solid ' + (isFullyExecuted ? '#a7f3d0' : '#bfdbfe') + ';border-radius:10px;color:' + (isFullyExecuted ? '#065f46' : '#1e3a8a') + ';display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">' +
                   '<div>' +
-                    '<strong style="font-size:15px;">✓ Agreement Signed &amp; Executed</strong><br/>' +
-                    'Signed by <strong>' + esc(ctr.signedByCandidate) + '</strong>' + (ctr.signedAt ? (' on ' + esc(new Date(ctr.signedAt).toLocaleString())) : '') +
-                    (ctr.signedSignatureData ? ('<div style="margin-top:8px;"><img src="' + esc(ctr.signedSignatureData) + '" alt="Signature" style="max-height:48px;background:#fff;padding:4px;border:1px solid #cbd5e1;border-radius:6px;" /></div>') : '') +
+                    '<strong style="font-size:15px;">' +
+                      (isFullyExecuted
+                        ? '✓ Agreement Fully Executed (Contractor &amp; CEO Signed)'
+                        : (signerRole === 'ceo'
+                            ? '✓ CEO Counter-Signature Recorded · Awaiting Contractor Signature'
+                            : '✓ Contractor Signature Recorded · Pending CEO Counter-Signature')) +
+                    '</strong><br/>' +
+                    '<span style="font-size:12.5px;">' +
+                      (isFullyExecuted
+                        ? 'Both signatures are locked on record and copied to daryl@solaristaffing.com and jp@solaristaffing.com.'
+                        : (signerRole === 'ceo'
+                            ? 'The agreement will become Fully Executed once the contractor completes their e-signature.'
+                            : 'Solari Staffing CEO (jp@solaristaffing.com) &amp; Daryl (daryl@solaristaffing.com) have been notified for counter-signature.')) +
+                    '</span>' +
                   '</div>' +
-                  '<button type="button" id="pub-download-pdf" style="padding:10px 18px;border:none;border-radius:8px;background:#991b1b;color:#fff;font-weight:700;cursor:pointer;">Print / Save Signed PDF</button>' +
+                  '<button type="button" id="pub-download-pdf" style="padding:10px 18px;border:none;border-radius:8px;background:#991b1b;color:#fff;font-weight:700;cursor:pointer;">Print / Save Agreement PDF</button>' +
                 '</div>'
               : '<form id="form-pub-esign" style="display:flex;flex-direction:column;gap:14px;">' +
-                  '<div style="font-weight:700;font-size:15px;color:#0f172a;">Execute Electronic Signature</div>' +
+                  '<div style="font-weight:700;font-size:15px;color:#0f172a;">' + (signerRole === 'ceo' ? 'Execute CEO Counter-Signature (Solari Staffing)' : 'Execute Contractor Electronic Signature') + '</div>' +
                   '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">' +
                     '<div>' +
                       '<label style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:4px;">Draw Signature Here</label>' +
@@ -3062,18 +3263,24 @@
                       '<button type="button" id="pub-sig-clear" style="margin-top:6px;padding:4px 10px;border:1px solid #cbd5e1;background:#fff;border-radius:6px;font-size:11.5px;cursor:pointer;">Clear Pad</button>' +
                     '</div>' +
                     '<div>' +
-                      '<label for="pub-sign-name" style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:4px;">Type Full Legal Name (Required)</label>' +
-                      '<input id="pub-sign-name" type="text" required value="' + esc(ctr.candidateName || '') + '" style="width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;" />' +
+                      '<label for="pub-sign-name" style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:4px;">' + (signerRole === 'ceo' ? 'CEO Full Legal Name (Required)' : 'Type Full Legal Name (Required)') + '</label>' +
+                      '<input id="pub-sign-name" type="text" required value="' + esc(signerRole === 'ceo' ? (ctr.companyRep || 'JP Zapanta') : (ctr.candidateName || '')) + '" style="width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;" />' +
+                      (signerRole === 'ceo'
+                        ? '<label for="pub-sign-title" style="display:block;font-size:12px;font-weight:600;color:#475569;margin:10px 0 4px;">CEO Title</label>' +
+                          '<input id="pub-sign-title" type="text" required value="' + esc(ctr.ceoTitle || 'Chief Executive Officer') + '" style="width:100%;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;" />'
+                        : '') +
                       '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-size:12.5px;color:#334155;cursor:pointer;">' +
                         '<input id="pub-sign-agree" type="checkbox" required style="margin-top:3px;" />' +
-                        '<span>I confirm that I have reviewed this Independent Contractor Agreement and agree to execute it electronically with full legal effect.</span>' +
+                        '<span>' + (signerRole === 'ceo'
+                          ? 'I confirm that I am executing this Independent Contractor Agreement on behalf of Solari Staffing as CEO.'
+                          : 'I confirm that I have reviewed this Independent Contractor Agreement and agree to execute it electronically with full legal effect.') + '</span>' +
                       '</label>' +
                     '</div>' +
                   '</div>' +
                   '<div id="pub-sign-err" style="display:none;padding:8px 12px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:6px;font-size:12.5px;"></div>' +
                   '<div style="display:flex;justify-content:flex-end;gap:10px;">' +
                     '<button type="button" id="pub-preview-pdf" style="padding:10px 16px;border:1px solid #cbd5e1;background:#fff;border-radius:8px;font-weight:600;cursor:pointer;">Preview Printable PDF</button>' +
-                    '<button type="submit" id="pub-sign-submit" style="padding:10px 22px;border:none;border-radius:8px;background:#991b1b;color:#fff;font-weight:700;font-size:14px;cursor:pointer;">Execute &amp; Sign Contract →</button>' +
+                    '<button type="submit" id="pub-sign-submit" style="padding:10px 22px;border:none;border-radius:8px;background:#991b1b;color:#fff;font-weight:700;font-size:14px;cursor:pointer;">' + (signerRole === 'ceo' ? 'Counter-Sign as CEO →' : 'Execute & Sign Contract →') + '</button>' +
                   '</div>' +
                 '</form>') +
           '</div>' +
@@ -3088,44 +3295,7 @@
         previewBtn.addEventListener('click', function () { openFormalContractDocument(ctr); });
       }
 
-      var canvas = document.getElementById('pub-sig-canvas');
-      var hasDrawn = false;
-      if (canvas && canvas.getContext) {
-        var ctx = canvas.getContext('2d');
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = 2.2;
-        ctx.lineCap = 'round';
-        var drawing = false;
-        var getPt = function (ev) {
-          var r = canvas.getBoundingClientRect();
-          return {
-            x: ((ev.clientX - r.left) / (r.width || 1)) * canvas.width,
-            y: ((ev.clientY - r.top) / (r.height || 1)) * canvas.height
-          };
-        };
-        canvas.addEventListener('pointerdown', function (ev) {
-          drawing = true;
-          hasDrawn = true;
-          var p = getPt(ev);
-          ctx.beginPath();
-          ctx.moveTo(p.x, p.y);
-        });
-        canvas.addEventListener('pointermove', function (ev) {
-          if (!drawing) return;
-          var p = getPt(ev);
-          ctx.lineTo(p.x, p.y);
-          ctx.stroke();
-        });
-        global.addEventListener('pointerup', function () { drawing = false; });
-        var clrBtn = document.getElementById('pub-sig-clear');
-        if (clrBtn) {
-          clrBtn.addEventListener('click', function () {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            hasDrawn = false;
-          });
-        }
-      }
-
+      var pad = attachSignatureCanvas('pub-sig-canvas', 'pub-sig-clear');
       var signForm = document.getElementById('form-pub-esign');
       if (signForm) {
         signForm.addEventListener('submit', function (e) {
@@ -3134,29 +3304,35 @@
           var subBtn = document.getElementById('pub-sign-submit');
           var typed = (document.getElementById('pub-sign-name').value || '').trim();
           if (!typed) return;
-          var sigImg = (hasDrawn && canvas) ? canvas.toDataURL('image/png') : '';
+          var ceoTitleEl = document.getElementById('pub-sign-title');
+          var ceoTitleVal = ceoTitleEl ? ceoTitleEl.value.trim() : '';
+          var sigImg = pad.toDataUrl();
           if (subBtn) { subBtn.disabled = true; subBtn.textContent = 'Executing...'; }
+
+          var payload = signerRole === 'ceo'
+            ? { token: token, signerRole: 'ceo', ceoSignedBy: typed, ceoTitle: ceoTitleVal || 'Chief Executive Officer', ceoSignatureData: sigImg }
+            : { token: token, signerRole: 'contractor', signedByCandidate: typed, signedSignatureData: sigImg };
 
           var submitPromise = (global.SOLARI_API_BASE_URL || global.SOLARI_REQUIRE_AUTH === true)
             ? fetch(((global.SOLARI_API_BASE_URL || '') + '/api/public/contract/sign'), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ token: token, signedByCandidate: typed, signedSignatureData: sigImg })
+                body: JSON.stringify(payload)
               }).then(function (r) { return r.json(); })
-            : Promise.resolve(Solari.Store.signContractByToken(token, { signedByCandidate: typed, signedSignatureData: sigImg }));
+            : Promise.resolve(Solari.Store.signContractByToken(token, payload));
 
           submitPromise.then(function (res) {
             if (!res || res.ok === false) {
-              if (subBtn) { subBtn.disabled = false; subBtn.textContent = 'Execute & Sign Contract →'; }
+              if (subBtn) { subBtn.disabled = false; subBtn.textContent = signerRole === 'ceo' ? 'Counter-Sign as CEO →' : 'Execute & Sign Contract →'; }
               if (errBox) { errBox.style.display = 'block'; errBox.textContent = (res && res.error) || 'Failed to record electronic signature.'; }
               return;
             }
             if (Solari.Store && Solari.Store.signContractByToken) {
-              Solari.Store.signContractByToken(token, { signedByCandidate: typed, signedSignatureData: sigImg });
+              Solari.Store.signContractByToken(token, payload);
             }
             renderPublicSigningPortal(token);
           }).catch(function (err) {
-            if (subBtn) { subBtn.disabled = false; subBtn.textContent = 'Execute & Sign Contract →'; }
+            if (subBtn) { subBtn.disabled = false; subBtn.textContent = signerRole === 'ceo' ? 'Counter-Sign as CEO →' : 'Execute & Sign Contract →'; }
             if (errBox) { errBox.style.display = 'block'; errBox.textContent = (err && err.message) || 'Network error while signing.'; }
           });
         });

@@ -696,7 +696,7 @@
       var qaReq = Solari.Store.addRequisition({ title: 'QA Voice Spec', skillset: 'Voice', salaryOffered: 40000, includeInternetStipend: true, internetStipendAmount: 1500 });
       Solari.Store.updateRequisition(qaReq.id, { skillset: 'Non-Voice' });
       var qaCand = Solari.Store.addCandidate({ name: 'Contract Cand', email: 'cc@test.local', reqId: qaReq.id, resumeName: 'cv.pdf' });
-      var ctr = Solari.Store.saveCandidateContract(qaCand.id, { salaryOffered: 40000, signedByCandidate: 'Contract Cand' });
+      var ctr = Solari.Store.saveCandidateContract(qaCand.id, { salaryOffered: 40000, signedByCandidate: 'Contract Cand', ceoSignedBy: 'JP Zapanta' });
       Solari.Store.deleteCandidate(qaCand.id);
       Solari.Store.deleteRequisition(qaReq.id);
 
@@ -823,6 +823,10 @@
       Solari.Store.reviewCandidateExam(atsCand.id, 'Approved', '96%');
       var hireBlockedWithoutCtr = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
       Solari.Store.saveCandidateContract(atsCand.id, { salaryOffered: 38000, signedByCandidate: 'Wave Cand', targetStage: 'Offer' });
+      var hireBlockedWithoutCeo = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
+      var hrBlockedCeoSign = Solari.Store.signContractByCeo(atsCand.id, { ceoSignedBy: 'Not CEO' });
+      Solari.Store.setRolePreview('CEO');
+      var ceoSignWave = Solari.Store.signContractByCeo(atsCand.id, { ceoSignedBy: 'JP Zapanta', ceoTitle: 'CEO / Founder' });
       var hiredOk = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
       var hiredDraft = Solari.Store.getHiredCandidateOnboardDraft(atsCand.id);
       Solari.Store.deleteCandidate(atsCand.id);
@@ -834,6 +838,9 @@
         offerBlocked && offerBlocked.reason === 'contract_required' &&
         intMoved && intMoved.ok &&
         hireBlockedWithoutCtr && hireBlockedWithoutCtr.reason === 'requirements_incomplete' &&
+        hireBlockedWithoutCeo && hireBlockedWithoutCeo.reason === 'requirements_incomplete' &&
+        hrBlockedCeoSign && hrBlockedCeoSign.ok === false &&
+        ceoSignWave && ceoSignWave.ok &&
         hiredOk && hiredOk.ok &&
         hiredDraft && hiredDraft.firstName === 'Wave' && hiredDraft.requirementAttachments.length >= 2
       );
@@ -1014,33 +1021,50 @@
         wave6Ok,
         'skill=' + (hybridReq && hybridReq.skillset) + ',wf=' + (gCtr && gCtr.workflowName));
 
-      // Wave 7 checks: Built-in Tokenized Contractor E-Sign Portal (?sign=token) + Drawn Signature
+      // Wave 7 checks: Dual-Signature E-Sign Portal (Contractor + CEO Counter-Signature) + CC Routing
       Solari.Store.setRolePreview('Admin');
       var signCand = Solari.Store.addCandidate({ name: 'ESign Tester', email: 'esign@test.local', reqId: 'req-1' });
       Solari.Store.moveCandidateStage(signCand.id, 'Interview');
       Solari.Store.attachCandidateExam(signCand.id, { name: 'exam.pdf', score: '95%' });
       Solari.Store.reviewCandidateExam(signCand.id, 'Approved', '95%');
       var signCtr = Solari.Store.saveCandidateContract(signCand.id, { salaryOffered: 34000, targetStage: 'Offer' });
+      var dummySig = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
       var signRes = Solari.Store.signContractByToken(signCtr.signingToken, {
+        signerRole: 'contractor',
         signedByCandidate: 'ESign Tester',
-        signedSignatureData: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+        signedSignatureData: dummySig
       });
-      var signedCandAfter = Solari.Store.getState().candidates.find(function (c) { return c.id === signCand.id; });
+      var midCandAfter = Solari.Store.getState().candidates.find(function (c) { return c.id === signCand.id; });
+      var midStatus = signRes && signRes.contract && signRes.contract.status;
+      var midStage = midCandAfter && midCandAfter.stage;
+      var midCandSig = (signRes && signRes.contract && signRes.contract.signedSignatureData) || '';
       Solari.UI.setView('emp-recruitment');
       var recHtmlSign = document.getElementById('main-content').innerHTML;
+      var ceoRes = Solari.Store.signContractByToken(signCtr.ceoSigningToken, {
+        signerRole: 'ceo',
+        ceoSignedBy: 'JP Zapanta',
+        ceoTitle: 'Chief Executive Officer',
+        ceoSignatureData: dummySig
+      });
+      var signedCandAfter = Solari.Store.getState().candidates.find(function (c) { return c.id === signCand.id; });
       var esignOk = Boolean(
         signCtr && signCtr.signingToken && signCtr.signingUrl.indexOf('sign=') !== -1 &&
-        signRes && signRes.ok && signRes.contract.status === 'Signed' &&
-        signRes.contract.signedSignatureData.indexOf('data:image/png') === 0 &&
+        signCtr.ceoSigningToken && signCtr.ceoSigningUrl.indexOf('role=ceo') !== -1 &&
+        signRes && signRes.ok && midStatus === 'Pending CEO Signature' &&
+        midStage === 'Offer' &&
+        midCandSig.indexOf('data:image/png') === 0 &&
+        ceoRes && ceoRes.ok && ceoRes.contract.status === 'Signed' &&
+        ceoRes.contract.ceoSignatureData.indexOf('data:image/png') === 0 &&
         signedCandAfter && signedCandAfter.stage === 'Hired' &&
         recHtmlSign.indexOf('copy-signing-link') !== -1 &&
+        recHtmlSign.indexOf('open-ceo-sign-modal') !== -1 &&
         Solari.App && typeof Solari.App.renderPublicSigningPortal === 'function'
       );
       Solari.Store.deleteCandidate(signCand.id);
       Solari.Store.setRolePreview(null);
-      check('Built-in Tokenized E-Sign Portal URL, drawn signature capture & auto-Signed/Hired progression pass',
+      check('Dual-Signature E-Sign Portal (Contractor + CEO), drawn signatures, Pending CEO gate & Hired progression pass',
         esignOk,
-        'tok=' + Boolean(signCtr && signCtr.signingToken) + ',signed=' + Boolean(signRes && signRes.contract && signRes.contract.status === 'Signed') + ',stage=' + (signedCandAfter && signedCandAfter.stage));
+        'tok=' + Boolean(signCtr && signCtr.signingToken && signCtr.ceoSigningToken) + ',mid=' + midStatus + ',final=' + (ceoRes && ceoRes.contract && ceoRes.contract.status) + ',stage=' + (signedCandAfter && signedCandAfter.stage));
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
