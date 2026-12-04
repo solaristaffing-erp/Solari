@@ -481,6 +481,7 @@
         { id: 'ch-leadership', slug: 'leadership', name: 'leadership', description: 'Supervisors, Managers, HR, and Leadership coordination', topic: 'Supervisors & Managers+', isPrivate: true, leadOnly: true, source: 'solari', createdAt: Date.now() }
       ],
       chatMessages: [],
+      chatLastRead: {},
       slackImportHistory: [],
       crmStages: ['Lead In', 'Contact Made', 'Proposal Sent', 'Negotiation', 'Won', 'Lost'],
       crmDeals: [],
@@ -1184,6 +1185,7 @@
       chatMessages: [
         { id: 'msg-welcome', channel: 'general', fromId: 'emp-maya', fromName: 'Abigail Rodrigo', fromInitials: 'AR', toId: '', text: 'Welcome to Solari Internal Team Chat! Use this channel for shift handoffs and floor support.', at: Date.now() - 3600000, reactions: [{ emoji: '👋', count: 1, userIds: ['emp-maya'] }], isPinned: true, source: 'solari' }
       ],
+      chatLastRead: {},
       slackImportHistory: [],
       crmStages: crmStages,
       crmDeals: crmDeals,

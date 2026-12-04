@@ -2619,10 +2619,64 @@
       Solari.UI.showToast('Removed workspace entry.');
     } else if (action === 'chat-select-channel') {
       Solari.Views.Employees.selectChatChannel(target.dataset.channel);
+      if (Solari.Store.markChatChannelRead) Solari.Store.markChatChannelRead(target.dataset.channel);
       Solari.UI.renderAll();
     } else if (action === 'chat-select-dm') {
       Solari.Views.Employees.selectChatDm(target.dataset.empId);
+      var dmSelf = Solari.Store.getActiveEmployee();
+      if (dmSelf && target.dataset.empId && Solari.Store.markChatChannelRead) {
+        Solari.Store.markChatChannelRead('dm:' + [dmSelf.id, target.dataset.empId].sort().join('::'));
+      }
       Solari.UI.renderAll();
+    } else if (action === 'chat-popout-window') {
+      if (Solari.UI.requestDesktopNotificationPermission) {
+        Solari.UI.requestDesktopNotificationPermission({ autoOnce: true, silent: true });
+      }
+      Solari.UI.openChatPopoutWindow({
+        channel: target.dataset.channel || '',
+        dmEmpId: target.dataset.dmId || ''
+      });
+    } else if (action === 'chat-float-pip') {
+      if (Solari.UI.requestDesktopNotificationPermission) {
+        Solari.UI.requestDesktopNotificationPermission({ autoOnce: true, silent: true });
+      }
+      Solari.UI.openChatFloatingWindow({
+        channel: target.dataset.channel || '',
+        dmEmpId: target.dataset.dmId || ''
+      });
+    } else if (action === 'chat-install-app') {
+      Solari.UI.installDesktopChatApp();
+    } else if (action === 'chat-enable-desktop-alerts') {
+      Solari.UI.requestDesktopNotificationPermission({ silent: false });
+    } else if (action === 'chat-test-mention') {
+      if (Solari.UI.requestDesktopNotificationPermission) {
+        Solari.UI.requestDesktopNotificationPermission({ autoOnce: true, silent: true });
+      }
+      var simMsg = Solari.Store.triggerTestMentionAlert(target.dataset.channel || 'general');
+      if (simMsg) {
+        Solari.UI.showToast('Simulated @mention alert — check the top banner, left panel badge, and desktop notification.');
+      }
+    } else if (action === 'chat-jump-mention') {
+      var jumpCh = target.dataset.channel || 'general';
+      var jumpFrom = target.dataset.fromId || '';
+      var jumpNotifId = target.dataset.notifId || '';
+      if (jumpNotifId && Solari.Store.dismissChatMentionBanner) {
+        Solari.Store.dismissChatMentionBanner(jumpNotifId);
+      }
+      if (String(jumpCh).indexOf('dm:') === 0 && jumpFrom) {
+        Solari.Views.Employees.selectChatDm(jumpFrom);
+      } else {
+        Solari.Views.Employees.selectChatChannel(jumpCh);
+      }
+      if (Solari.Store.markChatChannelRead) Solari.Store.markChatChannelRead(jumpCh);
+      Solari.UI.setView('emp-chat');
+    } else if (action === 'chat-dismiss-mention-banner') {
+      if (Solari.Store.dismissChatMentionBanner) {
+        Solari.Store.dismissChatMentionBanner(target.dataset.notifId);
+      }
+    } else if (action === 'chat-open-full-erp') {
+      var erpUrl = (global.SOLARI_ENV === 'qa') ? 'qa.html#/emp-chat' : 'index.html#/emp-chat';
+      global.open(erpUrl, '_blank');
     } else if (action === 'chat-open-thread') {
       Solari.Views.Employees.openChatThread(target.dataset.msgId);
       Solari.UI.renderAll();
@@ -2696,6 +2750,9 @@
 
     document.querySelectorAll('.nav-item').forEach(function (btn) {
       btn.addEventListener('click', function () {
+        if (btn.dataset.view === 'emp-chat' && Solari.UI.requestDesktopNotificationPermission) {
+          Solari.UI.requestDesktopNotificationPermission({ autoOnce: true, silent: true });
+        }
         Solari.UI.setView(btn.dataset.view);
       });
     });
@@ -3279,10 +3336,23 @@
       }
     });
 
+    if (Solari.Store.initCrossWindowSync) {
+      Solari.Store.initCrossWindowSync();
+    }
+
     global.addEventListener('hashchange', function () {
       Solari.UI.syncRouteFromHash();
     });
-    Solari.UI.syncRouteFromHash();
+    if (global.SOLARI_CHAT_POPOUT) {
+      if (global.SOLARI_CHAT_INITIAL_DM && Solari.Views && Solari.Views.Employees) {
+        Solari.Views.Employees.selectChatDm(global.SOLARI_CHAT_INITIAL_DM);
+      } else if (global.SOLARI_CHAT_INITIAL_CHANNEL && Solari.Views && Solari.Views.Employees) {
+        Solari.Views.Employees.selectChatChannel(global.SOLARI_CHAT_INITIAL_CHANNEL);
+      }
+      Solari.UI.setView('emp-chat', { skipHash: false });
+    } else {
+      Solari.UI.syncRouteFromHash();
+    }
     Solari.UI.renderAll();
     if (Solari.Auth && typeof Solari.Auth.init === 'function') {
       Solari.Auth.init();

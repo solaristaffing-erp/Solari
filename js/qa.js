@@ -947,6 +947,33 @@
       check('Slack API Importer (channel creation, thread linking, reactions, pins, idempotent dedupe) & Team Chat UI pass',
         slackImporterOk,
         'run1=' + (impRun1.messagesImported || 0) + ',dedupeSkip=' + (impRun2.messagesSkipped || 0) + ',threads=' + (impRun1.threadsLinked || 0) + ',ch=' + (impRun1.channelsAdded || 0));
+
+      // Wave 5 checks: Chat Pop-Out Window, Left-Panel Notifications, Top Mention Banner & Desktop Notification Hooks
+      var testMentionMsg = Solari.Store.triggerTestMentionAlert('general');
+      Solari.UI.setView('home');
+      var navChatPill = document.getElementById('nav-chat-unread');
+      var topMentionBanner = document.getElementById('chat-mention-top-banner');
+      var leftBadgeVisible = Boolean(navChatPill && !navChatPill.hidden && String(navChatPill.textContent || '').indexOf('@') === 0);
+      var topBannerVisible = Boolean(topMentionBanner && topMentionBanner.innerHTML.indexOf('MENTION ALERT') !== -1);
+      Solari.UI.setView('emp-chat');
+      var chatPopHtml = document.getElementById('main-content').innerHTML;
+      var hasPopoutAndLeftNotifs = Boolean(
+        chatPopHtml.indexOf('data-action="chat-popout-window"') !== -1 &&
+        chatPopHtml.indexOf('data-action="chat-float-pip"') !== -1 &&
+        chatPopHtml.indexOf('chat-left-notifs-panel') !== -1 &&
+        chatPopHtml.indexOf('data-action="chat-enable-desktop-alerts"') !== -1
+      );
+      Solari.Store.markChatChannelRead('general');
+      Solari.UI.renderAll();
+      var clearedAfterRead = Boolean(!document.getElementById('chat-mention-top-banner'));
+      var popoutFnsReady = Boolean(
+        typeof Solari.UI.openChatPopoutWindow === 'function' &&
+        typeof Solari.UI.openChatFloatingWindow === 'function' &&
+        typeof Solari.UI.requestDesktopNotificationPermission === 'function'
+      );
+      check('Chat Pop-Out/Floating window, Left-panel mention badge, Top @mention alert banner & Desktop Notification hooks pass',
+        Boolean(testMentionMsg && leftBadgeVisible && topBannerVisible && hasPopoutAndLeftNotifs && clearedAfterRead && popoutFnsReady),
+        'leftBadge=' + leftBadgeVisible + ',topBanner=' + topBannerVisible + ',ui=' + hasPopoutAndLeftNotifs + ',clear=' + clearedAfterRead);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

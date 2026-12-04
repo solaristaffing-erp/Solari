@@ -1,0 +1,21 @@
+{
+  "name": "Solari Team Chat (QA)",
+  "short_name": "Solari Chat",
+  "description": "Standalone internal team chat window for Solari Staffing ERP QA",
+  "start_url": "./qa.html?popout=chat",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#4f46e5",
+  "icons": [
+    {
+      "src": "assets/favicon.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/solari-logo.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

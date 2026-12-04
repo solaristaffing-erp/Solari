@@ -9,6 +9,7 @@
   <link rel="apple-touch-icon" href="assets/solari-logo.png" />
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="qa.css" />
+  <link rel="manifest" href="chat-manifest.json" />
   <script>
     window.SOLARI_ENV = 'qa';
     window.SOLARI_STORAGE_KEY = 'solari_workforce_qa_v1';
@@ -16,9 +17,23 @@
     var isHostedQa = Boolean(window.location && window.location.hostname === 'qa.solaristaffing.net');
     window.SOLARI_REQUIRE_AUTH = isHostedQa;
     window.SOLARI_API_BASE_URL = isHostedQa ? window.location.origin : '';
+    try {
+      var qaParams = new URLSearchParams(window.location.search || '');
+      window.SOLARI_CHAT_POPOUT = qaParams.get('popout') === 'chat';
+      window.SOLARI_CHAT_INITIAL_CHANNEL = qaParams.get('channel') || '';
+      window.SOLARI_CHAT_INITIAL_DM = qaParams.get('dm') || '';
+    } catch (e) {
+      window.SOLARI_CHAT_POPOUT = false;
+    }
   </script>
 </head>
 <body class="qa-mode">
+  <script>
+    if (window.SOLARI_CHAT_POPOUT) {
+      document.body.classList.add('chat-popout-mode');
+      document.title = 'Solari Team Chat · Standalone Window';
+    }
+  </script>
   <!-- QA Clerk Access Gate (active on qa.solaristaffing.net) -->
   <div class="auth-gate" id="auth-gate" hidden>
     <div class="auth-card">
@@ -166,6 +181,7 @@
         <button class="nav-item" data-view="emp-chat" data-group="emp" data-tooltip="Internal Chat">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           <span class="nav-label">Team Chat</span>
+          <span class="nav-pill" id="nav-chat-unread" hidden>0</span>
         </button>
 
         <div class="nav-group-label" data-nav-group="client">Client Management</div>

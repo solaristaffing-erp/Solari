@@ -870,11 +870,20 @@
     return [idA, idB].sort().join('::');
   }
 
-  function formatChatTextHtml(raw) {
+  function formatChatTextHtml(raw, employees) {
     var safe = esc(raw || '');
     safe = safe.replace(/`([^`\n]+)`/g, '<code class="chat-inline-code">$1</code>');
     safe = safe.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
     safe = safe.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+    // Highlight full employee @mentions first (e.g. @Abigail Rodrigo), then single-token @mentions
+    if (Array.isArray(employees) && employees.length) {
+      employees.forEach(function (emp) {
+        if (!emp || !emp.name || emp.name.indexOf(' ') === -1) return;
+        var escapedName = esc(emp.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        var fullRe = new RegExp('(^|\\s)(@' + escapedName + ')(?=[\\s.,!?:;)\'"]|$)', 'gi');
+        safe = safe.replace(fullRe, '$1<span class="chat-mention">$2</span>');
+      });
+    }
     safe = safe.replace(/(^|\s)(@[A-Za-z0-9._-]+)/g, '$1<span class="chat-mention">$2</span>');
     safe = safe.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer" class="chat-link">$1</a>');
     safe = safe.replace(/\n/g, '<br />');
@@ -887,6 +896,7 @@
     var isSelf = m.fromId === active.id;
     var replyList = opts.repliesByParent && opts.repliesByParent[m.id] ? opts.repliesByParent[m.id] : [];
     var canDelete = isSelf || opts.canManage;
+    var isMentioningMe = Array.isArray(m.mentionedIds) && m.mentionedIds.indexOf(active.id) !== -1;
     var initials = m.fromInitials || String(m.fromName || 'TM').split(/\s+/).map(function (p) { return p[0] || ''; }).join('').slice(0, 2).toUpperCase() || 'TM';
 
     var reactionsHtml = (Array.isArray(m.reactions) && m.reactions.length)
@@ -921,17 +931,18 @@
           : '') +
       '</div>';
 
-    return '<div class="chat-bubble' + (isSelf ? ' self' : '') + (m.isPinned && !opts.inThread ? ' pinned' : '') + '">' +
+    return '<div class="chat-bubble' + (isSelf ? ' self' : '') + (m.isPinned && !opts.inThread ? ' pinned' : '') + (isMentioningMe ? ' mentioned-me' : '') + '">' +
       '<div class="chat-msg-row">' +
         '<div class="chat-msg-avatar">' + esc(initials) + '</div>' +
         '<div class="chat-msg-body">' +
           '<div class="chat-meta">' +
             '<strong>' + esc(m.fromName || 'Team Member') + '</strong>' +
             (m.source === 'slack' ? '<span class="chat-slack-badge" title="Imported from Slack API">Slack</span>' : '') +
+            (isMentioningMe ? '<span class="chat-mention-inline-badge">@You</span>' : '') +
             (m.isPinned && !opts.inThread ? '<span class="chat-pin-badge">📌 Pinned</span>' : '') +
             ' · <span class="tabular">' + esc(Solari.Time.formatTimeInZone(m.at || Date.now(), tz, false)) + '</span>' +
           '</div>' +
-          '<div class="chat-text">' + formatChatTextHtml(m.text) + '</div>' +
+          '<div class="chat-text">' + formatChatTextHtml(m.text, opts.allEmps) + '</div>' +
           reactionsHtml +
           threadBarHtml +
         '</div>' +
@@ -947,6 +958,12 @@
     var canLead = Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp();
     var canManage = Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp();
     var canImportSlack = Boolean(Solari.SlackImporter) && (canLead || global.SOLARI_ENV === 'qa');
+    var isPopout = Boolean(global.SOLARI_CHAT_POPOUT);
+    var notifPerm = (Solari.UI && Solari.UI.getDesktopNotificationPermission) ? Solari.UI.getDesktopNotificationPermission() : 'default';
+    var canInstallApp = Boolean(Solari.UI && Solari.UI.canInstallDesktopChat && Solari.UI.canInstallDesktopChat());
+    var unreadSummary = (Solari.Store.getChatUnreadSummary)
+      ? Solari.Store.getChatUnreadSummary(active.id)
+      : { totalUnread: 0, totalMentions: 0, byChannel: {}, activeMentionAlerts: [], chatNotifications: [] };
 
     var channels = (state.chatChannels || []).filter(function (c) {
       if (!c) return false;
@@ -1009,11 +1026,16 @@
     var channelButtonsHtml = channels.map(function (c) {
       var sel = !dmPeer && activeChannelKey === c.slug;
       var cnt = msgCountByChannel[c.slug] || 0;
-      return '<button type="button" class="chat-channel-btn' + (sel ? ' active' : '') + '" data-action="chat-select-channel" data-channel="' + esc(c.slug) + '">' +
+      var chUnread = (unreadSummary.byChannel && unreadSummary.byChannel[c.slug]) || { unread: 0, mentions: 0 };
+      return '<button type="button" class="chat-channel-btn' + (sel ? ' active' : '') + (chUnread.unread > 0 && !sel ? ' has-unread' : '') + '" data-action="chat-select-channel" data-channel="' + esc(c.slug) + '">' +
         '<span class="chat-ch-prefix">' + (c.isPrivate ? '🔒' : '#') + '</span>' +
         '<span class="chat-ch-name">' + esc(c.name) + '</span>' +
         (c.source === 'slack' ? '<span class="chat-slack-mini" title="Imported from Slack">S</span>' : '') +
-        (cnt > 0 ? '<span class="chat-ch-count tabular">' + cnt + '</span>' : '') +
+        (chUnread.mentions > 0 && !sel
+          ? '<span class="chat-mention-pill tabular">@' + chUnread.mentions + '</span>'
+          : (chUnread.unread > 0 && !sel
+            ? '<span class="chat-unread-pill tabular">' + chUnread.unread + '</span>'
+            : (cnt > 0 ? '<span class="chat-ch-count tabular">' + cnt + '</span>' : ''))) +
       '</button>';
     }).join('');
 
@@ -1022,17 +1044,43 @@
       var sel = dmPeer && dmPeer.id === e.id;
       var dmKey = 'dm:' + getDmChannelId(active.id, e.id);
       var cnt = msgCountByChannel[dmKey] || 0;
-      return '<button type="button" class="chat-channel-btn' + (sel ? ' active' : '') + '" data-action="chat-select-dm" data-emp-id="' + esc(e.id) + '">' +
+      var dmUnread = (unreadSummary.byChannel && unreadSummary.byChannel[dmKey]) || { unread: 0, mentions: 0 };
+      return '<button type="button" class="chat-channel-btn' + (sel ? ' active' : '') + (dmUnread.unread > 0 && !sel ? ' has-unread' : '') + '" data-action="chat-select-dm" data-emp-id="' + esc(e.id) + '">' +
         '<span class="dot" style="background:' + (isOpen ? 'var(--emerald)' : '#94a3b8') + '; display:inline-block; width:8px; height:8px; border-radius:999px; margin-right:6px; flex-shrink:0;"></span>' +
         '<span class="chat-ch-name">' + esc(e.name) + '</span>' +
-        (cnt > 0 ? '<span class="chat-ch-count tabular">' + cnt + '</span>' : '') +
+        (dmUnread.unread > 0 && !sel
+          ? '<span class="chat-mention-pill tabular">' + dmUnread.unread + '</span>'
+          : (cnt > 0 ? '<span class="chat-ch-count tabular">' + cnt + '</span>' : '')) +
       '</button>';
     }).join('');
+
+    var recentChatNotifs = (unreadSummary.chatNotifications || []).slice(0, 5);
+    var leftNotifsHtml = '' +
+      '<div class="chat-left-notifs" id="chat-left-notifs-panel">' +
+        '<div class="chat-sidebar-head">' +
+          '<div class="field-label" style="margin:0;">Notifications' + (unreadSummary.totalMentions > 0 ? ' <span class="chat-mention-pill tabular">@' + unreadSummary.totalMentions + '</span>' : '') + '</div>' +
+          '<button type="button" class="chat-desktop-pill ' + (notifPerm === 'granted' ? 'on' : (notifPerm === 'denied' ? 'blocked' : 'off')) + '" data-action="chat-enable-desktop-alerts" title="Activate or check OS desktop notifications">' +
+            (notifPerm === 'granted' ? '🔔 Desktop ON' : (notifPerm === 'denied' ? '🔕 Blocked' : '🔔 Enable Alerts')) +
+          '</button>' +
+        '</div>' +
+        (recentChatNotifs.length
+          ? '<div class="chat-left-notif-list">' +
+              recentChatNotifs.map(function (n) {
+                var chTag = String(n.chatChannel || 'general').indexOf('dm:') === 0 ? 'DM' : ('#' + (n.chatChannel || 'general'));
+                return '<button type="button" class="chat-left-notif-item' + (!n.read ? ' unread' : '') + '" data-action="chat-jump-mention" data-notif-id="' + esc(n.id) + '" data-channel="' + esc(n.chatChannel || 'general') + '" data-from-id="' + esc(n.fromId || '') + '">' +
+                  '<div class="chat-left-notif-head"><strong>' + esc(n.fromName || 'Teammate') + '</strong> <span class="chat-left-notif-ch">' + esc(chTag) + '</span></div>' +
+                  '<div class="chat-left-notif-msg">' + esc(n.message || '') + '</div>' +
+                '</button>';
+              }).join('') +
+            '</div>'
+          : '<div class="chat-left-notif-empty">No @mentions or DM alerts yet.</div>') +
+      '</div>';
 
     var msgsHtml = visibleMessages.map(function (m) {
       return renderSingleChatMessage(m, {
         active: active,
         tz: tz,
+        allEmps: allEmps,
         canManage: canManage,
         repliesByParent: repliesByParent,
         inThread: false
@@ -1051,11 +1099,11 @@
             '<button type="button" class="btn btn-ghost btn-xs" data-action="chat-close-thread">✕ Close</button>' +
           '</div>' +
           '<div class="chat-thread-drawer-scroll">' +
-            renderSingleChatMessage(threadParent, { active: active, tz: tz, canManage: canManage, inThread: true }) +
+            renderSingleChatMessage(threadParent, { active: active, tz: tz, allEmps: allEmps, canManage: canManage, inThread: true }) +
             '<div class="chat-thread-sep"><span>Replies</span></div>' +
             (threadReplies.length
               ? threadReplies.map(function (r) {
-                  return renderSingleChatMessage(r, { active: active, tz: tz, canManage: canManage, inThread: true });
+                  return renderSingleChatMessage(r, { active: active, tz: tz, allEmps: allEmps, canManage: canManage, inThread: true });
                 }).join('')
               : '<div class="muted" style="font-size:12px; padding:8px 4px;">No replies yet. Start the thread below.</div>') +
           '</div>' +
@@ -1067,27 +1115,64 @@
       : '';
 
     var lastImport = (state.slackImportHistory || [])[0];
+    var popoutDataAttrs = dmPeer
+      ? (' data-dm-id="' + esc(dmPeer.id) + '"')
+      : (' data-channel="' + esc(activeChannelKey) + '"');
+
+    var headerHtml = isPopout
+      ? '<div class="chat-popout-bar">' +
+          '<div class="chat-popout-brand">' +
+            '<div class="chat-msg-avatar" style="width:26px;height:26px;font-size:11px;">S</div>' +
+            '<div><strong>Solari Team Chat</strong> <span class="status-pill status-in" style="font-size:10.5px; padding:1px 7px;">Standalone Window</span></div>' +
+          '</div>' +
+          '<div class="chat-popout-actions">' +
+            '<span class="muted" style="font-size:12px;">' + esc(active.name) + '</span>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="chat-enable-desktop-alerts">' +
+              (notifPerm === 'granted' ? '🔔 Desktop ON' : '🔔 Enable Desktop') +
+            '</button>' +
+            (global.SOLARI_ENV === 'qa'
+              ? '<button type="button" class="btn btn-secondary btn-xs" data-action="chat-test-mention" data-channel="' + esc(activeChannelKey) + '">@ Test Mention</button>'
+              : '') +
+            (canInstallApp
+              ? '<button type="button" class="btn btn-secondary btn-xs" data-action="chat-install-app">⬇ Install Desktop App</button>'
+              : '') +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="chat-float-pip"' + popoutDataAttrs + ' title="Float always-on-top outside browser tab">📌 Float On Top</button>' +
+            (canImportSlack
+              ? '<button type="button" class="btn btn-primary btn-xs" data-action="slack-open-modal">⚡ Slack Import</button>'
+              : '') +
+            '<button type="button" class="btn btn-ghost btn-xs" data-action="chat-open-full-erp">Open Full ERP ↗</button>' +
+          '</div>' +
+        '</div>'
+      : '<div class="page-header">' +
+          '<div>' +
+            '<h1 class="page-title">Employee Management · Internal Chat</h1>' +
+            '<p class="page-subtitle">Real-time team channels, threads, pins, desktop alerts &amp; Slack migration</p>' +
+          '</div>' +
+          '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+            (lastImport
+              ? '<span class="status-pill status-in" title="Last Slack API import">⚡ Slack: ' + esc(lastImport.workspaceName) + '</span>'
+              : '') +
+            '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-popout-window"' + popoutDataAttrs + ' title="Open Team Chat in a dedicated standalone window">↗ Pop Out Window</button>' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-float-pip"' + popoutDataAttrs + ' title="Float Team Chat always-on-top outside the browser">📌 Float Outside Browser</button>' +
+            (canInstallApp
+              ? '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-install-app" title="Install Solari Team Chat as a standalone desktop app">⬇ Install Desktop App</button>'
+              : '') +
+            (global.SOLARI_ENV === 'qa'
+              ? '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-test-mention" data-channel="' + esc(activeChannelKey) + '" title="Simulate an incoming @mention alert (QA)">@ Test Mention Alert</button>'
+              : '') +
+            '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-open-new-channel">+ New Channel</button>' +
+            (canImportSlack
+              ? '<button type="button" class="btn btn-primary btn-sm" data-action="slack-open-modal">⚡ Import from Slack API</button>'
+              : '') +
+          '</div>' +
+        '</div>';
 
     return '' +
-      '<div class="page-header">' +
-        '<div>' +
-          '<h1 class="page-title">Employee Management · Internal Chat</h1>' +
-          '<p class="page-subtitle">Real-time team channels, threads, pins &amp; Slack migration for floor coordination and HR follow-ups</p>' +
-        '</div>' +
-        '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
-          (lastImport
-            ? '<span class="status-pill status-in" title="Last Slack API import">⚡ Slack: ' + esc(lastImport.workspaceName) + '</span>'
-            : '') +
-          '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-open-new-channel">+ New Channel</button>' +
-          (canImportSlack
-            ? '<button type="button" class="btn btn-primary btn-sm" data-action="slack-open-modal">⚡ Import from Slack API</button>'
-            : '') +
-        '</div>' +
-      '</div>' +
-
+      headerHtml +
       '<div class="chat-layout' + (threadParent ? ' has-thread' : '') + '">' +
         '<aside class="card chat-sidebar">' +
-          '<div class="chat-sidebar-head">' +
+          leftNotifsHtml +
+          '<div class="chat-sidebar-head" style="margin-top:10px;">' +
             '<div class="field-label" style="margin:0;">Channels (' + channels.length + ')</div>' +
             '<button type="button" class="btn-ghost btn-xs" data-action="chat-open-new-channel" title="Create channel">+</button>' +
           '</div>' +
@@ -1112,7 +1197,7 @@
             (msgsHtml || '<div class="empty-state">' + (chatUi.pinsOnly ? 'No pinned messages in ' + esc(activeTitle) + '.' : (searchQ ? 'No messages matched "' + esc(chatUi.search) + '".' : 'No messages in ' + esc(activeTitle) + ' yet. Say hello!')) + '</div>') +
           '</div>' +
           '<form id="form-emp-chat" class="chat-compose" data-channel="' + esc(activeChannelKey) + '" data-to-id="' + esc(dmPeer ? dmPeer.id : '') + '">' +
-            '<input id="chat-msg-input" class="input" type="text" placeholder="Message ' + esc(activeTitle) + '..." autocomplete="off" required />' +
+            '<input id="chat-msg-input" class="input" type="text" placeholder="Message ' + esc(activeTitle) + ' (use @name to mention)..." autocomplete="off" required />' +
             '<button type="submit" class="btn btn-primary btn-sm">Send</button>' +
           '</form>' +
         '</section>' +
