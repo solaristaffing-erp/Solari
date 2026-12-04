@@ -982,7 +982,7 @@
         Boolean(testMentionMsg && leftBadgeVisible && topBannerVisible && hasPopoutAndLeftNotifs && clearedAfterRead && popoutFnsReady),
         'leftBadge=' + leftBadgeVisible + ',topBanner=' + topBannerVisible + ',ui=' + hasPopoutAndLeftNotifs + ',clear=' + clearedAfterRead);
 
-      // Wave 6 checks: Slack -> ERP Employee Sync (idempotent) & Add/Remove Users in Channels
+      // Wave 7 checks: Slack -> ERP Employee Sync (idempotent) & Add/Remove Users in Channels
       var demoForSync = Solari.SlackImporter.buildDemoSlackData();
       var empBeforeSync = (Solari.Store.getState().employees || []).length;
       var syncRun1 = Solari.Store.syncEmployeesFromSlack(demoForSync.users, { workspaceName: 'QA Slack Sync' });
@@ -999,7 +999,7 @@
       var modalMemHtml = Solari.Views.Employees.renderChannelMembersModalHtml('qa-collab-room', '');
       Solari.UI.setView('emp-directory');
       var dirWithSlackBtn = document.getElementById('main-content').innerHTML.indexOf('data-action="slack-open-emp-sync"') !== -1;
-      var wave6Ok = Boolean(
+      var wave7Ok = Boolean(
         syncRun1.ok && syncRun1.createdCount >= 2 &&
         (Solari.Store.getState().employees || []).length >= empBeforeSync + 2 &&
         syncRun2.ok && syncRun2.createdCount === 0 &&
@@ -1011,9 +1011,8 @@
         dirWithSlackBtn
       );
       check('Slack -> ERP Employee Sync (idempotent) & Add/Remove Channel Members pass',
-        wave6Ok,
+        wave7Ok,
         'created=' + (syncRun1.createdCount || 0) + ',reRunNew=' + (syncRun2.createdCount || 0) + ',added=' + (addMemRes.addedCount || 0) + ',dirBtn=' + dirWithSlackBtn);
-
       // Wave 6 checks: Requisition Hybrid skill + assigned workflow & Google Doc/Email Option A contract delivery tracking
       Solari.Store.setRolePreview('Admin');
       var hybridReq = Solari.Store.addRequisition({
