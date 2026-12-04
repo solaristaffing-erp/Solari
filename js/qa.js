@@ -1096,6 +1096,44 @@
       check('Dual-Signature E-Sign Portal (Contractor + CEO), drawn signatures, Pending CEO gate & Hired progression pass',
         esignOk,
         'tok=' + Boolean(signCtr && signCtr.signingToken && signCtr.ceoSigningToken) + ',mid=' + midStatus + ',final=' + (ceoRes && ceoRes.contract && ceoRes.contract.status) + ',stage=' + (signedCandAfter && signedCandAfter.stage));
+      // Wave 8 checks: Announcement Board category toggles (ERP Releases, Memos, General Announcement, Message from the CEO)
+      Solari.Store.setRolePreview('Admin');
+      var expectedBoards = ['ERP Releases', 'Memos', 'General Announcement', 'Message from the CEO'];
+      var hasAllBoards = Boolean(
+        Solari.Views.Home && Array.isArray(Solari.Views.Home.ANNOUNCEMENT_BOARDS) &&
+        expectedBoards.every(function (b) { return Solari.Views.Home.ANNOUNCEMENT_BOARDS.indexOf(b) !== -1; })
+      );
+      var aRel = Solari.Store.addAnnouncement({ category: 'ERP Releases', pinned: true, title: 'QA Board Rel Item', body: 'Release note item' });
+      var aMemo = Solari.Store.addAnnouncement({ category: 'Memos', pinned: false, title: 'QA Board Memo Item', body: 'Memo note item' });
+      var aLegacy = Solari.Store.addAnnouncement({ category: 'WFM Policy', pinned: false, title: 'QA Legacy Policy Item', body: 'Maps to Memos' });
+      var aGen = Solari.Store.addAnnouncement({ category: 'General Announcement', pinned: false, title: 'QA Board Gen Item', body: 'General note item' });
+      var aCeo = Solari.Store.addAnnouncement({ category: 'Message from the CEO', pinned: true, title: 'QA Board CEO Item', body: 'CEO note item' });
+
+      Solari.Views.Home.setAnnouncementBoard('All');
+      Solari.UI.setView('home');
+      var homeAllHtml = document.getElementById('main-content').innerHTML;
+      var hasToggleBtns = expectedBoards.every(function (b) {
+        return homeAllHtml.indexOf('data-action="home-ann-board"') !== -1 && homeAllHtml.indexOf('data-board="' + b + '"') !== -1;
+      });
+
+      Solari.Views.Home.setAnnouncementBoard('ERP Releases');
+      Solari.UI.renderAll();
+      var homeRelHtml = document.getElementById('main-content').innerHTML;
+      var relFilteredOk = homeRelHtml.indexOf('QA Board Rel Item') !== -1 && homeRelHtml.indexOf('QA Board CEO Item') === -1 && homeRelHtml.indexOf('QA Board Memo Item') === -1;
+
+      Solari.Views.Home.setAnnouncementBoard('Memos');
+      Solari.UI.renderAll();
+      var homeMemoHtml = document.getElementById('main-content').innerHTML;
+      var memoFilteredOk = homeMemoHtml.indexOf('QA Board Memo Item') !== -1 && homeMemoHtml.indexOf('QA Legacy Policy Item') !== -1 && homeMemoHtml.indexOf('QA Board Gen Item') === -1;
+
+      Solari.Views.Home.setAnnouncementBoard('All');
+      [aRel, aMemo, aLegacy, aGen, aCeo].forEach(function (item) {
+        if (item && item.id) Solari.Store.deleteAnnouncement(item.id);
+      });
+      Solari.Store.setRolePreview(null);
+      check('Announcement Board toggles (ERP Releases, Memos, General Announcement, Message from the CEO) filter cleanly',
+        Boolean(hasAllBoards && hasToggleBtns && relFilteredOk && memoFilteredOk),
+        'boards=' + hasAllBoards + ',btns=' + hasToggleBtns + ',relFilter=' + relFilteredOk + ',memoFilter=' + memoFilteredOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

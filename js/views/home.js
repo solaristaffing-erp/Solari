@@ -3,6 +3,24 @@
 
   var Solari = (global.Solari = global.Solari || {});
   var selectedDateKey = null;
+  var ANNOUNCEMENT_BOARDS = ['ERP Releases', 'Memos', 'General Announcement', 'Message from the CEO'];
+  var selectedAnnBoard = 'All';
+
+  function normalizeAnnouncementBoard(cat) {
+    var raw = String(cat || '').trim();
+    var lc = raw.toLowerCase();
+    if (lc === 'erp releases' || lc.indexOf('release') !== -1) return 'ERP Releases';
+    if (lc === 'memos' || lc === 'memo' || lc.indexOf('policy') !== -1 || lc.indexOf('compliance') !== -1 || lc.indexOf('operations') !== -1 || lc === 'hr & compliance' || lc === 'wfm policy' || lc === 'client operations') return 'Memos';
+    if (lc === 'message from the ceo' || lc.indexOf('ceo') !== -1 || lc.indexOf('executive') !== -1) return 'Message from the CEO';
+    return 'General Announcement';
+  }
+
+  function boardPillClass(board) {
+    if (board === 'ERP Releases') return 'status-billable';
+    if (board === 'Memos') return 'status-break';
+    if (board === 'Message from the CEO') return 'status-pto';
+    return 'status-in';
+  }
 
   function esc(str) {
     return String(str == null ? '' : str)
@@ -115,10 +133,37 @@
       '</div>';
 
     // Announcements
-    var annList = (state.announcements || []).slice().sort(function (a, b) {
-      return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+    var allAnns = (state.announcements || []).slice().sort(function (a, b) {
+      var pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+      if (pinDiff !== 0) return pinDiff;
+      var dkDiff = String(b.dateKey || '').localeCompare(String(a.dateKey || ''));
+      if (dkDiff !== 0) return dkDiff;
+      return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
     });
+    var boardCounts = { All: allAnns.length };
+    ANNOUNCEMENT_BOARDS.forEach(function (b) { boardCounts[b] = 0; });
+    allAnns.forEach(function (a) {
+      var nb = normalizeAnnouncementBoard(a && a.category);
+      boardCounts[nb] = (boardCounts[nb] || 0) + 1;
+    });
+    var boardFilterOptions = ['All'].concat(ANNOUNCEMENT_BOARDS);
+    if (boardFilterOptions.indexOf(selectedAnnBoard) === -1) selectedAnnBoard = 'All';
+
+    var annTogglesHtml =
+      '<div id="home-ann-toggles" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px;">' +
+        boardFilterOptions.map(function (b) {
+          var isActive = selectedAnnBoard === b;
+          var count = boardCounts[b] || 0;
+          return '<button type="button" class="btn btn-xs ' + (isActive ? 'btn-primary' : 'btn-secondary') + '" data-action="home-ann-board" data-board="' + esc(b) + '">' + esc(b) + ' (' + count + ')</button>';
+        }).join('') +
+      '</div>';
+
+    var annList = selectedAnnBoard === 'All'
+      ? allAnns
+      : allAnns.filter(function (ann) { return normalizeAnnouncementBoard(ann && ann.category) === selectedAnnBoard; });
+
     var annHtml = annList.map(function (ann) {
+      var board = normalizeAnnouncementBoard(ann && ann.category);
       var mentionTags = Array.isArray(ann.mentions) && ann.mentions.length
         ? '<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;">' +
             ann.mentions.map(function (m) {
@@ -128,8 +173,8 @@
         : '';
       return '<div style="padding:12px; border:1px solid var(--border); border-radius:10px; background:var(--surface-subtle);">' +
         '<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; margin-bottom:4px; flex-wrap:wrap;">' +
-          '<span class="status-pill ' + (ann.pinned ? 'status-billable' : 'status-out') + '" style="font-size:11px;">' +
-            (ann.pinned ? 'Pinned · ' : '') + esc(ann.category) +
+          '<span class="status-pill ' + boardPillClass(board) + '" style="font-size:11px;">' +
+            (ann.pinned ? 'Pinned · ' : '') + esc(board) +
           '</span>' +
           '<div style="display:flex; align-items:center; gap:6px;">' +
             '<span class="tabular" style="font-size:11.5px; color:var(--text-muted);">' + esc(ann.dateKey) + '</span>' +
@@ -140,11 +185,11 @@
           '</div>' +
         '</div>' +
         '<div style="font-weight:700; font-size:13.5px;">' + esc(ann.title) + '</div>' +
-        '<div style="font-size:12.5px; color:var(--text-secondary); margin-top:3px;">' + esc(ann.body) + '</div>' +
+        '<div style="font-size:12.5px; color:var(--text-secondary); margin-top:4px; white-space:pre-line; line-height:1.5;">' + esc(ann.body) + '</div>' +
         mentionTags +
         '<div style="font-size:11.5px; color:var(--text-muted); margin-top:6px;">Posted by ' + esc(ann.author) + (ann.editedBy ? ' · Edited by ' + esc(ann.editedBy) : '') + '</div>' +
       '</div>';
-    }).join('') || '<div class="empty-state">No announcements posted yet.</div>';
+    }).join('') || '<div class="empty-state">' + (selectedAnnBoard === 'All' ? 'No announcements posted yet.' : ('No posts in "' + esc(selectedAnnBoard) + '" yet.')) + '</div>';
 
     // Client Tools Quick-Links
     var toolsHtml = (state.clientTools || []).map(function (t) {
@@ -251,6 +296,7 @@
               '<h2 class="card-title">Announcement Board</h2>' +
               (canPostAnnouncement ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-announcement-modal">+ Post Memo</button>' : '') +
             '</div>' +
+            annTogglesHtml +
             '<div style="display:flex; flex-direction:column; gap:10px;">' + annHtml + '</div>' +
           '</div>' +
 
@@ -310,6 +356,10 @@
   Solari.Views.Home = {
     render: renderHome,
     updateTicks: updateTicks,
-    selectDate: function (dk) { selectedDateKey = dk; }
+    selectDate: function (dk) { selectedDateKey = dk; },
+    setAnnouncementBoard: function (b) { selectedAnnBoard = b || 'All'; },
+    getAnnouncementBoard: function () { return selectedAnnBoard; },
+    normalizeBoard: normalizeAnnouncementBoard,
+    ANNOUNCEMENT_BOARDS: ANNOUNCEMENT_BOARDS
   };
 })(window);
