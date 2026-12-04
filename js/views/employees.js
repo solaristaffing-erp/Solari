@@ -494,6 +494,9 @@
             '<button type="button" class="am-tab' + (tab === 'comp' ? ' active' : '') + '" data-action="emp-subtab" data-tab="comp">Compensation Requests</button>' +
             '<button type="button" class="am-tab' + (tab === 'audit' ? ' active' : '') + '" data-action="emp-subtab" data-tab="audit">ESS Self-Service Audit Trail</button>' +
           '</div>' +
+          (Boolean(Solari.SlackImporter) && (Solari.Store.hasPermission('add_users') || global.SOLARI_ENV === 'qa')
+            ? '<button type="button" class="btn btn-secondary btn-sm" data-action="slack-open-emp-sync">⚡ Sync from Slack</button>'
+            : '') +
           (Solari.Store.hasPermission('add_users')
             ? '<button type="button" class="btn btn-primary btn-sm" data-view-jump="emp-add">+ Hire new employee</button>'
             : '') +
@@ -772,6 +775,7 @@
         '</div>' +
         '<div style="font-weight:700; font-size:14.5px; margin-top:4px;">' + esc(r.title) + '</div>' +
         '<div class="kpi-meta">' + esc(r.client) + ' · ' + esc(r.location) + '</div>' +
+        (r.assignedWorkflow ? '<div class="kpi-meta" style="margin-top:2px;">Assigned Workflow: <strong>' + esc(r.assignedWorkflow) + '</strong></div>' : '') +
         '<div class="kpi-meta tabular" style="margin-top:4px;">Salary: <strong>' + esc(salaryStr) + '</strong>' +
           (r.includeInternetStipend ? ' · +Internet Stipend (' + esc(formatPhp(r.internetStipendAmount || 1500)) + ')' : '') +
         '</div>' +
@@ -811,7 +815,24 @@
           '<div style="font-size:11.5px; color:var(--text-secondary);">' + esc(c.interviewStatus) + '</div>' +
           (c.resumeName ? '<div style="font-size:11px; color:var(--primary); margin-top:2px;">📎 Resume: ' + esc(c.resumeName) + '</div>' : '') +
           (c.examAttachmentName ? '<div style="font-size:11px; color:var(--emerald); margin-top:2px;">📝 Exam: ' + esc(c.examAttachmentName) + '</div>' : '') +
-          '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">' + examBadge + ctrBadge + '</div>' +
+          (c.contract && c.contract.googleDocUrl
+            ? '<div style="font-size:11px; margin-top:3px;"><a href="' + esc(c.contract.googleDocUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:var(--primary); text-decoration:underline;">📄 Google Doc ↗</a></div>'
+            : '') +
+          (c.contract && c.contract.signingUrl
+            ? '<div style="font-size:11px; margin-top:2px;"><a href="' + esc(c.contract.signingUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:#991b1b; text-decoration:underline;">✍️ Contractor Sign (' + (c.contract.signedByCandidate ? 'Signed ✓' : 'Pending') + ') ↗</a></div>'
+            : '') +
+          (c.contract && c.contract.requireCeoSignature !== false && c.contract.ceoSigningUrl && Solari.Store.isAdminOrCeo()
+            ? '<div style="font-size:11px; margin-top:2px;"><a href="' + esc(c.contract.ceoSigningUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:#1e40af; text-decoration:underline;">👑 CEO Sign Link (' + (c.contract.ceoSignedBy ? 'Signed ✓' : 'Pending') + ') ↗</a></div>'
+            : '') +
+          '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">' + examBadge + ctrBadge +
+            (c.contract && c.contract.requireCeoSignature !== false
+              ? '<span class="status-pill ' + (c.contract.signedByCandidate ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10px;">Cand ' + (c.contract.signedByCandidate ? '✓' : 'Pending') + '</span>' +
+                '<span class="status-pill ' + (c.contract.ceoSignedBy ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10px;">CEO ' + (c.contract.ceoSignedBy ? '✓' : 'Pending') + '</span>'
+              : '') +
+            (c.contract && c.contract.emailStatus
+              ? '<span class="status-pill ' + (String(c.contract.emailStatus).indexOf('Sent') === 0 ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10px;">Email: ' + esc(c.contract.emailStatus) + '</span>'
+              : '') +
+          '</div>' +
           (c.linkedEmployeeId
             ? '<div style="margin-top:4px;"><span class="status-pill status-in" style="font-size:10.5px;">✓ Linked in Employee Directory</span></div>'
             : '') +
@@ -825,6 +846,15 @@
                   ? '<button type="button" class="btn btn-emerald btn-xs" data-action="cand-approve-exam" data-cand-id="' + esc(c.id) + '">Approve Exam</button>'
                   : '') +
                 '<button type="button" class="btn btn-secondary btn-xs" data-action="open-contract-modal" data-cand-id="' + esc(c.id) + '">' + (c.contract && c.contract.status === 'Signed' ? 'View Contract' : 'Contract Form') + '</button>' +
+                (c.contract && !c.contract.ceoSignedBy && c.contract.requireCeoSignature !== false && Solari.Store.isAdminOrCeo()
+                  ? '<button type="button" class="btn btn-primary btn-xs" data-action="open-ceo-sign-modal" data-cand-id="' + esc(c.id) + '" title="Counter-Sign Contract as CEO">✍️ CEO Sign</button>'
+                  : '') +
+                (c.contract
+                  ? '<button type="button" class="btn btn-secondary btn-xs" data-action="send-contract-google" data-cand-id="' + esc(c.id) + '" title="Create Google Doc & send E-Sign Email">' + (c.contract.emailStatus && String(c.contract.emailStatus).indexOf('Sent') === 0 ? 'Resend E-Sign Email' : 'Send E-Sign Email') + '</button>'
+                  : '') +
+                (c.contract && c.contract.signingUrl
+                  ? '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-signing-link" data-cand-id="' + esc(c.id) + '" title="Copy Contractor E-Sign Link">Copy E-Sign Link</button>'
+                  : '') +
                 (c.stage === 'Hired' && !c.linkedEmployeeId && allReqMet
                   ? '<button type="button" class="btn btn-emerald btn-xs" data-action="onboard-hired-cand" data-cand-id="' + esc(c.id) + '">Add Employee →</button>'
                   : '') +
@@ -847,7 +877,8 @@
           '<p class="page-subtitle">Open job requisitions, skillset &amp; stipend packages, resumes, contracts &amp; candidate stages</p>' +
         '</div>' +
         (canManage
-          ? '<div style="display:flex; gap:8px;">' +
+          ? '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="open-contract-bridge-setup">⚙ Google Docs &amp; Email Setup</button>' +
               '<button type="button" class="btn btn-secondary btn-sm" data-action="open-req-modal">+ New Requisition</button>' +
               '<button type="button" class="btn btn-primary btn-sm" data-action="open-cand-modal">+ Add Candidate</button>' +
             '</div>'
@@ -893,6 +924,12 @@
   function renderSingleChatMessage(m, opts) {
     var active = opts.active;
     var tz = opts.tz;
+    if (m.isSystem) {
+      return '<div class="chat-system-msg">' +
+        '<span>👥 ' + esc(m.text) + '</span>' +
+        '<span class="muted tabular">' + esc(Solari.Time.formatTimeInZone(m.at || Date.now(), tz, false)) + '</span>' +
+      '</div>';
+    }
     var isSelf = m.fromId === active.id;
     var replyList = opts.repliesByParent && opts.repliesByParent[m.id] ? opts.repliesByParent[m.id] : [];
     var canDelete = isSelf || opts.canManage;
@@ -1076,6 +1113,10 @@
           : '<div class="chat-left-notif-empty">No @mentions or DM alerts yet.</div>') +
       '</div>';
 
+    var activeChannelMembers = (!dmPeer && Solari.Store.getChannelMembers)
+      ? Solari.Store.getChannelMembers(activeChannelKey)
+      : [];
+
     var msgsHtml = visibleMessages.map(function (m) {
       return renderSingleChatMessage(m, {
         active: active,
@@ -1189,6 +1230,10 @@
             '</div>' +
             '<div class="chat-main-tools">' +
               '<input id="chat-search-input" class="input chat-search-input" type="search" placeholder="Search channel..." value="' + esc(chatUi.search) + '" />' +
+              (!dmPeer
+                ? '<button type="button" class="btn btn-secondary btn-xs" data-action="chat-open-members" data-channel="' + esc(activeChannelKey) + '" title="View or add people to #' + esc(activeChannelKey) + '">👥 ' + activeChannelMembers.length + '</button>' +
+                  '<button type="button" class="btn btn-secondary btn-xs" data-action="chat-open-members" data-channel="' + esc(activeChannelKey) + '" title="Add users to this channel">+ Add People</button>'
+                : '') +
               '<button type="button" class="btn ' + (chatUi.pinsOnly ? 'btn-primary' : 'btn-secondary') + ' btn-xs" data-action="chat-toggle-pins-only" title="Filter pinned messages">📌 ' + pinnedCount + '</button>' +
               '<span class="status-pill status-in tabular">' + visibleMessages.length + ' msgs</span>' +
             '</div>' +
@@ -1206,12 +1251,106 @@
       '</div>';
   }
 
+  function renderChannelMembersModalHtml(channelSlug, searchFilter) {
+    var state = Solari.Store.getState();
+    var allEmps = state.employees || [];
+    var ch = (state.chatChannels || []).find(function (c) { return c && c.slug === channelSlug; });
+    if (!ch) return '<div class="empty-state">Channel not found.</div>';
+
+    var members = Solari.Store.getChannelMembers ? Solari.Store.getChannelMembers(channelSlug) : [];
+    var memberIdSet = {};
+    members.forEach(function (m) { memberIdSet[m.id] = true; });
+    var q = String(searchFilter || '').trim().toLowerCase();
+
+    var nonMembers = allEmps.filter(function (e) {
+      if (memberIdSet[e.id]) return false;
+      if (!q) return true;
+      return String(e.name || '').toLowerCase().indexOf(q) !== -1 ||
+        String(e.email || '').toLowerCase().indexOf(q) !== -1 ||
+        String(e.department || '').toLowerCase().indexOf(q) !== -1 ||
+        String(e.role || '').toLowerCase().indexOf(q) !== -1;
+    });
+
+    var canRemove = ch.slug !== 'general' && (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp() || ch.createdBy === Solari.Store.getActiveEmployee().id);
+
+    var addListHtml = nonMembers.length
+      ? nonMembers.map(function (e) {
+          var isOnline = !!Solari.Store.getOpenShift(e.id);
+          return '<label class="slack-channel-pick">' +
+            '<input type="checkbox" name="add-ch-member" value="' + esc(e.id) + '" />' +
+            '<div class="chat-msg-avatar" style="width:26px;height:26px;font-size:10.5px;">' + esc(e.initials || 'TM') + '</div>' +
+            '<div class="slack-ch-info">' +
+              '<div class="slack-ch-title"><strong>' + esc(e.name) + '</strong>' +
+                '<span class="dot" style="background:' + (isOnline ? 'var(--emerald)' : '#94a3b8') + '; display:inline-block; width:7px; height:7px; border-radius:999px;"></span>' +
+                (e.slackUserId ? '<span class="chat-slack-badge">Slack</span>' : '') +
+              '</div>' +
+              '<div class="slack-ch-desc">' + esc((e.role || 'Team Member') + (e.department ? (' · ' + e.department) : '') + (e.email ? (' · ' + e.email) : '')) + '</div>' +
+            '</div>' +
+          '</label>';
+        }).join('')
+      : '<div class="muted" style="font-size:12.5px; padding:12px; text-align:center;">' +
+          (q ? 'No matching employees found.' : 'All Solari ERP employees are already in #' + esc(ch.name) + '.') +
+        '</div>';
+
+    var currentListHtml = members.map(function (m) {
+      var isOnline = !!Solari.Store.getOpenShift(m.id);
+      return '<div class="ch-member-row">' +
+        '<div style="display:flex; align-items:center; gap:9px; min-width:0;">' +
+          '<div class="chat-msg-avatar" style="width:28px;height:28px;font-size:11px;">' + esc(m.initials || 'TM') + '</div>' +
+          '<div style="min-width:0;">' +
+            '<div style="font-size:13px; font-weight:600; display:flex; align-items:center; gap:6px;">' +
+              '<span>' + esc(m.name) + '</span>' +
+              '<span class="dot" style="background:' + (isOnline ? 'var(--emerald)' : '#94a3b8') + '; display:inline-block; width:7px; height:7px; border-radius:999px;"></span>' +
+              (m.slackUserId ? '<span class="chat-slack-badge">Slack</span>' : '') +
+            '</div>' +
+            '<div class="muted" style="font-size:11.5px;">' + esc((m.role || 'Team Member') + ' · ' + (m.department || 'General')) + '</div>' +
+          '</div>' +
+        '</div>' +
+        (canRemove && m.id !== Solari.Store.getActiveEmployee().id
+          ? '<button type="button" class="btn btn-ghost btn-xs danger-text" data-action="chat-remove-member" data-channel="' + esc(ch.slug) + '" data-emp-id="' + esc(m.id) + '">Remove</button>'
+          : '<span class="muted" style="font-size:11px;">Member</span>') +
+      '</div>';
+    }).join('');
+
+    return '' +
+      '<div class="slack-modal-wrap">' +
+        '<div class="slack-ws-summary">' +
+          '<div>' +
+            '<div class="slack-ws-name">' + (ch.isPrivate ? '🔒 ' : '#') + esc(ch.name) + '</div>' +
+            '<div class="muted" style="font-size:12px;">' + members.length + ' current ' + (members.length === 1 ? 'member' : 'members') + (ch.topic ? (' · ' + esc(ch.topic)) : '') + '</div>' +
+          '</div>' +
+          (Solari.SlackImporter
+            ? '<button type="button" class="btn btn-secondary btn-xs" data-action="slack-open-emp-sync">⚡ Sync More from Slack</button>'
+            : '') +
+        '</div>' +
+
+        '<form id="form-add-channel-members" data-channel="' + esc(ch.slug) + '" class="form-stack">' +
+          '<div class="form-group">' +
+            '<label class="form-label" for="ch-member-search">Add people to #' + esc(ch.name) + '</label>' +
+            '<input id="ch-member-search" class="input" type="search" data-channel="' + esc(ch.slug) + '" placeholder="Search employees by name, email, or department..." value="' + esc(searchFilter || '') + '" autocomplete="off" />' +
+          '</div>' +
+          '<div class="slack-channel-list" style="max-height:175px;">' + addListHtml + '</div>' +
+          (nonMembers.length
+            ? '<div style="display:flex; justify-content:flex-end; gap:8px;">' +
+                '<button type="submit" class="btn btn-primary btn-sm">+ Add Selected People</button>' +
+              '</div>'
+            : '') +
+        '</form>' +
+
+        '<div style="border-top:1px solid var(--border); padding-top:10px;">' +
+          '<div class="field-label" style="margin-bottom:6px;">Current Channel Members (' + members.length + ')</div>' +
+          '<div class="ch-member-current-list">' + currentListHtml + '</div>' +
+        '</div>' +
+      '</div>';
+  }
+
   Solari.Views = Solari.Views || {};
   Solari.Views.Employees = {
     renderDirectory: renderDirectory,
     renderAddEmployee: renderAddEmployee,
     renderRecruitment: renderRecruitment,
     renderTeamChat: renderTeamChat,
+    renderChannelMembersModalHtml: renderChannelMembersModalHtml,
     selectChatChannel: function (ch) { chatUi.channel = ch || 'general'; chatUi.toId = ''; chatUi.threadParentId = ''; chatUi.pinsOnly = false; },
     selectChatDm: function (empId) { chatUi.toId = empId || ''; chatUi.threadParentId = ''; chatUi.pinsOnly = false; },
     openChatThread: function (msgId) { chatUi.threadParentId = msgId || ''; },

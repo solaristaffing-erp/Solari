@@ -696,7 +696,7 @@
       var qaReq = Solari.Store.addRequisition({ title: 'QA Voice Spec', skillset: 'Voice', salaryOffered: 40000, includeInternetStipend: true, internetStipendAmount: 1500 });
       Solari.Store.updateRequisition(qaReq.id, { skillset: 'Non-Voice' });
       var qaCand = Solari.Store.addCandidate({ name: 'Contract Cand', email: 'cc@test.local', reqId: qaReq.id, resumeName: 'cv.pdf' });
-      var ctr = Solari.Store.saveCandidateContract(qaCand.id, { salaryOffered: 40000, signedByCandidate: 'Contract Cand' });
+      var ctr = Solari.Store.saveCandidateContract(qaCand.id, { salaryOffered: 40000, signedByCandidate: 'Contract Cand', ceoSignedBy: 'JP Zapanta' });
       Solari.Store.deleteCandidate(qaCand.id);
       Solari.Store.deleteRequisition(qaReq.id);
 
@@ -823,6 +823,10 @@
       Solari.Store.reviewCandidateExam(atsCand.id, 'Approved', '96%');
       var hireBlockedWithoutCtr = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
       Solari.Store.saveCandidateContract(atsCand.id, { salaryOffered: 38000, signedByCandidate: 'Wave Cand', targetStage: 'Offer' });
+      var hireBlockedWithoutCeo = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
+      var hrBlockedCeoSign = Solari.Store.signContractByCeo(atsCand.id, { ceoSignedBy: 'Not CEO' });
+      Solari.Store.setRolePreview('CEO');
+      var ceoSignWave = Solari.Store.signContractByCeo(atsCand.id, { ceoSignedBy: 'JP Zapanta', ceoTitle: 'CEO / Founder' });
       var hiredOk = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
       var hiredDraft = Solari.Store.getHiredCandidateOnboardDraft(atsCand.id);
       Solari.Store.deleteCandidate(atsCand.id);
@@ -834,6 +838,9 @@
         offerBlocked && offerBlocked.reason === 'contract_required' &&
         intMoved && intMoved.ok &&
         hireBlockedWithoutCtr && hireBlockedWithoutCtr.reason === 'requirements_incomplete' &&
+        hireBlockedWithoutCeo && hireBlockedWithoutCeo.reason === 'requirements_incomplete' &&
+        hrBlockedCeoSign && hrBlockedCeoSign.ok === false &&
+        ceoSignWave && ceoSignWave.ok &&
         hiredOk && hiredOk.ok &&
         hiredDraft && hiredDraft.firstName === 'Wave' && hiredDraft.requirementAttachments.length >= 2
       );
@@ -974,6 +981,122 @@
       check('Chat Pop-Out/Floating window, Left-panel mention badge, Top @mention alert banner & Desktop Notification hooks pass',
         Boolean(testMentionMsg && leftBadgeVisible && topBannerVisible && hasPopoutAndLeftNotifs && clearedAfterRead && popoutFnsReady),
         'leftBadge=' + leftBadgeVisible + ',topBanner=' + topBannerVisible + ',ui=' + hasPopoutAndLeftNotifs + ',clear=' + clearedAfterRead);
+
+      // Wave 6 checks: Slack -> ERP Employee Sync (idempotent) & Add/Remove Users in Channels
+      var demoForSync = Solari.SlackImporter.buildDemoSlackData();
+      var empBeforeSync = (Solari.Store.getState().employees || []).length;
+      var syncRun1 = Solari.Store.syncEmployeesFromSlack(demoForSync.users, { workspaceName: 'QA Slack Sync' });
+      var syncRun2 = Solari.Store.syncEmployeesFromSlack(demoForSync.users, { workspaceName: 'QA Slack Sync' });
+      var claireSynced = (Solari.Store.getState().employees || []).find(function (e) { return e && e.email === 'claire.mendoza@solaristaffing.com'; });
+      var rafaelSynced = (Solari.Store.getState().employees || []).find(function (e) { return e && e.email === 'rafael.santos@solaristaffing.com'; });
+      var teamCh = Solari.Store.createChatChannel({ name: 'qa-collab-room', topic: 'Member add/remove check' });
+      var addMemRes = (claireSynced && rafaelSynced)
+        ? Solari.Store.addMembersToChannel('qa-collab-room', [claireSynced.id, rafaelSynced.id])
+        : { ok: false };
+      var memsAfterAdd = Solari.Store.getChannelMembers('qa-collab-room');
+      var remMemRes = rafaelSynced ? Solari.Store.removeMemberFromChannel('qa-collab-room', rafaelSynced.id) : { ok: false };
+      var memsAfterRem = Solari.Store.getChannelMembers('qa-collab-room');
+      var modalMemHtml = Solari.Views.Employees.renderChannelMembersModalHtml('qa-collab-room', '');
+      Solari.UI.setView('emp-directory');
+      var dirWithSlackBtn = document.getElementById('main-content').innerHTML.indexOf('data-action="slack-open-emp-sync"') !== -1;
+      var wave6Ok = Boolean(
+        syncRun1.ok && syncRun1.createdCount >= 2 &&
+        (Solari.Store.getState().employees || []).length >= empBeforeSync + 2 &&
+        syncRun2.ok && syncRun2.createdCount === 0 &&
+        claireSynced && claireSynced.slackUserId === 'U_SLK_03' &&
+        teamCh && addMemRes.ok && addMemRes.addedCount === 2 &&
+        memsAfterAdd.some(function (m) { return m.id === claireSynced.id; }) &&
+        remMemRes.ok && !memsAfterRem.some(function (m) { return m.id === rafaelSynced.id; }) &&
+        modalMemHtml.indexOf('form-add-channel-members') !== -1 &&
+        dirWithSlackBtn
+      );
+      check('Slack -> ERP Employee Sync (idempotent) & Add/Remove Channel Members pass',
+        wave6Ok,
+        'created=' + (syncRun1.createdCount || 0) + ',reRunNew=' + (syncRun2.createdCount || 0) + ',added=' + (addMemRes.addedCount || 0) + ',dirBtn=' + dirWithSlackBtn);
+
+      // Wave 6 checks: Requisition Hybrid skill + assigned workflow & Google Doc/Email Option A contract delivery tracking
+      Solari.Store.setRolePreview('Admin');
+      var hybridReq = Solari.Store.addRequisition({
+        title: 'Hybrid QA Auditor',
+        client: 'iPermit',
+        assignedWorkflow: 'Auditing',
+        skillset: 'Hybrid',
+        salaryOffered: 36000,
+        includeInternetStipend: true
+      });
+      Solari.Store.updateRequisition(hybridReq.id, { assignedWorkflow: 'Final Inspection', skillset: 'Hybrid' });
+      var gCand = Solari.Store.addCandidate({ name: 'Google Doc Cand', email: 'gdoc@test.local', reqId: hybridReq.id });
+      var gCtr = Solari.Store.saveCandidateContract(gCand.id, { salaryOffered: 36000, targetStage: 'Offer' });
+      Solari.Store.updateCandidateContractDelivery(gCand.id, {
+        googleDocUrl: 'https://docs.google.com/document/d/demo-doc-id/edit',
+        googleDocId: 'demo-doc-id',
+        emailStatus: 'Sent (google_workspace)',
+        emailProvider: 'google_workspace',
+        emailDispatchedAt: Date.now()
+      });
+      Solari.Store.setIntegrationConfig('googleContractWebhookUrl', 'https://script.google.com/macros/s/demo/exec');
+      Solari.UI.setView('emp-recruitment');
+      var recHtml = document.getElementById('main-content').innerHTML;
+      var wave6Ok = Boolean(
+        hybridReq && hybridReq.skillset === 'Hybrid' && hybridReq.assignedWorkflow === 'Final Inspection' &&
+        gCtr && gCtr.workflowName === 'Final Inspection' && gCtr.skillset === 'Hybrid' &&
+        Solari.Store.getState().integrations.googleContractWebhookUrl === 'https://script.google.com/macros/s/demo/exec' &&
+        recHtml.indexOf('Assigned Workflow: <strong>Final Inspection</strong>') !== -1 &&
+        recHtml.indexOf('Hybrid') !== -1 &&
+        recHtml.indexOf('https://docs.google.com/document/d/demo-doc-id/edit') !== -1 &&
+        recHtml.indexOf('open-contract-bridge-setup') !== -1
+      );
+      Solari.Store.deleteCandidate(gCand.id);
+      Solari.Store.deleteRequisition(hybridReq.id);
+      Solari.Store.setRolePreview(null);
+      check('Requisition Hybrid skill + Assigned Workflow & Option A Google Doc/Email contract integration pass',
+        wave6Ok,
+        'skill=' + (hybridReq && hybridReq.skillset) + ',wf=' + (gCtr && gCtr.workflowName));
+
+      // Wave 7 checks: Dual-Signature E-Sign Portal (Contractor + CEO Counter-Signature) + CC Routing
+      Solari.Store.setRolePreview('Admin');
+      var signCand = Solari.Store.addCandidate({ name: 'ESign Tester', email: 'esign@test.local', reqId: 'req-1' });
+      Solari.Store.moveCandidateStage(signCand.id, 'Interview');
+      Solari.Store.attachCandidateExam(signCand.id, { name: 'exam.pdf', score: '95%' });
+      Solari.Store.reviewCandidateExam(signCand.id, 'Approved', '95%');
+      var signCtr = Solari.Store.saveCandidateContract(signCand.id, { salaryOffered: 34000, targetStage: 'Offer' });
+      var dummySig = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      var signRes = Solari.Store.signContractByToken(signCtr.signingToken, {
+        signerRole: 'contractor',
+        signedByCandidate: 'ESign Tester',
+        signedSignatureData: dummySig
+      });
+      var midCandAfter = Solari.Store.getState().candidates.find(function (c) { return c.id === signCand.id; });
+      var midStatus = signRes && signRes.contract && signRes.contract.status;
+      var midStage = midCandAfter && midCandAfter.stage;
+      var midCandSig = (signRes && signRes.contract && signRes.contract.signedSignatureData) || '';
+      Solari.UI.setView('emp-recruitment');
+      var recHtmlSign = document.getElementById('main-content').innerHTML;
+      var ceoRes = Solari.Store.signContractByToken(signCtr.ceoSigningToken, {
+        signerRole: 'ceo',
+        ceoSignedBy: 'JP Zapanta',
+        ceoTitle: 'Chief Executive Officer',
+        ceoSignatureData: dummySig
+      });
+      var signedCandAfter = Solari.Store.getState().candidates.find(function (c) { return c.id === signCand.id; });
+      var esignOk = Boolean(
+        signCtr && signCtr.signingToken && signCtr.signingUrl.indexOf('sign=') !== -1 &&
+        signCtr.ceoSigningToken && signCtr.ceoSigningUrl.indexOf('role=ceo') !== -1 &&
+        signRes && signRes.ok && midStatus === 'Pending CEO Signature' &&
+        midStage === 'Offer' &&
+        midCandSig.indexOf('data:image/png') === 0 &&
+        ceoRes && ceoRes.ok && ceoRes.contract.status === 'Signed' &&
+        ceoRes.contract.ceoSignatureData.indexOf('data:image/png') === 0 &&
+        signedCandAfter && signedCandAfter.stage === 'Hired' &&
+        recHtmlSign.indexOf('copy-signing-link') !== -1 &&
+        recHtmlSign.indexOf('open-ceo-sign-modal') !== -1 &&
+        Solari.App && typeof Solari.App.renderPublicSigningPortal === 'function'
+      );
+      Solari.Store.deleteCandidate(signCand.id);
+      Solari.Store.setRolePreview(null);
+      check('Dual-Signature E-Sign Portal (Contractor + CEO), drawn signatures, Pending CEO gate & Hired progression pass',
+        esignOk,
+        'tok=' + Boolean(signCtr && signCtr.signingToken && signCtr.ceoSigningToken) + ',mid=' + midStatus + ',final=' + (ceoRes && ceoRes.contract && ceoRes.contract.status) + ',stage=' + (signedCandAfter && signedCandAfter.stage));
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

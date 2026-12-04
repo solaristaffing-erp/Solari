@@ -1174,23 +1174,54 @@
     }
   }
 
+  function buildReqWorkflowOptionsHtml(clientName, selectedWfName) {
+    var allProjects = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : (Solari.Data.PROJECTS || []);
+    var mgmt = Solari.Store.getSolariManagementWorkflows ? Solari.Store.getSolariManagementWorkflows() : [];
+    var pool = (clientName === 'Solari Staffing' || clientName === 'Solari Management') ? mgmt : allProjects;
+    var matching = pool.filter(function (p) {
+      if (clientName === 'Solari Staffing' || clientName === 'Solari Management') return true;
+      return !clientName || p.client === clientName;
+    });
+    if (!matching.length) matching = allProjects;
+    var opts = '<option value="">-- Select Assigned Workflow --</option>' + matching.map(function (p) {
+      var val = p.name;
+      return '<option value="' + val.replace(/"/g, '&quot;') + '"' + (selectedWfName === val ? ' selected' : '') + '>' + p.client.replace(/</g, '&lt;') + ' · ' + val.replace(/</g, '&lt;') + '</option>';
+    }).join('');
+    if (selectedWfName && !matching.some(function (p) { return p.name === selectedWfName; })) {
+      opts += '<option value="' + selectedWfName.replace(/"/g, '&quot;') + '" selected>' + selectedWfName.replace(/</g, '&lt;') + '</option>';
+    }
+    return opts;
+  }
+
   function openReqModal(existingReq) {
     var r = existingReq || {};
     var isEdit = Boolean(r.id);
+    var clients = (Solari.Store.getClients ? Solari.Store.getClients() : (Solari.Data.CLIENTS || []))
+      .map(function (c) { return c.name; });
+    if (clients.indexOf('Solari Staffing') === -1) clients.push('Solari Staffing');
+    var curClient = r.client || clients[0] || 'iPermit';
+    if (clients.indexOf(curClient) === -1) clients.push(curClient);
+    var clientOptsHtml = clients.map(function (cName) {
+      return '<option value="' + cName.replace(/"/g, '&quot;') + '"' + (curClient === cName ? ' selected' : '') + '>' + cName.replace(/</g, '&lt;') + '</option>';
+    }).join('');
+    var curSkill = ['Non-Voice', 'Voice', 'Hybrid'].indexOf(r.skillset) !== -1 ? r.skillset : 'Non-Voice';
+
     Solari.UI.openModal(
       isEdit ? ('Edit Requisition · ' + r.title) : 'New Job Requisition',
       '<form id="form-req" style="display:flex; flex-direction:column; gap:12px;">' +
         '<div class="form-group"><label class="form-label" for="req-title">Role Title</label><input id="req-title" class="input" type="text" required value="' + (r.title || '').replace(/"/g, '&quot;') + '" placeholder="e.g., iPermit Auditing Specialist" /></div>' +
         '<div class="grid-3">' +
-          '<div class="form-group"><label class="form-label" for="req-client">Client</label><input id="req-client" class="input" type="text" value="' + (r.client || 'iPermit').replace(/"/g, '&quot;') + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="req-client">Client</label><select id="req-client" class="select">' + clientOptsHtml + '</select></div>' +
           '<div class="form-group"><label class="form-label" for="req-loc">Location</label><input id="req-loc" class="input" type="text" value="' + (r.location || 'Iloilo, PH').replace(/"/g, '&quot;') + '" /></div>' +
           '<div class="form-group"><label class="form-label" for="req-open">Openings</label><input id="req-open" class="input" type="number" min="1" value="' + (r.openings || 2) + '" /></div>' +
         '</div>' +
-        '<div class="grid-2">' +
-          '<div class="form-group"><label class="form-label" for="req-skillset">Agent Skillset</label>' +
+        '<div class="grid-3">' +
+          '<div class="form-group"><label class="form-label" for="req-workflow">Assigned Workflow</label><select id="req-workflow" class="select">' + buildReqWorkflowOptionsHtml(curClient, r.assignedWorkflow || '') + '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="req-skillset">Skillset (In Assigned Workflow)</label>' +
             '<select id="req-skillset" class="select">' +
-              '<option value="Non-Voice"' + (r.skillset !== 'Voice' ? ' selected' : '') + '>Non-Voice</option>' +
-              '<option value="Voice"' + (r.skillset === 'Voice' ? ' selected' : '') + '>Voice</option>' +
+              '<option value="Non-Voice"' + (curSkill === 'Non-Voice' ? ' selected' : '') + '>Non-Voice</option>' +
+              '<option value="Voice"' + (curSkill === 'Voice' ? ' selected' : '') + '>Voice</option>' +
+              '<option value="Hybrid"' + (curSkill === 'Hybrid' ? ' selected' : '') + '>Hybrid</option>' +
             '</select>' +
           '</div>' +
           '<div class="form-group"><label class="form-label" for="req-salary">Salary Offered (₱ PHP / mo)</label><input id="req-salary" class="input tabular" type="number" min="0" step="500" value="' + (r.salaryOffered || 32000) + '" required /></div>' +
@@ -1207,6 +1238,15 @@
         '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="req-cancel">Cancel</button><button type="submit" class="btn btn-primary">' + (isEdit ? 'Save Requisition Changes' : 'Open Requisition') + '</button></div>' +
       '</form>'
     );
+
+    var reqClientEl = document.getElementById('req-client');
+    var reqWfEl = document.getElementById('req-workflow');
+    if (reqClientEl && reqWfEl) {
+      reqClientEl.addEventListener('change', function () {
+        reqWfEl.innerHTML = buildReqWorkflowOptionsHtml(reqClientEl.value, '');
+      });
+    }
+
     document.getElementById('req-cancel').addEventListener('click', Solari.UI.closeModal);
     document.getElementById('form-req').addEventListener('submit', function (e) {
       e.preventDefault();
@@ -1214,6 +1254,7 @@
         var payload = {
           title: document.getElementById('req-title').value,
           client: document.getElementById('req-client').value,
+          assignedWorkflow: document.getElementById('req-workflow').value,
           location: document.getElementById('req-loc').value,
           openings: document.getElementById('req-open').value,
           skillset: document.getElementById('req-skillset').value,
@@ -1428,22 +1469,48 @@
       '<p>&bull; <strong>Paid Time Off (PTO):</strong> Accrues at <strong>3.0 hours per completed billing cycle</strong> up to an annual maximum of <strong>7 days (56 hours)</strong> per calendar year (requested at least 2 weeks in advance).<br/>' +
       '&bull; <strong>Sick Leave (SL):</strong> Accrues at <strong>1.5 hours per completed billing cycle</strong> up to an annual maximum of <strong>5 days (40 hours)</strong> per calendar year.<br/>' +
       '&bull; <strong>Non-Carryover &amp; Non-Cashable:</strong> Accrued hours do not carry over across calendar years and carry zero cash surrender value upon separation unless mandated by law.</p>' +
-      '<h2>5. Conduct, Relationship, Intellectual Property &amp; Confidentiality</h2>' +
-      '<p><strong>Independent Contractor Status:</strong> Nothing herein creates an employer-employee relationship, partnership, or joint venture. <strong>Work Product &amp; IP:</strong> All work product created under this engagement constitutes exclusive property of Company and/or assigned Client. <strong>Non-Solicitation (12 Months):</strong> During engagement and for twelve (12) months thereafter, Contractor shall not solicit Company clients or personnel. <strong>Data Privacy Act of 2012 (RA 10173):</strong> Contractor agrees to strictly safeguard all confidential and personal data in compliance with RA 10173 indefinitely and immediately destroy or return all confidential assets upon termination.</p>' +
-      '<h2>6. Termination &amp; Governing Law</h2>' +
-      '<p>Either party may terminate this Agreement for convenience upon thirty (30) days written notice, or Company may terminate immediately for cause, SLA breach, or abandonment. This Agreement shall be governed by and construed under the laws of the <strong>Republic of the Philippines</strong>.</p>' +
+      '<h2>5. Code of Conduct &amp; Professional Expectations</h2>' +
+      '<p>&bull; <strong>Professional Integrity:</strong> Perform all services ethically, honestly, and in compliance with all applicable laws.<br/>' +
+      '&bull; <strong>Confidentiality &amp; Data Protection:</strong> Safeguard all proprietary, trade secret, and sensitive information belonging to the Company or its clients.<br/>' +
+      '&bull; <strong>Respectful Communication:</strong> Maintain professional, non-discriminatory, and courteous communication in all interactions.<br/>' +
+      '&bull; <strong>Conflict of Interest:</strong> Promptly disclose any potential or existing conflict of interest that might interfere with Contractor&rsquo;s performance or objectivity.</p>' +
+      '<h2>6. Independent Contractor Status</h2>' +
+      '<p>It is expressly understood and agreed that Contractor is an independent contractor and not an employee, agent, partner, or joint venturer of Company. Contractor shall not be entitled to traditional employee benefits except as explicitly structured as contract credits under Section 4.</p>' +
+      '<h2>7. Intellectual Property Rights</h2>' +
+      '<p>Contractor agrees that all work product, inventions, designs, code, materials, and documentation created or developed by Contractor specifically for the Company under this Agreement (&ldquo;Work Product&rdquo;) shall belong exclusively to the Company upon payment in full.</p>' +
+      '<h2>8. Term &amp; Termination</h2>' +
+      '<p>&bull; <strong>Termination for Convenience:</strong> Either party may terminate this Agreement at any time by providing written notice at least 30 days in advance.<br/>' +
+      '&bull; <strong>Termination for Cause:</strong> Either party may terminate immediately upon material breach, gross misconduct under Section 5, or violation of the Contractor Code of Conduct and Quality Matrix.<br/>' +
+      '&bull; <strong>Data Protection:</strong> Contractor must immediately surrender, return, or securely destroy all Company and Client data upon termination.</p>' +
+      '<h2>9. Governing Law &amp; Dispute Resolution</h2>' +
+      '<p>This Agreement shall be construed and governed in accordance with the laws of the <strong>Republic of the Philippines</strong>. Any disputes arising hereunder shall be resolved through good-faith negotiation, followed by binding arbitration if necessary.</p>' +
+      '<h2>10. Non-Solicitation, Confidentiality &amp; Data Privacy Act of 2012 (RA 10173)</h2>' +
+      '<p>&bull; <strong>Non-Solicitation (12 Months):</strong> During engagement and for twelve (12) months thereafter, Contractor shall not directly or indirectly solicit, recruit, or entice any Company personnel, sub-contractor, or active client.<br/>' +
+      '&bull; <strong>Obligations of Confidentiality:</strong> Contractor shall hold all trade secrets, workflows, client records, pricing, and technical data in strict confidence indefinitely.<br/>' +
+      '&bull; <strong>Compliance with RA 10173:</strong> Contractor agrees to strictly comply with Republic Act No. 10173 (Data Privacy Act of 2012) and maintain physical, organizational, and technical safeguards.<br/>' +
+      '&bull; <strong>Entire Agreement:</strong> This Agreement constitutes the entire agreement between the parties regarding its subject matter and supersedes all prior understandings.</p>' +
       '<div class="sig-grid">' +
         '<div class="sig-box">' +
-          '<div style="font-family:system-ui,sans-serif;font-size:9.5pt;font-weight:700;color:#475569;">FOR SOLARI STAFFING (COMPANY)</div>' +
-          '<div class="sig-line">' + esc(ctr.companyRep || '') + '</div>' +
-          '<div><strong>' + esc(ctr.companyRep || '') + '</strong></div>' +
-          '<div style="font-size:9.5pt;color:#475569;">' + esc(ctr.companyRepTitle || 'Authorized Representative') + '</div>' +
+          '<div style="font-family:system-ui,sans-serif;font-size:9.5pt;font-weight:700;color:#475569;">FOR SOLARI STAFFING (COMPANY &mdash; CEO)</div>' +
+          (ctr.ceoSignatureData
+            ? '<div style="margin:8px 0 4px;"><img src="' + esc(ctr.ceoSignatureData) + '" alt="CEO E-Signature" style="max-height:46px; max-width:220px; display:block;" /></div>'
+            : '<div class="sig-line">' + esc(ctr.ceoSignedBy || (ctr.requireCeoSignature !== false ? '__________________________' : (ctr.companyRep || ''))) + '</div>') +
+          '<div><strong>' + esc(ctr.ceoSignedBy || ctr.companyRep || 'JP Zapanta') + '</strong></div>' +
+          '<div style="font-size:9.5pt;color:#475569;">' +
+            (ctr.ceoSignedBy
+              ? ('Electronically Counter-Signed: ' + esc(ctr.ceoSignedBy) + ' (' + esc(ctr.ceoTitle || ctr.companyRepTitle || 'CEO / Founder') + ')')
+              : (ctr.requireCeoSignature !== false
+                  ? 'Pending CEO Counter-Signature'
+                  : esc(ctr.companyRepTitle || 'Authorized Representative'))) +
+          '</div>' +
         '</div>' +
         '<div class="sig-box">' +
           '<div style="font-family:system-ui,sans-serif;font-size:9.5pt;font-weight:700;color:#475569;">INDEPENDENT CONTRACTOR</div>' +
-          '<div class="sig-line">' + esc(ctr.signedByCandidate || '__________________________') + '</div>' +
+          (ctr.signedSignatureData
+            ? '<div style="margin:8px 0 4px;"><img src="' + esc(ctr.signedSignatureData) + '" alt="Contractor E-Signature" style="max-height:46px; max-width:220px; display:block;" /></div>'
+            : '<div class="sig-line">' + esc(ctr.signedByCandidate || '__________________________') + '</div>') +
           '<div><strong>' + esc(ctr.candidateName || '') + '</strong></div>' +
-          '<div style="font-size:9.5pt;color:#475569;">' + (ctr.signedByCandidate ? 'Electronically Signed' : 'Pending Contractor Signature') + '</div>' +
+          '<div style="font-size:9.5pt;color:#475569;">' + (ctr.signedByCandidate ? ('Electronically Signed: ' + esc(ctr.signedByCandidate)) : 'Pending Contractor Signature') + '</div>' +
         '</div>' +
       '</div>' +
       '</body></html>';
@@ -1464,6 +1531,110 @@
     global.print();
   }
 
+  function openGoogleContractBridgeModal(cand, ctr, dispatchRes) {
+    var s = Solari.Store.getState();
+    var savedHook = (s.integrations && s.integrations.googleContractWebhookUrl) || '';
+    var esc = function (v) {
+      return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    };
+    var hasSent = dispatchRes && dispatchRes.ok && (dispatchRes.emailSent || dispatchRes.googleDocUrl);
+    var mailtoSubject = ctr ? ('Solari Staffing — Independent Contractor Agreement (' + (ctr.workflowName || ctr.roleTitle) + ')') : 'Independent Contractor Agreement';
+    var mailtoBody = ctr
+      ? ('Hi ' + ctr.candidateName + ',\n\nYour Independent Contractor Agreement (' + (ctr.workflowName || ctr.roleTitle) + ' · ' + (ctr.skillset || 'Non-Voice') + ') is ready.' +
+         (ctr.googleDocUrl ? ('\n\nGoogle Doc Link: ' + ctr.googleDocUrl) : '') +
+         '\nMonthly Retainer: Php ' + Number(ctr.salaryOffered || 0).toLocaleString('en-US') +
+         '\nEffective Date: ' + (ctr.startDate || '') +
+         '\n\nPlease review and complete signature.')
+      : '';
+    var mailtoHref = (cand && (ctr && ctr.candidateEmail || cand.email))
+      ? ('mailto:' + encodeURIComponent((ctr && ctr.candidateEmail) || cand.email) + '?subject=' + encodeURIComponent(mailtoSubject) + '&body=' + encodeURIComponent(mailtoBody))
+      : '';
+
+    var gsSnippet = '// Auto-creates "Solari Contractor Agreements" folder in Drive — no restricted folder ID needed!\n' +
+      '// Open https://qa.solaristaffing.net/scripts/google-workspace-contract-bridge.gs or copy below\n' +
+      '// Deploy in script.google.com -> New deployment -> Web app (Who has access: Anyone)';
+
+    Solari.UI.openModal(
+      'Google Docs eSignature & Automated Email (Option A)',
+      '<div style="display:flex; flex-direction:column; gap:12px;">' +
+        (hasSent
+          ? '<div style="padding:10px 12px; border-radius:var(--radius-sm); background:var(--emerald-soft); border:1px solid var(--emerald-border); color:#065f46; font-size:12.5px;">' +
+              '<strong>Dispatched!</strong> Automated email sent via <strong>' + esc(dispatchRes.provider || 'Google Workspace') + '</strong>' +
+              (dispatchRes.googleDocUrl
+                ? (' · <a href="' + esc(dispatchRes.googleDocUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; text-decoration:underline;">Open Google Doc → Tools → eSignature ↗</a>')
+                : '') +
+            '</div>'
+          : '<div style="padding:10px 12px; border-radius:var(--radius-sm); background:var(--amber-soft); border:1px solid var(--amber-border); color:#92400e; font-size:12.5px;">' +
+              (cand ? ('<strong>Contract saved for ' + esc(cand.name) + '.</strong> ') : '') +
+              'Paste your deployed <strong>Google Apps Script Web App URL</strong> below (auto-creates an open <code>Solari Contractor Agreements</code> folder in Drive + sends Gmail).' +
+              (dispatchRes && dispatchRes.error ? ('<div style="margin-top:4px;"><strong>Detail:</strong> ' + esc(dispatchRes.error) + '</div>') : '') +
+            '</div>') +
+        '<form id="form-google-bridge-cfg" style="display:flex; flex-direction:column; gap:10px;">' +
+          '<div class="form-group">' +
+            '<label class="form-label" for="gb-webhook-url">Google Apps Script Web App URL (Option A Bridge)</label>' +
+            '<input id="gb-webhook-url" class="input" type="url" placeholder="https://script.google.com/macros/s/.../exec" value="' + esc(savedHook) + '" />' +
+          '</div>' +
+          '<div style="font-size:12px; color:var(--text-secondary); line-height:1.5;">' +
+            '<strong>3-Step Setup (personal <code>@gmail.com</code> if Workspace blocks public access):</strong><br/>' +
+            '1. Click <strong>Copy Apps Script (.gs)</strong> below and paste it in <a href="https://script.google.com/" target="_blank" rel="noopener noreferrer" style="color:var(--primary); font-weight:600; text-decoration:underline;">script.google.com</a>.<br/>' +
+            '2. Click <strong>Deploy → New deployment → Web app</strong> (Execute as: <em>Me</em>, Who has access: <em>Anyone</em>).<br/>' +
+            '3. Paste the <code>/exec</code> URL above and click <strong>Save URL' + (cand ? ' &amp; Dispatch Now' : '') + '</strong>. Docs are saved into <strong>Solari Contractor Agreements</strong>.' +
+          '</div>' +
+          '<pre style="margin:0; padding:8px 10px; border-radius:6px; background:var(--surface-subtle); border:1px solid var(--border); font-size:11px; overflow:auto;">' + esc(gsSnippet) + '</pre>' +
+          '<div class="modal-actions">' +
+            '<button type="button" class="btn btn-secondary" id="gb-copy-gs">Copy Apps Script (.gs)</button>' +
+            (mailtoHref ? '<a href="' + mailtoHref + '" class="btn btn-secondary">Open Gmail Draft</a>' : '') +
+            (ctr && ctr.googleDocUrl ? '<a href="' + esc(ctr.googleDocUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">Open Google Doc ↗</a>' : '') +
+            '<button type="button" class="btn btn-secondary" id="gb-close">Close</button>' +
+            '<button type="submit" class="btn btn-primary">' + (cand ? 'Save URL &amp; Send Now' : 'Save Bridge URL') + '</button>' +
+          '</div>' +
+        '</form>' +
+      '</div>'
+    );
+
+    var copyGsBtn = document.getElementById('gb-copy-gs');
+    if (copyGsBtn) {
+      copyGsBtn.addEventListener('click', function () {
+        fetch('scripts/google-workspace-contract-bridge.gs')
+          .then(function (r) { return r.text(); })
+          .then(function (txt) {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              return navigator.clipboard.writeText(txt).then(function () {
+                Solari.UI.showToast('Copied full Google Apps Script (.gs) to clipboard!');
+              });
+            }
+            global.open('scripts/google-workspace-contract-bridge.gs', '_blank');
+          })
+          .catch(function () {
+            global.open('scripts/google-workspace-contract-bridge.gs', '_blank');
+          });
+      });
+    }
+
+    document.getElementById('gb-close').addEventListener('click', Solari.UI.closeModal);
+    document.getElementById('form-google-bridge-cfg').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var urlVal = document.getElementById('gb-webhook-url').value.trim();
+      if (Solari.Store.setIntegrationConfig) {
+        Solari.Store.setIntegrationConfig('googleContractWebhookUrl', urlVal);
+      }
+      if (!cand || !urlVal) {
+        Solari.UI.closeModal();
+        Solari.UI.showToast(urlVal ? 'Google Apps Script Web App URL saved.' : 'Bridge URL cleared.');
+        return;
+      }
+      Solari.UI.showToast('Dispatching Google Doc + Email...');
+      Solari.Store.sendCandidateContractWorkspaceEmail(cand.id, ctr).then(function (res2) {
+        Solari.UI.closeModal();
+        if (res2 && res2.ok && (res2.emailSent || res2.googleDocUrl)) {
+          Solari.UI.showToast('Google Doc created & email sent to ' + ((ctr && ctr.candidateEmail) || cand.email || 'candidate') + '!');
+        } else {
+          openGoogleContractBridgeModal(cand, ctr, res2);
+        }
+      });
+    });
+  }
+
   function openContractModal(candId, opts) {
     var options = opts || {};
     var state = Solari.Store.getState();
@@ -1478,9 +1649,10 @@
     var startDate = existing.startDate || Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
     var roleTitle = existing.roleTitle || req.title || 'Final Inspections Scheduler';
     var clientName = existing.client || req.client || 'iPermit';
-    var workflowName = existing.workflowName || roleTitle;
+    var workflowName = existing.workflowName || req.assignedWorkflow || roleTitle;
     var scopeText = existing.engagementScope || getDefaultScopeForWorkflow(workflowName, skillset, clientName);
     var candAddress = existing.contractorAddress || cand.address || 'The Philippines';
+    var candEmail = existing.candidateEmail || cand.email || '';
     var activeEmp = Solari.Store.getActiveEmployee();
     var repName = existing.companyRep || activeEmp.name;
     var repTitle = existing.companyRepTitle || Solari.Store.getPrimaryEffectiveRole() || 'Authorized Signatory';
@@ -1497,21 +1669,24 @@
         (options.targetStage === 'Offer'
           ? '<div style="padding:8px 10px; border-radius:var(--radius-sm); background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.35); color:#92400e; font-size:12px;"><strong>Required for Offer Stage:</strong> Complete and save this Contractor Agreement template to move <strong>' + cand.name.replace(/</g, '&lt;') + '</strong> to Offer.</div>'
           : '') +
-        '<div style="border:1px solid var(--border); border-radius:8px; padding:12px 14px; background:var(--surface-subtle); font-size:12px; line-height:1.5;">' +
-          '<strong>Contract Summary:</strong> DTI #8533608 · Effective <strong id="ctr-view-start">' + startDate + '</strong> · Account: <strong>' + clientName.replace(/</g, '&lt;') + '</strong> · Click <strong>Generate Formal PDF</strong> to preview/export the formal legal document.' +
-        '</div>' +
+        (existing.googleDocUrl
+          ? '<div style="padding:8px 10px; border-radius:var(--radius-sm); background:var(--emerald-soft); border:1px solid var(--emerald-border); font-size:12px; color:#065f46;"><strong>Google Doc Ready:</strong> <a href="' + existing.googleDocUrl.replace(/"/g, '&quot;') + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; text-decoration:underline;">Open in Google Docs (Tools → eSignature) ↗</a>' + (existing.emailStatus ? (' · Email: ' + existing.emailStatus.replace(/</g, '&lt;')) : '') + '</div>'
+          : '<div style="border:1px solid var(--border); border-radius:8px; padding:10px 14px; background:var(--surface-subtle); font-size:12px; line-height:1.5;">' +
+              '<strong>Contract Summary:</strong> DTI #8533608 · Effective <strong id="ctr-view-start">' + startDate + '</strong> · Account: <strong>' + clientName.replace(/</g, '&lt;') + '</strong> · Skill: <strong>' + skillset.replace(/</g, '&lt;') + '</strong>' +
+            '</div>') +
         '<div class="grid-3">' +
           '<div class="form-group"><label class="form-label" for="ctr-role">Contractor Role Title</label><input id="ctr-role" class="input" type="text" value="' + roleTitle.replace(/"/g, '&quot;') + '" required /></div>' +
           '<div class="form-group"><label class="form-label" for="ctr-workflow">Workflow Preset</label><select id="ctr-workflow" class="select">' + wfPresetOpts + '</select></div>' +
-          '<div class="form-group"><label class="form-label" for="ctr-start">Effective Date</label><input id="ctr-start" class="input" type="date" value="' + startDate + '" required /></div>' +
+          '<div class="form-group"><label class="form-label" for="ctr-email">Candidate Email (For Automated Email)</label><input id="ctr-email" class="input" type="email" value="' + candEmail.replace(/"/g, '&quot;') + '" placeholder="candidate@email.com" /></div>' +
         '</div>' +
         '<div class="form-group">' +
           '<label class="form-label" for="ctr-scope">1. Engagement &amp; Scope of Services (Editable per Workflow)</label>' +
           '<textarea id="ctr-scope" class="input" rows="4" required style="resize:vertical;">' + scopeText.replace(/</g, '&lt;') + '</textarea>' +
         '</div>' +
-        '<div class="grid-3">' +
+        '<div class="grid-4">' +
+          '<div class="form-group"><label class="form-label" for="ctr-start">Effective Date</label><input id="ctr-start" class="input" type="date" value="' + startDate + '" required /></div>' +
           '<div class="form-group"><label class="form-label" for="ctr-salary">Monthly Fee (Php)</label><input id="ctr-salary" class="input tabular" type="number" step="500" value="' + salaryPhp + '" required /></div>' +
-          '<div class="form-group"><label class="form-label" for="ctr-stipend">Internet Stipend (Php/mo)</label><input id="ctr-stipend" class="input tabular" type="number" step="100" value="' + stipendAmt + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="ctr-stipend">Internet Stipend (Php)</label><input id="ctr-stipend" class="input tabular" type="number" step="100" value="' + stipendAmt + '" /></div>' +
           '<div class="form-group"><label class="form-label" for="ctr-rep">Company Signatory</label><input id="ctr-rep" class="input" type="text" value="' + repName.replace(/"/g, '&quot;') + '" required /></div>' +
         '</div>' +
         '<div class="grid-3">' +
@@ -1519,6 +1694,36 @@
           '<div class="form-group"><label class="form-label" for="ctr-sign">Contractor E-Signature</label><input id="ctr-sign" class="input" type="text" value="' + (existing.signedByCandidate || '').replace(/"/g, '&quot;') + '" placeholder="Type Full Name to Sign" /></div>' +
           '<div class="form-group"><label class="form-label" for="ctr-attach">Attach Signed Copy (PDF/Doc)</label><input id="ctr-attach" class="input" type="file" accept=".pdf,.doc,.docx,image/*" /></div>' +
         '</div>' +
+        (existing.signingUrl
+          ? '<div style="padding:8px 10px; border-radius:var(--radius-sm); background:var(--surface-subtle); border:1px solid var(--border); font-size:12px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
+              '<span><strong>Contractor E-Sign:</strong> <a href="' + existing.signingUrl.replace(/"/g, '&quot;') + '" target="_blank" rel="noopener noreferrer" style="color:#991b1b; font-weight:700; text-decoration:underline;">Open Portal ↗</a> (' + (existing.signedByCandidate ? ('Signed by ' + existing.signedByCandidate.replace(/</g, '&lt;')) : 'Pending') + ')</span>' +
+              '<button type="button" class="btn btn-secondary btn-xs" id="ctr-copy-sign-link">Copy Contractor Link</button>' +
+            '</div>'
+          : '') +
+        (existing.requireCeoSignature !== false && Solari.Store.isAdminOrCeo()
+          ? '<div style="padding:8px 10px; border-radius:var(--radius-sm); background:#eff6ff; border:1px solid #bfdbfe; font-size:12px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
+              '<span><strong>CEO Counter-Signature:</strong> ' +
+                (existing.ceoSignedBy
+                  ? ('<span style="color:#047857;font-weight:700;">✓ Signed by ' + existing.ceoSignedBy.replace(/</g, '&lt;') + '</span>')
+                  : '<span style="color:#b45309;font-weight:700;">Pending CEO Signature</span>') +
+                (existing.ceoSigningUrl
+                  ? (' · <a href="' + existing.ceoSigningUrl.replace(/"/g, '&quot;') + '" target="_blank" rel="noopener noreferrer" style="color:#1e40af; font-weight:700; text-decoration:underline;">CEO Portal ↗</a>')
+                  : '') +
+              '</span>' +
+              '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+                (existing.ceoSigningUrl ? '<button type="button" class="btn btn-secondary btn-xs" id="ctr-copy-ceo-link">Copy CEO Link</button>' : '') +
+                (!existing.ceoSignedBy ? '<button type="button" class="btn btn-primary btn-xs" id="ctr-ceo-sign-now">✍️ Counter-Sign as CEO</button>' : '') +
+              '</div>' +
+            '</div>'
+          : '') +
+        '<label class="checkbox-pill" style="align-self:flex-start;">' +
+          '<input id="ctr-req-ceo" type="checkbox"' + (existing.requireCeoSignature === false ? '' : ' checked') + ' />' +
+          '<span>Require CEO Counter-Signature (Contract &amp; Hired status wait until both Contractor &amp; CEO sign · CC: daryl@solaristaffing.com, jp@solaristaffing.com)</span>' +
+        '</label>' +
+        '<label class="checkbox-pill" style="align-self:flex-start;">' +
+          '<input id="ctr-auto-dispatch" type="checkbox" checked />' +
+          '<span>Auto-create Google Doc (Drive) &amp; send E-Sign Email (CC: daryl@solaristaffing.com, jp@solaristaffing.com) upon saving</span>' +
+        '</label>' +
         '<div class="modal-actions">' +
           '<button type="button" class="btn btn-secondary" id="ctr-print">Generate Formal PDF</button>' +
           '<button type="button" class="btn btn-secondary" id="ctr-cancel">Close</button>' +
@@ -1539,7 +1744,7 @@
       openFormalContractDocument({
         candidateId: cand.id,
         candidateName: cand.name,
-        candidateEmail: cand.email,
+        candidateEmail: document.getElementById('ctr-email').value,
         contractorAddress: document.getElementById('ctr-addr').value,
         roleTitle: document.getElementById('ctr-role').value,
         workflowName: wfSelect && wfSelect.value !== 'Custom' ? wfSelect.value : document.getElementById('ctr-role').value,
@@ -1553,15 +1758,48 @@
         companyRep: document.getElementById('ctr-rep').value,
         companyRepTitle: repTitle,
         signedByCandidate: document.getElementById('ctr-sign').value,
-        status: document.getElementById('ctr-sign').value.trim() ? 'Signed' : 'Pending Signature'
+        signedSignatureData: existing.signedSignatureData || '',
+        ceoSignedBy: existing.ceoSignedBy || '',
+        ceoSignatureData: existing.ceoSignatureData || '',
+        ceoTitle: existing.ceoTitle || '',
+        requireCeoSignature: Boolean((document.getElementById('ctr-req-ceo') || {}).checked),
+        status: existing.status || (document.getElementById('ctr-sign').value.trim() ? 'Pending CEO Signature' : 'Pending Signature')
       });
     });
+
+    var copySignBtn = document.getElementById('ctr-copy-sign-link');
+    if (copySignBtn && existing.signingUrl) {
+      copySignBtn.addEventListener('click', function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(existing.signingUrl);
+          Solari.UI.showToast('Copied E-Sign link to clipboard.');
+        }
+      });
+    }
+    var copyCeoBtn = document.getElementById('ctr-copy-ceo-link');
+    if (copyCeoBtn && existing.ceoSigningUrl) {
+      copyCeoBtn.addEventListener('click', function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(existing.ceoSigningUrl);
+          Solari.UI.showToast('Copied CEO Counter-Sign link to clipboard.');
+        }
+      });
+    }
+    var ceoSignNowBtn = document.getElementById('ctr-ceo-sign-now');
+    if (ceoSignNowBtn) {
+      ceoSignNowBtn.addEventListener('click', function () {
+        openCeoSignModal(cand.id);
+      });
+    }
 
     document.getElementById('ctr-cancel').addEventListener('click', Solari.UI.closeModal);
     document.getElementById('form-contract').addEventListener('submit', function (e) {
       e.preventDefault();
+      var autoDispatch = Boolean((document.getElementById('ctr-auto-dispatch') || {}).checked);
+      var reqCeo = Boolean((document.getElementById('ctr-req-ceo') || {}).checked);
       readOptionalFileMeta(document.getElementById('ctr-attach'), function (fm) {
         var ctr = Solari.Store.saveCandidateContract(cand.id, {
+          candidateEmail: document.getElementById('ctr-email').value.trim(),
           roleTitle: document.getElementById('ctr-role').value,
           workflowName: wfSelect && wfSelect.value !== 'Custom' ? wfSelect.value : document.getElementById('ctr-role').value,
           engagementScope: document.getElementById('ctr-scope').value,
@@ -1575,6 +1813,7 @@
           companyRep: document.getElementById('ctr-rep').value,
           companyRepTitle: repTitle,
           signedByCandidate: document.getElementById('ctr-sign').value,
+          requireCeoSignature: reqCeo,
           contractAttachmentName: (fm && fm.name) || existing.contractAttachmentName || '',
           contractAttachmentData: (fm && fm.data) || existing.contractAttachmentData || '',
           targetStage: options.targetStage || ''
@@ -1586,7 +1825,124 @@
         } else {
           Solari.UI.showToast('Contract saved (' + (ctr ? ctr.status : 'Recorded') + ').');
         }
+        if (autoDispatch && ctr && Solari.Store.sendCandidateContractWorkspaceEmail) {
+          Solari.Store.sendCandidateContractWorkspaceEmail(cand.id, ctr).then(function (dRes) {
+            if (dRes && dRes.ok && (dRes.emailSent || dRes.googleDocUrl)) {
+              Solari.UI.showToast('Google Doc created & automated contract email sent!');
+            } else {
+              openGoogleContractBridgeModal(updatedCand || cand, ctr, dRes);
+            }
+          });
+        }
       });
+    });
+  }
+
+  function attachSignatureCanvas(canvasId, clearBtnId) {
+    var canvas = document.getElementById(canvasId);
+    var state = { hasDrawn: false, toDataUrl: function () { return (state.hasDrawn && canvas) ? canvas.toDataURL('image/png') : ''; } };
+    if (!canvas || !canvas.getContext) return state;
+    var ctx = canvas.getContext('2d');
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    var drawing = false;
+    var getPt = function (ev) {
+      var r = canvas.getBoundingClientRect();
+      return {
+        x: ((ev.clientX - r.left) / (r.width || 1)) * canvas.width,
+        y: ((ev.clientY - r.top) / (r.height || 1)) * canvas.height
+      };
+    };
+    canvas.addEventListener('pointerdown', function (ev) {
+      drawing = true;
+      state.hasDrawn = true;
+      var p = getPt(ev);
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+    });
+    canvas.addEventListener('pointermove', function (ev) {
+      if (!drawing) return;
+      var p = getPt(ev);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+    });
+    global.addEventListener('pointerup', function () { drawing = false; });
+    var clrBtn = document.getElementById(clearBtnId);
+    if (clrBtn) {
+      clrBtn.addEventListener('click', function () {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        state.hasDrawn = false;
+      });
+    }
+    return state;
+  }
+
+  function openCeoSignModal(candId) {
+    if (!Solari.Store.isAdminOrCeo()) {
+      return Solari.UI.showToast('Only Admin or CEO can counter-sign contracts.');
+    }
+    var state = Solari.Store.getState();
+    var cand = (state.candidates || []).find(function (c) { return c.id === candId; });
+    if (!cand || !cand.contract) return Solari.UI.showToast('Save the contract before CEO counter-signing.');
+    var ctr = cand.contract;
+    var actor = Solari.Store.getActiveEmployee();
+    var defaultCeoName = ctr.ceoSignedBy || (actor && actor.name) || 'JP Zapanta';
+    var defaultCeoTitle = ctr.ceoTitle || 'Chief Executive Officer';
+    var escHtml = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+
+    Solari.UI.openModal(
+      'CEO Counter-Signature · ' + cand.name,
+      '<form id="form-ceo-sign" style="display:flex;flex-direction:column;gap:12px;">' +
+        '<div style="padding:10px 12px;border-radius:var(--radius-sm);background:var(--surface-subtle);border:1px solid var(--border);font-size:12.5px;line-height:1.5;">' +
+          '<strong>Agreement:</strong> ' + escHtml(ctr.roleTitle || '') + ' (' + escHtml(ctr.client || '') + ') · Php ' + Number(ctr.salaryOffered || 0).toLocaleString('en-US') + '/mo<br/>' +
+          '<strong>Contractor Signature:</strong> ' +
+            (ctr.signedByCandidate
+              ? ('<span style="color:#047857;font-weight:700;">✓ Signed by ' + escHtml(ctr.signedByCandidate) + '</span>')
+              : '<span style="color:#b45309;font-weight:700;">Pending Contractor Signature (CEO can pre-sign now)</span>') +
+        '</div>' +
+        '<div>' +
+          '<label class="form-label" for="ceo-sig-canvas">Draw CEO Signature</label>' +
+          '<canvas id="ceo-sig-canvas" width="420" height="120" style="width:100%;height:120px;background:#fff;border:1px dashed #94a3b8;border-radius:8px;touch-action:none;cursor:crosshair;"></canvas>' +
+          '<button type="button" class="btn btn-secondary btn-xs" id="ceo-sig-clear" style="margin-top:6px;">Clear Signature Pad</button>' +
+        '</div>' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="ceo-sign-name">CEO Full Legal Name</label><input id="ceo-sign-name" class="input" type="text" required value="' + escHtml(defaultCeoName) + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="ceo-sign-title">Official Title</label><input id="ceo-sign-title" class="input" type="text" required value="' + escHtml(defaultCeoTitle) + '" /></div>' +
+        '</div>' +
+        '<div style="font-size:12px;color:var(--text-muted);">Executing notifies &amp; copies <code>daryl@solaristaffing.com</code> and <code>jp@solaristaffing.com</code> once fully signed.</div>' +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-secondary" id="ceo-sign-cancel">Cancel</button>' +
+          '<button type="submit" class="btn btn-primary">✍️ Execute CEO Counter-Signature</button>' +
+        '</div>' +
+      '</form>'
+    );
+
+    var pad = attachSignatureCanvas('ceo-sig-canvas', 'ceo-sig-clear');
+    document.getElementById('ceo-sign-cancel').addEventListener('click', Solari.UI.closeModal);
+    document.getElementById('form-ceo-sign').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var ceoName = document.getElementById('ceo-sign-name').value.trim();
+      var ceoTitle = document.getElementById('ceo-sign-title').value.trim();
+      if (!ceoName) return;
+      var res = Solari.Store.signContractByCeo(cand.id, {
+        ceoSignedBy: ceoName,
+        ceoTitle: ceoTitle,
+        ceoSignatureData: pad.toDataUrl()
+      });
+      if (!res || !res.ok) {
+        return Solari.UI.showToast((res && res.error) || 'Could not execute CEO counter-signature.');
+      }
+      Solari.UI.closeModal();
+      var updated = (Solari.Store.getState().candidates || []).find(function (c) { return c.id === cand.id; });
+      if (updated && updated.stage === 'Hired' && !updated.linkedEmployeeId) {
+        linkAndRedirectHiredCandidate(cand.id);
+      } else {
+        Solari.UI.showToast('CEO signature recorded (' + res.contract.status + ').');
+      }
+      if (res.contract && res.contract.status === 'Signed' && Solari.Store.sendCandidateContractWorkspaceEmail) {
+        Solari.Store.sendCandidateContractWorkspaceEmail(cand.id, Object.assign({}, res.contract, { actionMode: 'fully_executed' }));
+      }
     });
   }
 
@@ -2491,6 +2847,32 @@
       Solari.UI.showToast('Candidate exam rejected.');
     } else if (action === 'open-contract-modal') {
       openContractModal(target.dataset.candId);
+    } else if (action === 'open-contract-bridge-setup') {
+      openGoogleContractBridgeModal(null, null, null);
+    } else if (action === 'send-contract-google') {
+      var gcCand = (Solari.Store.getState().candidates || []).find(function (c) { return c.id === target.dataset.candId; });
+      if (gcCand && gcCand.contract) {
+        Solari.UI.showToast('Sending Google Doc + Contract Email...');
+        Solari.Store.sendCandidateContractWorkspaceEmail(gcCand.id, gcCand.contract).then(function (dRes) {
+          if (dRes && dRes.ok && (dRes.emailSent || dRes.googleDocUrl)) {
+            Solari.UI.showToast('Google Doc created & automated contract email sent!');
+          } else {
+            openGoogleContractBridgeModal(gcCand, gcCand.contract, dRes);
+          }
+        });
+      }
+    } else if (action === 'copy-signing-link') {
+      var lnkCand = (Solari.Store.getState().candidates || []).find(function (c) { return c.id === target.dataset.candId; });
+      if (lnkCand && lnkCand.contract && lnkCand.contract.signingUrl) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(lnkCand.contract.signingUrl);
+          Solari.UI.showToast('Copied contractor E-Sign link.');
+        } else {
+          global.prompt('Copy Contractor E-Sign Link:', lnkCand.contract.signingUrl);
+        }
+      }
+    } else if (action === 'open-ceo-sign-modal') {
+      openCeoSignModal(target.dataset.candId);
     } else if (action === 'onboard-hired-cand') {
       linkAndRedirectHiredCandidate(target.dataset.candId);
     } else if (action === 'emp-remove-att') {
@@ -2695,7 +3077,39 @@
       if (Solari.Store.deleteChatMessage(target.dataset.msgId)) {
         Solari.UI.showToast('Message deleted.');
       }
+    } else if (action === 'chat-open-members') {
+      var memSlug = target.dataset.channel || 'general';
+      Solari.UI.openModal(
+        'Channel Members · #' + memSlug,
+        Solari.Views.Employees.renderChannelMembersModalHtml(memSlug, '')
+      );
+    } else if (action === 'chat-remove-member') {
+      var remSlug = target.dataset.channel || '';
+      var remEmpId = target.dataset.empId || '';
+      var remRes = Solari.Store.removeMemberFromChannel(remSlug, remEmpId);
+      if (remRes && remRes.ok) {
+        var modalBodyRem = document.getElementById('modal-body');
+        if (modalBodyRem) {
+          modalBodyRem.innerHTML = Solari.Views.Employees.renderChannelMembersModalHtml(remSlug, '');
+        }
+        Solari.UI.showToast('Removed member from #' + remSlug + '.');
+      } else if (remRes && remRes.error) {
+        Solari.UI.showToast(remRes.error);
+      }
     } else if (action === 'chat-open-new-channel') {
+      var allEmpsForCh = (Solari.Store.getState().employees || []).filter(function (e) {
+        return e && e.id !== Solari.Store.getActiveEmployee().id;
+      });
+      var empPickHtml = allEmpsForCh.length
+        ? allEmpsForCh.map(function (e) {
+            return '<label class="slack-channel-pick">' +
+              '<input type="checkbox" name="new-ch-member" value="' + e.id + '" />' +
+              '<div class="slack-ch-info"><div class="slack-ch-title"><strong>' + e.name + '</strong></div>' +
+              '<div class="slack-ch-desc">' + (e.role || 'Team Member') + (e.department ? (' · ' + e.department) : '') + '</div></div>' +
+            '</label>';
+          }).join('')
+        : '<div class="muted" style="font-size:12px; padding:8px;">No other employees yet — sync from Slack or onboard employees first.</div>';
+
       Solari.UI.openModal('Create Team Chat Channel', '' +
         '<form id="form-create-chat-channel" class="form-stack">' +
           '<div class="form-group">' +
@@ -2707,8 +3121,12 @@
             '<input id="new-chat-ch-topic" class="input" type="text" placeholder="What is this channel used for?" autocomplete="off" />' +
           '</div>' +
           '<label style="display:flex; align-items:center; gap:8px; font-size:13px;">' +
-            '<input id="new-chat-ch-private" type="checkbox" /> Private channel (Supervisors &amp; Leads)' +
+            '<input id="new-chat-ch-private" type="checkbox" /> Private channel (Invite-only / Leads)' +
           '</label>' +
+          '<div class="form-group">' +
+            '<span class="form-label">Add people to this channel (optional)</span>' +
+            '<div class="slack-channel-list" style="max-height:150px;">' + empPickHtml + '</div>' +
+          '</div>' +
           '<div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">' +
             '<button type="button" class="btn btn-ghost" data-action="slack-close-modal">Cancel</button>' +
             '<button type="submit" class="btn btn-primary">Create Channel</button>' +
@@ -2737,7 +3155,235 @@
     }
   }
 
+  function getPublicSignTokenFromUrl() {
+    if (!global.location || !global.location.search) return '';
+    var m = String(global.location.search).match(/[?&]sign=([^&#]+)/);
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+
+  function getPublicSignRoleFromUrl() {
+    if (!global.location || !global.location.search) return '';
+    var m = String(global.location.search).match(/[?&]role=([^&#]+)/);
+    return m ? decodeURIComponent(m[1]).toLowerCase() : '';
+  }
+
+  function renderPublicSigningPortal(token) {
+    ['auth-gate', 'qa-env-bar', 'app-shell', 'modal-backdrop'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.hidden = true;
+    });
+    var root = document.getElementById('public-sign-root');
+    if (!root) {
+      root = document.createElement('div');
+      root.id = 'public-sign-root';
+      root.style.cssText = 'min-height:100vh;background:#f8fafc;padding:28px 16px;font-family:system-ui,-apple-system,sans-serif;color:#0f172a;';
+      document.body.appendChild(root);
+    }
+    root.hidden = false;
+    root.innerHTML = '<div style="max-width:860px;margin:0 auto;background:#fff;border:1px solid #cbd5e1;border-radius:12px;padding:28px;text-align:center;">Loading contractor agreement...</div>';
+
+    var esc = function (v) {
+      return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    };
+    var urlRole = getPublicSignRoleFromUrl();
+    var isCeoLink = urlRole === 'ceo' || String(token || '').indexOf('ceo-') === 0;
+
+    var loadPromise = (global.SOLARI_API_BASE_URL || global.SOLARI_REQUIRE_AUTH === true)
+      ? fetch(((global.SOLARI_API_BASE_URL || '') + '/api/public/contract?token=' + encodeURIComponent(token) + (isCeoLink ? '&role=ceo' : '')))
+          .then(function (r) { return r.json(); })
+          .catch(function () { return null; })
+      : Promise.resolve(null);
+
+    loadPromise.then(function (apiRes) {
+      var ctr = (apiRes && apiRes.ok && apiRes.contract) ? apiRes.contract : null;
+      if (!ctr) {
+        var st = Solari.Store.getState();
+        var matchCand = (st.candidates || []).find(function (c) {
+          return c && c.contract && (c.contract.signingToken === token || c.contract.ceoSigningToken === token || c.contract.id === token);
+        });
+        if (matchCand && matchCand.contract) ctr = matchCand.contract;
+      }
+
+      if (!ctr) {
+        root.innerHTML = '<div style="max-width:640px;margin:40px auto;background:#fff;border:1px solid #fecaca;border-radius:12px;padding:28px;text-align:center;">' +
+          '<img src="assets/solari-logo.png" alt="Solari Staffing" style="height:54px;margin-bottom:12px;" />' +
+          '<h2 style="margin:0 0 8px;color:#991b1b;">Invalid or Expired Signing Link</h2>' +
+          '<p style="color:#475569;margin:0;">Please contact your Solari Staffing recruiter for a new agreement link.</p>' +
+        '</div>';
+        return;
+      }
+
+      var signerRole = (apiRes && apiRes.signerRole) ? apiRes.signerRole : ((isCeoLink || ctr.ceoSigningToken === token) ? 'ceo' : 'contractor');
+      var reqCeo = ctr.requireCeoSignature !== false;
+      var salFmt = Number(ctr.salaryOffered || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      var stipFmt = Number(ctr.internetStipendAmount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      var scopeHtml = String(ctr.engagementScope || getDefaultScopeForWorkflow(ctr.workflowName || ctr.roleTitle, ctr.skillset, ctr.client))
+        .split(/\n+/).filter(Boolean).map(function (p) { return '<p style="margin:0 0 8px;">' + esc(p) + '</p>'; }).join('');
+      var isFullyExecuted = ctr.status === 'Signed';
+      var thisPartySigned = signerRole === 'ceo' ? Boolean(ctr.ceoSignedBy) : Boolean(ctr.signedByCandidate);
+
+      var sigSummaryHtml =
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:16px;">' +
+          '<div style="padding:12px 14px;border:1px solid ' + (ctr.ceoSignedBy ? '#a7f3d0' : '#e2e8f0') + ';background:' + (ctr.ceoSignedBy ? '#ecfdf5' : '#fff') + ';border-radius:8px;">' +
+            '<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#475569;">Solari Staffing (CEO Counter-Signature)</div>' +
+            (ctr.ceoSignedBy
+              ? '<div style="margin-top:6px;color:#065f46;font-size:13px;"><strong>✓ ' + esc(ctr.ceoSignedBy) + '</strong> (' + esc(ctr.ceoTitle || 'CEO / Founder') + ')</div>' +
+                (ctr.ceoSignatureData ? '<img src="' + esc(ctr.ceoSignatureData) + '" alt="CEO Signature" style="max-height:42px;margin-top:6px;background:#fff;padding:3px;border:1px solid #cbd5e1;border-radius:4px;" />' : '')
+              : '<div style="margin-top:6px;color:#b45309;font-size:13px;font-weight:600;">' + (reqCeo ? 'Pending CEO Counter-Signature' : 'Optional / Not Required') + '</div>') +
+          '</div>' +
+          '<div style="padding:12px 14px;border:1px solid ' + (ctr.signedByCandidate ? '#a7f3d0' : '#e2e8f0') + ';background:' + (ctr.signedByCandidate ? '#ecfdf5' : '#fff') + ';border-radius:8px;">' +
+            '<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#475569;">Independent Contractor</div>' +
+            (ctr.signedByCandidate
+              ? '<div style="margin-top:6px;color:#065f46;font-size:13px;"><strong>✓ ' + esc(ctr.signedByCandidate) + '</strong></div>' +
+                (ctr.signedSignatureData ? '<img src="' + esc(ctr.signedSignatureData) + '" alt="Contractor Signature" style="max-height:42px;margin-top:6px;background:#fff;padding:3px;border:1px solid #cbd5e1;border-radius:4px;" />' : '')
+              : '<div style="margin-top:6px;color:#b45309;font-size:13px;font-weight:600;">Pending Contractor Signature</div>') +
+          '</div>' +
+        '</div>';
+
+      root.innerHTML =
+        '<div style="max-width:880px;margin:0 auto;background:#fff;border:1px solid #cbd5e1;border-radius:12px;box-shadow:0 10px 30px rgba(15,23,42,0.08);overflow:hidden;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;padding:18px 28px;border-bottom:3px solid #991b1b;background:#fff;flex-wrap:wrap;gap:12px;">' +
+            '<img src="assets/solari-logo.png" alt="Solari Staffing" style="height:54px;width:auto;" />' +
+            '<div style="text-align:right;font-size:12.5px;color:#475569;">' +
+              '<strong style="color:#111827;">SOLARI STAFFING PH · ' + (signerRole === 'ceo' ? 'CEO COUNTER-SIGN PORTAL' : 'E-SIGNATURE PORTAL') + '</strong><br/>' +
+              'DTI Registration #8533608 · Effective: ' + esc(ctr.startDate || '') + '<br/>' +
+              'Status: <strong style="color:' + (isFullyExecuted ? '#047857' : '#b45309') + ';">' + esc(ctr.status || 'Pending Signature') + '</strong>' +
+            '</div>' +
+          '</div>' +
+          '<div style="padding:26px 30px;font-family:Georgia,serif;font-size:14.5px;line-height:1.58;color:#111827;">' +
+            '<h1 style="text-align:center;font-size:21px;letter-spacing:0.05em;margin:0 0 16px;text-transform:uppercase;">Independent Contractor Agreement</h1>' +
+            '<p>This Independent Contractor Agreement (the &ldquo;Agreement&rdquo;) is entered into and made effective as of <strong>' + esc(ctr.startDate) + '</strong>, by and between <strong>Solari Staffing</strong> (DTI Registration <strong>#8533608</strong>) and <strong>' + esc(ctr.candidateName) + '</strong> (' + esc(ctr.candidateEmail || 'On File') + '), residing at ' + esc(ctr.contractorAddress || 'The Philippines') + '.</p>' +
+            '<h3 style="font-family:system-ui,sans-serif;font-size:13px;color:#991b1b;text-transform:uppercase;border-bottom:1px solid #e5e7eb;padding-bottom:3px;margin:18px 0 6px;">1. Engagement &amp; Scope of Services &mdash; ' + esc(ctr.roleTitle) + ' (' + esc(ctr.workflowName || ctr.roleTitle) + ' · ' + esc(ctr.skillset || 'Non-Voice') + ')</h3>' +
+            scopeHtml +
+            '<h3 style="font-family:system-ui,sans-serif;font-size:13px;color:#991b1b;text-transform:uppercase;border-bottom:1px solid #e5e7eb;padding-bottom:3px;margin:18px 0 6px;">2. Work Hours, Requirements &amp; Availability</h3>' +
+            '<p>Anticipated volume is ~40 hours/week. Contractor shall maintain dual monitors, a reliable computer and broadband internet, noise-canceling headset, and an operational webcam active during check-ins and conferences. No-Call / No-Show or 3 consecutive business days absence constitutes termination grounds under Section 8.</p>' +
+            '<h3 style="font-family:system-ui,sans-serif;font-size:13px;color:#991b1b;text-transform:uppercase;border-bottom:1px solid #e5e7eb;padding-bottom:3px;margin:18px 0 6px;">3. Compensation &amp; Fee Schedule</h3>' +
+            '<table style="width:100%;border-collapse:collapse;font-family:system-ui,sans-serif;font-size:13px;margin:8px 0 14px;">' +
+              '<tr><th style="border:1px solid #cbd5e1;background:#f8fafc;padding:8px;text-align:left;width:36%;">Monthly Contractor Retainer</th><td style="border:1px solid #cbd5e1;padding:8px;"><strong>Php ' + salFmt + ' / Month</strong> (pro-rated under No Work, No Pay)</td></tr>' +
+              '<tr><th style="border:1px solid #cbd5e1;background:#f8fafc;padding:8px;text-align:left;">Monthly Internet Stipend</th><td style="border:1px solid #cbd5e1;padding:8px;"><strong>Php ' + stipFmt + ' / Month</strong>' + (ctr.includeInternetStipend === false ? ' (Not Included)' : ' (Included)') + '</td></tr>' +
+              '<tr><th style="border:1px solid #cbd5e1;background:#f8fafc;padding:8px;text-align:left;">Payment Schedule &amp; Taxes</th><td style="border:1px solid #cbd5e1;padding:8px;">Bi-weekly (5th &amp; 20th) via Wise or agreed channels. Contractor handles local/self-employment taxes.</td></tr>' +
+            '</table>' +
+            '<h3 style="font-family:system-ui,sans-serif;font-size:13px;color:#991b1b;text-transform:uppercase;border-bottom:1px solid #e5e7eb;padding-bottom:3px;margin:18px 0 6px;">4–10. Leave Credits, Conduct, IP, Termination, Governing Law &amp; RA 10173</h3>' +
+            '<p><strong>Leave Credits:</strong> PTO 3.0h/cycle (56h/yr cap, 2 weeks notice); Sick Leave 1.5h/cycle (40h/yr cap); non-carryover and non-cashable.<br/>' +
+            '<strong>Relationship &amp; IP:</strong> Independent Contractor status; all paid Work Product belongs exclusively to Company/Client. Termination with 30 days convenience notice or immediate for cause.<br/>' +
+            '<strong>Non-Solicitation (12 Months) &amp; Data Privacy (RA 10173):</strong> 12-month non-solicitation of Company staff and clients; indefinite confidentiality and Republic Act 10173 compliance under laws of the <strong>Republic of the Philippines</strong>.</p>' +
+          '</div>' +
+          '<div id="pub-sign-action-box" style="padding:22px 30px;background:#f8fafc;border-top:1px solid #cbd5e1;font-family:system-ui,sans-serif;">' +
+            sigSummaryHtml +
+            (thisPartySigned
+              ? '<div style="padding:16px;background:' + (isFullyExecuted ? '#ecfdf5' : '#eff6ff') + ';border:1px solid ' + (isFullyExecuted ? '#a7f3d0' : '#bfdbfe') + ';border-radius:10px;color:' + (isFullyExecuted ? '#065f46' : '#1e3a8a') + ';display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">' +
+                  '<div>' +
+                    '<strong style="font-size:15px;">' +
+                      (isFullyExecuted
+                        ? '✓ Agreement Fully Executed (Contractor &amp; CEO Signed)'
+                        : (signerRole === 'ceo'
+                            ? '✓ CEO Counter-Signature Recorded · Awaiting Contractor Signature'
+                            : '✓ Contractor Signature Recorded · Pending CEO Counter-Signature')) +
+                    '</strong><br/>' +
+                    '<span style="font-size:12.5px;">' +
+                      (isFullyExecuted
+                        ? 'Both signatures are locked on record and copied to daryl@solaristaffing.com and jp@solaristaffing.com.'
+                        : (signerRole === 'ceo'
+                            ? 'The agreement will become Fully Executed once the contractor completes their e-signature.'
+                            : 'Solari Staffing CEO (jp@solaristaffing.com) &amp; Daryl (daryl@solaristaffing.com) have been notified for counter-signature.')) +
+                    '</span>' +
+                  '</div>' +
+                  '<button type="button" id="pub-download-pdf" style="padding:10px 18px;border:none;border-radius:8px;background:#991b1b;color:#fff;font-weight:700;cursor:pointer;">Print / Save Agreement PDF</button>' +
+                '</div>'
+              : '<form id="form-pub-esign" style="display:flex;flex-direction:column;gap:14px;">' +
+                  '<div style="font-weight:700;font-size:15px;color:#0f172a;">' + (signerRole === 'ceo' ? 'Execute CEO Counter-Signature (Solari Staffing)' : 'Execute Contractor Electronic Signature') + '</div>' +
+                  '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">' +
+                    '<div>' +
+                      '<label style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:4px;">Draw Signature Here</label>' +
+                      '<canvas id="pub-sig-canvas" width="380" height="120" style="width:100%;height:120px;background:#fff;border:1px dashed #94a3b8;border-radius:8px;touch-action:none;cursor:crosshair;"></canvas>' +
+                      '<button type="button" id="pub-sig-clear" style="margin-top:6px;padding:4px 10px;border:1px solid #cbd5e1;background:#fff;border-radius:6px;font-size:11.5px;cursor:pointer;">Clear Pad</button>' +
+                    '</div>' +
+                    '<div>' +
+                      '<label for="pub-sign-name" style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:4px;">' + (signerRole === 'ceo' ? 'CEO Full Legal Name (Required)' : 'Type Full Legal Name (Required)') + '</label>' +
+                      '<input id="pub-sign-name" type="text" required value="' + esc(signerRole === 'ceo' ? (ctr.companyRep || 'JP Zapanta') : (ctr.candidateName || '')) + '" style="width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;" />' +
+                      (signerRole === 'ceo'
+                        ? '<label for="pub-sign-title" style="display:block;font-size:12px;font-weight:600;color:#475569;margin:10px 0 4px;">CEO Title</label>' +
+                          '<input id="pub-sign-title" type="text" required value="' + esc(ctr.ceoTitle || 'Chief Executive Officer') + '" style="width:100%;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;" />'
+                        : '') +
+                      '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-size:12.5px;color:#334155;cursor:pointer;">' +
+                        '<input id="pub-sign-agree" type="checkbox" required style="margin-top:3px;" />' +
+                        '<span>' + (signerRole === 'ceo'
+                          ? 'I confirm that I am executing this Independent Contractor Agreement on behalf of Solari Staffing as CEO.'
+                          : 'I confirm that I have reviewed this Independent Contractor Agreement and agree to execute it electronically with full legal effect.') + '</span>' +
+                      '</label>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div id="pub-sign-err" style="display:none;padding:8px 12px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:6px;font-size:12.5px;"></div>' +
+                  '<div style="display:flex;justify-content:flex-end;gap:10px;">' +
+                    '<button type="button" id="pub-preview-pdf" style="padding:10px 16px;border:1px solid #cbd5e1;background:#fff;border-radius:8px;font-weight:600;cursor:pointer;">Preview Printable PDF</button>' +
+                    '<button type="submit" id="pub-sign-submit" style="padding:10px 22px;border:none;border-radius:8px;background:#991b1b;color:#fff;font-weight:700;font-size:14px;cursor:pointer;">' + (signerRole === 'ceo' ? 'Counter-Sign as CEO →' : 'Execute & Sign Contract →') + '</button>' +
+                  '</div>' +
+                '</form>') +
+          '</div>' +
+        '</div>';
+
+      var dlBtn = document.getElementById('pub-download-pdf') || document.getElementById('pub-preview-pdf');
+      if (dlBtn) {
+        dlBtn.addEventListener('click', function () { openFormalContractDocument(ctr); });
+      }
+      var previewBtn = document.getElementById('pub-preview-pdf');
+      if (previewBtn && previewBtn !== dlBtn) {
+        previewBtn.addEventListener('click', function () { openFormalContractDocument(ctr); });
+      }
+
+      var pad = attachSignatureCanvas('pub-sig-canvas', 'pub-sig-clear');
+      var signForm = document.getElementById('form-pub-esign');
+      if (signForm) {
+        signForm.addEventListener('submit', function (e) {
+          e.preventDefault();
+          var errBox = document.getElementById('pub-sign-err');
+          var subBtn = document.getElementById('pub-sign-submit');
+          var typed = (document.getElementById('pub-sign-name').value || '').trim();
+          if (!typed) return;
+          var ceoTitleEl = document.getElementById('pub-sign-title');
+          var ceoTitleVal = ceoTitleEl ? ceoTitleEl.value.trim() : '';
+          var sigImg = pad.toDataUrl();
+          if (subBtn) { subBtn.disabled = true; subBtn.textContent = 'Executing...'; }
+
+          var payload = signerRole === 'ceo'
+            ? { token: token, signerRole: 'ceo', ceoSignedBy: typed, ceoTitle: ceoTitleVal || 'Chief Executive Officer', ceoSignatureData: sigImg }
+            : { token: token, signerRole: 'contractor', signedByCandidate: typed, signedSignatureData: sigImg };
+
+          var submitPromise = (global.SOLARI_API_BASE_URL || global.SOLARI_REQUIRE_AUTH === true)
+            ? fetch(((global.SOLARI_API_BASE_URL || '') + '/api/public/contract/sign'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+              }).then(function (r) { return r.json(); })
+            : Promise.resolve(Solari.Store.signContractByToken(token, payload));
+
+          submitPromise.then(function (res) {
+            if (!res || res.ok === false) {
+              if (subBtn) { subBtn.disabled = false; subBtn.textContent = signerRole === 'ceo' ? 'Counter-Sign as CEO →' : 'Execute & Sign Contract →'; }
+              if (errBox) { errBox.style.display = 'block'; errBox.textContent = (res && res.error) || 'Failed to record electronic signature.'; }
+              return;
+            }
+            if (Solari.Store && Solari.Store.signContractByToken) {
+              Solari.Store.signContractByToken(token, payload);
+            }
+            renderPublicSigningPortal(token);
+          }).catch(function (err) {
+            if (subBtn) { subBtn.disabled = false; subBtn.textContent = signerRole === 'ceo' ? 'Counter-Sign as CEO →' : 'Execute & Sign Contract →'; }
+            if (errBox) { errBox.style.display = 'block'; errBox.textContent = (err && err.message) || 'Network error while signing.'; }
+          });
+        });
+      }
+    });
+  }
+
   function init() {
+    var publicSignToken = getPublicSignTokenFromUrl();
+    if (publicSignToken) {
+      Solari.Store.load();
+      renderPublicSigningPortal(publicSignToken);
+      return;
+    }
+
     var state = Solari.Store.load();
     if (state.autoNotifyOnOpen) {
       Solari.Store.ensurePreviousDayNotificationForEmployee(state.activeEmployeeId, false);
@@ -3007,17 +3653,40 @@
         var chNameEl = document.getElementById('new-chat-ch-name');
         var chTopicEl = document.getElementById('new-chat-ch-topic');
         var chPrivEl = document.getElementById('new-chat-ch-private');
+        var pickedMemberIds = Array.prototype.map.call(
+          document.querySelectorAll('input[name="new-ch-member"]:checked'),
+          function (el) { return el.value; }
+        );
         var createdCh = Solari.Store.createChatChannel({
           name: chNameEl ? chNameEl.value : '',
           topic: chTopicEl ? chTopicEl.value : '',
           isPrivate: Boolean(chPrivEl && chPrivEl.checked),
-          leadOnly: Boolean(chPrivEl && chPrivEl.checked)
+          leadOnly: Boolean(chPrivEl && chPrivEl.checked),
+          memberIds: pickedMemberIds
         });
         if (createdCh) {
           Solari.Views.Employees.selectChatChannel(createdCh.slug);
           Solari.UI.closeModal();
           Solari.UI.renderAll();
-          Solari.UI.showToast('Channel #' + createdCh.name + ' created.');
+          Solari.UI.showToast('Channel #' + createdCh.name + ' created' + (pickedMemberIds.length ? (' with ' + pickedMemberIds.length + ' member(s).') : '.'));
+        }
+      } else if (e.target && e.target.id === 'form-add-channel-members') {
+        e.preventDefault();
+        var addSlug = e.target.dataset.channel || 'general';
+        var selectedIds = Array.prototype.map.call(
+          e.target.querySelectorAll('input[name="add-ch-member"]:checked'),
+          function (el) { return el.value; }
+        );
+        if (!selectedIds.length) {
+          return Solari.UI.showToast('Select at least one employee to add.');
+        }
+        var addRes = Solari.Store.addMembersToChannel(addSlug, selectedIds);
+        if (addRes && addRes.ok) {
+          var modalBodyAdd = document.getElementById('modal-body');
+          if (modalBodyAdd) {
+            modalBodyAdd.innerHTML = Solari.Views.Employees.renderChannelMembersModalHtml(addSlug, '');
+          }
+          Solari.UI.showToast('Added ' + addRes.addedCount + ' member(s) to #' + addSlug + '.');
         }
       }
     });
@@ -3286,6 +3955,19 @@
           Solari.Views.Employees.setChatSearch(v);
           Solari.UI.renderAll();
         });
+      } else if (t.id === 'ch-member-search') {
+        var memSearchSlug = t.dataset.channel || 'general';
+        var memPos = t.selectionStart || t.value.length;
+        var memVal = t.value;
+        var modalBodyFilter = document.getElementById('modal-body');
+        if (modalBodyFilter) {
+          modalBodyFilter.innerHTML = Solari.Views.Employees.renderChannelMembersModalHtml(memSearchSlug, memVal);
+          var nextMemInput = document.getElementById('ch-member-search');
+          if (nextMemInput) {
+            nextMemInput.focus();
+            if (nextMemInput.setSelectionRange) nextMemInput.setSelectionRange(memPos, memPos);
+          }
+        }
       } else if (t.dataset && t.dataset.empCol) {
         var col = t.dataset.empCol;
         var pos = t.selectionStart || t.value.length;
@@ -3485,7 +4167,8 @@
     openClockInModal: openClockInModal,
     ensureContextGateOnLogin: ensureContextGateOnLogin,
     openClerkProvisionModal: openClerkProvisionModal,
-    openScheduleDrillDownPopup: openScheduleDrillDownPopup
+    openScheduleDrillDownPopup: openScheduleDrillDownPopup,
+    renderPublicSigningPortal: renderPublicSigningPortal
   };
 
   document.addEventListener('DOMContentLoaded', init);

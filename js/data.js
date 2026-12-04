@@ -499,6 +499,7 @@
       notifications: [],
       monthlyBillableApprovals: {},
       excessHourApprovals: {},
+      integrations: {},
       dismissedBannerKeys: {}
     };
   }
@@ -1201,6 +1202,7 @@
       notifications: [],
       monthlyBillableApprovals: {},
       excessHourApprovals: {},
+      integrations: {},
       dismissedBannerKeys: {}
     };
   }

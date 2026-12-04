@@ -107,12 +107,21 @@ async function fetchSlackUsers(token) {
     const res = await slackApi(token, 'users.list', { limit: 200, cursor });
     for (const m of res.members || []) {
       if (!m || m.deleted || m.id === 'USLACKBOT') continue;
+      const prof = m.profile || {};
+      const realName = m.real_name || prof.real_name || m.name || 'Slack User';
+      const parts = realName.trim().split(/\s+/);
       users.push({
         id: m.id,
         name: m.name || '',
-        realName: m.real_name || (m.profile && m.profile.real_name) || m.name || 'Slack User',
-        displayName: (m.profile && m.profile.display_name) || m.real_name || m.name || 'Slack User',
-        email: (m.profile && m.profile.email) || '',
+        realName,
+        firstName: prof.first_name || parts[0] || realName,
+        lastName: prof.last_name || parts.slice(1).join(' ') || '',
+        displayName: prof.display_name || realName,
+        email: prof.email || '',
+        title: prof.title || '',
+        phone: prof.phone || '',
+        tz: m.tz || '',
+        isAdmin: Boolean(m.is_admin || m.is_owner),
         isBot: Boolean(m.is_bot),
       });
     }
@@ -212,6 +221,14 @@ async function handleSlackImport(body) {
   const warnings = [];
 
   for (const ch of selectedChannels) {
+    if (!ch.isDm) {
+      try {
+        const memRes = await slackApi(token, 'conversations.members', { channel: ch.id, limit: 200 });
+        ch.memberSlackIds = Array.isArray(memRes.members) ? memRes.members : [];
+      } catch {
+        ch.memberSlackIds = [];
+      }
+    }
     const pinnedTsSet = new Set();
     if (includePins) {
       try {
