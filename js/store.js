@@ -161,6 +161,9 @@
     if (!parsed.excessHourApprovals || typeof parsed.excessHourApprovals !== 'object' || Array.isArray(parsed.excessHourApprovals)) {
       parsed.excessHourApprovals = {};
     }
+    if (!parsed.integrations || typeof parsed.integrations !== 'object' || Array.isArray(parsed.integrations)) {
+      parsed.integrations = {};
+    }
     parsed.customClients = (parsed.customClients || []).filter(function (c) {
       return c && c.name !== 'Wisconsin Vision Associates, Inc.' && c.name !== 'Solari';
     });
@@ -2370,6 +2373,7 @@
     s.contracts = s.contracts || [];
     var cand = (s.candidates || []).find(function (c) { return c.id === candId; });
     if (!cand) return null;
+    var req = (s.requisitions || []).find(function (r) { return r.id === cand.reqId; }) || {};
     if (payload.contractorAddress) cand.address = String(payload.contractorAddress).trim();
     var contract = {
       id: uid('ctr'),
@@ -2378,10 +2382,10 @@
       candidateEmail: cand.email || '',
       contractorAddress: (payload.contractorAddress || cand.address || 'The Philippines').trim(),
       roleTitle: (payload.roleTitle || 'Final Inspections Scheduler').trim(),
-      workflowName: (payload.workflowName || payload.roleTitle || 'Final Inspection').trim(),
+      workflowName: (payload.workflowName || req.assignedWorkflow || payload.roleTitle || 'Final Inspection').trim(),
       engagementScope: (payload.engagementScope || '').trim(),
-      client: (payload.client || 'Solari Staffing').trim(),
-      skillset: payload.skillset || 'Non-Voice',
+      client: (payload.client || req.client || 'iPermit').trim(),
+      skillset: payload.skillset || req.skillset || 'Non-Voice',
       salaryOffered: Number(payload.salaryOffered) || 32000,
       includeInternetStipend: payload.includeInternetStipend !== undefined ? !!payload.includeInternetStipend : true,
       internetStipendAmount: payload.includeInternetStipend === false ? 0 : (Number(payload.internetStipendAmount) || 2000),
@@ -2391,10 +2395,19 @@
       signedByCandidate: (payload.signedByCandidate || '').trim(),
       contractAttachmentName: (payload.contractAttachmentName || '').trim(),
       contractAttachmentData: payload.contractAttachmentData || '',
+      googleDocUrl: payload.googleDocUrl || (cand.contract && cand.contract.googleDocUrl) || '',
+      googleDocId: payload.googleDocId || (cand.contract && cand.contract.googleDocId) || '',
+      emailStatus: payload.emailStatus || (cand.contract && cand.contract.emailStatus) || 'Pending',
+      emailProvider: payload.emailProvider || (cand.contract && cand.contract.emailProvider) || '',
+      emailDispatchedAt: payload.emailDispatchedAt || (cand.contract && cand.contract.emailDispatchedAt) || null,
       signedAt: (payload.signedByCandidate || payload.contractAttachmentName) ? nowMs() : null,
       status: (payload.signedByCandidate || payload.contractAttachmentName) ? 'Signed' : 'Pending Signature',
       createdAt: nowMs()
     };
+    if (payload.candidateEmail && String(payload.candidateEmail).trim()) {
+      cand.email = String(payload.candidateEmail).trim();
+      contract.candidateEmail = cand.email;
+    }
     cand.contract = contract;
     if (payload.targetStage === 'Offer' && cand.stage !== 'Offer' && cand.stage !== 'Hired') {
       cand.stage = 'Offer';
@@ -2409,17 +2422,76 @@
     return contract;
   }
 
+  function updateCandidateContractDelivery(candId, patch) {
+    var s = getState();
+    var cand = (s.candidates || []).find(function (c) { return c.id === candId; });
+    if (!cand || !cand.contract || !patch) return null;
+    if (patch.googleDocUrl !== undefined) cand.contract.googleDocUrl = patch.googleDocUrl;
+    if (patch.googleDocId !== undefined) cand.contract.googleDocId = patch.googleDocId;
+    if (patch.emailStatus !== undefined) cand.contract.emailStatus = patch.emailStatus;
+    if (patch.emailProvider !== undefined) cand.contract.emailProvider = patch.emailProvider;
+    if (patch.emailDispatchedAt !== undefined) cand.contract.emailDispatchedAt = patch.emailDispatchedAt;
+    var listIdx = (s.contracts || []).findIndex(function (x) { return x.candidateId === cand.id; });
+    if (listIdx >= 0) s.contracts[listIdx] = cand.contract;
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return cand.contract;
+  }
+
+  function setIntegrationConfig(key, value) {
+    var s = getState();
+    s.integrations = s.integrations || {};
+    s.integrations[key] = value;
+    emitAction('setIntegration', key);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return s.integrations;
+  }
+
+  function sendCandidateContractWorkspaceEmail(candId, contractOverride) {
+    var s = getState();
+    var cand = (s.candidates || []).find(function (c) { return c.id === candId; });
+    if (!cand) return Promise.resolve({ ok: false, error: 'Candidate not found.' });
+    var ctr = contractOverride || cand.contract;
+    if (!ctr) return Promise.resolve({ ok: false, error: 'Save contract before dispatching.' });
+    var integrations = s.integrations || {};
+    var body = Object.assign({}, ctr, {
+      candidateEmail: ctr.candidateEmail || cand.email || '',
+      webhookUrl: integrations.googleContractWebhookUrl || ''
+    });
+    if (!isCloudSyncEnabled() && !global.SOLARI_API_BASE_URL) {
+      return Promise.resolve({ ok: false, configured: false, reason: 'missing_webhook_or_email_secret' });
+    }
+    return callBackendApi('/api/send-contract-email', 'POST', body).then(function (res) {
+      if (res && res.ok && (res.emailSent || res.googleDocUrl)) {
+        updateCandidateContractDelivery(cand.id, {
+          googleDocUrl: res.googleDocUrl || '',
+          googleDocId: res.googleDocId || '',
+          emailStatus: res.emailSent ? ('Sent (' + (res.provider || 'Workspace') + ')') : 'Doc Created',
+          emailProvider: res.provider || 'google_workspace',
+          emailDispatchedAt: nowMs()
+        });
+      }
+      return res;
+    }).catch(function (err) {
+      return { ok: false, configured: false, reason: 'request_failed', error: (err && err.message) || 'Dispatch failed.' };
+    });
+  }
+
   function addRequisition(payload) {
     var s = getState();
     s.requisitions = s.requisitions || [];
+    var allowedSkills = ['Non-Voice', 'Voice', 'Hybrid'];
+    var skill = allowedSkills.indexOf(payload.skillset) !== -1 ? payload.skillset : 'Non-Voice';
     var r = {
       id: uid('req'),
       title: (payload.title || '').trim(),
       department: payload.department || 'Delivery',
       client: payload.client || 'iPermit',
+      assignedWorkflow: String(payload.assignedWorkflow || '').trim(),
       location: payload.location || 'Iloilo, PH',
       openings: Number(payload.openings) || 1,
-      skillset: payload.skillset === 'Voice' ? 'Voice' : 'Non-Voice',
+      skillset: skill,
       salaryOffered: Number(payload.salaryOffered) || 32000,
       includeInternetStipend: !!payload.includeInternetStipend,
       internetStipendAmount: payload.includeInternetStipend ? (Number(payload.internetStipendAmount) || 1500) : 0,
@@ -2439,11 +2511,13 @@
     var s = getState();
     var r = (s.requisitions || []).find(function (item) { return item.id === reqId; });
     if (!r || !patch) return null;
+    var allowedSkills = ['Non-Voice', 'Voice', 'Hybrid'];
     if (patch.title !== undefined && String(patch.title).trim()) r.title = String(patch.title).trim();
     if (patch.client !== undefined) r.client = String(patch.client || 'iPermit').trim();
+    if (patch.assignedWorkflow !== undefined) r.assignedWorkflow = String(patch.assignedWorkflow || '').trim();
     if (patch.location !== undefined) r.location = String(patch.location || '').trim();
     if (patch.openings !== undefined) r.openings = Math.max(1, Number(patch.openings) || 1);
-    if (patch.skillset !== undefined) r.skillset = patch.skillset === 'Voice' ? 'Voice' : 'Non-Voice';
+    if (patch.skillset !== undefined) r.skillset = allowedSkills.indexOf(patch.skillset) !== -1 ? patch.skillset : 'Non-Voice';
     if (patch.salaryOffered !== undefined) r.salaryOffered = Math.max(0, Number(patch.salaryOffered) || 0);
     if (patch.includeInternetStipend !== undefined) r.includeInternetStipend = !!patch.includeInternetStipend;
     if (patch.internetStipendAmount !== undefined) r.internetStipendAmount = Math.max(0, Number(patch.internetStipendAmount) || 0);
@@ -3462,6 +3536,7 @@
       rolePermissionOverrides: s.rolePermissionOverrides || {},
       monthlyBillableApprovals: s.monthlyBillableApprovals || {},
       excessHourApprovals: s.excessHourApprovals || {},
+      integrations: s.integrations || {},
       deletedWorkflowIds: s.deletedWorkflowIds || []
     });
   }
@@ -3934,6 +4009,9 @@
     addCandidate: addCandidate,
     deleteCandidate: deleteCandidate,
     saveCandidateContract: saveCandidateContract,
+    updateCandidateContractDelivery: updateCandidateContractDelivery,
+    setIntegrationConfig: setIntegrationConfig,
+    sendCandidateContractWorkspaceEmail: sendCandidateContractWorkspaceEmail,
     addRequisition: addRequisition,
     updateRequisition: updateRequisition,
     deleteRequisition: deleteRequisition,

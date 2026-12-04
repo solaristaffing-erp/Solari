@@ -772,6 +772,7 @@
         '</div>' +
         '<div style="font-weight:700; font-size:14.5px; margin-top:4px;">' + esc(r.title) + '</div>' +
         '<div class="kpi-meta">' + esc(r.client) + ' · ' + esc(r.location) + '</div>' +
+        (r.assignedWorkflow ? '<div class="kpi-meta" style="margin-top:2px;">Assigned Workflow: <strong>' + esc(r.assignedWorkflow) + '</strong></div>' : '') +
         '<div class="kpi-meta tabular" style="margin-top:4px;">Salary: <strong>' + esc(salaryStr) + '</strong>' +
           (r.includeInternetStipend ? ' · +Internet Stipend (' + esc(formatPhp(r.internetStipendAmount || 1500)) + ')' : '') +
         '</div>' +
@@ -811,7 +812,14 @@
           '<div style="font-size:11.5px; color:var(--text-secondary);">' + esc(c.interviewStatus) + '</div>' +
           (c.resumeName ? '<div style="font-size:11px; color:var(--primary); margin-top:2px;">📎 Resume: ' + esc(c.resumeName) + '</div>' : '') +
           (c.examAttachmentName ? '<div style="font-size:11px; color:var(--emerald); margin-top:2px;">📝 Exam: ' + esc(c.examAttachmentName) + '</div>' : '') +
-          '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">' + examBadge + ctrBadge + '</div>' +
+          (c.contract && c.contract.googleDocUrl
+            ? '<div style="font-size:11px; margin-top:3px;"><a href="' + esc(c.contract.googleDocUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:var(--primary); text-decoration:underline;">📄 Google Doc (Tools → eSignature) ↗</a></div>'
+            : '') +
+          '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">' + examBadge + ctrBadge +
+            (c.contract && c.contract.emailStatus
+              ? '<span class="status-pill ' + (String(c.contract.emailStatus).indexOf('Sent') === 0 ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10px;">Email: ' + esc(c.contract.emailStatus) + '</span>'
+              : '') +
+          '</div>' +
           (c.linkedEmployeeId
             ? '<div style="margin-top:4px;"><span class="status-pill status-in" style="font-size:10.5px;">✓ Linked in Employee Directory</span></div>'
             : '') +
@@ -825,6 +833,9 @@
                   ? '<button type="button" class="btn btn-emerald btn-xs" data-action="cand-approve-exam" data-cand-id="' + esc(c.id) + '">Approve Exam</button>'
                   : '') +
                 '<button type="button" class="btn btn-secondary btn-xs" data-action="open-contract-modal" data-cand-id="' + esc(c.id) + '">' + (c.contract && c.contract.status === 'Signed' ? 'View Contract' : 'Contract Form') + '</button>' +
+                (c.contract
+                  ? '<button type="button" class="btn btn-secondary btn-xs" data-action="send-contract-google" data-cand-id="' + esc(c.id) + '" title="Create Google Doc & send Contract Email">' + (c.contract.googleDocUrl ? 'Resend Google Doc + Email' : 'Send Google Doc + Email') + '</button>'
+                  : '') +
                 (c.stage === 'Hired' && !c.linkedEmployeeId && allReqMet
                   ? '<button type="button" class="btn btn-emerald btn-xs" data-action="onboard-hired-cand" data-cand-id="' + esc(c.id) + '">Add Employee →</button>'
                   : '') +
@@ -847,7 +858,8 @@
           '<p class="page-subtitle">Open job requisitions, skillset &amp; stipend packages, resumes, contracts &amp; candidate stages</p>' +
         '</div>' +
         (canManage
-          ? '<div style="display:flex; gap:8px;">' +
+          ? '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="open-contract-bridge-setup">⚙ Google Docs &amp; Email Setup</button>' +
               '<button type="button" class="btn btn-secondary btn-sm" data-action="open-req-modal">+ New Requisition</button>' +
               '<button type="button" class="btn btn-primary btn-sm" data-action="open-cand-modal">+ Add Candidate</button>' +
             '</div>'

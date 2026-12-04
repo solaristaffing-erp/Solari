@@ -1174,23 +1174,54 @@
     }
   }
 
+  function buildReqWorkflowOptionsHtml(clientName, selectedWfName) {
+    var allProjects = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : (Solari.Data.PROJECTS || []);
+    var mgmt = Solari.Store.getSolariManagementWorkflows ? Solari.Store.getSolariManagementWorkflows() : [];
+    var pool = (clientName === 'Solari Staffing' || clientName === 'Solari Management') ? mgmt : allProjects;
+    var matching = pool.filter(function (p) {
+      if (clientName === 'Solari Staffing' || clientName === 'Solari Management') return true;
+      return !clientName || p.client === clientName;
+    });
+    if (!matching.length) matching = allProjects;
+    var opts = '<option value="">-- Select Assigned Workflow --</option>' + matching.map(function (p) {
+      var val = p.name;
+      return '<option value="' + val.replace(/"/g, '&quot;') + '"' + (selectedWfName === val ? ' selected' : '') + '>' + p.client.replace(/</g, '&lt;') + ' · ' + val.replace(/</g, '&lt;') + '</option>';
+    }).join('');
+    if (selectedWfName && !matching.some(function (p) { return p.name === selectedWfName; })) {
+      opts += '<option value="' + selectedWfName.replace(/"/g, '&quot;') + '" selected>' + selectedWfName.replace(/</g, '&lt;') + '</option>';
+    }
+    return opts;
+  }
+
   function openReqModal(existingReq) {
     var r = existingReq || {};
     var isEdit = Boolean(r.id);
+    var clients = (Solari.Store.getClients ? Solari.Store.getClients() : (Solari.Data.CLIENTS || []))
+      .map(function (c) { return c.name; });
+    if (clients.indexOf('Solari Staffing') === -1) clients.push('Solari Staffing');
+    var curClient = r.client || clients[0] || 'iPermit';
+    if (clients.indexOf(curClient) === -1) clients.push(curClient);
+    var clientOptsHtml = clients.map(function (cName) {
+      return '<option value="' + cName.replace(/"/g, '&quot;') + '"' + (curClient === cName ? ' selected' : '') + '>' + cName.replace(/</g, '&lt;') + '</option>';
+    }).join('');
+    var curSkill = ['Non-Voice', 'Voice', 'Hybrid'].indexOf(r.skillset) !== -1 ? r.skillset : 'Non-Voice';
+
     Solari.UI.openModal(
       isEdit ? ('Edit Requisition · ' + r.title) : 'New Job Requisition',
       '<form id="form-req" style="display:flex; flex-direction:column; gap:12px;">' +
         '<div class="form-group"><label class="form-label" for="req-title">Role Title</label><input id="req-title" class="input" type="text" required value="' + (r.title || '').replace(/"/g, '&quot;') + '" placeholder="e.g., iPermit Auditing Specialist" /></div>' +
         '<div class="grid-3">' +
-          '<div class="form-group"><label class="form-label" for="req-client">Client</label><input id="req-client" class="input" type="text" value="' + (r.client || 'iPermit').replace(/"/g, '&quot;') + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="req-client">Client</label><select id="req-client" class="select">' + clientOptsHtml + '</select></div>' +
           '<div class="form-group"><label class="form-label" for="req-loc">Location</label><input id="req-loc" class="input" type="text" value="' + (r.location || 'Iloilo, PH').replace(/"/g, '&quot;') + '" /></div>' +
           '<div class="form-group"><label class="form-label" for="req-open">Openings</label><input id="req-open" class="input" type="number" min="1" value="' + (r.openings || 2) + '" /></div>' +
         '</div>' +
-        '<div class="grid-2">' +
-          '<div class="form-group"><label class="form-label" for="req-skillset">Agent Skillset</label>' +
+        '<div class="grid-3">' +
+          '<div class="form-group"><label class="form-label" for="req-workflow">Assigned Workflow</label><select id="req-workflow" class="select">' + buildReqWorkflowOptionsHtml(curClient, r.assignedWorkflow || '') + '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="req-skillset">Skillset (In Assigned Workflow)</label>' +
             '<select id="req-skillset" class="select">' +
-              '<option value="Non-Voice"' + (r.skillset !== 'Voice' ? ' selected' : '') + '>Non-Voice</option>' +
-              '<option value="Voice"' + (r.skillset === 'Voice' ? ' selected' : '') + '>Voice</option>' +
+              '<option value="Non-Voice"' + (curSkill === 'Non-Voice' ? ' selected' : '') + '>Non-Voice</option>' +
+              '<option value="Voice"' + (curSkill === 'Voice' ? ' selected' : '') + '>Voice</option>' +
+              '<option value="Hybrid"' + (curSkill === 'Hybrid' ? ' selected' : '') + '>Hybrid</option>' +
             '</select>' +
           '</div>' +
           '<div class="form-group"><label class="form-label" for="req-salary">Salary Offered (₱ PHP / mo)</label><input id="req-salary" class="input tabular" type="number" min="0" step="500" value="' + (r.salaryOffered || 32000) + '" required /></div>' +
@@ -1207,6 +1238,15 @@
         '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="req-cancel">Cancel</button><button type="submit" class="btn btn-primary">' + (isEdit ? 'Save Requisition Changes' : 'Open Requisition') + '</button></div>' +
       '</form>'
     );
+
+    var reqClientEl = document.getElementById('req-client');
+    var reqWfEl = document.getElementById('req-workflow');
+    if (reqClientEl && reqWfEl) {
+      reqClientEl.addEventListener('change', function () {
+        reqWfEl.innerHTML = buildReqWorkflowOptionsHtml(reqClientEl.value, '');
+      });
+    }
+
     document.getElementById('req-cancel').addEventListener('click', Solari.UI.closeModal);
     document.getElementById('form-req').addEventListener('submit', function (e) {
       e.preventDefault();
@@ -1214,6 +1254,7 @@
         var payload = {
           title: document.getElementById('req-title').value,
           client: document.getElementById('req-client').value,
+          assignedWorkflow: document.getElementById('req-workflow').value,
           location: document.getElementById('req-loc').value,
           openings: document.getElementById('req-open').value,
           skillset: document.getElementById('req-skillset').value,
@@ -1464,6 +1505,90 @@
     global.print();
   }
 
+  function openGoogleContractBridgeModal(cand, ctr, dispatchRes) {
+    var s = Solari.Store.getState();
+    var savedHook = (s.integrations && s.integrations.googleContractWebhookUrl) || '';
+    var esc = function (v) {
+      return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    };
+    var hasSent = dispatchRes && dispatchRes.ok && (dispatchRes.emailSent || dispatchRes.googleDocUrl);
+    var mailtoSubject = ctr ? ('Solari Staffing — Independent Contractor Agreement (' + (ctr.workflowName || ctr.roleTitle) + ')') : 'Independent Contractor Agreement';
+    var mailtoBody = ctr
+      ? ('Hi ' + ctr.candidateName + ',\n\nYour Independent Contractor Agreement (' + (ctr.workflowName || ctr.roleTitle) + ' · ' + (ctr.skillset || 'Non-Voice') + ') is ready.' +
+         (ctr.googleDocUrl ? ('\n\nGoogle Doc Link: ' + ctr.googleDocUrl) : '') +
+         '\nMonthly Retainer: Php ' + Number(ctr.salaryOffered || 0).toLocaleString('en-US') +
+         '\nEffective Date: ' + (ctr.startDate || '') +
+         '\n\nPlease review and complete signature.')
+      : '';
+    var mailtoHref = (cand && (ctr && ctr.candidateEmail || cand.email))
+      ? ('mailto:' + encodeURIComponent((ctr && ctr.candidateEmail) || cand.email) + '?subject=' + encodeURIComponent(mailtoSubject) + '&body=' + encodeURIComponent(mailtoBody))
+      : '';
+
+    var gsSnippet = '// Paste into script.google.com -> Deploy as Web App (Anyone) -> Paste URL below\n' +
+      '// Drive Folder: Independent Contractor Records (1XekxyXaovdVdgNXRNZSjAhv3OANIziDf)\n' +
+      '// Full bridge code is in repo: scripts/google-workspace-contract-bridge.gs';
+
+    Solari.UI.openModal(
+      'Google Docs eSignature & Automated Email (Option A)',
+      '<div style="display:flex; flex-direction:column; gap:12px;">' +
+        (hasSent
+          ? '<div style="padding:10px 12px; border-radius:var(--radius-sm); background:var(--emerald-soft); border:1px solid var(--emerald-border); color:#065f46; font-size:12.5px;">' +
+              '<strong>Dispatched!</strong> Automated email sent via <strong>' + esc(dispatchRes.provider || 'Google Workspace') + '</strong>' +
+              (dispatchRes.googleDocUrl
+                ? (' · <a href="' + esc(dispatchRes.googleDocUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; text-decoration:underline;">Open Google Doc → Tools → eSignature ↗</a>')
+                : '') +
+            '</div>'
+          : '<div style="padding:10px 12px; border-radius:var(--radius-sm); background:var(--amber-soft); border:1px solid var(--amber-border); color:#92400e; font-size:12.5px;">' +
+              (cand ? ('<strong>Contract saved for ' + esc(cand.name) + '.</strong> ') : '') +
+              'To auto-create the Google Doc in <code>Independent Contractor Records</code> and send Gmail automatically, paste your deployed <strong>Google Apps Script Web App URL</strong> below (from <code>scripts/google-workspace-contract-bridge.gs</code>).' +
+              (dispatchRes && dispatchRes.error ? ('<div style="margin-top:4px;">Detail: ' + esc(dispatchRes.error) + '</div>') : '') +
+            '</div>') +
+        '<form id="form-google-bridge-cfg" style="display:flex; flex-direction:column; gap:10px;">' +
+          '<div class="form-group">' +
+            '<label class="form-label" for="gb-webhook-url">Google Apps Script Web App URL (Option A Bridge)</label>' +
+            '<input id="gb-webhook-url" class="input" type="url" placeholder="https://script.google.com/macros/s/.../exec" value="' + esc(savedHook) + '" />' +
+          '</div>' +
+          '<div style="font-size:12px; color:var(--text-secondary); line-height:1.5;">' +
+            '<strong>3-Step Setup (Google Workspace <code>jp@solaristaffing.com</code>):</strong><br/>' +
+            '1. Open <a href="https://script.google.com/" target="_blank" rel="noopener noreferrer" style="color:var(--primary); font-weight:600; text-decoration:underline;">script.google.com</a> and paste <code>scripts/google-workspace-contract-bridge.gs</code>.<br/>' +
+            '2. Click <strong>Deploy → New deployment → Web app</strong> (Execute as: <em>Me</em>, Who has access: <em>Anyone</em>).<br/>' +
+            '3. Paste the <code>/exec</code> URL above and click <strong>Save URL' + (cand ? ' &amp; Dispatch Now' : '') + '</strong>. Open any generated Doc link and click <strong>Tools → eSignature</strong>.' +
+          '</div>' +
+          '<pre style="margin:0; padding:8px 10px; border-radius:6px; background:var(--surface-subtle); border:1px solid var(--border); font-size:11px; overflow:auto;">' + esc(gsSnippet) + '</pre>' +
+          '<div class="modal-actions">' +
+            (mailtoHref ? '<a href="' + mailtoHref + '" class="btn btn-secondary">Open Gmail Draft</a>' : '') +
+            (ctr && ctr.googleDocUrl ? '<a href="' + esc(ctr.googleDocUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">Open Google Doc ↗</a>' : '') +
+            '<button type="button" class="btn btn-secondary" id="gb-close">Close</button>' +
+            '<button type="submit" class="btn btn-primary">' + (cand ? 'Save URL &amp; Send Now' : 'Save Bridge URL') + '</button>' +
+          '</div>' +
+        '</form>' +
+      '</div>'
+    );
+
+    document.getElementById('gb-close').addEventListener('click', Solari.UI.closeModal);
+    document.getElementById('form-google-bridge-cfg').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var urlVal = document.getElementById('gb-webhook-url').value.trim();
+      if (Solari.Store.setIntegrationConfig) {
+        Solari.Store.setIntegrationConfig('googleContractWebhookUrl', urlVal);
+      }
+      if (!cand || !urlVal) {
+        Solari.UI.closeModal();
+        Solari.UI.showToast(urlVal ? 'Google Apps Script Web App URL saved.' : 'Bridge URL cleared.');
+        return;
+      }
+      Solari.UI.showToast('Dispatching Google Doc + Email...');
+      Solari.Store.sendCandidateContractWorkspaceEmail(cand.id, ctr).then(function (res2) {
+        Solari.UI.closeModal();
+        if (res2 && res2.ok && (res2.emailSent || res2.googleDocUrl)) {
+          Solari.UI.showToast('Google Doc created & email sent to ' + ((ctr && ctr.candidateEmail) || cand.email || 'candidate') + '!');
+        } else {
+          openGoogleContractBridgeModal(cand, ctr, res2);
+        }
+      });
+    });
+  }
+
   function openContractModal(candId, opts) {
     var options = opts || {};
     var state = Solari.Store.getState();
@@ -1478,9 +1603,10 @@
     var startDate = existing.startDate || Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
     var roleTitle = existing.roleTitle || req.title || 'Final Inspections Scheduler';
     var clientName = existing.client || req.client || 'iPermit';
-    var workflowName = existing.workflowName || roleTitle;
+    var workflowName = existing.workflowName || req.assignedWorkflow || roleTitle;
     var scopeText = existing.engagementScope || getDefaultScopeForWorkflow(workflowName, skillset, clientName);
     var candAddress = existing.contractorAddress || cand.address || 'The Philippines';
+    var candEmail = existing.candidateEmail || cand.email || '';
     var activeEmp = Solari.Store.getActiveEmployee();
     var repName = existing.companyRep || activeEmp.name;
     var repTitle = existing.companyRepTitle || Solari.Store.getPrimaryEffectiveRole() || 'Authorized Signatory';
@@ -1497,21 +1623,24 @@
         (options.targetStage === 'Offer'
           ? '<div style="padding:8px 10px; border-radius:var(--radius-sm); background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.35); color:#92400e; font-size:12px;"><strong>Required for Offer Stage:</strong> Complete and save this Contractor Agreement template to move <strong>' + cand.name.replace(/</g, '&lt;') + '</strong> to Offer.</div>'
           : '') +
-        '<div style="border:1px solid var(--border); border-radius:8px; padding:12px 14px; background:var(--surface-subtle); font-size:12px; line-height:1.5;">' +
-          '<strong>Contract Summary:</strong> DTI #8533608 · Effective <strong id="ctr-view-start">' + startDate + '</strong> · Account: <strong>' + clientName.replace(/</g, '&lt;') + '</strong> · Click <strong>Generate Formal PDF</strong> to preview/export the formal legal document.' +
-        '</div>' +
+        (existing.googleDocUrl
+          ? '<div style="padding:8px 10px; border-radius:var(--radius-sm); background:var(--emerald-soft); border:1px solid var(--emerald-border); font-size:12px; color:#065f46;"><strong>Google Doc Ready:</strong> <a href="' + existing.googleDocUrl.replace(/"/g, '&quot;') + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; text-decoration:underline;">Open in Google Docs (Tools → eSignature) ↗</a>' + (existing.emailStatus ? (' · Email: ' + existing.emailStatus.replace(/</g, '&lt;')) : '') + '</div>'
+          : '<div style="border:1px solid var(--border); border-radius:8px; padding:10px 14px; background:var(--surface-subtle); font-size:12px; line-height:1.5;">' +
+              '<strong>Contract Summary:</strong> DTI #8533608 · Effective <strong id="ctr-view-start">' + startDate + '</strong> · Account: <strong>' + clientName.replace(/</g, '&lt;') + '</strong> · Skill: <strong>' + skillset.replace(/</g, '&lt;') + '</strong>' +
+            '</div>') +
         '<div class="grid-3">' +
           '<div class="form-group"><label class="form-label" for="ctr-role">Contractor Role Title</label><input id="ctr-role" class="input" type="text" value="' + roleTitle.replace(/"/g, '&quot;') + '" required /></div>' +
           '<div class="form-group"><label class="form-label" for="ctr-workflow">Workflow Preset</label><select id="ctr-workflow" class="select">' + wfPresetOpts + '</select></div>' +
-          '<div class="form-group"><label class="form-label" for="ctr-start">Effective Date</label><input id="ctr-start" class="input" type="date" value="' + startDate + '" required /></div>' +
+          '<div class="form-group"><label class="form-label" for="ctr-email">Candidate Email (For Automated Email)</label><input id="ctr-email" class="input" type="email" value="' + candEmail.replace(/"/g, '&quot;') + '" placeholder="candidate@email.com" /></div>' +
         '</div>' +
         '<div class="form-group">' +
           '<label class="form-label" for="ctr-scope">1. Engagement &amp; Scope of Services (Editable per Workflow)</label>' +
           '<textarea id="ctr-scope" class="input" rows="4" required style="resize:vertical;">' + scopeText.replace(/</g, '&lt;') + '</textarea>' +
         '</div>' +
-        '<div class="grid-3">' +
+        '<div class="grid-4">' +
+          '<div class="form-group"><label class="form-label" for="ctr-start">Effective Date</label><input id="ctr-start" class="input" type="date" value="' + startDate + '" required /></div>' +
           '<div class="form-group"><label class="form-label" for="ctr-salary">Monthly Fee (Php)</label><input id="ctr-salary" class="input tabular" type="number" step="500" value="' + salaryPhp + '" required /></div>' +
-          '<div class="form-group"><label class="form-label" for="ctr-stipend">Internet Stipend (Php/mo)</label><input id="ctr-stipend" class="input tabular" type="number" step="100" value="' + stipendAmt + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="ctr-stipend">Internet Stipend (Php)</label><input id="ctr-stipend" class="input tabular" type="number" step="100" value="' + stipendAmt + '" /></div>' +
           '<div class="form-group"><label class="form-label" for="ctr-rep">Company Signatory</label><input id="ctr-rep" class="input" type="text" value="' + repName.replace(/"/g, '&quot;') + '" required /></div>' +
         '</div>' +
         '<div class="grid-3">' +
@@ -1519,6 +1648,10 @@
           '<div class="form-group"><label class="form-label" for="ctr-sign">Contractor E-Signature</label><input id="ctr-sign" class="input" type="text" value="' + (existing.signedByCandidate || '').replace(/"/g, '&quot;') + '" placeholder="Type Full Name to Sign" /></div>' +
           '<div class="form-group"><label class="form-label" for="ctr-attach">Attach Signed Copy (PDF/Doc)</label><input id="ctr-attach" class="input" type="file" accept=".pdf,.doc,.docx,image/*" /></div>' +
         '</div>' +
+        '<label class="checkbox-pill" style="align-self:flex-start;">' +
+          '<input id="ctr-auto-dispatch" type="checkbox" checked />' +
+          '<span>Auto-create Google Doc (Drive) &amp; send automated email to candidate upon saving</span>' +
+        '</label>' +
         '<div class="modal-actions">' +
           '<button type="button" class="btn btn-secondary" id="ctr-print">Generate Formal PDF</button>' +
           '<button type="button" class="btn btn-secondary" id="ctr-cancel">Close</button>' +
@@ -1539,7 +1672,7 @@
       openFormalContractDocument({
         candidateId: cand.id,
         candidateName: cand.name,
-        candidateEmail: cand.email,
+        candidateEmail: document.getElementById('ctr-email').value,
         contractorAddress: document.getElementById('ctr-addr').value,
         roleTitle: document.getElementById('ctr-role').value,
         workflowName: wfSelect && wfSelect.value !== 'Custom' ? wfSelect.value : document.getElementById('ctr-role').value,
@@ -1560,8 +1693,10 @@
     document.getElementById('ctr-cancel').addEventListener('click', Solari.UI.closeModal);
     document.getElementById('form-contract').addEventListener('submit', function (e) {
       e.preventDefault();
+      var autoDispatch = Boolean((document.getElementById('ctr-auto-dispatch') || {}).checked);
       readOptionalFileMeta(document.getElementById('ctr-attach'), function (fm) {
         var ctr = Solari.Store.saveCandidateContract(cand.id, {
+          candidateEmail: document.getElementById('ctr-email').value.trim(),
           roleTitle: document.getElementById('ctr-role').value,
           workflowName: wfSelect && wfSelect.value !== 'Custom' ? wfSelect.value : document.getElementById('ctr-role').value,
           engagementScope: document.getElementById('ctr-scope').value,
@@ -1585,6 +1720,15 @@
           linkAndRedirectHiredCandidate(cand.id);
         } else {
           Solari.UI.showToast('Contract saved (' + (ctr ? ctr.status : 'Recorded') + ').');
+        }
+        if (autoDispatch && ctr && Solari.Store.sendCandidateContractWorkspaceEmail) {
+          Solari.Store.sendCandidateContractWorkspaceEmail(cand.id, ctr).then(function (dRes) {
+            if (dRes && dRes.ok && (dRes.emailSent || dRes.googleDocUrl)) {
+              Solari.UI.showToast('Google Doc created & automated contract email sent!');
+            } else {
+              openGoogleContractBridgeModal(updatedCand || cand, ctr, dRes);
+            }
+          });
         }
       });
     });
@@ -2491,6 +2635,20 @@
       Solari.UI.showToast('Candidate exam rejected.');
     } else if (action === 'open-contract-modal') {
       openContractModal(target.dataset.candId);
+    } else if (action === 'open-contract-bridge-setup') {
+      openGoogleContractBridgeModal(null, null, null);
+    } else if (action === 'send-contract-google') {
+      var gcCand = (Solari.Store.getState().candidates || []).find(function (c) { return c.id === target.dataset.candId; });
+      if (gcCand && gcCand.contract) {
+        Solari.UI.showToast('Sending Google Doc + Contract Email...');
+        Solari.Store.sendCandidateContractWorkspaceEmail(gcCand.id, gcCand.contract).then(function (dRes) {
+          if (dRes && dRes.ok && (dRes.emailSent || dRes.googleDocUrl)) {
+            Solari.UI.showToast('Google Doc created & automated contract email sent!');
+          } else {
+            openGoogleContractBridgeModal(gcCand, gcCand.contract, dRes);
+          }
+        });
+      }
     } else if (action === 'onboard-hired-cand') {
       linkAndRedirectHiredCandidate(target.dataset.candId);
     } else if (action === 'emp-remove-att') {

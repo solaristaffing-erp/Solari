@@ -974,6 +974,45 @@
       check('Chat Pop-Out/Floating window, Left-panel mention badge, Top @mention alert banner & Desktop Notification hooks pass',
         Boolean(testMentionMsg && leftBadgeVisible && topBannerVisible && hasPopoutAndLeftNotifs && clearedAfterRead && popoutFnsReady),
         'leftBadge=' + leftBadgeVisible + ',topBanner=' + topBannerVisible + ',ui=' + hasPopoutAndLeftNotifs + ',clear=' + clearedAfterRead);
+
+      // Wave 6 checks: Requisition Hybrid skill + assigned workflow & Google Doc/Email Option A contract delivery tracking
+      Solari.Store.setRolePreview('Admin');
+      var hybridReq = Solari.Store.addRequisition({
+        title: 'Hybrid QA Auditor',
+        client: 'iPermit',
+        assignedWorkflow: 'Auditing',
+        skillset: 'Hybrid',
+        salaryOffered: 36000,
+        includeInternetStipend: true
+      });
+      Solari.Store.updateRequisition(hybridReq.id, { assignedWorkflow: 'Final Inspection', skillset: 'Hybrid' });
+      var gCand = Solari.Store.addCandidate({ name: 'Google Doc Cand', email: 'gdoc@test.local', reqId: hybridReq.id });
+      var gCtr = Solari.Store.saveCandidateContract(gCand.id, { salaryOffered: 36000, targetStage: 'Offer' });
+      Solari.Store.updateCandidateContractDelivery(gCand.id, {
+        googleDocUrl: 'https://docs.google.com/document/d/demo-doc-id/edit',
+        googleDocId: 'demo-doc-id',
+        emailStatus: 'Sent (google_workspace)',
+        emailProvider: 'google_workspace',
+        emailDispatchedAt: Date.now()
+      });
+      Solari.Store.setIntegrationConfig('googleContractWebhookUrl', 'https://script.google.com/macros/s/demo/exec');
+      Solari.UI.setView('emp-recruitment');
+      var recHtml = document.getElementById('main-content').innerHTML;
+      var wave6Ok = Boolean(
+        hybridReq && hybridReq.skillset === 'Hybrid' && hybridReq.assignedWorkflow === 'Final Inspection' &&
+        gCtr && gCtr.workflowName === 'Final Inspection' && gCtr.skillset === 'Hybrid' &&
+        Solari.Store.getState().integrations.googleContractWebhookUrl === 'https://script.google.com/macros/s/demo/exec' &&
+        recHtml.indexOf('Assigned Workflow: <strong>Final Inspection</strong>') !== -1 &&
+        recHtml.indexOf('Hybrid') !== -1 &&
+        recHtml.indexOf('https://docs.google.com/document/d/demo-doc-id/edit') !== -1 &&
+        recHtml.indexOf('open-contract-bridge-setup') !== -1
+      );
+      Solari.Store.deleteCandidate(gCand.id);
+      Solari.Store.deleteRequisition(hybridReq.id);
+      Solari.Store.setRolePreview(null);
+      check('Requisition Hybrid skill + Assigned Workflow & Option A Google Doc/Email contract integration pass',
+        wave6Ok,
+        'skill=' + (hybridReq && hybridReq.skillset) + ',wf=' + (gCtr && gCtr.workflowName));
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
