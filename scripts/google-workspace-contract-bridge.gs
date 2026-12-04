@@ -1,11 +1,35 @@
 /**
  * SOLARI STAFFING ERP — Google Workspace Contract Doc + Automated Email Bridge (Option A)
  * Deploy as Web App in script.google.com (Execute as: Me | Who has access: Anyone)
- * Configured for Drive Folder: Independent Contractor Records (1XekxyXaovdVdgNXRNZSjAhv3OANIziDf)
- * Configured for Template Doc: 1zWNADsQiqeZJa7dfYfMfuaQAhBNu5yXiqB35siU1dGY
+ * Auto-creates & uses an accessible "Solari Contractor Agreements" folder in your Drive.
  */
-var DEFAULT_FOLDER_ID = '1XekxyXaovdVdgNXRNZSjAhv3OANIziDf';
-var DEFAULT_TEMPLATE_DOC_ID = '1zWNADsQiqeZJa7dfYfMfuaQAhBNu5yXiqB35siU1dGY';
+var DEFAULT_FOLDER_NAME = 'Solari Contractor Agreements';
+var COMPANY_CC_EMAIL = 'jp@solaristaffing.com';
+
+function getOrCreateContractsFolder(explicitFolderId) {
+  if (explicitFolderId) {
+    try {
+      return DriveApp.getFolderById(explicitFolderId);
+    } catch (_) {}
+  }
+  var iter = DriveApp.getFoldersByName(DEFAULT_FOLDER_NAME);
+  if (iter.hasNext()) {
+    return iter.next();
+  }
+  var folder = DriveApp.createFolder(DEFAULT_FOLDER_NAME);
+  try {
+    folder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  } catch (_) {}
+  return folder;
+}
+
+function doGet() {
+  return ContentService.createTextOutput(JSON.stringify({
+    ok: true,
+    service: 'Solari Contractor Agreement Bridge',
+    folder: DEFAULT_FOLDER_NAME
+  })).setMimeType(ContentService.MimeType.JSON);
+}
 
 function doPost(e) {
   try {
@@ -24,10 +48,9 @@ function doPost(e) {
     var companyRepTitle = String(payload.companyRepTitle || 'CEO / Authorized Representative').trim();
     var scope = String(payload.engagementScope || '').trim();
 
-    var folder = DriveApp.getFolderById(payload.folderId || DEFAULT_FOLDER_ID);
+    var folder = getOrCreateContractsFolder(payload.folderId || '');
     var docName = candidateName + ' - Independent Contractor Agreement (' + workflowName + ')';
 
-    // Clone clean agreement Doc and populate structured legal clauses
     var doc = DocumentApp.create(docName);
     var file = DriveApp.getFileById(doc.getId());
     folder.addFile(file);
@@ -87,6 +110,10 @@ function doPost(e) {
 
     doc.saveAndClose();
 
+    try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (_) {}
+    if (COMPANY_CC_EMAIL && COMPANY_CC_EMAIL.indexOf('@') !== -1) {
+      try { file.addEditor(COMPANY_CC_EMAIL); } catch (_) {}
+    }
     if (candidateEmail && candidateEmail.indexOf('@') !== -1) {
       try { file.addViewer(candidateEmail); } catch (_) {}
     }
@@ -121,6 +148,7 @@ function doPost(e) {
       emailSent: emailSent,
       googleDocId: doc.getId(),
       googleDocUrl: docUrl,
+      folderUrl: folder.getUrl(),
       provider: 'google_workspace'
     })).setMimeType(ContentService.MimeType.JSON);
   } catch (err) {

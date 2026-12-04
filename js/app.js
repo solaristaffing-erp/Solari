@@ -1524,9 +1524,9 @@
       ? ('mailto:' + encodeURIComponent((ctr && ctr.candidateEmail) || cand.email) + '?subject=' + encodeURIComponent(mailtoSubject) + '&body=' + encodeURIComponent(mailtoBody))
       : '';
 
-    var gsSnippet = '// Paste into script.google.com -> Deploy as Web App (Anyone) -> Paste URL below\n' +
-      '// Drive Folder: Independent Contractor Records (1XekxyXaovdVdgNXRNZSjAhv3OANIziDf)\n' +
-      '// Full bridge code is in repo: scripts/google-workspace-contract-bridge.gs';
+    var gsSnippet = '// Auto-creates "Solari Contractor Agreements" folder in Drive — no restricted folder ID needed!\n' +
+      '// Open https://qa.solaristaffing.net/scripts/google-workspace-contract-bridge.gs or copy below\n' +
+      '// Deploy in script.google.com -> New deployment -> Web app (Who has access: Anyone)';
 
     Solari.UI.openModal(
       'Google Docs eSignature & Automated Email (Option A)',
@@ -1540,8 +1540,8 @@
             '</div>'
           : '<div style="padding:10px 12px; border-radius:var(--radius-sm); background:var(--amber-soft); border:1px solid var(--amber-border); color:#92400e; font-size:12.5px;">' +
               (cand ? ('<strong>Contract saved for ' + esc(cand.name) + '.</strong> ') : '') +
-              'To auto-create the Google Doc in <code>Independent Contractor Records</code> and send Gmail automatically, paste your deployed <strong>Google Apps Script Web App URL</strong> below (from <code>scripts/google-workspace-contract-bridge.gs</code>).' +
-              (dispatchRes && dispatchRes.error ? ('<div style="margin-top:4px;">Detail: ' + esc(dispatchRes.error) + '</div>') : '') +
+              'Paste your deployed <strong>Google Apps Script Web App URL</strong> below (auto-creates an open <code>Solari Contractor Agreements</code> folder in Drive + sends Gmail).' +
+              (dispatchRes && dispatchRes.error ? ('<div style="margin-top:4px;"><strong>Detail:</strong> ' + esc(dispatchRes.error) + '</div>') : '') +
             '</div>') +
         '<form id="form-google-bridge-cfg" style="display:flex; flex-direction:column; gap:10px;">' +
           '<div class="form-group">' +
@@ -1549,13 +1549,14 @@
             '<input id="gb-webhook-url" class="input" type="url" placeholder="https://script.google.com/macros/s/.../exec" value="' + esc(savedHook) + '" />' +
           '</div>' +
           '<div style="font-size:12px; color:var(--text-secondary); line-height:1.5;">' +
-            '<strong>3-Step Setup (Google Workspace <code>jp@solaristaffing.com</code>):</strong><br/>' +
-            '1. Open <a href="https://script.google.com/" target="_blank" rel="noopener noreferrer" style="color:var(--primary); font-weight:600; text-decoration:underline;">script.google.com</a> and paste <code>scripts/google-workspace-contract-bridge.gs</code>.<br/>' +
+            '<strong>3-Step Setup (personal <code>@gmail.com</code> if Workspace blocks public access):</strong><br/>' +
+            '1. Click <strong>Copy Apps Script (.gs)</strong> below and paste it in <a href="https://script.google.com/" target="_blank" rel="noopener noreferrer" style="color:var(--primary); font-weight:600; text-decoration:underline;">script.google.com</a>.<br/>' +
             '2. Click <strong>Deploy → New deployment → Web app</strong> (Execute as: <em>Me</em>, Who has access: <em>Anyone</em>).<br/>' +
-            '3. Paste the <code>/exec</code> URL above and click <strong>Save URL' + (cand ? ' &amp; Dispatch Now' : '') + '</strong>. Open any generated Doc link and click <strong>Tools → eSignature</strong>.' +
+            '3. Paste the <code>/exec</code> URL above and click <strong>Save URL' + (cand ? ' &amp; Dispatch Now' : '') + '</strong>. Docs are saved into <strong>Solari Contractor Agreements</strong>.' +
           '</div>' +
           '<pre style="margin:0; padding:8px 10px; border-radius:6px; background:var(--surface-subtle); border:1px solid var(--border); font-size:11px; overflow:auto;">' + esc(gsSnippet) + '</pre>' +
           '<div class="modal-actions">' +
+            '<button type="button" class="btn btn-secondary" id="gb-copy-gs">Copy Apps Script (.gs)</button>' +
             (mailtoHref ? '<a href="' + mailtoHref + '" class="btn btn-secondary">Open Gmail Draft</a>' : '') +
             (ctr && ctr.googleDocUrl ? '<a href="' + esc(ctr.googleDocUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">Open Google Doc ↗</a>' : '') +
             '<button type="button" class="btn btn-secondary" id="gb-close">Close</button>' +
@@ -1564,6 +1565,25 @@
         '</form>' +
       '</div>'
     );
+
+    var copyGsBtn = document.getElementById('gb-copy-gs');
+    if (copyGsBtn) {
+      copyGsBtn.addEventListener('click', function () {
+        fetch('scripts/google-workspace-contract-bridge.gs')
+          .then(function (r) { return r.text(); })
+          .then(function (txt) {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              return navigator.clipboard.writeText(txt).then(function () {
+                Solari.UI.showToast('Copied full Google Apps Script (.gs) to clipboard!');
+              });
+            }
+            global.open('scripts/google-workspace-contract-bridge.gs', '_blank');
+          })
+          .catch(function () {
+            global.open('scripts/google-workspace-contract-bridge.gs', '_blank');
+          });
+      });
+    }
 
     document.getElementById('gb-close').addEventListener('click', Solari.UI.closeModal);
     document.getElementById('form-google-bridge-cfg').addEventListener('submit', function (e) {
