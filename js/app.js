@@ -3168,6 +3168,7 @@
   }
 
   var chatMentionActiveIdx = 0;
+  var lastMentionPickedAt = 0;
 
   function getMentionMenuForInput(inputEl) {
     if (!inputEl) return null;
@@ -3288,9 +3289,23 @@
       caretPos = nextVal.length;
     }
     inputEl.value = nextVal;
+    lastMentionPickedAt = Date.now();
     hideAllMentionMenus();
     inputEl.focus();
     if (inputEl.setSelectionRange) inputEl.setSelectionRange(caretPos, caretPos);
+  }
+
+  function shouldBlockSubmitForMention(inputEl) {
+    if (Date.now() - lastMentionPickedAt < 250) return true;
+    var openMenu = getMentionMenuForInput(inputEl);
+    if (openMenu && !openMenu.hidden) {
+      var picked = openMenu.querySelector('.chat-mention-option.active') || openMenu.querySelector('.chat-mention-option[data-mention-insert]');
+      if (picked && picked.dataset && picked.dataset.mentionInsert) {
+        applyChatMentionSelection(inputEl, picked.dataset.mentionInsert);
+        return true;
+      }
+    }
+    return false;
   }
 
   function preserveInputFocus(id, fn) {
@@ -3788,6 +3803,7 @@
       } else if (e.target && e.target.id === 'form-emp-chat') {
         e.preventDefault();
         var msgInput = document.getElementById('chat-msg-input');
+        if (shouldBlockSubmitForMention(msgInput)) return;
         var msgTxt = msgInput ? msgInput.value : '';
         var ch = e.target.dataset.channel || 'general';
         var toId = e.target.dataset.toId || '';
@@ -3800,6 +3816,7 @@
       } else if (e.target && e.target.id === 'form-chat-thread-reply') {
         e.preventDefault();
         var thInput = document.getElementById('chat-thread-input');
+        if (shouldBlockSubmitForMention(thInput)) return;
         var thTxt = thInput ? thInput.value : '';
         var thCh = e.target.dataset.channel || 'general';
         var thParentId = e.target.dataset.parentId || '';
@@ -4176,45 +4193,48 @@
       }
     });
 
-    global.addEventListener('keydown', function (e) {
+    document.addEventListener('keydown', function (e) {
       var activeEl = document.activeElement;
-      if (activeEl && (activeEl.id === 'chat-msg-input' || activeEl.id === 'chat-thread-input')) {
-        var mMenu = getMentionMenuForInput(activeEl);
-        if (mMenu && !mMenu.hidden) {
-          var opts = mMenu.querySelectorAll('.chat-mention-option[data-mention-insert]');
-          if (opts.length) {
-            if (e.key === 'ArrowDown') {
-              e.preventDefault();
-              chatMentionActiveIdx = (chatMentionActiveIdx + 1) % opts.length;
-              Array.prototype.forEach.call(opts, function (el, idx) {
-                el.classList.toggle('active', idx === chatMentionActiveIdx);
-              });
-              return;
-            }
-            if (e.key === 'ArrowUp') {
-              e.preventDefault();
-              chatMentionActiveIdx = (chatMentionActiveIdx - 1 + opts.length) % opts.length;
-              Array.prototype.forEach.call(opts, function (el, idx) {
-                el.classList.toggle('active', idx === chatMentionActiveIdx);
-              });
-              return;
-            }
-            if (e.key === 'Enter' || e.key === 'Tab') {
-              e.preventDefault();
-              var picked = opts[chatMentionActiveIdx] || opts[0];
-              if (picked) {
-                applyChatMentionSelection(activeEl, picked.dataset.mentionInsert);
-              }
-              return;
-            }
-            if (e.key === 'Escape') {
-              e.preventDefault();
-              hideAllMentionMenus();
-              return;
-            }
-          }
-        }
+      if (!activeEl || (activeEl.id !== 'chat-msg-input' && activeEl.id !== 'chat-thread-input')) return;
+      var mMenu = getMentionMenuForInput(activeEl);
+      if (!mMenu || mMenu.hidden) return;
+      var opts = mMenu.querySelectorAll('.chat-mention-option[data-mention-insert]');
+      if (!opts.length) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        e.stopPropagation();
+        chatMentionActiveIdx = (chatMentionActiveIdx + 1) % opts.length;
+        Array.prototype.forEach.call(opts, function (el, idx) {
+          el.classList.toggle('active', idx === chatMentionActiveIdx);
+        });
+        return;
       }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        e.stopPropagation();
+        chatMentionActiveIdx = (chatMentionActiveIdx - 1 + opts.length) % opts.length;
+        Array.prototype.forEach.call(opts, function (el, idx) {
+          el.classList.toggle('active', idx === chatMentionActiveIdx);
+        });
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        e.stopPropagation();
+        var picked = opts[chatMentionActiveIdx] || opts[0];
+        if (picked) {
+          applyChatMentionSelection(activeEl, picked.dataset.mentionInsert);
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        hideAllMentionMenus();
+      }
+    }, true);
+
+    global.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && !Solari.UI.isModalBlocking()) {
         var mb = document.getElementById('modal-backdrop');
         if (mb && !mb.hidden) Solari.UI.closeModal();
