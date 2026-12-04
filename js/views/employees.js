@@ -930,6 +930,14 @@
     return safe;
   }
 
+  var CHAT_AVATAR_PALETTE = ['#4f46e5', '#0284c7', '#059669', '#d97706', '#dc2626', '#7c3aed', '#0d9488', '#db2777'];
+  function getAvatarBgColor(nameStr) {
+    var str = String(nameStr || 'TM');
+    var h = 0;
+    for (var i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0;
+    return CHAT_AVATAR_PALETTE[h % CHAT_AVATAR_PALETTE.length];
+  }
+
   function renderSingleChatMessage(m, opts) {
     var active = opts.active;
     var tz = opts.tz;
@@ -979,7 +987,7 @@
 
     return '<div class="chat-bubble' + (isSelf ? ' self' : '') + (m.isPinned && !opts.inThread ? ' pinned' : '') + (isMentioningMe ? ' mentioned-me' : '') + '">' +
       '<div class="chat-msg-row">' +
-        '<div class="chat-msg-avatar">' + esc(initials) + '</div>' +
+        '<div class="chat-msg-avatar" style="background:' + getAvatarBgColor(m.fromName || m.fromId) + ';">' + esc(initials) + '</div>' +
         '<div class="chat-msg-body">' +
           '<div class="chat-meta">' +
             '<strong>' + esc(m.fromName || 'Team Member') + '</strong>' +
@@ -1013,7 +1021,11 @@
 
     var channels = (state.chatChannels || []).filter(function (c) {
       if (!c) return false;
+      if (Solari.Store && typeof Solari.Store.canUserAccessChannel === 'function') {
+        return Solari.Store.canUserAccessChannel(c, active.id);
+      }
       if (c.leadOnly && !canLead) return false;
+      if (c.isPrivate && (!Array.isArray(c.memberIds) || c.memberIds.indexOf(active.id) === -1)) return false;
       return true;
     });
     if (!channels.length) {
@@ -1100,13 +1112,20 @@
       '</button>';
     }).join('');
 
+    var alertsOn = (Solari.UI && typeof Solari.UI.isNotificationsEnabled === 'function') ? Solari.UI.isNotificationsEnabled() : true;
     var recentChatNotifs = (unreadSummary.chatNotifications || []).slice(0, 5);
     var leftNotifsHtml = '' +
       '<div class="chat-left-notifs" id="chat-left-notifs-panel">' +
-        '<div class="chat-sidebar-head">' +
-          '<div class="field-label" style="margin:0;">Notifications' + (unreadSummary.totalMentions > 0 ? ' <span class="chat-mention-pill tabular">@' + unreadSummary.totalMentions + '</span>' : '') + '</div>' +
+        '<div class="chat-sidebar-head" style="gap:6px; flex-wrap:wrap;">' +
+          '<div class="field-label" style="margin:0;">Alerts' + (unreadSummary.totalMentions > 0 ? ' <span class="chat-mention-pill tabular">@' + unreadSummary.totalMentions + '</span>' : '') + '</div>' +
+          '<button type="button" class="notif-switch-card ' + (alertsOn ? 'is-on' : 'is-off') + '" data-action="toggle-notifications" role="switch" aria-checked="' + String(alertsOn) + '" title="Turn pop-up &amp; mention notifications ON or OFF">' +
+            '<span class="notif-toggle-track"><span class="notif-toggle-thumb"></span></span>' +
+            '<span>' + (alertsOn ? 'ON' : 'OFF') + '</span>' +
+          '</button>' +
+        '</div>' +
+        '<div style="margin-bottom:6px;">' +
           '<button type="button" class="chat-desktop-pill ' + (notifPerm === 'granted' ? 'on' : (notifPerm === 'denied' ? 'blocked' : 'off')) + '" data-action="chat-enable-desktop-alerts" title="Activate or check OS desktop notifications">' +
-            (notifPerm === 'granted' ? '🔔 Desktop ON' : (notifPerm === 'denied' ? '🔕 Blocked' : '🔔 Enable Alerts')) +
+            (notifPerm === 'granted' ? '🔔 Browser Desktop ON' : (notifPerm === 'denied' ? '🔕 Browser Blocked' : '🔔 Enable Desktop Alerts')) +
           '</button>' +
         '</div>' +
         (recentChatNotifs.length
@@ -1126,8 +1145,18 @@
       ? Solari.Store.getChannelMembers(activeChannelKey)
       : [];
 
+    var lastDateLbl = '';
     var msgsHtml = visibleMessages.map(function (m) {
-      return renderSingleChatMessage(m, {
+      var dateKey = Solari.Time.getDateKeyInZone(m.at || Date.now(), tz);
+      var todayKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), tz);
+      var yestKey = Solari.Time.shiftDateKey(todayKey, -1);
+      var dateLbl = dateKey === todayKey ? 'Today' : (dateKey === yestKey ? 'Yesterday' : dateKey);
+      var sepHtml = '';
+      if (dateLbl !== lastDateLbl) {
+        lastDateLbl = dateLbl;
+        sepHtml = '<div class="chat-date-divider"><span>' + esc(dateLbl) + '</span></div>';
+      }
+      return sepHtml + renderSingleChatMessage(m, {
         active: active,
         tz: tz,
         allEmps: allEmps,
@@ -1238,7 +1267,7 @@
         '<section class="card chat-main">' +
           '<div class="chat-main-header">' +
             '<div class="chat-main-title-wrap">' +
-              '<h2 class="card-title">' + esc(activeTitle) + '</h2>' +
+              '<h2 class="card-title">' + esc(activeTitle) + (activeChannelObj && activeChannelObj.isPrivate ? ' <span class="chat-lock-tag">Private</span>' : '') + '</h2>' +
               (activeTopic ? '<span class="chat-topic-text">' + esc(activeTopic) + '</span>' : '') +
             '</div>' +
             '<div class="chat-main-tools">' +
@@ -1251,7 +1280,7 @@
               '<span class="status-pill status-in tabular">' + visibleMessages.length + ' msgs</span>' +
             '</div>' +
           '</div>' +
-          '<div id="chat-thread-box" class="chat-thread">' +
+          '<div id="chat-thread-box" class="chat-thread" data-channel-key="' + esc(activeChannelKey) + '" data-msg-count="' + visibleMessages.length + '">' +
             (msgsHtml || '<div class="empty-state">' + (chatUi.pinsOnly ? 'No pinned messages in ' + esc(activeTitle) + '.' : (searchQ ? 'No messages matched "' + esc(chatUi.search) + '".' : 'No messages in ' + esc(activeTitle) + ' yet. Say hello!')) + '</div>') +
           '</div>' +
           '<div class="chat-compose-wrap">' +
@@ -1368,7 +1397,17 @@
     renderRecruitment: renderRecruitment,
     renderTeamChat: renderTeamChat,
     renderChannelMembersModalHtml: renderChannelMembersModalHtml,
-    selectChatChannel: function (ch) { chatUi.channel = ch || 'general'; chatUi.toId = ''; chatUi.threadParentId = ''; chatUi.pinsOnly = false; },
+    selectChatChannel: function (ch) {
+      var slug = ch || 'general';
+      if (Solari.Store && typeof Solari.Store.getChatChannels === 'function' && typeof Solari.Store.canUserAccessChannel === 'function') {
+        var cObj = Solari.Store.getChatChannels().find(function (c) { return c && c.slug === slug; });
+        var active = Solari.Store.getActiveEmployee ? Solari.Store.getActiveEmployee() : null;
+        if (cObj && active && !Solari.Store.canUserAccessChannel(cObj, active.id)) {
+          slug = 'general';
+        }
+      }
+      chatUi.channel = slug; chatUi.toId = ''; chatUi.threadParentId = ''; chatUi.pinsOnly = false;
+    },
     selectChatDm: function (empId) { chatUi.toId = empId || ''; chatUi.threadParentId = ''; chatUi.pinsOnly = false; },
     openChatThread: function (msgId) { chatUi.threadParentId = msgId || ''; },
     closeChatThread: function () { chatUi.threadParentId = ''; },

@@ -7,6 +7,32 @@
   var isContextGateBlocking = false;
   var deferredInstallPrompt = null;
   var desktopNotifRequestedOnce = false;
+  var NOTIF_PREF_KEY = 'solari_notifications_enabled';
+  var floatedNotifIds = {};
+  var prevRenderedView = null;
+
+  function isNotificationsEnabled() {
+    try {
+      var val = global.localStorage && global.localStorage.getItem(NOTIF_PREF_KEY);
+      return val === null ? true : val !== 'false';
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function setNotificationsEnabled(enabled) {
+    var next = Boolean(enabled);
+    try {
+      if (global.localStorage) {
+        global.localStorage.setItem(NOTIF_PREF_KEY, next ? 'true' : 'false');
+      }
+    } catch (e) {}
+    if (!next) {
+      var stack = document.getElementById('mention-float-stack');
+      if (stack) stack.innerHTML = '';
+    }
+    return next;
+  }
 
   if (global.addEventListener) {
     global.addEventListener('beforeinstallprompt', function (e) {
@@ -144,6 +170,7 @@
   }
 
   function playMentionChime() {
+    if (!isNotificationsEnabled()) return;
     try {
       var AudioCtx = global.AudioContext || global.webkitAudioContext;
       if (!AudioCtx) return;
@@ -162,8 +189,76 @@
     } catch (e) {}
   }
 
+  function dismissMentionFloat(notifId) {
+    var stack = document.getElementById('mention-float-stack');
+    if (!stack) return;
+    if (!notifId) {
+      stack.innerHTML = '';
+      return;
+    }
+    var card = stack.querySelector('[data-float-notif-id="' + String(notifId).replace(/"/g, '') + '"]');
+    if (card && card.parentNode) card.parentNode.removeChild(card);
+  }
+
+  function showMentionFloat(notif) {
+    if (!notif || !notif.id) return false;
+    if (!isNotificationsEnabled()) return false;
+    var stack = document.getElementById('mention-float-stack');
+    if (!stack) return false;
+    if (floatedNotifIds[notif.id] && stack.querySelector('[data-float-notif-id="' + notif.id + '"]')) {
+      return false;
+    }
+    floatedNotifIds[notif.id] = true;
+
+    var chLabel = String(notif.chatChannel || 'general').indexOf('dm:') === 0
+      ? 'Direct Message'
+      : ('#' + (notif.chatChannel || 'general'));
+    var isDm = notif.channel === 'Team Chat DM';
+    var tz = (Solari.Store && Solari.Store.getState) ? Solari.Store.getState().selectedTimezone : 'America/New_York';
+    var timeStr = (Solari.Time && Solari.Time.formatTimeInZone) ? Solari.Time.formatTimeInZone(notif.at || Date.now(), tz, false) : '';
+
+    var card = document.createElement('div');
+    card.className = 'mention-float-card';
+    card.setAttribute('data-float-notif-id', notif.id);
+    card.setAttribute('role', 'status');
+    card.innerHTML = '' +
+      '<div class="mention-float-top">' +
+        '<div class="mention-float-avatar">' + (isDm ? '💬' : '@') + '</div>' +
+        '<div class="mention-float-meta">' +
+          '<div class="mention-float-title">' +
+            '<span class="mention-float-badge">' + (isDm ? 'Direct Message' : 'Mention') + '</span>' +
+            '<span>' + esc(notif.fromName || 'Teammate') + '</span>' +
+          '</div>' +
+          '<div class="mention-float-sub">in <strong>' + esc(chLabel) + '</strong>' + (timeStr ? (' · ' + esc(timeStr)) : '') + '</div>' +
+        '</div>' +
+        '<button type="button" class="mention-float-close" data-action="chat-dismiss-float" data-notif-id="' + esc(notif.id) + '" title="Dismiss notification">✕</button>' +
+      '</div>' +
+      '<div class="mention-float-body">' + esc(notif.message || notif.title || '') + '</div>' +
+      '<div class="mention-float-actions">' +
+        '<button type="button" class="btn btn-secondary btn-xs" data-action="chat-dismiss-float" data-notif-id="' + esc(notif.id) + '">Dismiss</button>' +
+        '<button type="button" class="btn btn-primary btn-xs" data-action="chat-jump-mention" data-notif-id="' + esc(notif.id) + '" data-channel="' + esc(notif.chatChannel || 'general') + '" data-from-id="' + esc(notif.fromId || '') + '">Open Chat →</button>' +
+      '</div>';
+
+    while (stack.children.length >= 3) {
+      stack.removeChild(stack.lastElementChild);
+    }
+    stack.prepend(card);
+    playMentionChime();
+
+    var hovered = false;
+    card.addEventListener('mouseenter', function () { hovered = true; });
+    card.addEventListener('mouseleave', function () { hovered = false; });
+    setTimeout(function () {
+      if (!hovered && card.parentNode) {
+        card.parentNode.removeChild(card);
+      }
+    }, 14000);
+    return true;
+  }
+
   function notifyDesktop(title, body, options) {
     if (typeof global === 'undefined') return false;
+    if (!isNotificationsEnabled()) return false;
     var opts = options || {};
     var cleanTitle = String(title || 'Solari Team Chat');
     var cleanBody = String(body || '');
@@ -395,10 +490,24 @@
       accessBtn.hidden = !Solari.Store.hasPermission('view_access_management');
     }
 
-    // Persistent Top-Bar Timeclock Widget
+    // Notification toggle switch sync
+    var alertsEnabled = isNotificationsEnabled();
+    var notifToggleBtn = document.getElementById('btn-notif-toggle');
+    var notifToggleLbl = document.getElementById('notif-toggle-label');
+    if (notifToggleBtn) {
+      notifToggleBtn.classList.toggle('is-on', alertsEnabled);
+      notifToggleBtn.classList.toggle('is-off', !alertsEnabled);
+      notifToggleBtn.setAttribute('aria-checked', String(alertsEnabled));
+    }
+    if (notifToggleLbl) {
+      notifToggleLbl.textContent = alertsEnabled ? 'Alerts ON' : 'Alerts OFF';
+    }
+
+    // Persistent Top-Bar Timeclock Widget + Active Break Timer
     var openSh = Solari.Store.getOpenShift(activeEmp.id);
     var tcWidget = document.getElementById('topbar-timeclock-widget');
     var tcStatus = document.getElementById('topbar-tc-status');
+    var tcBreakTimer = document.getElementById('topbar-tc-break-timer');
     if (tcWidget && tcStatus) {
       if (openSh) {
         tcWidget.hidden = false;
@@ -406,16 +515,30 @@
         if (activeBrk && activeBrk.isCoaching) {
           tcStatus.textContent = 'Coaching';
           tcStatus.className = 'status-pill status-billable';
+          tcWidget.classList.remove('on-break');
+          if (tcBreakTimer) tcBreakTimer.hidden = true;
         } else if (activeBrk) {
           tcStatus.textContent = 'On Break · ' + activeBrk.name;
           tcStatus.className = 'status-pill status-break';
+          tcWidget.classList.add('on-break');
+          if (tcBreakTimer) {
+            var brkElapsed = Math.max(0, Solari.Time.now() - activeBrk.startMs);
+            var expMins = Number(activeBrk.expectedMinutes) || 0;
+            tcBreakTimer.hidden = false;
+            tcBreakTimer.textContent = '⏱ ' + Solari.Time.formatDuration(brkElapsed, true) + (expMins ? (' / ' + expMins + 'm') : '');
+            tcBreakTimer.classList.toggle('overtime', expMins > 0 && brkElapsed > expMins * 60000);
+          }
         } else {
           var lStatus = openSh.loginStatus || 'Work';
           tcStatus.textContent = lStatus;
           tcStatus.className = 'status-pill ' + (lStatus === 'Coaching' ? 'status-billable' : (lStatus === 'Training' || lStatus === 'Huddle' ? 'status-pto' : 'status-in'));
+          tcWidget.classList.remove('on-break');
+          if (tcBreakTimer) tcBreakTimer.hidden = true;
         }
       } else {
         tcWidget.hidden = true;
+        tcWidget.classList.remove('on-break');
+        if (tcBreakTimer) tcBreakTimer.hidden = true;
       }
     }
 
@@ -509,7 +632,13 @@
     var mentionAlerts = (chatSummary && chatSummary.activeMentionAlerts) || [];
     var notifPerm = getDesktopNotificationPermission();
 
-    if (mentionAlerts.length > 0) {
+    if (isNotificationsEnabled() && mentionAlerts.length > 0) {
+      var recentCutoff = Date.now() - 15 * 60000;
+      mentionAlerts.slice(0, 2).forEach(function (al) {
+        if (al && al.id && !floatedNotifIds[al.id] && (!al.at || al.at >= recentCutoff)) {
+          showMentionFloat(al);
+        }
+      });
       var latest = mentionAlerts[0];
       var extraCount = mentionAlerts.length - 1;
       var chLabel = String(latest.chatChannel || 'general').indexOf('dm:') === 0
@@ -577,6 +706,25 @@
     container.innerHTML = blocks.join('');
   }
 
+  function scrollChatToBottom(forceScroll) {
+    var applyScroll = function () {
+      var box = document.getElementById('chat-thread-box');
+      if (box) box.scrollTop = box.scrollHeight;
+      var drawer = document.querySelector('.chat-thread-drawer-scroll');
+      if (drawer && forceScroll) drawer.scrollTop = drawer.scrollHeight;
+    };
+    applyScroll();
+    if (typeof global.requestAnimationFrame === 'function') {
+      global.requestAnimationFrame(applyScroll);
+    }
+  }
+
+  function refreshTopAndAlerts(state) {
+    var st = state || Solari.Store.getState();
+    renderTopControls(st);
+    renderPrevDayBanner(st);
+  }
+
   function renderAll() {
     var state = Solari.Store.getState();
     renderTopControls(state);
@@ -584,6 +732,27 @@
 
     var main = document.getElementById('main-content');
     if (!main) return;
+
+    var prevThreadBox = document.getElementById('chat-thread-box');
+    var prevChatCh = prevThreadBox ? (prevThreadBox.getAttribute('data-channel-key') || '') : '';
+    var prevChatCount = prevThreadBox ? Number(prevThreadBox.getAttribute('data-msg-count') || 0) : -1;
+    var prevChatScrollTop = prevThreadBox ? prevThreadBox.scrollTop : 0;
+    var wasNearBottom = prevThreadBox
+      ? ((prevThreadBox.scrollHeight - prevThreadBox.scrollTop - prevThreadBox.clientHeight) < 110)
+      : true;
+
+    // Preserve active chat draft & selection during re-render (e.g. cloud sync)
+    var activeEl = document.activeElement;
+    var savedDraft = null;
+    if (activeEl && (activeEl.id === 'chat-msg-input' || activeEl.id === 'chat-thread-input')) {
+      savedDraft = {
+        id: activeEl.id,
+        value: activeEl.value,
+        channel: prevChatCh,
+        selStart: activeEl.selectionStart,
+        selEnd: activeEl.selectionEnd
+      };
+    }
 
     if (currentView === 'home') {
       main.innerHTML = Solari.Views.Home.render(state);
@@ -627,6 +796,30 @@
       main.innerHTML = extraViews[currentView](state);
     }
 
+    if (currentView === 'emp-chat') {
+      var nextBox = document.getElementById('chat-thread-box');
+      var nextCh = nextBox ? (nextBox.getAttribute('data-channel-key') || '') : '';
+      var nextCount = nextBox ? Number(nextBox.getAttribute('data-msg-count') || 0) : 0;
+      if (savedDraft && prevRenderedView === 'emp-chat' && nextCh === savedDraft.channel) {
+        var restEl = document.getElementById(savedDraft.id);
+        if (restEl) {
+          restEl.value = savedDraft.value;
+          restEl.focus();
+          try {
+            if (typeof savedDraft.selStart === 'number') {
+              restEl.setSelectionRange(savedDraft.selStart, savedDraft.selEnd);
+            }
+          } catch (e) {}
+        }
+      }
+      var shouldScrollBottom = prevRenderedView !== 'emp-chat' || nextCh !== prevChatCh || nextCount > prevChatCount || wasNearBottom;
+      if (shouldScrollBottom) {
+        scrollChatToBottom(nextCount > prevChatCount);
+      } else if (nextBox) {
+        nextBox.scrollTop = prevChatScrollTop;
+      }
+    }
+    prevRenderedView = currentView;
     updateLiveTicks();
   }
 
@@ -649,10 +842,22 @@
     if (liveDate) liveDate.textContent = Solari.Time.formatDateInZone(now, tz) + ' · ' + tz;
 
     var openShift = Solari.Store.getOpenShift(emp.id);
+    var tcBreakTimer = document.getElementById('topbar-tc-break-timer');
     if (openShift) {
       var m = Solari.Time.getShiftMetrics(openShift, now);
       var tcTimer = document.getElementById('topbar-tc-timer');
       if (tcTimer) tcTimer.textContent = Solari.Time.formatDuration(now - openShift.clockInMs, true);
+      if (tcBreakTimer) {
+        if (m.activeBreak && !m.activeBreak.isCoaching) {
+          var brkMs = Math.max(0, now - m.activeBreak.startMs);
+          var expMin = Number(m.activeBreak.expectedMinutes) || 0;
+          tcBreakTimer.hidden = false;
+          tcBreakTimer.textContent = '⏱ ' + Solari.Time.formatDuration(brkMs, true) + (expMin ? (' / ' + expMin + 'm') : '');
+          tcBreakTimer.classList.toggle('overtime', expMin > 0 && brkMs > expMin * 60000);
+        } else {
+          tcBreakTimer.hidden = true;
+        }
+      }
       var netEl = document.querySelector('[data-live-session-net]');
       var billEl = document.querySelector('[data-live-session-billable]');
       var brkEl = document.querySelector('[data-live-session-break]');
@@ -694,6 +899,12 @@
     registerView: registerView,
     renderAll: renderAll,
     updateLiveTicks: updateLiveTicks,
+    isNotificationsEnabled: isNotificationsEnabled,
+    setNotificationsEnabled: setNotificationsEnabled,
+    showMentionFloat: showMentionFloat,
+    dismissMentionFloat: dismissMentionFloat,
+    scrollChatToBottom: scrollChatToBottom,
+    refreshTopAndAlerts: refreshTopAndAlerts,
     notifyDesktop: notifyDesktop,
     getDesktopNotificationPermission: getDesktopNotificationPermission,
     requestDesktopNotificationPermission: requestDesktopNotificationPermission,

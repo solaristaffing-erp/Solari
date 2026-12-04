@@ -1237,6 +1237,78 @@
       check('QA Enhancements: Designations, FI02 Simulator + AI Bot, ESC Copy Clear, Timesheet 2 Tabs, Dispute Attach, Manual TZ & Multi-Workflow WO pass',
         Boolean(desigOk && fiSimOk && escClearOk && tsManRes.length === 1 && tsManRes[0].timezone === 'America/New_York' && tsBillTabOk && tsNonBillOk && dispOk9 && multiWoOk9),
         'desig=' + desigOk + ',fi=' + fiSimOk + ',esc=' + escClearOk + ',tz=' + (tsManRes[0] && tsManRes[0].timezone) + ',tsTabs=' + (tsBillTabOk && tsNonBillOk) + ',disp=' + dispOk9 + ',wo=' + multiWoOk9);
+
+      // Wave 10 checks: 3 Break Types (10m break, 1h unpaid lunch, 5m bio, no extended), Active Break Timer on Topbar, Fixed Dropdown Menu, Strict Private Channels, Auto-Scroll Chat & Floating Mention Toggle
+      Solari.Store.setRolePreview(null);
+      var brkDefs = Solari.Data.BREAK_TYPES || [];
+      var brkTypesOk = Boolean(
+        brkDefs.length === 3 &&
+        brkDefs.some(function (b) { return b.id === 'break-10' && b.expectedMinutes === 10 && b.paid === true; }) &&
+        brkDefs.some(function (b) { return b.id === 'lunch-60' && b.expectedMinutes === 60 && b.paid === false; }) &&
+        brkDefs.some(function (b) { return b.id === 'bio-5' && b.expectedMinutes === 5 && b.paid === true; }) &&
+        !brkDefs.some(function (b) { return b.id === 'meal-60' || /extended/i.test(b.name); })
+      );
+
+      var brkEmp = Solari.Store.getActiveEmployee();
+      Solari.Store.clockIn(brkEmp.id, { projectId: 'ipermit-permit-application', billable: true });
+      Solari.Store.setShiftAuxState(brkEmp.id, 'break-10');
+      Solari.UI.renderAll();
+      var brkTimerEl = document.getElementById('topbar-tc-break-timer');
+      var brkTimerVisibleOk = Boolean(brkTimerEl && !brkTimerEl.hidden && /10m/.test(brkTimerEl.textContent || ''));
+      Solari.Store.endBreak(brkEmp.id);
+      Solari.UI.renderAll();
+      var brkTimerHiddenOk = Boolean(brkTimerEl && brkTimerEl.hidden);
+
+      var privOwner = Solari.Store.getActiveEmployee();
+      var otherEmp = (Solari.Store.getState().employees || []).find(function (e) { return e && e.id !== privOwner.id; });
+      var privCh = Solari.Store.createChatChannel({ name: 'secret-room-w10', isPrivate: true, leadOnly: false, memberIds: [] });
+      var ownerSeesPriv = Solari.Store.canUserAccessChannel(privCh, privOwner.id);
+      var otherBlockedPriv = otherEmp ? !Solari.Store.canUserAccessChannel(privCh, otherEmp.id) : true;
+      var origActiveId = Solari.Store.getState().activeEmployeeId;
+      if (otherEmp) Solari.Store.setActiveEmployee(otherEmp.id);
+      Solari.UI.setView('emp-chat');
+      var otherChatHtml = document.getElementById('main-content').innerHTML;
+      var otherSidebarHidesPriv = otherEmp ? (otherChatHtml.indexOf('secret-room-w10') === -1) : true;
+      Solari.Store.setActiveEmployee(origActiveId);
+      Solari.UI.setView('emp-chat');
+      var ownerChatHtml = document.getElementById('main-content').innerHTML;
+      var chatUiPolishOk = Boolean(
+        ownerChatHtml.indexOf('secret-room-w10') !== -1 &&
+        ownerChatHtml.indexOf('id="chat-thread-box"') !== -1 &&
+        ownerChatHtml.indexOf('data-channel-key=') !== -1 &&
+        typeof Solari.UI.scrollChatToBottom === 'function'
+      );
+
+      Solari.UI.setView('home');
+      Solari.UI.setNotificationsEnabled(false);
+      Solari.UI.renderAll();
+      var suppressedOff = !Solari.UI.showMentionFloat({
+        id: 'notif-w10-off',
+        employeeId: privOwner.id,
+        channel: 'Team Chat Mention',
+        chatChannel: 'general',
+        fromName: 'Maya',
+        message: 'Should be suppressed',
+        at: Date.now()
+      });
+      Solari.UI.setNotificationsEnabled(true);
+      Solari.UI.renderAll();
+      var shownOn = Solari.UI.showMentionFloat({
+        id: 'notif-w10-on',
+        employeeId: privOwner.id,
+        channel: 'Team Chat Mention',
+        chatChannel: 'general',
+        fromName: 'Maya',
+        message: 'Ping @you from QA',
+        at: Date.now()
+      });
+      var floatStack = document.getElementById('mention-float-stack');
+      var floatCardVisible = Boolean(floatStack && floatStack.innerHTML.indexOf('Ping @you from QA') !== -1);
+      Solari.UI.dismissMentionFloat('notif-w10-on');
+
+      check('Breaks (10m/1h/5m), Topbar Break Timer, Private Channel Isolation, Chat Auto-Scroll & Floating Mention Toggle pass',
+        Boolean(brkTypesOk && brkTimerVisibleOk && brkTimerHiddenOk && ownerSeesPriv && otherBlockedPriv && otherSidebarHidesPriv && chatUiPolishOk && suppressedOff && shownOn && floatCardVisible),
+        'brk=' + brkTypesOk + ',timer=' + (brkTimerVisibleOk && brkTimerHiddenOk) + ',priv=' + (ownerSeesPriv && otherBlockedPriv && otherSidebarHidesPriv) + ',chat=' + chatUiPolishOk + ',float=' + (suppressedOff && shownOn && floatCardVisible));
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

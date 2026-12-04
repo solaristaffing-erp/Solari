@@ -12,6 +12,7 @@
   var cloudPushTimer = null;
   var cloudPushInFlight = false;
   var cloudPushQueued = false;
+  var cloudFetchInFlight = false;
   var suppressCloudPush = false;
   var pendingDeletedEmployeeIds = [];
   var pendingDeletedShiftIds = [];
@@ -827,7 +828,14 @@
       notifyListeners();
       return { isLoginStatus: true, name: normalized, isCoaching: normalized === 'Coaching' };
     }
-    var def = Solari.Data.BREAK_TYPES.find(function (b) { return b.id === mode; }) || Solari.Data.BREAK_TYPES[0];
+    var legacyBreakMap = {
+      'short-15': 'break-10',
+      'lunch-30': 'lunch-60',
+      'meal-60': 'lunch-60',
+      'bio-10': 'bio-5'
+    };
+    var resolvedBreakId = legacyBreakMap[mode] || mode;
+    var def = Solari.Data.BREAK_TYPES.find(function (b) { return b.id === resolvedBreakId; }) || Solari.Data.BREAK_TYPES[0];
     var brk = {
       id: uid('brk'),
       typeId: def.id,
@@ -919,7 +927,7 @@
       var bEnd = Math.min(endMs, bStart + payload.unpaidBreakMinutes * 60000);
       breaks.push({
         id: uid('brk'),
-        typeId: 'lunch-30',
+        typeId: 'lunch-60',
         name: 'Unpaid Break (Manual)',
         paid: false,
         startMs: bStart,
@@ -1072,7 +1080,7 @@
         var bEnd = Math.min(sh.clockOutMs || (bStart + mins * 60000), bStart + mins * 60000);
         paidBreaks.push({
           id: uid('brk'),
-          typeId: 'lunch-30',
+          typeId: 'lunch-60',
           name: 'Unpaid Break (Edited)',
           paid: false,
           startMs: bStart,
@@ -2984,6 +2992,30 @@
       .slice(0, 48);
   }
 
+  function canUserAccessChannel(ch, empId) {
+    if (!ch) return false;
+    var s = getState();
+    var targetId = empId || (getActiveEmployee() && getActiveEmployee().id) || '';
+    if (!targetId) return false;
+    var hasExplicitMembers = Array.isArray(ch.memberIds) && ch.memberIds.length > 0;
+    if (ch.leadOnly && !hasExplicitMembers) {
+      var targetEmp = (s.employees || []).find(function (e) { return e && e.id === targetId; });
+      if (!targetEmp) return false;
+      var active = getActiveEmployee();
+      var roles = (s.rolePreview && active && targetEmp.id === active.id)
+        ? [s.rolePreview]
+        : (Array.isArray(targetEmp.roles) && targetEmp.roles.length ? targetEmp.roles : [targetEmp.role]);
+      return roles.some(function (r) {
+        return ['CEO', 'Admin', 'Executive', 'Director', 'HR', 'Manager', 'Supervisor'].indexOf(r) !== -1;
+      });
+    }
+    if (ch.isPrivate) {
+      if (ch.createdBy && ch.createdBy === targetId) return true;
+      return Boolean(Array.isArray(ch.memberIds) && ch.memberIds.indexOf(targetId) !== -1);
+    }
+    return true;
+  }
+
   function getChatChannels() {
     var s = getState();
     s.chatChannels = Array.isArray(s.chatChannels) ? s.chatChannels : [];
@@ -3383,12 +3415,19 @@
     var totalUnread = 0;
     var totalMentions = 0;
 
+    var channelBySlug = {};
+    (s.chatChannels || []).forEach(function (c) {
+      if (c && c.slug) channelBySlug[c.slug] = c;
+    });
     (s.chatMessages || []).forEach(function (m) {
       if (!m || !m.channel) return;
       if (m.fromId === targetId) return;
-      // Only count DMs involving this employee, or non-DM channels
+      // Only count DMs involving this employee, or accessible non-DM channels
       if (String(m.channel).indexOf('dm:') === 0) {
         if (String(m.channel).indexOf(targetId) === -1 && m.toId !== targetId) return;
+      } else {
+        var chObj = channelBySlug[m.channel];
+        if (chObj && !canUserAccessChannel(chObj, targetId)) return;
       }
       var lastRead = Number(readMap[m.channel] || 0);
       if ((m.at || 0) <= lastRead) return;
@@ -3403,13 +3442,21 @@
     });
 
     var activeMentionAlerts = (s.notifications || []).filter(function (n) {
-      return n && !n.read && !n.bannerDismissed &&
-        n.employeeId === targetId &&
-        (n.channel === 'Team Chat Mention' || (n.channel === 'Team Chat DM' && n.isMention));
+      if (!n || n.read || n.bannerDismissed || n.employeeId !== targetId) return false;
+      if (!(n.channel === 'Team Chat Mention' || (n.channel === 'Team Chat DM' && n.isMention))) return false;
+      if (n.chatChannel && String(n.chatChannel).indexOf('dm:') !== 0 && channelBySlug[n.chatChannel]) {
+        return canUserAccessChannel(channelBySlug[n.chatChannel], targetId);
+      }
+      return true;
     });
 
     var chatNotifications = (s.notifications || []).filter(function (n) {
-      return n && n.employeeId === targetId && (n.channel === 'Team Chat Mention' || n.channel === 'Team Chat DM');
+      if (!n || n.employeeId !== targetId) return false;
+      if (!(n.channel === 'Team Chat Mention' || n.channel === 'Team Chat DM')) return false;
+      if (n.chatChannel && String(n.chatChannel).indexOf('dm:') !== 0 && channelBySlug[n.chatChannel]) {
+        return canUserAccessChannel(channelBySlug[n.chatChannel], targetId);
+      }
+      return true;
     }).slice(0, 15);
 
     var unreadChatNotifCount = chatNotifications.filter(function (n) { return !n.read; }).length;
@@ -3443,8 +3490,14 @@
     if (!text) return null;
     var channel = (payload && payload.channel) || 'general';
     var toId = (payload && payload.toId) || '';
+    var channelObj = (s.chatChannels || []).find(function (c) { return c && c.slug === channel; }) || null;
+    if (channelObj && String(channel).indexOf('dm:') !== 0 && !(payload && payload.simulateFromId)) {
+      if (!canUserAccessChannel(channelObj, fromId)) return null;
+    }
     var ts = nowMs();
-    var mentionedIds = extractChatMentions(text, s.employees || [], fromId);
+    var mentionedIds = extractChatMentions(text, s.employees || [], fromId).filter(function (tid) {
+      return !channelObj || String(channel).indexOf('dm:') === 0 || canUserAccessChannel(channelObj, tid);
+    });
 
     var msg = {
       id: uid('msg'),
@@ -3492,12 +3545,17 @@
         read: false
       };
       s.notifications.unshift(notif);
-      if (active && targetId === active.id && Solari.UI && typeof Solari.UI.notifyDesktop === 'function') {
-        Solari.UI.notifyDesktop(notif.title, notif.message, {
-          channel: channel,
-          messageId: msg.id,
-          tag: notif.id
-        });
+      if (active && targetId === active.id && Solari.UI) {
+        if (typeof Solari.UI.showMentionFloat === 'function') {
+          Solari.UI.showMentionFloat(notif);
+        }
+        if (typeof Solari.UI.notifyDesktop === 'function') {
+          Solari.UI.notifyDesktop(notif.title, notif.message, {
+            channel: channel,
+            messageId: msg.id,
+            tag: notif.id
+          });
+        }
       }
     });
 
@@ -3517,12 +3575,17 @@
         read: false
       };
       s.notifications.unshift(dmNotif);
-      if (active && toId === active.id && Solari.UI && typeof Solari.UI.notifyDesktop === 'function') {
-        Solari.UI.notifyDesktop(dmNotif.title, dmNotif.message, {
-          channel: channel,
-          messageId: msg.id,
-          tag: dmNotif.id
-        });
+      if (active && toId === active.id && Solari.UI) {
+        if (typeof Solari.UI.showMentionFloat === 'function') {
+          Solari.UI.showMentionFloat(dmNotif);
+        }
+        if (typeof Solari.UI.notifyDesktop === 'function') {
+          Solari.UI.notifyDesktop(dmNotif.title, dmNotif.message, {
+            channel: channel,
+            messageId: msg.id,
+            tag: dmNotif.id
+          });
+        }
       }
     }
 
@@ -3532,6 +3595,13 @@
 
     emitAction('chat', fromName + ': ' + text.slice(0, 40));
     notifyListeners();
+    if (isCloudSyncEnabled()) {
+      if (cloudPushTimer) {
+        global.clearTimeout(cloudPushTimer);
+        cloudPushTimer = null;
+      }
+      pushStateToCloud();
+    }
     broadcastCrossWindowSync('chat-message', { messageId: msg.id, channel: channel });
     return msg;
   }
@@ -4058,6 +4128,8 @@
     var el = document.activeElement;
     var tag = (el.tagName || '').toUpperCase();
     if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') return false;
+    // Allow Team Chat compose/search inputs to receive live updates (UI preserves draft + caret)
+    if (el.id === 'chat-msg-input' || el.id === 'chat-thread-input') return false;
     return Boolean(
       (el.closest && (el.closest('#main-content') || el.closest('#modal-root')))
     );
@@ -4151,13 +4223,20 @@
     state = normalized;
     save();
 
-    if (incomingNotifs.length && Solari.UI && typeof Solari.UI.notifyDesktop === 'function') {
-      incomingNotifs.slice(0, 2).forEach(function (n) {
+    if (incomingNotifs.length && Solari.UI) {
+      incomingNotifs.slice(0, 3).forEach(function (n) {
         if (
-          n.channel === 'Announcement Mention' ||
+          (n.channel === 'Team Chat Mention' || n.channel === 'Team Chat DM' || n.channel === 'Announcement Mention') &&
+          typeof Solari.UI.showMentionFloat === 'function'
+        ) {
+          Solari.UI.showMentionFloat(n);
+        }
+        if (
+          (n.channel === 'Announcement Mention' ||
           n.channel === 'System WFM Watchdog' ||
           n.channel === 'Team Chat Mention' ||
-          n.channel === 'Team Chat DM'
+          n.channel === 'Team Chat DM') &&
+          typeof Solari.UI.notifyDesktop === 'function'
         ) {
           Solari.UI.notifyDesktop(n.title || 'Solari Notification', n.message || '', {
             channel: n.chatChannel || '',
@@ -4177,6 +4256,8 @@
       } finally {
         suppressCloudPush = false;
       }
+    } else if (Solari.UI && typeof Solari.UI.refreshTopAndAlerts === 'function') {
+      Solari.UI.refreshTopAndAlerts(state);
     }
     return state;
   }
@@ -4197,15 +4278,21 @@
       if (token !== 'cf-access-cookie') {
         headers['Authorization'] = 'Bearer ' + token;
       }
+      var upperMethod = String(method || 'GET').toUpperCase();
+      var reqUrl = base + path;
+      if (upperMethod === 'GET') {
+        reqUrl += (reqUrl.indexOf('?') === -1 ? '?_t=' : '&_t=') + Date.now();
+      }
       var reqOpts = {
-        method: method || 'GET',
+        method: upperMethod,
+        cache: 'no-store',
         credentials: 'same-origin',
         headers: headers
       };
       if (payload !== undefined) {
         reqOpts.body = JSON.stringify(payload);
       }
-      return fetch(base + path, reqOpts).then(function (res) {
+      return fetch(reqUrl, reqOpts).then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (data) {
           if (!res.ok) {
             throw new Error(data.error || ('Cloud sync HTTP ' + res.status));
@@ -4280,9 +4367,10 @@
 
   function fetchCloudState(options) {
     if (!isCloudSyncEnabled()) return Promise.resolve({ skipped: true });
-    if (cloudPushInFlight || cloudPushTimer) {
-      return Promise.resolve({ skipped: 'push-pending' });
+    if (cloudPushInFlight || cloudPushTimer || cloudFetchInFlight) {
+      return Promise.resolve({ skipped: 'sync-busy' });
     }
+    cloudFetchInFlight = true;
     return cloudFetchJson('/api/state', 'GET').then(function (res) {
       cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
       if (res && res.state) {
@@ -4292,6 +4380,8 @@
     }).catch(function (err) {
       cloudSyncStatus = { state: 'error', lastSyncedAt: cloudSyncStatus.lastSyncedAt, error: err && err.message };
       return { ok: false, error: err && err.message };
+    }).finally(function () {
+      cloudFetchInFlight = false;
     });
   }
 
@@ -4541,6 +4631,7 @@
     addWorkspaceLog: addWorkspaceLog,
     updateWorkspaceLogStatus: updateWorkspaceLogStatus,
     deleteWorkspaceLog: deleteWorkspaceLog,
+    canUserAccessChannel: canUserAccessChannel,
     getChatChannels: getChatChannels,
     createChatChannel: createChatChannel,
     getChannelMembers: getChannelMembers,

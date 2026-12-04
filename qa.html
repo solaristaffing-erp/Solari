@@ -285,6 +285,7 @@
           <div class="tc-widget" id="topbar-timeclock-widget" hidden>
             <span class="tc-timer tabular" id="topbar-tc-timer">00:00:00</span>
             <span class="status-pill status-in" id="topbar-tc-status">Active</span>
+            <span class="tc-break-timer tabular" id="topbar-tc-break-timer" hidden>⏱ 00:00:00</span>
             <div class="tc-dropdown-wrap">
               <button type="button" class="btn btn-secondary btn-xs" id="topbar-tc-menu-btn" data-action="tc-toggle-menu" aria-expanded="false" title="Switch Break, Coaching, or Clock Out">Status ▾</button>
               <div class="tc-menu" id="topbar-tc-menu" hidden>
@@ -293,9 +294,9 @@
                 <button type="button" class="tc-menu-item" data-action="tc-aux-state" data-mode="Coaching">Status: Coaching</button>
                 <button type="button" class="tc-menu-item" data-action="tc-aux-state" data-mode="Huddle">Status: Huddle</button>
                 <div class="tc-menu-sep"></div>
-                <button type="button" class="tc-menu-item" data-action="tc-aux-state" data-mode="short-15">15-Min Break</button>
-                <button type="button" class="tc-menu-item" data-action="tc-aux-state" data-mode="lunch-30">Lunch Break</button>
-                <button type="button" class="tc-menu-item" data-action="tc-aux-state" data-mode="bio-10">Bio Break</button>
+                <button type="button" class="tc-menu-item" data-action="tc-aux-state" data-mode="break-10">Break (10 mins · Paid)</button>
+                <button type="button" class="tc-menu-item" data-action="tc-aux-state" data-mode="lunch-60">Lunch Break (1 hr · Unpaid)</button>
+                <button type="button" class="tc-menu-item" data-action="tc-aux-state" data-mode="bio-5">Bio Break (5 mins · Paid)</button>
                 <div class="tc-menu-sep"></div>
                 <button type="button" class="tc-menu-item danger-text" data-action="clock-out">Clock Out</button>
               </div>
@@ -320,6 +321,11 @@
 
           <button type="button" class="icon-btn" id="btn-theme-toggle" title="Toggle light/dark theme" aria-label="Toggle light or dark theme">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </button>
+
+          <button type="button" class="notif-toggle-pill is-on" id="btn-notif-toggle" data-action="toggle-notifications" role="switch" aria-checked="true" title="Toggle pop-up &amp; mention notifications ON or OFF">
+            <span class="notif-toggle-track"><span class="notif-toggle-thumb"></span></span>
+            <span class="notif-toggle-label" id="notif-toggle-label">Alerts ON</span>
           </button>
 
           <button type="button" class="icon-btn bell-btn" id="btn-bell" aria-label="Agent notifications">
@@ -351,6 +357,7 @@
     </div>
   </div>
 
+  <div class="mention-float-stack" id="mention-float-stack" aria-live="polite"></div>
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
   <script defer src="js/data.js"></script>

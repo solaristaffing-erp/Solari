@@ -265,9 +265,9 @@
             '<option value="Training"' + (curLiveMode === 'Training' ? ' selected' : '') + '>Training</option>' +
             '<option value="Coaching"' + (curLiveMode === 'Coaching' ? ' selected' : '') + '>Coaching</option>' +
             '<option value="Huddle"' + (curLiveMode === 'Huddle' ? ' selected' : '') + '>Huddle</option>' +
-            '<option value="short-15"' + (curLiveMode === 'short-15' ? ' selected' : '') + '>15-Min Break</option>' +
-            '<option value="lunch-30"' + (curLiveMode === 'lunch-30' ? ' selected' : '') + '>Lunch Break</option>' +
-            '<option value="bio-10"' + (curLiveMode === 'bio-10' ? ' selected' : '') + '>Bio Break</option>' +
+            '<option value="break-10"' + (curLiveMode === 'break-10' || curLiveMode === 'short-15' ? ' selected' : '') + '>Break (10 mins · Paid)</option>' +
+            '<option value="lunch-60"' + (curLiveMode === 'lunch-60' || curLiveMode === 'lunch-30' || curLiveMode === 'meal-60' ? ' selected' : '') + '>Lunch Break (1 hr · Unpaid)</option>' +
+            '<option value="bio-5"' + (curLiveMode === 'bio-5' || curLiveMode === 'bio-10' ? ' selected' : '') + '>Bio Break (5 mins · Paid)</option>' +
             '<option value="ClockOut"' + (curLiveMode === 'ClockOut' ? ' selected' : '') + '>Off Shift (Clock Out)</option>' +
           '</select>'
         : '';

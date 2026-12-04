@@ -42,10 +42,9 @@
   var LOGIN_STATUSES = ['Work', 'Training', 'Coaching', 'Huddle'];
 
   var BREAK_TYPES = [
-    { id: 'short-15', name: '15-Min Break', expectedMinutes: 15, paid: true, description: 'Paid rest break (15m standard)' },
-    { id: 'lunch-30', name: 'Lunch Break', expectedMinutes: 30, paid: false, description: 'Unpaid meal period (30m)' },
-    { id: 'bio-10', name: 'Bio Break', expectedMinutes: 10, paid: true, description: 'Quick paid bio break (10m)' },
-    { id: 'meal-60', name: 'Extended Meal Break', expectedMinutes: 60, paid: false, description: 'Unpaid full lunch hour (60m)' }
+    { id: 'break-10', name: 'Break (10m)', expectedMinutes: 10, paid: true, description: 'Paid rest break (10 mins)' },
+    { id: 'lunch-60', name: 'Lunch Break (1h)', expectedMinutes: 60, paid: false, description: 'Unpaid meal period (1 hour)' },
+    { id: 'bio-5', name: 'Bio Break (5m)', expectedMinutes: 5, paid: true, description: 'Quick paid bio break (5 mins)' }
   ];
 
   var CLIENTS = [
@@ -812,8 +811,8 @@
         breaks: [
           {
             id: 'brk-1',
-            typeId: 'short-15',
-            name: 'Short Break',
+            typeId: 'break-10',
+            name: 'Break (10m)',
             paid: true,
             startMs: createTimestampForDayOffset(-1, 10, 45, defaultTz),
             endMs: createTimestampForDayOffset(-1, 11, 0, defaultTz)
@@ -931,8 +930,8 @@
         breaks: [
           {
             id: 'brk-j1',
-            typeId: 'meal-60',
-            name: 'Extended Meal Break',
+            typeId: 'lunch-60',
+            name: 'Lunch Break (1h)',
             paid: false,
             startMs: createTimestampForDayOffset(-1, 13, 0, defaultTz),
             endMs: createTimestampForDayOffset(-1, 14, 0, defaultTz)
@@ -1024,8 +1023,8 @@
         breaks: [
           {
             id: 'brk-pt1',
-            typeId: 'short-15',
-            name: 'Short Break',
+            typeId: 'break-10',
+            name: 'Break (10m)',
             paid: true,
             startMs: Date.now() - 6 * 60 * 1000,
             endMs: null
