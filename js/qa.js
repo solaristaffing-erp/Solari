@@ -344,40 +344,6 @@
         m.netWorkedMs === 7.5 * 3600000 && m.billableMs === 5.5 * 3600000 && Math.abs(m.revenue - 550) < 0.01,
         'net=7.5h, billable=5.5h, rev=$' + m.revenue.toFixed(2));
 
-      // Workflow-specific break rules, 8h billable cap per user, zero OT
-      var fiShift = {
-        id: 'qa-fi-cap',
-        employeeId: emp.id,
-        clockInMs: t0,
-        clockOutMs: t0 + 9 * 3600000, // 9h gross -> 8h billable cap, breaks paid
-        breaks: [
-          { id: 'fb1', typeId: 'lunch-30', name: 'Normal break', paid: false, startMs: t0 + 2 * 3600000, endMs: t0 + 3 * 3600000 },
-          { id: 'fb2', typeId: 'short-15', name: 'Normal break', paid: false, startMs: t0 + 5 * 3600000, endMs: t0 + 5 * 3600000 + 10 * 60000 }
-        ],
-        segments: [
-          { id: 'fs1', projectId: 'ipermit-final-inspection', billable: true, rate: 7, startMs: t0, endMs: t0 + 9 * 3600000 }
-        ]
-      };
-      var mFi = Solari.Time.getShiftMetrics(fiShift);
-      var audShift = {
-        id: 'qa-aud-lunch',
-        employeeId: emp.id,
-        clockInMs: t0,
-        clockOutMs: t0 + 9 * 3600000 + 10 * 60000, // 9h10m gross - 60m lunch = 8h10m net -> 8h billable cap
-        breaks: [
-          { id: 'ab1', typeId: 'jibble-break', name: 'Normal break', paid: false, startMs: t0 + 2 * 3600000, endMs: t0 + 2 * 3600000 + 10 * 60000 },
-          { id: 'ab2', typeId: 'jibble-break', name: 'Normal break', paid: false, startMs: t0 + 4 * 3600000, endMs: t0 + 5 * 3600000 }
-        ],
-        segments: [
-          { id: 'as1', projectId: 'ipermit-auditing', billable: true, rate: 7, startMs: t0, endMs: t0 + 9 * 3600000 + 10 * 60000 }
-        ]
-      };
-      var mAud = Solari.Time.getShiftMetrics(audShift);
-      check('Final Inspection breaks billable, Auditing lunch unpaid, 8h cap & 0 OT',
-        mFi.unpaidBreakMs === 0 && mFi.billableMs === 8 * 3600000 && mFi.overtimeMs === 0 &&
-        mAud.unpaidBreakMs === 3600000 && mAud.billableMs === 8 * 3600000 && mAud.overtimeMs === 0,
-        'fiBill=' + (mFi.billableMs / 3600000) + 'h, audUnpaid=' + (mAud.unpaidBreakMs / 60000) + 'm, audBill=' + (mAud.billableMs / 3600000) + 'h');
-
       // Timezone selection & punctuality
       Solari.Store.setTimezone('America/New_York');
       var nyKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), 'America/New_York');
@@ -759,47 +725,228 @@
         Boolean(allNewOk),
         'mgmt=' + mgmtList.length + ',cleanWos=' + cleanSeedWos.length + ',wo=' + autoWoNum + ',colors=' + [onTimeSt.color, lateSt.color, redSt.color, graySt.color, whiteSt.color].join('/') + ',del=' + Boolean(delScoped && delScoped.ok));
 
-      // Final Inspection SOP FI02 Simulator QA validation
-      var simApi = Solari.Views.FiSimulator;
-      var simOk = false;
-      var simDetail = 'missing';
-      if (simApi && Array.isArray(simApi.SCENARIOS) && simApi.SCENARIOS.length === 8) {
-        Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
-        Solari.Views.Workspace.setFiMode('simulation');
-        simApi.selectScenario('sim-anaheim-std');
-        simApi.markProbe('docs');
-        simApi.markProbe('ladder');
-        simApi.markProbe('access');
-        simApi.markProbe('dates');
-        simApi.setBottomUpOrder(simApi.BOTTOM_UP_EXPECTED);
-        var passRes = simApi.gradeSubmission({
-          readiness: 'proceed',
-          protocol: 'standard',
-          identity: 'ipermit',
-          channel: 'portal',
-          template: 'ho-ladder',
-          disclaimer: true
-        });
-        simApi.selectScenario('sim-hcd-mobile');
-        var failRes = simApi.gradeSubmission({
-          readiness: 'hold',
-          protocol: 'standard',
-          identity: 'ipermit',
-          channel: 'portal',
-          template: 'no-ladder',
-          disclaimer: false
-        });
-        Solari.UI.setView('agent-workspace');
-        var simHtml = document.getElementById('main-content').innerHTML;
-        var hasSimAttempt = (Solari.Store.getState().simAttempts || []).some(function (a) { return a.scenarioId === 'sim-anaheim-std' && a.score === 100; });
-        simOk = passRes.score === 100 && failRes.score < 50 && hasSimAttempt &&
-          simHtml.indexOf('Final Inspection Scheduler Simulation') !== -1 &&
-          simHtml.indexOf('Airtable Codebook Lookup') !== -1;
-        simDetail = 'scenarios=' + simApi.SCENARIOS.length + ',pass=' + passRes.score + ',fail=' + failRes.score + ',saved=' + hasSimAttempt;
-      }
-      check('QA Final Inspection SOP (FI02) Simulator renders, probes, grades 100%/fail & records scorecards',
-        Boolean(simOk),
-        simDetail);
+      // Verify Production Upgrade: Admin Tasks workflow strictly non-billable, Leave accrual cap, Announcement Edit & Mentions,
+      // Auto Clock-Out (>9h idle), Schedule Edit/Delete/General TZ/Drilldown, Timesheet Cadence filter/Delete tombstone/Manager Edit, & Approval Center
+      Solari.Store.setRolePreview('Admin');
+      var adminTaskProj = Solari.Store.getProjectById('solari-mgmt-admin');
+      var mgmtClk = Solari.Store.clockIn(emp.id, { projectId: 'solari-mgmt-admin', billable: true });
+      var mgmtBillableForcedOff = Boolean(mgmtClk && mgmtClk.segments[0] && mgmtClk.segments[0].billable === false && mgmtClk.segments[0].rate === 0);
+      if (mgmtClk) Solari.Store.clockOut(emp.id);
+
+      var excessPto = Solari.Store.requestPto({ employeeId: emp.id, type: 'vacation', startDate: Solari.Time.shiftDateKey(nyKey, 20), endDate: Solari.Time.shiftDateKey(nyKey, 20), hours: 999, enforceNotice: true, reason: 'Over cap' });
+      var capBlocked = Boolean(excessPto && excessPto.ok === false);
+
+      var annCreated = Solari.Store.addAnnouncement({ category: 'WFM Policy', pinned: true, title: 'Ping @Abigail', body: 'Hello @Abigail please review' });
+      var annEdited = annCreated ? Solari.Store.updateAnnouncement(annCreated.id, { title: 'Updated @Abigail' }) : null;
+      var annHasMention = Boolean(annEdited && annEdited.title === 'Updated @Abigail' && annEdited.mentions && annEdited.mentions.length >= 1);
+
+      var genSched = Solari.Store.addScheduleShift({ employeeId: emp.id, dateKey: futureKey2, start: '09:00', end: '18:00', workflow: 'iPermit · Auditing' });
+      var updGenSched = Solari.Store.updateScheduleShift(genSched.id, { start: '10:00', end: '19:00' });
+      var generalTzDefault = genSched.timezone === 'General' && updGenSched.ok && updGenSched.schedule.start === '10:00';
+      Solari.Store.deleteScheduleShift(genSched.id);
+      var schedDeleted = (Solari.Store.getState().deletedScheduleIds || []).indexOf(genSched.id) !== -1;
+
+      Solari.Store.setRolePreview('Agent');
+      var agentEditBlocked = Solari.Store.updateShift(closed.id, { note: 'Hack' });
+      Solari.Store.setRolePreview('Manager');
+      var mgrEditOk = Solari.Store.updateShift(closed.id, { note: 'Mgr verified edit' });
+      var modReq = Solari.Store.requestTimeclockModification({ shiftId: closed.id, employeeId: emp.id, dateKey: nyKey, requestedClockInMs: closed.clockInMs, requestedClockOutMs: closed.clockInMs + 8 * 3600000, requestedUnpaidBreakMinutes: 30, reason: 'QA mod check' });
+      var modRes = Solari.Store.resolveTimeclockModification(modReq.id, 'Approved', 'Verified by mgr');
+      var billSignRes = Solari.Store.signOffBillableShift(closed.id, 'Manager QA sign-off');
+      var dispReq = Solari.Store.submitPayrollDispute({ employeeId: emp.id, dateKey: nyKey, category: 'Hours Discrepancy', claimedHours: 1, claimedAmountPhp: 500, reason: 'QA dispute' });
+      var dispRes = Solari.Store.resolvePayrollDispute(dispReq.id, 'Approved', { approvedHours: 1, approvedAmountPhp: 500, note: 'Settled' });
+
+      // Auto clock-out >9h idle test
+      var idleOpen = Solari.Store.clockIn(emp.id, { projectId: 'ipermit-auditing', billable: true });
+      var autoClosedList = Solari.Store.enforceIdleClockOuts({ nowMs: idleOpen.clockInMs + (9 * 3600000) + (20 * 60000), idleWindowMs: 15 * 60000 });
+      var autoOutWorked = autoClosedList.length >= 1 && Boolean(idleOpen.autoClockOut && idleOpen.clockOutMs);
+
+      Solari.Store.deleteShift(idleOpen.id);
+      var delShiftTomb = (Solari.Store.getState().deletedShiftIds || []).indexOf(idleOpen.id) !== -1;
+
+      Solari.UI.setView('home');
+      var homeHtmlNew = document.getElementById('main-content').innerHTML;
+      Solari.UI.setView('approval-timesheets');
+      var appTsHtml = document.getElementById('main-content').innerHTML;
+      Solari.UI.setView('approval-disputes');
+      var appDispHtml = document.getElementById('main-content').innerHTML;
+      Solari.Store.setRolePreview(null);
+
+      var prodUpgradesOk = Boolean(adminTaskProj && adminTaskProj.name === 'Administrative Tasks' &&
+        mgmtBillableForcedOff && capBlocked && annHasMention && generalTzDefault && schedDeleted &&
+        agentEditBlocked && !agentEditBlocked.ok && mgrEditOk && mgrEditOk.ok &&
+        modRes && modRes.ok && billSignRes && billSignRes.ok && dispRes && dispRes.ok &&
+        autoOutWorked && delShiftTomb &&
+        homeHtmlNew.indexOf('home-recent-activity-section') !== -1 &&
+        appTsHtml.indexOf('Approval Manager Sign-Off') !== -1 &&
+        appDispHtml.indexOf('Payroll Dispute Review') !== -1);
+      check('Production upgrades (Admin Tasks non-billable, accrual cap, @mention edit, >9h idle auto-out, Schedule TZ/CRUD, Manager timeclock edit/tombstone & Approval Center) pass',
+        prodUpgradesOk,
+        'adm=' + Boolean(adminTaskProj) + ',cap=' + capBlocked + ',ann=' + annHasMention + ',tz=' + generalTzDefault + ',idle=' + autoOutWorked + ',app=' + Boolean(modRes && modRes.ok && billSignRes && billSignRes.ok && dispRes && dispRes.ok));
+
+      // Verify Latest Production Wave: Mon-Fri Weekly Grid, Cadence Filter & Drill-Down in Approval Center,
+      // Manager Overview/Identity Edit, Solari Staffing Workflow Assignment, Auto Billing Cycles, HR Roles/Permissions, & ATS Offer/Exam/Hired Linking
+      Solari.Store.setRolePreview('Admin');
+      Solari.UI.setView('wfm-schedules');
+      var schedPageHtml = document.getElementById('main-content').innerHTML;
+      var hasMonFriGrid = schedPageHtml.indexOf('Weekly Calendar Grid (Mon – Fri)') !== -1 && schedPageHtml.indexOf('Mon · ') !== -1 && schedPageHtml.indexOf('Fri · ') !== -1 && schedPageHtml.indexOf('Sat · ') === -1;
+
+      Solari.UI.setView('approval-timesheets');
+      var appBillHtml = document.getElementById('main-content').innerHTML;
+      var hasCadenceAndDrill = appBillHtml.indexOf('app-billable-cadence') !== -1 && appBillHtml.indexOf('data-action="wfm-sched-drill"') !== -1;
+
+      var solariStaffBoxes = Solari.Views.Employees.buildWorkflowCheckboxesHtml('ob-workflows', 'Solari Staffing', ['solari-mgmt-admin']);
+      var hasSolariStaffingWf = solariStaffBoxes.indexOf('solari-mgmt-admin') !== -1;
+
+      Solari.Store.setRolePreview('Manager');
+      var updIdRes = Solari.Store.updateEmployeeOverview(emp.id, {
+        firstName: 'UpdatedFirst',
+        lastName: 'UpdatedLast',
+        email: 'updated.emp@solaristaffing.net',
+        assignedClient: 'Solari Staffing',
+        assignedWorkflows: ['solari-mgmt-admin']
+      });
+      var mgrEditedIdentity = Boolean(updIdRes && updIdRes.firstName === 'UpdatedFirst' && updIdRes.assignedWorkflows[0] === 'solari-mgmt-admin');
+
+      var autoCyclesJan = Solari.Time.computeCompletedBillingCycles('2026-01-01', Solari.Time.zonedDateTimeToMs('2026-03-02', '10:00', 'Asia/Manila'), 'Asia/Manila');
+
+      Solari.Store.setRolePreview('HR');
+      var hrCanEditRoles = Boolean(Solari.Store.canEditRolesAndPermissions && Solari.Store.canEditRolesAndPermissions());
+      var hrPermToggle = Solari.Store.toggleRolePermission('Supervisor', 'post_announcements');
+      var hrPermOk = Boolean(hrCanEditRoles && hrPermToggle && hrPermToggle.ok);
+
+      // Recruitment Offer contract gate, Interview exam attachment/approval & Hired auto-link draft
+      var atsCand = Solari.Store.addCandidate({ name: 'Wave Cand', email: 'wave@test.local', reqId: 'req-1', resumeName: 'wave_cv.pdf' });
+      var offerBlocked = Solari.Store.moveCandidateStage(atsCand.id, 'Offer');
+      var intMoved = Solari.Store.moveCandidateStage(atsCand.id, 'Interview');
+      Solari.Store.attachCandidateExam(atsCand.id, { name: 'fi_exam.pdf', score: '96%' });
+      Solari.Store.reviewCandidateExam(atsCand.id, 'Approved', '96%');
+      var hireBlockedWithoutCtr = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
+      Solari.Store.saveCandidateContract(atsCand.id, { salaryOffered: 38000, signedByCandidate: 'Wave Cand', targetStage: 'Offer' });
+      var hiredOk = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
+      var hiredDraft = Solari.Store.getHiredCandidateOnboardDraft(atsCand.id);
+      Solari.Store.deleteCandidate(atsCand.id);
+      Solari.Store.setRolePreview(null);
+
+      var wave2Ok = Boolean(
+        hasMonFriGrid && hasCadenceAndDrill && hasSolariStaffingWf && mgrEditedIdentity &&
+        autoCyclesJan === 4 && hrPermOk &&
+        offerBlocked && offerBlocked.reason === 'contract_required' &&
+        intMoved && intMoved.ok &&
+        hireBlockedWithoutCtr && hireBlockedWithoutCtr.reason === 'requirements_incomplete' &&
+        hiredOk && hiredOk.ok &&
+        hiredDraft && hiredDraft.firstName === 'Wave' && hiredDraft.requirementAttachments.length >= 2
+      );
+      check('Mon-Fri grid, Approval Cadence/Drilldown, Manager Overview/Solari Staffing WFs, Auto Cycles, HR Role Permissions & ATS Offer/Exam/Hired flow pass',
+        wave2Ok,
+        'monFri=' + hasMonFriGrid + ',cad=' + hasCadenceAndDrill + ',staff=' + hasSolariStaffingWf + ',id=' + mgrEditedIdentity + ',cyc=' + autoCyclesJan + ',hr=' + hrPermOk + ',ats=' + Boolean(offerBlocked && !offerBlocked.ok && hiredOk && hiredOk.ok));
+
+      // Wave 3 checks: SOLARI STAFFING ERP branding, topbar impersonation persistence, Supervisor Live Status change,
+      // US Holidays + Schedule Drag/Drop + Copy/Paste, Contract Scope, Client Profile FTEs/WO links, & 40h Cap + Executive Invoice Sign-Off
+      var brandOk = String(document.title || '').indexOf('SOLARI STAFFING ERP') !== -1 &&
+        Boolean(document.getElementById('topbar-role-preview') && document.getElementById('btn-stop-impersonate'));
+
+      global.SOLARI_REQUIRE_AUTH = true;
+      var ceoAuth = Solari.Store.syncAuthenticatedUser({
+        clerkUserId: 'user_qa_ceo',
+        email: 'ceo.qa@solaristaffing.net',
+        name: 'CEO Impersonator',
+        role: 'Admin'
+      });
+      Solari.Store.setActiveEmployee(emp.id);
+      var canStillSwitchWhileImpersonating = Solari.Store.canSwitchAccess() && Solari.Store.isImpersonating();
+      Solari.Store.stopImpersonating();
+      var restoredCeo = Solari.Store.getActiveEmployee().id === ceoAuth.id && !Solari.Store.isImpersonating();
+      global.SOLARI_REQUIRE_AUTH = savedReqAuth;
+
+      Solari.Store.setRolePreview('Supervisor');
+      var liveToWork = Solari.Store.setEmployeeLiveStatus(emp.id, 'Training');
+      var liveToBrk = Solari.Store.setEmployeeLiveStatus(emp.id, 'short-15');
+      var liveToOut = Solari.Store.setEmployeeLiveStatus(emp.id, 'ClockOut');
+      var supLiveOk = Boolean(liveToWork.ok && liveToBrk.ok && liveToOut.ok && !Solari.Store.getOpenShift(emp.id));
+
+      var usHol2026 = Solari.Time.getUsHolidaysMap(2026);
+      var holidaysOk = Boolean(usHol2026['2026-11-26'] && usHol2026['2026-12-25'] && usHol2026['2026-07-03']);
+      var pastedSch = Solari.Store.copyPasteScheduleEntry(sched.id, Solari.Time.shiftDateKey(nyKey, 2), emp.id);
+      var movedSch = pastedSch.ok ? Solari.Store.rescheduleShiftEntry(pastedSch.schedule.id, Solari.Time.shiftDateKey(nyKey, 3), emp.id) : { ok: false };
+      var schedInteractivityOk = Boolean(pastedSch.ok && movedSch.ok && movedSch.schedule.dateKey === Solari.Time.shiftDateKey(nyKey, 3));
+
+      Solari.Store.setRolePreview('Admin');
+      var newCli = Solari.Store.addClient({ name: 'Wave3 Client', workflowName: 'Custom QA Flow', contractedFtes: 4, defaultRate: 25 });
+      var cliWfs = Solari.Store.getWorkflowsForClient('Wave3 Client');
+      Solari.UI.setView('client-profiles');
+      var cpHtml = document.getElementById('main-content').innerHTML;
+      var clientProfileWave3Ok = Boolean(newCli && cliWfs.length === 1 && cliWfs[0].contractedFtes === 4 && cpHtml.indexOf('Contracted FTEs:') !== -1 && cpHtml.indexOf('+ Additional Workflow') !== -1);
+
+      var invMonth = nyKey.slice(0, 7);
+      var longT0 = Solari.Time.zonedDateTimeToMs(nyKey, '08:00', 'America/New_York');
+      var longSh = Solari.Store.addManualShift(emp.id, {
+        clockInMs: longT0,
+        clockOutMs: longT0 + 45 * 3600000,
+        unpaidBreakMinutes: 0,
+        projectId: 'ipermit-final-inspection',
+        billable: true
+      });
+      var invBeforeExcess = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), invMonth, 'iPermit');
+      Solari.Store.setRolePreview('Manager');
+      var exAppRes = Solari.Store.approveMonthlyExcessHours(invMonth, emp.id, 45);
+      var reqSignRes = Solari.Store.requestMonthlyBillableSignOff(invMonth, 'iPermit');
+      var mgrSignBlocked = Solari.Store.signOffMonthlyBillable(invMonth, 'iPermit', 'Approved');
+      Solari.Store.setRolePreview('CEO');
+      var ceoSignOk = Solari.Store.signOffMonthlyBillable(invMonth, 'iPermit', 'Approved');
+      Solari.UI.setView('client-billables');
+      var billHtml = document.getElementById('main-content').innerHTML;
+      var invoiceWorkflowOk = Boolean(
+        longSh && invBeforeExcess.pendingExcessCount >= 1 && exAppRes.ok && reqSignRes.ok &&
+        mgrSignBlocked && !mgrSignBlocked.ok && ceoSignOk && ceoSignOk.ok &&
+        billHtml.indexOf('data-action="generate-billables-invoice"') !== -1
+      );
+      Solari.Store.setRolePreview(null);
+
+      var wave3Ok = Boolean(brandOk && canStillSwitchWhileImpersonating && restoredCeo && supLiveOk && holidaysOk && schedInteractivityOk && clientProfileWave3Ok && invoiceWorkflowOk);
+      check('ERP branding, Topbar impersonation, Supervisor live status, US Holidays + DnD/Copy-Paste, Client FTEs/WO links & 40h Cap + CEO Invoice Sign-Off pass',
+        wave3Ok,
+        'brand=' + brandOk + ',imp=' + (canStillSwitchWhileImpersonating && restoredCeo) + ',live=' + supLiveOk + ',hol=' + holidaysOk + ',dnd=' + schedInteractivityOk + ',cli=' + clientProfileWave3Ok + ',inv=' + invoiceWorkflowOk);
+
+      // Wave 4 checks: Slack Web API Importer (channels, threads, reactions, pins, idempotent dedupe) & Team Chat UI
+      var slackModReady = Boolean(Solari.SlackImporter && typeof Solari.SlackImporter.buildDemoSlackData === 'function');
+      var customCh = Solari.Store.createChatChannel({ name: 'qa-smoke-room', topic: 'Automated QA channel' });
+      var demoSlack = slackModReady ? Solari.SlackImporter.buildDemoSlackData() : null;
+      var impRun1 = demoSlack ? Solari.Store.importSlackData({
+        workspaceName: demoSlack.workspace.name,
+        workspaceId: demoSlack.workspace.id,
+        users: demoSlack.users,
+        channels: demoSlack.channels,
+        messages: demoSlack.messages
+      }) : { ok: false };
+      var impRun2 = demoSlack ? Solari.Store.importSlackData({
+        workspaceName: demoSlack.workspace.name,
+        workspaceId: demoSlack.workspace.id,
+        users: demoSlack.users,
+        channels: demoSlack.channels,
+        messages: demoSlack.messages
+      }) : { ok: false };
+      var importedMsgs = (Solari.Store.getState().chatMessages || []).filter(function (m) { return m && m.channel === 'ipermit-ops'; });
+      var topImported = importedMsgs.find(function (m) { return !m.parentId; });
+      var thRep = topImported ? Solari.Store.sendChatMessage({ channel: 'ipermit-ops', parentId: topImported.id, text: 'QA thread reply' }) : null;
+      var reactToggled = topImported ? Solari.Store.toggleChatReaction(topImported.id, '🎉') : null;
+      var pinToggled = topImported ? Solari.Store.toggleChatPin(topImported.id) : null;
+      Solari.Views.Employees.selectChatChannel('ipermit-ops');
+      Solari.UI.setView('emp-chat');
+      var slackChatHtml = document.getElementById('main-content').innerHTML;
+      var slackImporterOk = Boolean(
+        slackModReady && customCh && customCh.slug === 'qa-smoke-room' &&
+        impRun1.ok && impRun1.messagesImported >= 7 && impRun1.channelsAdded >= 3 && impRun1.threadsLinked >= 3 &&
+        impRun2.ok && impRun2.messagesImported === 0 && impRun2.messagesSkipped >= 7 &&
+        thRep && thRep.parentId === topImported.id &&
+        reactToggled && pinToggled &&
+        slackChatHtml.indexOf('data-action="slack-open-modal"') !== -1 &&
+        slackChatHtml.indexOf('ipermit-ops') !== -1 &&
+        slackChatHtml.indexOf('Slack') !== -1
+      );
+      check('Slack API Importer (channel creation, thread linking, reactions, pins, idempotent dedupe) & Team Chat UI pass',
+        slackImporterOk,
+        'run1=' + (impRun1.messagesImported || 0) + ',dedupeSkip=' + (impRun2.messagesSkipped || 0) + ',threads=' + (impRun1.threadsLinked || 0) + ',ch=' + (impRun1.channelsAdded || 0));
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

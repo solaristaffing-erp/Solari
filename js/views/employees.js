@@ -60,6 +60,10 @@
     onboardDraft[key] = value;
   }
 
+  function setOnboardDraft(draftObj) {
+    onboardDraft = draftObj ? Object.assign({}, draftObj) : null;
+  }
+
   function buildManagerOptionsHtml(state, selectedManager) {
     var leaders = (state.employees || []).filter(function (e) {
       var r = e.roles || [];
@@ -88,6 +92,7 @@
     list.forEach(function (c) {
       html += '<option value="' + esc(c.name) + '"' + (selectedClient === c.name ? ' selected' : '') + '>' + esc(c.name) + '</option>';
     });
+    html += '<option value="Solari Staffing"' + (selectedClient === 'Solari Staffing' ? ' selected' : '') + '>Solari Staffing (Internal Operations)</option>';
     html += '<option value="All"' + (selectedClient === 'All' ? ' selected' : '') + '>All / Multi-Client</option>';
     return html;
   }
@@ -95,10 +100,16 @@
   function buildWorkflowCheckboxesHtml(inputName, selectedClient, selectedWfIds) {
     var chosen = Array.isArray(selectedWfIds) ? selectedWfIds : [];
     var allProjs = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : (Solari.Data.PROJECTS || []);
-    var filtered = (!selectedClient || selectedClient === 'All')
-      ? allProjs
-      : allProjs.filter(function (p) { return p.client === selectedClient; });
-    if (!filtered.length) filtered = allProjs;
+    var mgmtProjs = Solari.Store.getSolariManagementWorkflows ? Solari.Store.getSolariManagementWorkflows() : [];
+    var filtered = [];
+    if (selectedClient === 'Solari Staffing') {
+      filtered = mgmtProjs;
+    } else if (!selectedClient || selectedClient === 'All') {
+      filtered = allProjs.concat(mgmtProjs);
+    } else {
+      filtered = allProjs.filter(function (p) { return p.client === selectedClient; });
+      if (!filtered.length) filtered = allProjs;
+    }
     return filtered.map(function (p) {
       var checked = chosen.indexOf(p.id) !== -1;
       return '<label class="checkbox-pill">' +
@@ -121,20 +132,34 @@
       monthlyPhp = monthlyPhp * Number(emp.usdToPhpRate);
     }
     var canEditEmp = (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp()) || Solari.Store.hasPermission('edit_employees') || Solari.Store.hasPermission('add_users') || Solari.Store.hasPermission('edit_billable');
+    var canEditBillingCycles = Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp();
+    var canEditRoles = Solari.Store.canEditRolesAndPermissions && Solari.Store.canEditRolesAndPermissions();
     var isAdmin = Solari.Store.hasPermission('manage_all_roles');
 
     var idLockBadge = emp.idAutoAssigned
-      ? '<span class="status-pill status-billable" style="font-size:11px; padding:2px 8px;" title="Auto-assigned &amp; locked upon Hire">' + (isAdmin ? '✏️ ' : '🔒 ') + esc(emp.employeeId) + (isAdmin ? ' · Admin Editable' : ' · Auto-Assigned') + '</span>'
+      ? '<span class="status-pill status-billable" style="font-size:11px; padding:2px 8px;" title="Auto-assigned &amp; locked upon Hire">' + (canEditEmp ? '✏️ ' : '🔒 ') + esc(emp.employeeId) + (canEditEmp ? ' · Editable' : ' · Auto-Assigned') + '</span>'
       : '<span class="status-pill status-out" style="font-size:11px; padding:2px 8px;">' + esc(emp.employeeId || 'Pending ID') + '</span>';
 
     var bodyHtml = '';
     if (tab === 'overview') {
       var allocs = emp.allocations || [];
-      var allProjs = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : [];
+      var allProjs = (Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : []).concat(
+        Solari.Store.getSolariManagementWorkflows ? Solari.Store.getSolariManagementWorkflows() : []
+      );
       var assignedWfLabels = (emp.assignedWorkflows || []).map(function (wfId) {
         var found = allProjs.find(function (p) { return p.id === wfId; });
         return found ? (found.client + ' · ' + found.name) : wfId;
       });
+      var reqAtts = Array.isArray(emp.requirementAttachments) ? emp.requirementAttachments : [];
+      var attPillsHtml = reqAtts.map(function (att, aIdx) {
+        return '<span class="status-pill status-billable" style="font-size:11.5px; display:inline-flex; align-items:center; gap:6px;">' +
+          '📎 ' + esc(att.name) +
+          (att.category ? ' <span style="opacity:0.75;">(' + esc(att.category) + ')</span>' : '') +
+          (att.data ? ' <a href="' + esc(att.data) + '" download="' + esc(att.name) + '" style="text-decoration:underline; font-weight:700;">Download</a>' : '') +
+          (canEditEmp ? ' <button type="button" class="btn-ghost btn-xs danger-text" style="padding:0 3px;" data-action="emp-remove-att" data-emp-id="' + esc(emp.id) + '" data-att-idx="' + aIdx + '">×</button>' : '') +
+        '</span>';
+      }).join('');
+
       bodyHtml =
         '<div class="card" style="margin-bottom:14px;">' +
           '<div class="card-header"><h3 class="card-title">Overview &amp; Identity</h3>' +
@@ -161,11 +186,26 @@
         '</div>' +
         (canEditEmp || isAdmin
           ? '<form id="form-emp-overview" class="card" data-emp-id="' + esc(emp.id) + '" style="margin-bottom:14px;">' +
-              '<div class="card-header"><h3 class="card-title">Edit ID, Reporting Manager &amp; Workflow Assignments</h3></div>' +
+              '<div class="card-header"><h3 class="card-title">Edit Overview, Identity &amp; Workflow Assignments (Manager+)</h3></div>' +
               '<div class="grid-3">' +
+                '<div class="form-group"><label class="form-label" for="eo-first">First Name</label><input id="eo-first" class="input" type="text" value="' + esc(emp.firstName || '') + '" required /></div>' +
+                '<div class="form-group"><label class="form-label" for="eo-last">Last Name</label><input id="eo-last" class="input" type="text" value="' + esc(emp.lastName || '') + '" required /></div>' +
+                '<div class="form-group"><label class="form-label" for="eo-email">Work Email</label><input id="eo-email" class="input" type="email" value="' + esc(emp.email || '') + '" required /></div>' +
                 '<div class="form-group">' +
-                  '<label class="form-label" for="eo-empid">Employee ID ' + (isAdmin ? '(Admin Editable)' : '(Admin Only)') + '</label>' +
-                  '<input id="eo-empid" class="input tabular" type="text" value="' + esc(emp.employeeId) + '"' + (isAdmin ? '' : ' readonly style="background:var(--surface-subtle);"') + ' />' +
+                  '<label class="form-label" for="eo-empid">Employee ID</label>' +
+                  '<input id="eo-empid" class="input tabular" type="text" value="' + esc(emp.employeeId) + '" />' +
+                '</div>' +
+                '<div class="form-group"><label class="form-label" for="eo-role">Role Profile / Title</label><input id="eo-role" class="input" type="text" value="' + esc(emp.role || '') + '" /></div>' +
+                '<div class="form-group"><label class="form-label" for="eo-dept">Department</label><input id="eo-dept" class="input" type="text" value="' + esc(emp.department || '') + '" /></div>' +
+                '<div class="form-group"><label class="form-label" for="eo-loc">Location</label><input id="eo-loc" class="input" type="text" value="' + esc(emp.location || '') + '" /></div>' +
+                '<div class="form-group"><label class="form-label" for="eo-country">Country</label><input id="eo-country" class="input" type="text" value="' + esc(emp.country || 'Philippines') + '" /></div>' +
+                '<div class="form-group">' +
+                  '<label class="form-label" for="eo-cadence">Timecard Cadence</label>' +
+                  '<select id="eo-cadence" class="select">' +
+                    ['Daily', 'Weekly', 'Monthly'].map(function (cad) {
+                      return '<option value="' + cad + '"' + ((emp.approvalCadence || 'Daily') === cad ? ' selected' : '') + '>' + cad + '</option>';
+                    }).join('') +
+                  '</select>' +
                 '</div>' +
                 '<div class="form-group">' +
                   '<label class="form-label" for="eo-mgr">Reporting Manager / Supervisor</label>' +
@@ -180,9 +220,18 @@
                 '<span class="form-label">Assigned Workflows (Multiple Choice)</span>' +
                 '<div id="eo-wf-boxes" style="display:flex; flex-wrap:wrap; gap:8px;">' + buildWorkflowCheckboxesHtml('eo-workflows', emp.assignedClient || 'iPermit', emp.assignedWorkflows) + '</div>' +
               '</div>' +
-              '<div class="modal-actions" style="margin-top:12px;"><button type="submit" class="btn btn-primary btn-sm">Save Overview &amp; Assignments</button></div>' +
+              '<div class="form-group" style="margin-top:12px;">' +
+                '<span class="form-label">Requirements Attachments (PDF, Photos, Docs)</span>' +
+                '<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:4px;">' +
+                  '<label class="btn btn-secondary btn-xs" style="cursor:pointer;">📎 Upload Requirement File<input id="eo-attach-input" data-emp-id="' + esc(emp.id) + '" type="file" multiple accept=".pdf,.doc,.docx,image/*" hidden /></label>' +
+                  (attPillsHtml || '<span style="font-size:12px; color:var(--text-muted);">No requirement attachments yet.</span>') +
+                '</div>' +
+              '</div>' +
+              '<div class="modal-actions" style="margin-top:12px;"><button type="submit" class="btn btn-primary btn-sm">Save Overview, Identity &amp; Assignments</button></div>' +
             '</form>'
-          : '') +
+          : (reqAtts.length
+              ? '<div class="card" style="margin-bottom:14px;"><div class="card-header"><h3 class="card-title">Requirements Attachments</h3></div><div style="display:flex; flex-wrap:wrap; gap:8px;">' + attPillsHtml + '</div></div>'
+              : '')) +
         '<div class="grid-3" style="margin-bottom:14px;">' +
           '<div class="card kpi-card">' +
             '<div class="kpi-label">PTO Credits Accrued (' + ptoBal.calendarYear + ')</div>' +
@@ -242,8 +291,8 @@
               '</select>' +
             '</div>' +
             '<div class="form-group">' +
-              '<label class="form-label" for="ec-cycles">Full Billing Cycles Worked (' + ptoBal.calendarYear + ')</label>' +
-              '<input id="ec-cycles" class="input tabular" type="number" min="0" step="1" value="' + ptoBal.cyclesWorked + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+              '<label class="form-label" for="ec-cycles">Completed Billing Cycles (' + ptoBal.calendarYear + ' · ' + (canEditBillingCycles ? 'Manager+ Editable' : 'Auto-Computed') + ')</label>' +
+              '<input id="ec-cycles" class="input tabular" type="number" min="0" step="1" value="' + ptoBal.cyclesWorked + '"' + (!canEditBillingCycles ? ' disabled' : '') + ' />' +
             '</div>' +
           '</div>' +
           '<div class="form-group" style="margin-top:10px;">' +
@@ -254,6 +303,45 @@
             ? '<div class="modal-actions" style="margin-top:12px;"><button type="submit" class="btn btn-primary btn-sm">Save Salary &amp; Accrual Credits</button></div>'
             : '') +
         '</form>';
+    } else if (tab === 'roles') {
+      var canAllR = Solari.Store.hasPermission('manage_all_roles');
+      var canBizR = Solari.Store.hasPermission('manage_business_roles');
+      var roleCards = (Solari.Data.ACCESS_ROLES || []).map(function (r) {
+        var granted = (emp.roles || []).indexOf(r.id) !== -1;
+        var editable = canEditRoles && (canAllR || (canBizR && r.id !== 'Admin' && r.id !== 'CEO'));
+        var effPerms = Solari.Store.getRolePermissions ? Solari.Store.getRolePermissions(r.id) : (r.permissions || []);
+        return '<div class="role-drawer-card' + (granted ? ' granted' : '') + '" style="margin-bottom:8px;">' +
+          '<div class="role-drawer-head">' +
+            '<div style="display:flex; align-items:center; gap:8px;">' +
+              '<span class="role-pill ' + esc(r.badgeClass) + '">' + esc(r.name) + '</span>' +
+              '<span style="font-size:11.5px; color:var(--text-muted);">' + effPerms.length + ' permissions</span>' +
+            '</div>' +
+            '<label class="switch-toggle">' +
+              '<input type="checkbox" data-action="am-toggle-role" data-emp-id="' + esc(emp.id) + '" data-role-id="' + esc(r.id) + '"' +
+                (granted ? ' checked' : '') + (editable ? '' : ' disabled') + ' />' +
+              '<span class="switch-slider"></span>' +
+            '</label>' +
+          '</div>' +
+          '<div style="font-size:12px; color:var(--text-secondary);">' + esc(r.description) + '</div>' +
+          '<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;">' +
+            effPerms.slice(0, 8).map(function (p) {
+              return '<span class="status-pill status-out" style="font-size:10px; padding:1px 6px;">' + esc(p.replace(/_/g, ' ')) + '</span>';
+            }).join('') +
+            (effPerms.length > 8 ? '<span style="font-size:10.5px; color:var(--text-muted);">+' + (effPerms.length - 8) + ' more</span>' : '') +
+          '</div>' +
+        '</div>';
+      }).join('');
+      bodyHtml =
+        '<div class="card" style="margin-bottom:14px;">' +
+          '<div class="card-header">' +
+            '<h3 class="card-title">User Roles &amp; Permissions</h3>' +
+            '<span class="status-pill ' + (canEditRoles ? 'status-in' : 'status-out') + '">' + (canEditRoles ? 'HR / Admin+ Editable' : 'Read-Only') + '</span>' +
+          '</div>' +
+          roleCards +
+          (Solari.Store.hasPermission('view_access_management')
+            ? '<div style="margin-top:8px;"><button type="button" class="btn btn-secondary btn-xs" data-view-jump="access">Manage Global Role Permissions in User Management →</button></div>'
+            : '') +
+        '</div>';
     } else {
       var st = emp.status || 'Active';
       var showSuspReason = st === 'Suspended' || !!emp.suspensionStart;
@@ -263,28 +351,28 @@
         '<div class="card timeline-card" style="margin-bottom:14px;">' +
           '<div class="card-header"><h3 class="card-title">Employment Timeline</h3><span class="status-pill ' + statusPillClass(st) + '">' + esc(st) + '</span></div>' +
           '<div class="timeline-track">' +
-            '<div class="timeline-event">' +
+            '<div class="timeline-event emerald">' +
               '<span class="timeline-dot emerald"></span>' +
               '<div><div class="timeline-label">Hire Date</div><div class="timeline-date tabular">' + esc(formatDateSlash(emp.hireDate)) + '</div></div>' +
             '</div>' +
-            '<div class="timeline-event">' +
+            '<div class="timeline-event emerald">' +
               '<span class="timeline-dot emerald"></span>' +
               '<div><div class="timeline-label">Active Start Date</div><div class="timeline-date tabular">' + esc(formatDateSlash(emp.activeStartDate || emp.hireDate)) + '</div></div>' +
             '</div>' +
-            '<div class="timeline-event">' +
+            '<div class="timeline-event amber">' +
               '<span class="timeline-dot amber"></span>' +
               '<div><div class="timeline-label">Suspension Window</div><div class="timeline-date tabular">' +
                 (emp.suspensionStart ? esc(formatDateSlash(emp.suspensionStart)) + (emp.suspensionEnd ? ' → ' + esc(formatDateSlash(emp.suspensionEnd)) : '') : 'None') +
               '</div>' +
-              (emp.suspensionReason ? '<div style="font-size:11.5px; color:#b45309;">Reason: ' + esc(emp.suspensionReason) + '</div>' : '') +
+              (emp.suspensionReason ? '<div style="font-size:11.5px; color:#b45309; margin-top:2px;">Reason: ' + esc(emp.suspensionReason) + '</div>' : '') +
               '</div>' +
             '</div>' +
-            '<div class="timeline-event">' +
+            '<div class="timeline-event rose">' +
               '<span class="timeline-dot rose"></span>' +
               '<div><div class="timeline-label">Termination Date</div><div class="timeline-date tabular">' +
                 (emp.terminationDate ? esc(formatDateSlash(emp.terminationDate)) : 'N/A (Active)') +
               '</div>' +
-              (emp.terminationReason ? '<div style="font-size:11.5px; color:#b91c1c;">Reason: ' + esc(emp.terminationReason) + '</div>' : '') +
+              (emp.terminationReason ? '<div style="font-size:11.5px; color:#b91c1c; margin-top:2px;">Reason: ' + esc(emp.terminationReason) + '</div>' : '') +
               '</div>' +
             '</div>' +
           '</div>' +
@@ -375,6 +463,7 @@
             '<button type="button" class="am-tab' + (tab === 'overview' ? ' active' : '') + '" data-action="emp-profile-tab" data-tab="overview">Overview &amp; ID</button>' +
             '<button type="button" class="am-tab' + (tab === 'comp' ? ' active' : '') + '" data-action="emp-profile-tab" data-tab="comp">Compensation &amp; PH Rate</button>' +
             '<button type="button" class="am-tab' + (tab === 'lifecycle' ? ' active' : '') + '" data-action="emp-profile-tab" data-tab="lifecycle">Employment Lifecycle &amp; Status</button>' +
+            '<button type="button" class="am-tab' + (tab === 'roles' ? ' active' : '') + '" data-action="emp-profile-tab" data-tab="roles">Roles &amp; Permissions</button>' +
           '</div>' +
 
           bodyHtml +
@@ -557,19 +646,38 @@
     var isHiredOrActive = obStatus === 'Hired' || obStatus === 'Active';
     var idReadOnly = !canAllRoles && isHiredOrActive;
     var defaultMonthlyPhp = Number(d.monthlyCompensation !== undefined ? d.monthlyCompensation : 32000);
-    var defaultCycles = Number(d.billingCyclesWorked !== undefined ? d.billingCyclesWorked : 0);
+    var defaultActiveStart = d.activeStartDate || Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
+    var canEditCycles = Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp();
+    var autoComputedCycles = (Solari.Time && typeof Solari.Time.computeCompletedBillingCycles === 'function')
+      ? Solari.Time.computeCompletedBillingCycles(defaultActiveStart, Solari.Time.now(), state.selectedTimezone)
+      : 0;
+    var defaultCycles = Number(d.billingCyclesWorked !== undefined ? d.billingCyclesWorked : autoComputedCycles);
     var defaultClient = d.assignedClient || 'iPermit';
     var defaultWfs = Array.isArray(d.assignedWorkflows) ? d.assignedWorkflows : [];
-    var defaultActiveStart = d.activeStartDate || Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
+    var obAttachments = Array.isArray(d.requirementAttachments) ? d.requirementAttachments : [];
+    var obAttHtml = obAttachments.map(function (att, idx) {
+      return '<span class="status-pill status-billable" style="font-size:11.5px; display:inline-flex; align-items:center; gap:6px;">' +
+        '📎 ' + esc(att.name) + (att.category ? ' (' + esc(att.category) + ')' : '') +
+        ' <button type="button" class="btn-ghost btn-xs danger-text" style="padding:0 3px;" data-action="ob-remove-att" data-att-idx="' + idx + '">×</button>' +
+      '</span>';
+    }).join('');
 
     return '' +
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">Add Employee / User</h1>' +
-          '<p class="page-subtitle">Sectioned HRIS onboarding with Admin-editable IDs, role-filtered Reporting Manager, workflow assignments, 40h/mo compensation, and ERP email notice.</p>' +
+          '<p class="page-subtitle">Sectioned HRIS onboarding with Solari Staffing &amp; client workflows, auto billing cycles, requirements attachments, and ERP email notice.</p>' +
         '</div>' +
         '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="emp-directory">← Back to Employees</button>' +
       '</div>' +
+      (d.candidateId
+        ? '<div class="card" style="margin-bottom:14px; background:var(--emerald-soft); border-color:var(--emerald-border);">' +
+            '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
+              '<div><strong>Hired Candidate Pre-Filled:</strong> ' + esc((d.firstName || '') + ' ' + (d.lastName || '')) + ' · Exam Approved &amp; Contract Signed. Complete review and click Create Employee.</div>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="ob-clear-draft">Clear Pre-Fill</button>' +
+            '</div>' +
+          '</div>'
+        : '') +
 
       '<form id="form-onboard-employee" style="display:flex; flex-direction:column; gap:16px;">' +
         '<div class="card">' +
@@ -622,10 +730,17 @@
           '<div class="grid-3" style="margin-bottom:14px;">' +
             '<div class="form-group"><label class="form-label" for="ob-paytype">Pay Type</label><select id="ob-paytype" data-ob-field="payType" class="select" disabled><option value="Salary" selected>Salary</option></select></div>' +
             '<div class="form-group"><label class="form-label" for="ob-monthly-php">Monthly Salary (₱ PHP)</label><input id="ob-monthly-php" data-ob-field="monthlyCompensation" class="input tabular" type="number" min="0" step="100" value="' + defaultMonthlyPhp.toFixed(2) + '" /></div>' +
-            '<div class="form-group"><label class="form-label" for="ob-cycles">Completed Billing Cycles (YTD)</label><input id="ob-cycles" data-ob-field="billingCyclesWorked" class="input tabular" type="number" min="0" step="1" value="' + defaultCycles + '" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-cycles">Completed Billing Cycles (' + (canEditCycles ? 'Auto · Manager+ Editable' : 'Auto-Computed') + ')</label><input id="ob-cycles" data-ob-field="billingCyclesWorked" class="input tabular" type="number" min="0" step="1" value="' + defaultCycles + '"' + (canEditCycles ? '' : ' readonly style="background:var(--surface-subtle);"') + ' /></div>' +
           '</div>' +
           '<div style="font-size:12px; color:var(--text-secondary); padding:8px 10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:var(--radius-sm); margin-bottom:14px;">' +
             'Contractual Accrual: <strong>3h PTO / cycle</strong> (max 7 days / 56h/yr · 2 wks advance notice) &amp; <strong>1.5h Sick Leave / cycle</strong> (max 5 days / 40h/yr · immediate notice). Non-carryover · no monetary cashout.' +
+          '</div>' +
+          '<div class="form-group" style="margin-bottom:14px;">' +
+            '<span class="form-label">Requirements Attachments (PDF, Photos, Docs)</span>' +
+            '<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:4px;">' +
+              '<label class="btn btn-secondary btn-sm" style="cursor:pointer;">📎 Attach Requirements (PDF, Photos, Docs)<input id="ob-attachments" type="file" multiple accept=".pdf,.doc,.docx,image/*" hidden /></label>' +
+              '<div id="ob-attach-list" style="display:flex; flex-wrap:wrap; gap:6px;">' + (obAttHtml || '<span style="font-size:12px; color:var(--text-muted);">No requirement files attached yet.</span>') + '</div>' +
+            '</div>' +
           '</div>' +
           '<div class="form-group">' +
             '<span class="form-label">Grant System Access Levels</span>' +
@@ -680,20 +795,39 @@
         }).join('');
         var ctrBadge = c.contract
           ? '<span class="status-pill ' + (c.contract.status === 'Signed' ? 'status-in' : 'status-break') + '" style="padding:1px 6px; font-size:10px;">Contract: ' + esc(c.contract.status) + '</span>'
-          : '';
+          : '<span class="status-pill status-out" style="padding:1px 6px; font-size:10px;">No Contract</span>';
+        var examStatus = c.examApprovalStatus || 'Not Requested';
+        var examCls = examStatus === 'Approved' ? 'status-in' : (examStatus === 'Rejected' ? 'status-late' : (examStatus === 'Pending Approval' || examStatus === 'Pending Exam' ? 'status-break' : 'status-out'));
+        var examBadge = '<span class="status-pill ' + examCls + '" style="padding:1px 6px; font-size:10px;">Exam: ' + esc(examStatus) + '</span>';
+        var showExamControls = canManage && (c.stage === 'Interview' || c.stage === 'Offer' || c.examAttachmentName || examStatus !== 'Not Requested');
+        var allReqMet = c.examApprovalStatus === 'Approved' && Boolean(c.contract && c.contract.status === 'Signed');
+
         return '<div class="kanban-card">' +
           '<div style="display:flex; justify-content:space-between; gap:6px;">' +
             '<strong style="font-size:13px;">' + esc(c.name) + '</strong>' +
-            '<span class="status-pill status-in" style="padding:1px 6px; font-size:10.5px;">' + esc(c.score) + '</span>' +
+            '<span class="status-pill status-in" style="padding:1px 6px; font-size:10.5px;">' + esc(c.examScore || c.score) + '</span>' +
           '</div>' +
           '<div style="font-size:11.5px; color:var(--text-muted);">' + esc(req ? req.title : 'General Pool') + '</div>' +
           '<div style="font-size:11.5px; color:var(--text-secondary);">' + esc(c.interviewStatus) + '</div>' +
           (c.resumeName ? '<div style="font-size:11px; color:var(--primary); margin-top:2px;">📎 Resume: ' + esc(c.resumeName) + '</div>' : '') +
-          (ctrBadge ? '<div style="margin-top:3px;">' + ctrBadge + '</div>' : '') +
+          (c.examAttachmentName ? '<div style="font-size:11px; color:var(--emerald); margin-top:2px;">📝 Exam: ' + esc(c.examAttachmentName) + '</div>' : '') +
+          '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">' + examBadge + ctrBadge + '</div>' +
+          (c.linkedEmployeeId
+            ? '<div style="margin-top:4px;"><span class="status-pill status-in" style="font-size:10.5px;">✓ Linked in Employee Directory</span></div>'
+            : '') +
           (canManage
-            ? '<select class="select" style="padding:4px 6px; font-size:11.5px; margin-top:4px;" data-action="ats-move-stage" data-cand-id="' + esc(c.id) + '">' + stageOpts + '</select>' +
-              '<div style="display:flex; gap:6px; margin-top:6px; flex-wrap:wrap;">' +
-                '<button type="button" class="btn btn-secondary btn-xs" data-action="open-contract-modal" data-cand-id="' + esc(c.id) + '">' + (c.contract && c.contract.status === 'Signed' ? 'View Contract' : 'Generate Contract') + '</button>' +
+            ? '<select class="select" style="padding:4px 6px; font-size:11.5px; margin-top:6px;" data-action="ats-move-stage" data-cand-id="' + esc(c.id) + '">' + stageOpts + '</select>' +
+              '<div style="display:flex; gap:5px; margin-top:6px; flex-wrap:wrap;">' +
+                (showExamControls
+                  ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-exam-modal" data-cand-id="' + esc(c.id) + '">' + (c.examAttachmentName ? 'Exam File' : 'Attach Exam') + '</button>'
+                  : '') +
+                (showExamControls && c.examAttachmentName && c.examApprovalStatus !== 'Approved'
+                  ? '<button type="button" class="btn btn-emerald btn-xs" data-action="cand-approve-exam" data-cand-id="' + esc(c.id) + '">Approve Exam</button>'
+                  : '') +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="open-contract-modal" data-cand-id="' + esc(c.id) + '">' + (c.contract && c.contract.status === 'Signed' ? 'View Contract' : 'Contract Form') + '</button>' +
+                (c.stage === 'Hired' && !c.linkedEmployeeId && allReqMet
+                  ? '<button type="button" class="btn btn-emerald btn-xs" data-action="onboard-hired-cand" data-cand-id="' + esc(c.id) + '">Add Employee →</button>'
+                  : '') +
                 '<button type="button" class="btn btn-danger btn-xs" data-action="delete-cand" data-cand-id="' + esc(c.id) + '">Delete</button>' +
               '</div>'
             : '') +
@@ -726,11 +860,84 @@
 
   var chatUi = {
     channel: 'general',
-    toId: ''
+    toId: '',
+    threadParentId: '',
+    search: '',
+    pinsOnly: false
   };
 
   function getDmChannelId(idA, idB) {
     return [idA, idB].sort().join('::');
+  }
+
+  function formatChatTextHtml(raw) {
+    var safe = esc(raw || '');
+    safe = safe.replace(/`([^`\n]+)`/g, '<code class="chat-inline-code">$1</code>');
+    safe = safe.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    safe = safe.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+    safe = safe.replace(/(^|\s)(@[A-Za-z0-9._-]+)/g, '$1<span class="chat-mention">$2</span>');
+    safe = safe.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer" class="chat-link">$1</a>');
+    safe = safe.replace(/\n/g, '<br />');
+    return safe;
+  }
+
+  function renderSingleChatMessage(m, opts) {
+    var active = opts.active;
+    var tz = opts.tz;
+    var isSelf = m.fromId === active.id;
+    var replyList = opts.repliesByParent && opts.repliesByParent[m.id] ? opts.repliesByParent[m.id] : [];
+    var canDelete = isSelf || opts.canManage;
+    var initials = m.fromInitials || String(m.fromName || 'TM').split(/\s+/).map(function (p) { return p[0] || ''; }).join('').slice(0, 2).toUpperCase() || 'TM';
+
+    var reactionsHtml = (Array.isArray(m.reactions) && m.reactions.length)
+      ? '<div class="chat-reactions">' +
+          m.reactions.map(function (r) {
+            var mine = Array.isArray(r.userIds) && r.userIds.indexOf(active.id) !== -1;
+            return '<button type="button" class="chat-react-pill' + (mine ? ' active' : '') + '" data-action="chat-toggle-reaction" data-msg-id="' + esc(m.id) + '" data-emoji="' + esc(r.emoji) + '">' +
+              '<span>' + esc(r.emoji) + '</span> <span class="tabular">' + (r.count || (r.userIds ? r.userIds.length : 1)) + '</span>' +
+            '</button>';
+          }).join('') +
+        '</div>'
+      : '';
+
+    var threadBarHtml = (!opts.inThread && replyList.length > 0)
+      ? '<button type="button" class="chat-thread-link" data-action="chat-open-thread" data-msg-id="' + esc(m.id) + '">' +
+          '<span>💬 ' + replyList.length + ' ' + (replyList.length === 1 ? 'reply' : 'replies') + '</span>' +
+          '<span class="muted">· View thread</span>' +
+        '</button>'
+      : '';
+
+    var actionsHtml = '' +
+      '<div class="chat-msg-actions">' +
+        '<button type="button" class="chat-act-btn" title="React 👍" data-action="chat-toggle-reaction" data-msg-id="' + esc(m.id) + '" data-emoji="👍">👍</button>' +
+        '<button type="button" class="chat-act-btn" title="React 🎉" data-action="chat-toggle-reaction" data-msg-id="' + esc(m.id) + '" data-emoji="🎉">🎉</button>' +
+        '<button type="button" class="chat-act-btn" title="React 🔥" data-action="chat-toggle-reaction" data-msg-id="' + esc(m.id) + '" data-emoji="🔥">🔥</button>' +
+        (!opts.inThread
+          ? '<button type="button" class="chat-act-btn" title="Reply in thread" data-action="chat-open-thread" data-msg-id="' + esc(m.id) + '">💬</button>' +
+            '<button type="button" class="chat-act-btn' + (m.isPinned ? ' active' : '') + '" title="' + (m.isPinned ? 'Unpin' : 'Pin message') + '" data-action="chat-toggle-pin" data-msg-id="' + esc(m.id) + '">📌</button>'
+          : '') +
+        (canDelete
+          ? '<button type="button" class="chat-act-btn danger" title="Delete message" data-action="chat-delete-msg" data-msg-id="' + esc(m.id) + '">✕</button>'
+          : '') +
+      '</div>';
+
+    return '<div class="chat-bubble' + (isSelf ? ' self' : '') + (m.isPinned && !opts.inThread ? ' pinned' : '') + '">' +
+      '<div class="chat-msg-row">' +
+        '<div class="chat-msg-avatar">' + esc(initials) + '</div>' +
+        '<div class="chat-msg-body">' +
+          '<div class="chat-meta">' +
+            '<strong>' + esc(m.fromName || 'Team Member') + '</strong>' +
+            (m.source === 'slack' ? '<span class="chat-slack-badge" title="Imported from Slack API">Slack</span>' : '') +
+            (m.isPinned && !opts.inThread ? '<span class="chat-pin-badge">📌 Pinned</span>' : '') +
+            ' · <span class="tabular">' + esc(Solari.Time.formatTimeInZone(m.at || Date.now(), tz, false)) + '</span>' +
+          '</div>' +
+          '<div class="chat-text">' + formatChatTextHtml(m.text) + '</div>' +
+          reactionsHtml +
+          threadBarHtml +
+        '</div>' +
+      '</div>' +
+      actionsHtml +
+    '</div>';
   }
 
   function renderTeamChat(state) {
@@ -738,61 +945,179 @@
     var tz = state.selectedTimezone;
     var allEmps = state.employees || [];
     var canLead = Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp();
+    var canManage = Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp();
+    var canImportSlack = Boolean(Solari.SlackImporter) && (canLead || global.SOLARI_ENV === 'qa');
+
+    var channels = (state.chatChannels || []).filter(function (c) {
+      if (!c) return false;
+      if (c.leadOnly && !canLead) return false;
+      return true;
+    });
+    if (!channels.length) {
+      channels = [{ slug: 'general', name: 'general', topic: 'Company-Wide', isPrivate: false }];
+    }
 
     var dmPeer = chatUi.toId ? allEmps.find(function (e) { return e.id === chatUi.toId; }) : null;
-    var activeChannelKey = dmPeer ? ('dm:' + getDmChannelId(active.id, dmPeer.id)) : (chatUi.channel || 'general');
-    var activeTitle = dmPeer ? ('Direct Message · ' + dmPeer.name) : (activeChannelKey === 'leadership' ? '#leadership (Supervisors & Managers+)' : '#general (Company-Wide)');
+    var activeChannelObj = !dmPeer
+      ? (channels.find(function (c) { return c.slug === chatUi.channel; }) || channels[0])
+      : null;
+    var activeChannelKey = dmPeer ? ('dm:' + getDmChannelId(active.id, dmPeer.id)) : (activeChannelObj ? activeChannelObj.slug : 'general');
+    var activeTitle = dmPeer
+      ? ('Direct Message · ' + dmPeer.name)
+      : ((activeChannelObj && activeChannelObj.isPrivate ? '🔒 ' : '#') + (activeChannelObj ? activeChannelObj.name : activeChannelKey));
+    var activeTopic = dmPeer
+      ? (dmPeer.role || dmPeer.department || 'Direct message')
+      : ((activeChannelObj && (activeChannelObj.topic || activeChannelObj.description)) || '');
 
-    var messages = (state.chatMessages || []).filter(function (m) {
-      return m.channel === activeChannelKey;
+    var allChannelMessages = (state.chatMessages || []).filter(function (m) {
+      return m && m.channel === activeChannelKey;
     });
 
-    var msgsHtml = messages.map(function (m) {
-      var isSelf = m.fromId === active.id;
-      return '<div class="chat-bubble' + (isSelf ? ' self' : '') + '">' +
-        '<div class="chat-meta"><strong>' + esc(m.fromName || 'Team Member') + '</strong> · <span class="tabular">' + esc(Solari.Time.formatTimeInZone(m.at || Date.now(), tz, false)) + '</span></div>' +
-        '<div class="chat-text">' + esc(m.text) + '</div>' +
-      '</div>';
+    var repliesByParent = {};
+    var topMessages = [];
+    allChannelMessages.forEach(function (m) {
+      if (m.parentId) {
+        repliesByParent[m.parentId] = repliesByParent[m.parentId] || [];
+        repliesByParent[m.parentId].push(m);
+      } else {
+        topMessages.push(m);
+      }
+    });
+
+    var pinnedCount = topMessages.filter(function (m) { return m.isPinned; }).length;
+    var searchQ = String(chatUi.search || '').trim().toLowerCase();
+    var visibleMessages = topMessages.filter(function (m) {
+      if (chatUi.pinsOnly && !m.isPinned) return false;
+      if (!searchQ) return true;
+      var inSelf = String(m.text || '').toLowerCase().indexOf(searchQ) !== -1 ||
+        String(m.fromName || '').toLowerCase().indexOf(searchQ) !== -1;
+      if (inSelf) return true;
+      var reps = repliesByParent[m.id] || [];
+      return reps.some(function (r) {
+        return String(r.text || '').toLowerCase().indexOf(searchQ) !== -1 ||
+          String(r.fromName || '').toLowerCase().indexOf(searchQ) !== -1;
+      });
+    });
+
+    var msgCountByChannel = {};
+    (state.chatMessages || []).forEach(function (m) {
+      if (m && !m.parentId) {
+        msgCountByChannel[m.channel] = (msgCountByChannel[m.channel] || 0) + 1;
+      }
+    });
+
+    var channelButtonsHtml = channels.map(function (c) {
+      var sel = !dmPeer && activeChannelKey === c.slug;
+      var cnt = msgCountByChannel[c.slug] || 0;
+      return '<button type="button" class="chat-channel-btn' + (sel ? ' active' : '') + '" data-action="chat-select-channel" data-channel="' + esc(c.slug) + '">' +
+        '<span class="chat-ch-prefix">' + (c.isPrivate ? '🔒' : '#') + '</span>' +
+        '<span class="chat-ch-name">' + esc(c.name) + '</span>' +
+        (c.source === 'slack' ? '<span class="chat-slack-mini" title="Imported from Slack">S</span>' : '') +
+        (cnt > 0 ? '<span class="chat-ch-count tabular">' + cnt + '</span>' : '') +
+      '</button>';
     }).join('');
 
     var peerButtons = allEmps.filter(function (e) { return e.id !== active.id; }).map(function (e) {
       var isOpen = !!Solari.Store.getOpenShift(e.id);
       var sel = dmPeer && dmPeer.id === e.id;
+      var dmKey = 'dm:' + getDmChannelId(active.id, e.id);
+      var cnt = msgCountByChannel[dmKey] || 0;
       return '<button type="button" class="chat-channel-btn' + (sel ? ' active' : '') + '" data-action="chat-select-dm" data-emp-id="' + esc(e.id) + '">' +
-        '<span class="dot" style="background:' + (isOpen ? 'var(--emerald)' : '#94a3b8') + '; display:inline-block; width:8px; height:8px; border-radius:999px; margin-right:6px;"></span>' +
-        esc(e.name) +
+        '<span class="dot" style="background:' + (isOpen ? 'var(--emerald)' : '#94a3b8') + '; display:inline-block; width:8px; height:8px; border-radius:999px; margin-right:6px; flex-shrink:0;"></span>' +
+        '<span class="chat-ch-name">' + esc(e.name) + '</span>' +
+        (cnt > 0 ? '<span class="chat-ch-count tabular">' + cnt + '</span>' : '') +
       '</button>';
     }).join('');
+
+    var msgsHtml = visibleMessages.map(function (m) {
+      return renderSingleChatMessage(m, {
+        active: active,
+        tz: tz,
+        canManage: canManage,
+        repliesByParent: repliesByParent,
+        inThread: false
+      });
+    }).join('');
+
+    var threadParent = chatUi.threadParentId
+      ? allChannelMessages.find(function (m) { return m.id === chatUi.threadParentId; })
+      : null;
+    var threadReplies = threadParent ? (repliesByParent[threadParent.id] || []) : [];
+
+    var threadDrawerHtml = threadParent
+      ? '<aside class="card chat-thread-drawer">' +
+          '<div class="card-header" style="padding-bottom:10px; margin-bottom:8px;">' +
+            '<div><h3 class="card-title" style="font-size:14px;">Thread</h3><div class="muted" style="font-size:11.5px;">' + threadReplies.length + ' ' + (threadReplies.length === 1 ? 'reply' : 'replies') + '</div></div>' +
+            '<button type="button" class="btn btn-ghost btn-xs" data-action="chat-close-thread">✕ Close</button>' +
+          '</div>' +
+          '<div class="chat-thread-drawer-scroll">' +
+            renderSingleChatMessage(threadParent, { active: active, tz: tz, canManage: canManage, inThread: true }) +
+            '<div class="chat-thread-sep"><span>Replies</span></div>' +
+            (threadReplies.length
+              ? threadReplies.map(function (r) {
+                  return renderSingleChatMessage(r, { active: active, tz: tz, canManage: canManage, inThread: true });
+                }).join('')
+              : '<div class="muted" style="font-size:12px; padding:8px 4px;">No replies yet. Start the thread below.</div>') +
+          '</div>' +
+          '<form id="form-chat-thread-reply" class="chat-compose" data-channel="' + esc(activeChannelKey) + '" data-parent-id="' + esc(threadParent.id) + '" data-to-id="' + esc(dmPeer ? dmPeer.id : '') + '">' +
+            '<input id="chat-thread-input" class="input" type="text" placeholder="Reply in thread..." autocomplete="off" required />' +
+            '<button type="submit" class="btn btn-primary btn-xs">Reply</button>' +
+          '</form>' +
+        '</aside>'
+      : '';
+
+    var lastImport = (state.slackImportHistory || [])[0];
 
     return '' +
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">Employee Management · Internal Chat</h1>' +
-          '<p class="page-subtitle">Real-time team channels &amp; direct messaging for floor coordination and HR follow-ups</p>' +
+          '<p class="page-subtitle">Real-time team channels, threads, pins &amp; Slack migration for floor coordination and HR follow-ups</p>' +
+        '</div>' +
+        '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+          (lastImport
+            ? '<span class="status-pill status-in" title="Last Slack API import">⚡ Slack: ' + esc(lastImport.workspaceName) + '</span>'
+            : '') +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-open-new-channel">+ New Channel</button>' +
+          (canImportSlack
+            ? '<button type="button" class="btn btn-primary btn-sm" data-action="slack-open-modal">⚡ Import from Slack API</button>'
+            : '') +
         '</div>' +
       '</div>' +
 
-      '<div class="chat-layout">' +
+      '<div class="chat-layout' + (threadParent ? ' has-thread' : '') + '">' +
         '<aside class="card chat-sidebar">' +
-          '<div class="field-label" style="margin-bottom:6px;">Channels</div>' +
-          '<button type="button" class="chat-channel-btn' + (!dmPeer && chatUi.channel === 'general' ? ' active' : '') + '" data-action="chat-select-channel" data-channel="general"># general</button>' +
-          (canLead
-            ? '<button type="button" class="chat-channel-btn' + (!dmPeer && chatUi.channel === 'leadership' ? ' active' : '') + '" data-action="chat-select-channel" data-channel="leadership"># leadership</button>'
-            : '') +
+          '<div class="chat-sidebar-head">' +
+            '<div class="field-label" style="margin:0;">Channels (' + channels.length + ')</div>' +
+            '<button type="button" class="btn-ghost btn-xs" data-action="chat-open-new-channel" title="Create channel">+</button>' +
+          '</div>' +
+          '<div style="display:flex; flex-direction:column; gap:3px;">' + channelButtonsHtml + '</div>' +
           '<div class="field-label" style="margin:14px 0 6px;">Direct Messages</div>' +
-          '<div style="display:flex; flex-direction:column; gap:4px;">' + (peerButtons || '<div style="font-size:12px; color:var(--text-muted);">No colleagues added yet.</div>') + '</div>' +
+          '<div style="display:flex; flex-direction:column; gap:3px;">' + (peerButtons || '<div style="font-size:12px; color:var(--text-muted);">No colleagues added yet.</div>') + '</div>' +
         '</aside>' +
 
         '<section class="card chat-main">' +
-          '<div class="card-header"><h2 class="card-title">' + esc(activeTitle) + '</h2><span class="status-pill status-in tabular">' + messages.length + ' messages</span></div>' +
+          '<div class="chat-main-header">' +
+            '<div class="chat-main-title-wrap">' +
+              '<h2 class="card-title">' + esc(activeTitle) + '</h2>' +
+              (activeTopic ? '<span class="chat-topic-text">' + esc(activeTopic) + '</span>' : '') +
+            '</div>' +
+            '<div class="chat-main-tools">' +
+              '<input id="chat-search-input" class="input chat-search-input" type="search" placeholder="Search channel..." value="' + esc(chatUi.search) + '" />' +
+              '<button type="button" class="btn ' + (chatUi.pinsOnly ? 'btn-primary' : 'btn-secondary') + ' btn-xs" data-action="chat-toggle-pins-only" title="Filter pinned messages">📌 ' + pinnedCount + '</button>' +
+              '<span class="status-pill status-in tabular">' + visibleMessages.length + ' msgs</span>' +
+            '</div>' +
+          '</div>' +
           '<div id="chat-thread-box" class="chat-thread">' +
-            (msgsHtml || '<div class="empty-state">No messages in ' + esc(activeTitle) + ' yet. Say hello!</div>') +
+            (msgsHtml || '<div class="empty-state">' + (chatUi.pinsOnly ? 'No pinned messages in ' + esc(activeTitle) + '.' : (searchQ ? 'No messages matched "' + esc(chatUi.search) + '".' : 'No messages in ' + esc(activeTitle) + ' yet. Say hello!')) + '</div>') +
           '</div>' +
           '<form id="form-emp-chat" class="chat-compose" data-channel="' + esc(activeChannelKey) + '" data-to-id="' + esc(dmPeer ? dmPeer.id : '') + '">' +
             '<input id="chat-msg-input" class="input" type="text" placeholder="Message ' + esc(activeTitle) + '..." autocomplete="off" required />' +
             '<button type="submit" class="btn btn-primary btn-sm">Send</button>' +
           '</form>' +
         '</section>' +
+
+        threadDrawerHtml +
       '</div>';
   }
 
@@ -802,8 +1127,12 @@
     renderAddEmployee: renderAddEmployee,
     renderRecruitment: renderRecruitment,
     renderTeamChat: renderTeamChat,
-    selectChatChannel: function (ch) { chatUi.channel = ch || 'general'; chatUi.toId = ''; },
-    selectChatDm: function (empId) { chatUi.toId = empId || ''; },
+    selectChatChannel: function (ch) { chatUi.channel = ch || 'general'; chatUi.toId = ''; chatUi.threadParentId = ''; chatUi.pinsOnly = false; },
+    selectChatDm: function (empId) { chatUi.toId = empId || ''; chatUi.threadParentId = ''; chatUi.pinsOnly = false; },
+    openChatThread: function (msgId) { chatUi.threadParentId = msgId || ''; },
+    closeChatThread: function () { chatUi.threadParentId = ''; },
+    setChatSearch: function (q) { chatUi.search = q || ''; },
+    toggleChatPinsOnly: function () { chatUi.pinsOnly = !chatUi.pinsOnly; },
     setSubTab: function (t) { dirState.subTab = t; dirState.selectedEmpId = null; },
     openProfile: function (id) { dirState.selectedEmpId = id; dirState.profileTab = 'overview'; },
     closeProfile: function () { dirState.selectedEmpId = null; },
@@ -813,6 +1142,8 @@
     setAsOfDate: function (d) { dirState.asOfDate = d; },
     setColFilter: function (col, val) { dirState.colFilters[col] = val; },
     updateOnboardDraft: updateOnboardDraft,
+    setOnboardDraft: setOnboardDraft,
+    getOnboardDraft: function () { return onboardDraft; },
     clearOnboardDraft: clearOnboardDraft,
     buildWorkflowCheckboxesHtml: buildWorkflowCheckboxesHtml
   };

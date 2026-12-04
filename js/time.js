@@ -126,57 +126,6 @@
     return Math.max(0, end - start);
   }
 
-  var DAILY_BILLABLE_CAP_MS = 8 * 3600000;
-
-  function findSegmentForTime(segments, tsMs, fallbackEndMs) {
-    var list = segments || [];
-    for (var i = 0; i < list.length; i++) {
-      var s = list[i];
-      var sEnd = s.endMs || fallbackEndMs;
-      if (tsMs >= s.startMs && tsMs <= sEnd) return s;
-    }
-    return list[0] || null;
-  }
-
-  /**
-   * Break policy:
-   * - Final Inspection: all breaks count as paid & billable.
-   * - Auditing / Invoice: lunch/meal breaks (>= 25m or explicit lunch/meal type) are unpaid & non-billable.
-   */
-  function isBreakPaidForShift(brk, shift, refNowMs) {
-    if (!brk) return false;
-    var refNow = refNowMs || now();
-    var endMs = (shift && shift.clockOutMs) || refNow;
-    var seg = findSegmentForTime(shift && shift.segments, brk.startMs, endMs);
-    var projId = String((seg && seg.projectId) || '').toLowerCase();
-    var proj = (projId && Solari.Store && typeof Solari.Store.getProjectById === 'function')
-      ? Solari.Store.getProjectById(seg.projectId)
-      : null;
-    var wfName = String((proj && proj.name) || (seg && seg.projectName) || '').toLowerCase();
-
-    if (projId === 'ipermit-final-inspection' || wfName.indexOf('final inspection') !== -1) {
-      return true;
-    }
-    if (
-      projId === 'ipermit-auditing' ||
-      projId === 'ipermit-invoice' ||
-      wfName.indexOf('auditing') !== -1 ||
-      wfName.indexOf('invoice') !== -1
-    ) {
-      var brkEnd = brk.endMs || refNow;
-      var durMs = Math.max(0, brkEnd - brk.startMs);
-      var brkName = String(brk.name || '');
-      var isExplicitShort = /short|bio|15-min|10-min/i.test(brkName) || brk.typeId === 'short-15' || brk.typeId === 'bio-10';
-      var isLunchOrMeal =
-        brk.typeId === 'lunch-30' ||
-        brk.typeId === 'meal-60' ||
-        /lunch|meal/i.test(brkName) ||
-        (!isExplicitShort && durMs >= 25 * 60000);
-      return !isLunchOrMeal;
-    }
-    return Boolean(brk.paid);
-  }
-
   function getShiftMetrics(shift, nowMs) {
     var refNow = nowMs || now();
     var endMs = shift.clockOutMs || refNow;
@@ -193,7 +142,7 @@
       if (!brk.endMs) {
         activeBreak = brk;
       }
-      if (isBreakPaidForShift(brk, shift, refNow)) {
+      if (brk.paid) {
         paidBreakMs += dur;
       } else {
         unpaidBreakMs += dur;
@@ -206,7 +155,6 @@
     var billableMs = 0;
     var nonBillableMs = 0;
     var revenue = 0;
-    var segmentMetrics = [];
 
     var segments = shift.segments || [];
     if (segments.length === 0) {
@@ -220,36 +168,20 @@
           segUnpaidBreak += overlapMs(seg.startMs, sEnd, iv.startMs, iv.endMs);
         });
         var segNet = Math.max(0, segGross - segUnpaidBreak);
-        var segBillMs = 0;
-        var segRev = 0;
-        if (seg.billable) {
-          segBillMs = segNet;
+        var segProj = (seg.projectId && Solari.Store && typeof Solari.Store.getProjectById === 'function')
+          ? Solari.Store.getProjectById(seg.projectId)
+          : null;
+        var isSolariMgmt = String(seg.projectId || '').indexOf('solari-mgmt-') === 0 ||
+          (segProj && segProj.client === 'Solari Management');
+        if (seg.billable && !isSolariMgmt) {
           billableMs += segNet;
           var effRate = (seg.projectId && Solari.Store && typeof Solari.Store.getEffectiveWorkflowRate === 'function')
             ? Solari.Store.getEffectiveWorkflowRate(seg.projectId, seg.rate)
             : (Number(seg.rate) || 0);
-          segRev = (segNet / 3600000) * effRate;
-          revenue += segRev;
+          revenue += (segNet / 3600000) * effRate;
         } else {
           nonBillableMs += segNet;
         }
-        segmentMetrics.push({
-          segment: seg,
-          netMs: segNet,
-          billableMs: segBillMs,
-          revenue: segRev
-        });
-      });
-    }
-
-    // Cap single-shift billable hours at 8h per user; record 0 OT.
-    if (billableMs > DAILY_BILLABLE_CAP_MS) {
-      var capRatio = DAILY_BILLABLE_CAP_MS / billableMs;
-      billableMs = DAILY_BILLABLE_CAP_MS;
-      revenue = revenue * capRatio;
-      segmentMetrics.forEach(function (sm) {
-        sm.billableMs = sm.billableMs * capRatio;
-        sm.revenue = sm.revenue * capRatio;
       });
     }
 
@@ -261,47 +193,13 @@
       netWorkedMs: netWorkedMs,
       billableMs: billableMs,
       nonBillableMs: nonBillableMs,
-      overtimeMs: 0,
       revenue: revenue,
-      segmentMetrics: segmentMetrics,
       activeBreak: activeBreak,
       isOpen: !shift.clockOutMs
     };
   }
 
-  /**
-   * Computes shift metrics while enforcing the 8-hour daily billable cap per user (0 OT).
-   */
-  function getCappedShiftEntries(shifts, timeZone, nowMs) {
-    var refNow = nowMs || now();
-    var tz = timeZone || 'America/Los_Angeles';
-    var usedByEmpDay = {};
-    var chronological = (shifts || []).slice().sort(function (a, b) {
-      return (a.clockInMs || 0) - (b.clockInMs || 0);
-    });
-    var cappedById = {};
-    chronological.forEach(function (sh) {
-      var m = getShiftMetrics(sh, refNow);
-      var dk = getDateKeyInZone(sh.clockInMs, tz);
-      var empDayKey = String(sh.employeeId || '') + '|' + dk;
-      var used = usedByEmpDay[empDayKey] || 0;
-      var remainingCap = Math.max(0, DAILY_BILLABLE_CAP_MS - used);
-      var dayRatio = m.billableMs > remainingCap && m.billableMs > 0 ? (remainingCap / m.billableMs) : 1;
-      var cappedBillMs = m.billableMs * dayRatio;
-      var cappedRev = m.revenue * dayRatio;
-      usedByEmpDay[empDayKey] = used + cappedBillMs;
-      cappedById[sh.id] = {
-        shift: sh,
-        metrics: m,
-        billableMs: cappedBillMs,
-        revenue: cappedRev,
-        dayRatio: dayRatio
-      };
-    });
-    return (shifts || []).map(function (sh) { return cappedById[sh.id]; });
-  }
-
-  function summarizeShifts(shifts, nowMs, timeZone) {
+  function summarizeShifts(shifts, nowMs) {
     var totals = {
       shiftCount: shifts.length,
       grossMs: 0,
@@ -311,20 +209,18 @@
       netWorkedMs: 0,
       billableMs: 0,
       nonBillableMs: 0,
-      overtimeMs: 0,
       revenue: 0
     };
-    var entries = getCappedShiftEntries(shifts, timeZone, nowMs);
-    entries.forEach(function (entry) {
-      var m = entry.metrics;
+    shifts.forEach(function (sh) {
+      var m = getShiftMetrics(sh, nowMs);
       totals.grossMs += m.grossMs;
       totals.paidBreakMs += m.paidBreakMs;
       totals.unpaidBreakMs += m.unpaidBreakMs;
       totals.totalBreakMs += m.totalBreakMs;
       totals.netWorkedMs += m.netWorkedMs;
-      totals.billableMs += entry.billableMs;
+      totals.billableMs += m.billableMs;
       totals.nonBillableMs += m.nonBillableMs;
-      totals.revenue += entry.revenue;
+      totals.revenue += m.revenue;
     });
     return totals;
   }
@@ -465,6 +361,29 @@
     return guessUtc - offsetMs;
   }
 
+  function computeCompletedBillingCycles(startDateKey, refNowMs, timeZone) {
+    var tz = timeZone || 'Asia/Manila';
+    var ref = refNowMs || now();
+    var todayKey = getDateKeyInZone(ref, tz);
+    var curYear = Number(todayKey.slice(0, 4));
+    var effStart = (startDateKey && /^\d{4}-\d{2}-\d{2}$/.test(startDateKey)) ? startDateKey : (curYear + '-01-01');
+    var yearStart = curYear + '-01-01';
+    if (effStart < yearStart) effStart = yearStart;
+    if (effStart >= todayKey) return 0;
+
+    var completed = 0;
+    for (var m = 1; m <= 12; m++) {
+      var mm = String(m).padStart(2, '0');
+      var lastDay = new Date(Date.UTC(curYear, m, 0)).getUTCDate();
+      var p1End = curYear + '-' + mm + '-15';
+      var p2Start = curYear + '-' + mm + '-16';
+      var p2End = curYear + '-' + mm + '-' + String(lastDay).padStart(2, '0');
+      if (effStart <= p1End && todayKey > p1End) completed++;
+      if (effStart <= p2End && todayKey > p2End) completed++;
+    }
+    return Math.min(24, Math.max(0, completed));
+  }
+
   function getCutoffPeriod(refNowMs, timeZone) {
     var tz = timeZone || 'Asia/Manila';
     var todayKey = getDateKeyInZone(refNowMs || now(), tz);
@@ -594,6 +513,48 @@
     return { color: 'white', label: 'Future / Off' };
   }
 
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function getNthWeekdayOfMonth(year, month1, weekday0Sun, nth) {
+    var firstDow = new Date(Date.UTC(year, month1 - 1, 1)).getUTCDay();
+    var day = 1 + ((weekday0Sun - firstDow + 7) % 7) + (nth - 1) * 7;
+    return year + '-' + pad2(month1) + '-' + pad2(day);
+  }
+
+  function getLastWeekdayOfMonth(year, month1, weekday0Sun) {
+    var lastDay = new Date(Date.UTC(year, month1, 0)).getUTCDate();
+    var lastDow = new Date(Date.UTC(year, month1 - 1, lastDay)).getUTCDay();
+    var day = lastDay - ((lastDow - weekday0Sun + 7) % 7);
+    return year + '-' + pad2(month1) + '-' + pad2(day);
+  }
+
+  function observedFixedHoliday(year, month1, dayNum) {
+    var d = new Date(Date.UTC(year, month1 - 1, dayNum));
+    var dow = d.getUTCDay();
+    if (dow === 6) d.setUTCDate(d.getUTCDate() - 1);
+    else if (dow === 0) d.setUTCDate(d.getUTCDate() + 1);
+    return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate());
+  }
+
+  function getUsHolidaysMap(year) {
+    var y = Number(year) || new Date(now()).getUTCFullYear();
+    var map = {};
+    map[observedFixedHoliday(y, 1, 1)] = "New Year's Day (US)";
+    map[getNthWeekdayOfMonth(y, 1, 1, 3)] = 'Martin Luther King Jr. Day';
+    map[getNthWeekdayOfMonth(y, 2, 1, 3)] = "Presidents' Day";
+    map[getLastWeekdayOfMonth(y, 5, 1)] = 'Memorial Day';
+    map[observedFixedHoliday(y, 6, 19)] = 'Juneteenth National Independence Day';
+    map[observedFixedHoliday(y, 7, 4)] = 'Independence Day (US)';
+    map[getNthWeekdayOfMonth(y, 9, 1, 1)] = 'Labor Day';
+    map[getNthWeekdayOfMonth(y, 10, 1, 2)] = 'Columbus Day';
+    map[observedFixedHoliday(y, 11, 11)] = 'Veterans Day';
+    map[getNthWeekdayOfMonth(y, 11, 4, 4)] = 'Thanksgiving Day';
+    map[observedFixedHoliday(y, 12, 25)] = 'Christmas Day (US)';
+    return map;
+  }
+
   Solari.Time = {
     now: now,
     setClockOffsetMs: setClockOffsetMs,
@@ -608,9 +569,7 @@
     getMinutesSinceMidnightInZone: getMinutesSinceMidnightInZone,
     formatDuration: formatDuration,
     formatHoursDecimal: formatHoursDecimal,
-    isBreakPaidForShift: isBreakPaidForShift,
     getShiftMetrics: getShiftMetrics,
-    getCappedShiftEntries: getCappedShiftEntries,
     summarizeShifts: summarizeShifts,
     getPreviousDaySummary: getPreviousDaySummary,
     isLateClockIn: isLateClockIn,
@@ -618,8 +577,10 @@
     isDateOnApprovedPto: isDateOnApprovedPto,
     computePtoBalance: computePtoBalance,
     getCutoffPeriod: getCutoffPeriod,
+    computeCompletedBillingCycles: computeCompletedBillingCycles,
     computeCutoffPayroll: computeCutoffPayroll,
     computeScheduleCellStatus: computeScheduleCellStatus,
+    getUsHolidaysMap: getUsHolidaysMap,
     zonedDateTimeToMs: zonedDateTimeToMs
   };
 })(window);

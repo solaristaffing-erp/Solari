@@ -65,15 +65,16 @@
   ];
 
   var PROJECTS = [
-    { id: 'ipermit-final-inspection', client: 'iPermit', name: 'Final Inspection', defaultBillable: true, rate: 95 },
-    { id: 'ipermit-auditing', client: 'iPermit', name: 'Auditing', defaultBillable: true, rate: 95 },
-    { id: 'ipermit-invoice', client: 'iPermit', name: 'Invoice', defaultBillable: true, rate: 85 },
-    { id: 'ipermit-mailing', client: 'iPermit', name: 'Mailing', defaultBillable: true, rate: 80 },
-    { id: 'ipermit-permit-application', client: 'iPermit', name: 'Permit Application', defaultBillable: true, rate: 105 }
+    { id: 'ipermit-final-inspection', client: 'iPermit', name: 'Final Inspection', defaultBillable: true, rate: 95, contractedFtes: 8 },
+    { id: 'ipermit-auditing', client: 'iPermit', name: 'Auditing', defaultBillable: true, rate: 95, contractedFtes: 5 },
+    { id: 'ipermit-invoice', client: 'iPermit', name: 'Invoice', defaultBillable: true, rate: 85, contractedFtes: 3 },
+    { id: 'ipermit-mailing', client: 'iPermit', name: 'Mailing', defaultBillable: true, rate: 80, contractedFtes: 2 },
+    { id: 'ipermit-permit-application', client: 'iPermit', name: 'Permit Application', defaultBillable: true, rate: 105, contractedFtes: 10 }
   ];
 
   var SOLARI_MANAGEMENT_WORKFLOWS = [
     { id: 'solari-mgmt-ops', client: 'Solari Management', name: 'Operations & Shift Oversight', defaultBillable: false, rate: 0, internal: true },
+    { id: 'solari-mgmt-admin', client: 'Solari Management', name: 'Administrative Tasks', defaultBillable: false, rate: 0, internal: true },
     { id: 'solari-mgmt-coaching', client: 'Solari Management', name: 'Coaching & Performance 1:1', defaultBillable: false, rate: 0, internal: true },
     { id: 'solari-mgmt-training', client: 'Solari Management', name: 'Training & Calibration', defaultBillable: false, rate: 0, internal: true },
     { id: 'solari-mgmt-huddle', client: 'Solari Management', name: 'Team Huddle & Admin Sync', defaultBillable: false, rate: 0, internal: true },
@@ -264,12 +265,12 @@
         'clock_self', 'take_breaks', 'request_pto', 'view_own_timesheet', 'view_own_alerts',
         'view_attendance', 'view_pto_team', 'approve_pto', 'dispatch_alerts',
         'view_employees', 'edit_employees', 'view_recruitment', 'manage_recruitment', 'post_announcements',
-        'view_access_management', 'add_users', 'revoke_users'
+        'view_access_management', 'add_users', 'revoke_users', 'manage_business_roles'
       ],
       actions: [
         'Full access to Employee Directory, profiles, compensation requests, and ESS audit trail',
         'Manage Recruitment Hub job requisitions and candidate interview stages',
-        'Approve/decline PTO, post company announcements, and onboard/revoke employees'
+        'Approve/decline PTO, post company announcements, onboard/revoke employees, and edit User Roles & Permissions'
       ],
       limitations: [
         'Cannot toggle client billable rates, edit CRM Pipeline deals, or approve client Workorders',
@@ -475,16 +476,28 @@
       candidates: [],
       contracts: [],
       workspaceLogs: [],
-      simAttempts: [],
+      chatChannels: [
+        { id: 'ch-general', slug: 'general', name: 'general', description: 'Company-wide announcements and shift handoffs', topic: 'Company-Wide', isPrivate: false, source: 'solari', createdAt: Date.now() },
+        { id: 'ch-leadership', slug: 'leadership', name: 'leadership', description: 'Supervisors, Managers, HR, and Leadership coordination', topic: 'Supervisors & Managers+', isPrivate: true, leadOnly: true, source: 'solari', createdAt: Date.now() }
+      ],
       chatMessages: [],
+      slackImportHistory: [],
       crmStages: ['Lead In', 'Contact Made', 'Proposal Sent', 'Negotiation', 'Won', 'Lost'],
       crmDeals: [],
       workorders: [],
       customWorkflows: [],
       customClients: [],
       workflowOverrides: {},
+      rolePermissionOverrides: {},
       deletedWorkflowIds: [],
+      deletedShiftIds: [],
+      deletedScheduleIds: [],
+      deletedAnnouncementIds: [],
+      timeclockModifications: [],
+      payrollDisputes: [],
       notifications: [],
+      monthlyBillableApprovals: {},
+      excessHourApprovals: {},
       dismissedBannerKeys: {}
     };
   }
@@ -1164,16 +1177,28 @@
       candidates: candidates,
       contracts: [],
       workspaceLogs: [],
-      simAttempts: [],
-      chatMessages: [
-        { id: 'msg-welcome', channel: 'general', fromId: 'emp-maya', fromName: 'Abigail Rodrigo', toId: '', text: 'Welcome to Solari Internal Team Chat! Use this channel for shift handoffs and floor support.', at: Date.now() - 3600000 }
+      chatChannels: [
+        { id: 'ch-general', slug: 'general', name: 'general', description: 'Company-wide announcements and shift handoffs', topic: 'Company-Wide', isPrivate: false, source: 'solari', createdAt: Date.now() - 86400000 },
+        { id: 'ch-leadership', slug: 'leadership', name: 'leadership', description: 'Supervisors, Managers, HR, and Leadership coordination', topic: 'Supervisors & Managers+', isPrivate: true, leadOnly: true, source: 'solari', createdAt: Date.now() - 86400000 }
       ],
+      chatMessages: [
+        { id: 'msg-welcome', channel: 'general', fromId: 'emp-maya', fromName: 'Abigail Rodrigo', fromInitials: 'AR', toId: '', text: 'Welcome to Solari Internal Team Chat! Use this channel for shift handoffs and floor support.', at: Date.now() - 3600000, reactions: [{ emoji: '👋', count: 1, userIds: ['emp-maya'] }], isPinned: true, source: 'solari' }
+      ],
+      slackImportHistory: [],
       crmStages: crmStages,
       crmDeals: crmDeals,
       workorders: workorders,
       customWorkflows: [],
       customClients: [],
+      rolePermissionOverrides: {},
+      deletedShiftIds: [],
+      deletedScheduleIds: [],
+      deletedAnnouncementIds: [],
+      timeclockModifications: [],
+      payrollDisputes: [],
       notifications: [],
+      monthlyBillableApprovals: {},
+      excessHourApprovals: {},
       dismissedBannerKeys: {}
     };
   }

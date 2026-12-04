@@ -2090,17 +2090,20 @@ tr:last-child td {
 
 .timeline-event {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-left: 12px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
   border-left: 3px solid var(--primary);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
   font-size: 12.5px;
 }
 
+.timeline-event.emerald { border-left-color: var(--emerald); }
 .timeline-event.amber { border-left-color: var(--amber); }
 .timeline-event.rose { border-left-color: var(--rose); }
-.timeline-event.emerald { border-left-color: var(--emerald); }
 
 .kpi-builder-row {
   display: grid;
@@ -2156,13 +2159,20 @@ tr:last-child td {
 
 .timeline-track {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .timeline-track {
+    grid-template-columns: 1fr;
+  }
 }
 
 .timeline-dot {
   width: 10px;
   height: 10px;
+  margin-top: 4px;
   border-radius: 999px;
   flex-shrink: 0;
   background: var(--primary);
@@ -2375,16 +2385,25 @@ tr:last-child td {
 .role-director { background: #fef3c7; color: #92400e; border-color: #fde68a; }
 .role-executive { background: #e0e7ff; color: #3730a3; border-color: #c7d2fe; }
 
-/* Employee Internal Chat */
+/* Employee Internal Chat & Slack API Importer */
 .chat-layout {
   display: grid;
-  grid-template-columns: 240px 1fr;
+  grid-template-columns: 245px 1fr;
   gap: 16px;
   align-items: start;
 }
 
+.chat-layout.has-thread {
+  grid-template-columns: 230px 1fr 310px;
+}
+
+@media (max-width: 1080px) {
+  .chat-layout.has-thread { grid-template-columns: 220px 1fr; }
+}
+
 @media (max-width: 820px) {
-  .chat-layout { grid-template-columns: 1fr; }
+  .chat-layout,
+  .chat-layout.has-thread { grid-template-columns: 1fr; }
 }
 
 .chat-sidebar {
@@ -2394,19 +2413,57 @@ tr:last-child td {
   padding: 14px;
 }
 
+.chat-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
 .chat-channel-btn {
   display: flex;
   align-items: center;
+  gap: 6px;
   width: 100%;
   border: 0;
   background: transparent;
-  padding: 7px 10px;
+  padding: 7px 9px;
   border-radius: 7px;
   font: inherit;
   font-size: 13px;
   color: var(--text-secondary);
   cursor: pointer;
   text-align: left;
+}
+
+.chat-ch-prefix {
+  opacity: 0.75;
+  flex-shrink: 0;
+}
+
+.chat-ch-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-ch-count {
+  font-size: 11px;
+  color: var(--text-muted);
+  background: var(--surface-subtle);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.chat-slack-mini {
+  font-size: 10px;
+  font-weight: 700;
+  color: #7c3aed;
+  background: rgba(124, 58, 237, 0.12);
+  padding: 1px 5px;
+  border-radius: 4px;
 }
 
 .chat-channel-btn:hover,
@@ -2420,48 +2477,276 @@ tr:last-child td {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  min-height: 460px;
+  min-height: 520px;
+}
+
+.chat-main-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.chat-main-title-wrap {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chat-topic-text {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.chat-main-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chat-search-input {
+  width: 170px;
+  padding: 5px 9px;
+  font-size: 12.5px;
 }
 
 .chat-thread {
   flex: 1;
-  min-height: 300px;
-  max-height: 440px;
+  min-height: 340px;
+  max-height: 520px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px;
+  gap: 8px;
+  padding: 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-subtle);
 }
 
 .chat-bubble {
-  max-width: 78%;
-  padding: 9px 12px;
+  position: relative;
+  width: 100%;
+  padding: 10px 12px;
   border-radius: 10px;
   background: var(--surface);
   border: 1px solid var(--border);
-  align-self: flex-start;
 }
 
 .chat-bubble.self {
-  align-self: flex-end;
   background: var(--primary-soft);
   border-color: rgba(79, 70, 229, 0.25);
 }
 
-.chat-meta {
+.chat-bubble.pinned {
+  border-left: 3px solid #f59e0b;
+}
+
+.chat-msg-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.chat-msg-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--primary);
+  color: #ffffff;
   font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.chat-msg-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
   color: var(--text-muted);
-  margin-bottom: 3px;
+  margin-bottom: 4px;
+}
+
+.chat-meta strong {
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.chat-slack-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(124, 58, 237, 0.14);
+  color: #7c3aed;
+}
+
+.chat-pin-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #d97706;
 }
 
 .chat-text {
   font-size: 13px;
+  line-height: 1.48;
   color: var(--text);
   word-break: break-word;
+}
+
+.chat-inline-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.chat-mention {
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.chat-link {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
+.chat-msg-actions {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  display: none;
+  gap: 2px;
+  padding: 2px 4px;
+  border-radius: 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+}
+
+.chat-bubble:hover .chat-msg-actions {
+  display: flex;
+}
+
+.chat-act-btn {
+  border: 0;
+  background: transparent;
+  padding: 2px 5px;
+  border-radius: 5px;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.chat-act-btn:hover,
+.chat-act-btn.active {
+  background: var(--surface-subtle);
+}
+
+.chat-act-btn.danger:hover {
+  color: var(--rose, #e11d48);
+}
+
+.chat-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.chat-react-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.chat-react-pill.active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.chat-thread-link {
+  margin-top: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary);
+  cursor: pointer;
+}
+
+.chat-thread-link:hover {
+  background: var(--surface-subtle);
+  border-color: var(--border);
+}
+
+.chat-thread-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 520px;
+  max-height: 620px;
+  padding: 14px;
+}
+
+.chat-thread-drawer-scroll {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chat-thread-sep {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.chat-thread-sep::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
 }
 
 .chat-compose {
@@ -2472,4 +2757,382 @@ tr:last-child td {
 
 .chat-compose .input {
   flex: 1;
+}
+
+/* Slack API Importer Modal */
+.slack-modal-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.slack-banner {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  border: 1px solid rgba(79, 70, 229, 0.22);
+}
+
+.slack-banner-icon {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.slack-error-box {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(225, 29, 72, 0.1);
+  border: 1px solid rgba(225, 29, 72, 0.25);
+  color: #e11d48;
+  font-size: 12.5px;
+}
+
+.slack-scopes-details {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 12px;
+  background: var(--surface-subtle);
+  font-size: 12.5px;
+}
+
+.slack-scopes-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.slack-scopes-body {
+  margin-top: 8px;
+  color: var(--text-secondary);
+}
+
+.slack-scope-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.slack-scope-chips code {
+  font-size: 11.5px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.slack-connect-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.slack-history-box {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.slack-history-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  padding: 5px 0;
+}
+
+.slack-ws-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.slack-ws-summary .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.slack-ws-name {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.slack-select-toolbar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.slack-select-toolbar .input {
+  flex: 1;
+}
+
+.slack-channel-list {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.slack-channel-pick {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.slack-channel-pick:hover,
+.slack-channel-pick.selected {
+  background: var(--surface-subtle);
+  border-color: var(--border);
+}
+
+.slack-ch-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.slack-ch-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.slack-ch-desc {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.slack-type-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.slack-type-tag.pub { background: var(--primary-soft); color: var(--primary); }
+.slack-type-tag.priv { background: rgba(245, 158, 11, 0.14); color: #b45309; }
+.slack-type-tag.dm { background: rgba(16, 185, 129, 0.14); color: #047857; }
+
+.slack-options-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.slack-check-opts {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+
+.slack-check-opts label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.slack-result-hero {
+  text-align: center;
+  padding: 8px 0 4px;
+}
+
+.slack-result-hero h3 {
+  margin: 8px 0 0;
+}
+
+.slack-result-check {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.15);
+  color: #059669;
+  font-size: 22px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.slack-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.slack-stat-box {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px 8px;
+  text-align: center;
+}
+
+.slack-stat-num {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--primary);
+}
+
+.slack-stat-lbl {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.slack-result-note {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  background: var(--surface-subtle);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+/* Brand Logo Image & Top Banner Impersonation */
+.brand-mark-img {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 4px rgba(17, 24, 39, 0.08);
+  padding: 2px;
+  overflow: hidden;
+}
+
+.brand-logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.impersonation-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 12px;
+}
+
+.impersonation-label {
+  font-weight: 600;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.impersonation-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+  color: var(--amber);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.impersonation-exit-btn {
+  border: 0;
+  background: var(--amber);
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.impersonation-exit-btn:hover {
+  opacity: 0.9;
+}
+
+/* US Holidays & Schedule Interactive Drag/Drop + Copy/Paste */
+.cal-holiday-pill {
+  display: block;
+  margin-bottom: 4px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: rgba(185, 28, 28, 0.1);
+  color: #b91c1c;
+  border: 1px solid rgba(185, 28, 28, 0.28);
+  line-height: 1.25;
+}
+
+.sched-dnd-card[draggable="true"] {
+  cursor: grab;
+}
+
+.sched-dnd-card.dnd-dragging {
+  opacity: 0.45;
+  transform: scale(0.98);
+}
+
+.sched-drop-zone.dnd-drop-over {
+  outline: 2px dashed var(--primary);
+  outline-offset: -2px;
+  background: var(--primary-soft) !important;
+}
+
+.sched-clipboard-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--primary);
+  background: var(--primary-soft);
+  font-size: 12.5px;
+  margin-bottom: 10px;
+}
+
+.cal-shift-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 3px;
+  align-items: center;
+}
+
+.cal-mini-action {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cal-mini-action:hover {
+  border-color: var(--primary);
+  color: var(--primary);
 }

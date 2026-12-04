@@ -525,7 +525,8 @@
     var state = Solari.Store.getState();
     var emp = Solari.Store.getActiveEmployee();
     var todayKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
-    var nextKey = Solari.Time.shiftDateKey(todayKey, 2);
+    var nextKey = Solari.Time.shiftDateKey(todayKey, 14);
+    var ptoBal = Solari.Time.computePtoBalance(emp, state.ptoRequests || []);
     var typeOpts = Solari.Data.PTO_TYPES.map(function (t) {
       return '<option value="' + t.id + '">' + t.label + '</option>';
     }).join('');
@@ -535,11 +536,12 @@
       '<form id="form-pto" style="display:flex; flex-direction:column; gap:12px;">' +
         '<div class="form-group"><label class="form-label">Employee</label><input class="input" type="text" value="' + emp.name.replace(/"/g, '&quot;') + '" disabled /></div>' +
         '<div style="font-size:12px; color:var(--text-secondary); padding:8px 10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:var(--radius-sm);">' +
-          '<strong>Policy:</strong> Paid Time Off (PTO) requires <strong>at least 2 weeks (14 days) advance notice</strong> and Company approval. Sick Leave (SL) allows immediate notification for illness or emergency.' +
+          '<strong>Accrual &amp; Policy:</strong> PTO requests require <strong>14 days advance notice</strong> and are strictly capped to your <strong>available accrued hours</strong>.' +
+          '<div id="pto-avail-banner" style="margin-top:4px; font-weight:600; color:var(--text);"></div>' +
         '</div>' +
         '<div class="grid-2">' +
           '<div class="form-group"><label class="form-label" for="pto-type">Leave Type</label><select id="pto-type" class="select">' + typeOpts + '</select></div>' +
-          '<div class="form-group"><label class="form-label" for="pto-hours">Total Hours</label><input id="pto-hours" class="input" type="number" min="1" max="160" value="8" required /></div>' +
+          '<div class="form-group"><label class="form-label" for="pto-hours">Hours Requested (Accrued Available)</label><input id="pto-hours" class="input tabular" type="number" min="0" step="0.5" max="0" value="0" required /></div>' +
         '</div>' +
         '<div class="grid-2">' +
           '<div class="form-group"><label class="form-label" for="pto-start">Start Date</label><input id="pto-start" class="input" type="date" value="' + nextKey + '" required /></div>' +
@@ -547,13 +549,17 @@
         '</div>' +
         '<div id="pto-err-box" class="auth-error-box" hidden></div>' +
         '<div class="form-group"><label class="form-label" for="pto-reason">Notes</label><textarea id="pto-reason" class="textarea" rows="2" placeholder="Coverage plan or reason..."></textarea></div>' +
-        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="pto-cancel">Cancel</button><button type="submit" class="btn btn-primary">Submit Leave Request</button></div>' +
+        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="pto-cancel">Cancel</button><button type="submit" class="btn btn-primary" id="pto-submit-btn">Submit Leave Request</button></div>' +
       '</form>'
     );
 
     var ptoTypeSel = document.getElementById('pto-type');
     var ptoStartEl = document.getElementById('pto-start');
     var ptoEndEl = document.getElementById('pto-end');
+    var ptoHoursEl = document.getElementById('pto-hours');
+    var ptoAvailBanner = document.getElementById('pto-avail-banner');
+    var ptoSubmitBtn = document.getElementById('pto-submit-btn');
+
     function syncPtoDateHint() {
       var minDate = ptoTypeSel.value === 'vacation'
         ? Solari.Time.shiftDateKey(todayKey, 14)
@@ -562,9 +568,23 @@
       if (ptoTypeSel.value === 'vacation' && ptoStartEl.value < minDate) {
         ptoStartEl.value = minDate;
         if (ptoEndEl.value < minDate) ptoEndEl.value = minDate;
-      } else if (ptoTypeSel.value === 'sick' && ptoStartEl.value === Solari.Time.shiftDateKey(todayKey, 14)) {
+      } else if (ptoTypeSel.value === 'sick') {
         ptoStartEl.value = todayKey;
         ptoEndEl.value = todayKey;
+      }
+      var bucket = ptoTypeSel.value === 'sick' ? ptoBal.sick : (ptoTypeSel.value === 'personal' ? ptoBal.personal : ptoBal.vacation);
+      var avail = Math.max(0, Math.round(((bucket ? bucket.remaining : 0) - (bucket ? bucket.pending : 0)) * 100) / 100);
+      if (ptoHoursEl) {
+        ptoHoursEl.min = avail > 0 ? '0.5' : '0';
+        ptoHoursEl.max = String(Math.max(0, avail));
+        ptoHoursEl.value = String(avail);
+        ptoHoursEl.disabled = avail <= 0;
+      }
+      if (ptoAvailBanner) {
+        ptoAvailBanner.textContent = 'Available accrued balance for selected leave: ' + avail + 'h remaining (PTO: ' + ptoBal.vacation.remaining + 'h · Sick: ' + ptoBal.sick.remaining + 'h)';
+      }
+      if (ptoSubmitBtn) {
+        ptoSubmitBtn.disabled = avail <= 0;
       }
     }
     syncPtoDateHint();
@@ -582,9 +602,9 @@
         type: ptoTypeSel.value,
         startDate: startDate,
         endDate: endDate,
-        hours: Number(document.getElementById('pto-hours').value) || 8,
+        hours: Number(document.getElementById('pto-hours').value) || 0,
         reason: document.getElementById('pto-reason').value,
-        autoApprove: Solari.Store.hasPermission('approve_pto'),
+        autoApprove: false,
         enforceNotice: true
       });
       if (res && res.ok === false) {
@@ -595,7 +615,7 @@
         return;
       }
       Solari.UI.closeModal();
-      Solari.UI.showToast('Leave request submitted.');
+      Solari.UI.showToast('Leave request submitted to Approval Center.');
     });
   }
 
@@ -662,45 +682,59 @@
     });
   }
 
-  function openScheduleModal() {
+  function openScheduleModal(editSchedId, defaultEmpId, defaultDateKey) {
     var state = Solari.Store.getState();
-    var todayKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
+    var existing = editSchedId ? (state.schedules || []).find(function (s) { return s.id === editSchedId; }) : null;
+    if (existing && !Solari.Store.isManagerOrUp()) {
+      return Solari.UI.showToast('Only Managers and up can edit schedules.');
+    }
+    var todayKey = defaultDateKey || Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
+    var targetEmpId = existing ? existing.employeeId : (defaultEmpId || (state.employees[0] && state.employees[0].id));
     var empOpts = state.employees.map(function (e) {
-      return '<option value="' + e.id + '">' + e.name + '</option>';
+      return '<option value="' + e.id + '"' + (targetEmpId === e.id ? ' selected' : '') + '>' + e.name.replace(/</g, '&lt;') + '</option>';
     }).join('');
-    var wfOpts = Solari.Store.getAllProjects().map(function (p) {
-      return '<option value="' + p.client + ' · ' + p.name + '">' + p.client + ' · ' + p.name + '</option>';
+    var allWorkflows = Solari.Store.getAllProjects().concat(Solari.Store.getSolariManagementWorkflows ? Solari.Store.getSolariManagementWorkflows() : []);
+    var wfOpts = allWorkflows.map(function (p) {
+      var val = p.client + ' · ' + p.name;
+      return '<option value="' + val.replace(/"/g, '&quot;') + '"' + (existing && existing.workflow === val ? ' selected' : '') + '>' + val.replace(/</g, '&lt;') + '</option>';
     }).join('');
-    var schedMode = 'daily';
+    var chosenTz = existing ? (existing.timezone || 'General') : 'General';
+    var tzDropdownOpts = '<option value="General"' + (chosenTz === 'General' ? ' selected' : '') + '>General (Org / User Default Timezone)</option>' +
+      Solari.Data.TIMEZONES.map(function (tz) {
+        return '<option value="' + tz.id + '"' + (chosenTz === tz.id ? ' selected' : '') + '>' + tz.label + '</option>';
+      }).join('');
+    var schedMode = existing ? (existing.mode || 'daily') : 'daily';
 
     Solari.UI.openModal(
-      'Add Schedule',
+      existing ? 'Edit Schedule Entry' : 'Add Schedule',
       '<form id="form-assign-sched" style="display:flex; flex-direction:column; gap:12px;">' +
-        '<div class="am-tabs" id="sc-mode-tabs" style="align-self:flex-start;">' +
-          '<button type="button" class="am-tab active" data-sc-mode="daily">Daily</button>' +
-          '<button type="button" class="am-tab" data-sc-mode="weekly">Weekly</button>' +
-          '<button type="button" class="am-tab" data-sc-mode="monthly">Monthly</button>' +
-        '</div>' +
+        (!existing
+          ? '<div class="am-tabs" id="sc-mode-tabs" style="align-self:flex-start;">' +
+              '<button type="button" class="am-tab active" data-sc-mode="daily">Daily</button>' +
+              '<button type="button" class="am-tab" data-sc-mode="weekly">Weekly</button>' +
+              '<button type="button" class="am-tab" data-sc-mode="monthly">Monthly</button>' +
+            '</div>'
+          : '') +
         '<div class="grid-2">' +
           '<div class="form-group"><label class="form-label" for="sc-emp">Employee</label><select id="sc-emp" class="select">' + empOpts + '</select></div>' +
-          '<div class="form-group"><label class="form-label" for="sc-date">Start / Reference Date</label><input id="sc-date" class="input" type="date" value="' + todayKey + '" required /></div>' +
+          '<div class="form-group"><label class="form-label" for="sc-date">' + (existing ? 'Schedule Date' : 'Start / Reference Date') + '</label><input id="sc-date" class="input" type="date" value="' + (existing ? existing.dateKey : todayKey) + '" required /></div>' +
         '</div>' +
         '<label class="checkbox-pill" style="align-self:flex-start;">' +
-          '<input id="sc-flexible" type="checkbox" />' +
+          '<input id="sc-flexible" type="checkbox"' + (existing && existing.flexible ? ' checked' : '') + ' />' +
           '<span>Flexible Schedule (Target Hours instead of Fixed Shift Times)</span>' +
         '</label>' +
-        '<div id="sc-fixed-row" class="grid-3">' +
-          '<div class="form-group"><label class="form-label" for="sc-start">Start Time</label><input id="sc-start" class="input" type="time" value="09:00" /></div>' +
-          '<div class="form-group"><label class="form-label" for="sc-end">End Time</label><input id="sc-end" class="input" type="time" value="18:00" /></div>' +
-          '<div class="form-group"><label class="form-label" for="sc-tz">Timezone</label><input id="sc-tz" class="input" type="text" value="' + state.selectedTimezone + '" /></div>' +
+        '<div id="sc-fixed-row" class="grid-3"' + (existing && existing.flexible ? ' hidden' : '') + '>' +
+          '<div class="form-group"><label class="form-label" for="sc-start">Start Time</label><input id="sc-start" class="input" type="time" value="' + (existing && !existing.flexible ? existing.start : '09:00') + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="sc-end">End Time</label><input id="sc-end" class="input" type="time" value="' + (existing && !existing.flexible ? existing.end : '18:00') + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="sc-tz">Timezone</label><select id="sc-tz" class="select">' + tzDropdownOpts + '</select></div>' +
         '</div>' +
-        '<div id="sc-flex-row" class="grid-2" hidden>' +
-          '<div class="form-group"><label class="form-label" for="sc-target-hrs">Required Target Hours</label><input id="sc-target-hrs" class="input tabular" type="number" min="1" step="0.5" value="8" /></div>' +
-          '<div class="form-group"><label class="form-label" for="sc-target-unit">Target Cadence</label><select id="sc-target-unit" class="select"><option value="day" selected>Hours / Day</option><option value="week">Hours / Week</option></select></div>' +
+        '<div id="sc-flex-row" class="grid-2"' + (existing && existing.flexible ? '' : ' hidden') + '>' +
+          '<div class="form-group"><label class="form-label" for="sc-target-hrs">Required Target Hours</label><input id="sc-target-hrs" class="input tabular" type="number" min="1" step="0.5" value="' + (existing ? (existing.targetHours || 8) : 8) + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="sc-target-unit">Target Cadence</label><select id="sc-target-unit" class="select"><option value="day"' + (existing && String(existing.targetUnit || '').indexOf('week') !== -1 ? '' : ' selected') + '>Hours / Day</option><option value="week"' + (existing && String(existing.targetUnit || '').indexOf('week') !== -1 ? ' selected' : '') + '>Hours / Week</option></select></div>' +
         '</div>' +
         '<div class="form-group"><label class="form-label" for="sc-wf">Workflow</label><select id="sc-wf" class="select">' + wfOpts + '</select></div>' +
-        '<div id="sc-mode-hint" style="font-size:12px; color:var(--text-muted);">Adds a schedule entry on the selected date.</div>' +
-        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="sc-cancel">Cancel</button><button type="submit" class="btn btn-primary">Save Schedule</button></div>' +
+        '<div id="sc-mode-hint" style="font-size:12px; color:var(--text-muted);">' + (existing ? 'Update this schedule item.' : 'Adds a schedule entry on the selected date (General timezone by default).') + '</div>' +
+        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="sc-cancel">Cancel</button><button type="submit" class="btn btn-primary">' + (existing ? 'Save Changes' : 'Save Schedule') + '</button></div>' +
       '</form>'
     );
 
@@ -739,6 +773,23 @@
     document.getElementById('sc-cancel').addEventListener('click', Solari.UI.closeModal);
     document.getElementById('form-assign-sched').addEventListener('submit', function (e) {
       e.preventDefault();
+      var tzVal = document.getElementById('sc-tz') ? document.getElementById('sc-tz').value : 'General';
+      if (existing) {
+        var upd = Solari.Store.updateScheduleShift(existing.id, {
+          employeeId: document.getElementById('sc-emp').value,
+          dateKey: document.getElementById('sc-date').value,
+          flexible: flexChk.checked,
+          targetHours: Number(targetHrsEl.value) || 8,
+          targetUnit: targetUnitEl.value === 'week' ? 'hrs/week' : 'hrs/day',
+          start: document.getElementById('sc-start').value,
+          end: document.getElementById('sc-end').value,
+          timezone: tzVal || 'General',
+          workflow: document.getElementById('sc-wf').value
+        });
+        Solari.UI.closeModal();
+        Solari.UI.showToast(upd.ok ? 'Schedule updated.' : upd.error);
+        return;
+      }
       var created = Solari.Store.addScheduleBatch({
         employeeId: document.getElementById('sc-emp').value,
         dateKey: document.getElementById('sc-date').value,
@@ -748,7 +799,7 @@
         targetUnit: targetUnitEl.value,
         start: document.getElementById('sc-start').value,
         end: document.getElementById('sc-end').value,
-        timezone: document.getElementById('sc-tz').value,
+        timezone: tzVal || 'General',
         workflow: document.getElementById('sc-wf').value
       });
       Solari.UI.closeModal();
@@ -756,30 +807,328 @@
     });
   }
 
-  function openAnnouncementModal() {
+  function openAnnouncementModal(editAnnId) {
+    var state = Solari.Store.getState();
+    var existing = editAnnId ? (state.announcements || []).find(function (a) { return a.id === editAnnId; }) : null;
+    var cats = ['HR & Compliance', 'WFM Policy', 'Client Operations', 'General'];
+    var catOpts = cats.map(function (c) {
+      return '<option' + (existing && existing.category === c ? ' selected' : '') + '>' + c + '</option>';
+    }).join('');
+    var mentionHintList = (state.employees || []).slice(0, 6).map(function (e) {
+      return '@' + (e.firstName || e.name.split(' ')[0]);
+    }).join(', ');
+
     Solari.UI.openModal(
-      'Post Announcement / Memo',
+      existing ? 'Edit Announcement / Memo' : 'Post Announcement / Memo',
       '<form id="form-ann" style="display:flex; flex-direction:column; gap:12px;">' +
         '<div class="grid-2">' +
-          '<div class="form-group"><label class="form-label" for="ann-cat">Category</label><select id="ann-cat" class="select"><option>HR &amp; Compliance</option><option>WFM Policy</option><option>Client Operations</option><option>General</option></select></div>' +
-          '<label class="checkbox-pill" style="align-self:end;"><input id="ann-pin" type="checkbox" checked /><span>Pin to Top</span></label>' +
+          '<div class="form-group"><label class="form-label" for="ann-cat">Category</label><select id="ann-cat" class="select">' + catOpts + '</select></div>' +
+          '<label class="checkbox-pill" style="align-self:end;"><input id="ann-pin" type="checkbox"' + (!existing || existing.pinned ? ' checked' : '') + ' /><span>Pin to Top</span></label>' +
         '</div>' +
-        '<div class="form-group"><label class="form-label" for="ann-title">Title</label><input id="ann-title" class="input" type="text" required placeholder="Memo headline..." /></div>' +
-        '<div class="form-group"><label class="form-label" for="ann-body">Message</label><textarea id="ann-body" class="textarea" rows="3" required></textarea></div>' +
-        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="ann-cancel">Cancel</button><button type="submit" class="btn btn-primary">Publish Memo</button></div>' +
+        '<div class="form-group"><label class="form-label" for="ann-title">Title</label><input id="ann-title" class="input" type="text" required placeholder="Memo headline..." value="' + (existing ? existing.title.replace(/"/g, '&quot;') : '') + '" /></div>' +
+        '<div class="form-group"><label class="form-label" for="ann-body">Message (tag teammates with @Name or @all for desktop notifications)</label><textarea id="ann-body" class="textarea" rows="3" required>' + (existing ? existing.body.replace(/</g, '&lt;') : '') + '</textarea></div>' +
+        '<div style="font-size:11.5px; color:var(--text-muted);">Quick mentions: ' + (mentionHintList || '@all') + ', @everyone</div>' +
+        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="ann-cancel">Cancel</button><button type="submit" class="btn btn-primary">' + (existing ? 'Save Announcement' : 'Publish Memo') + '</button></div>' +
       '</form>'
     );
     document.getElementById('ann-cancel').addEventListener('click', Solari.UI.closeModal);
     document.getElementById('form-ann').addEventListener('submit', function (e) {
       e.preventDefault();
-      Solari.Store.addAnnouncement({
+      var payload = {
         category: document.getElementById('ann-cat').value,
         pinned: document.getElementById('ann-pin').checked,
         title: document.getElementById('ann-title').value,
         body: document.getElementById('ann-body').value
+      };
+      var hasMentionToken = /@\S+/.test((payload.title || '') + ' ' + (payload.body || ''));
+      if (hasMentionToken && 'Notification' in global && global.Notification && global.Notification.permission === 'default') {
+        try { global.Notification.requestPermission(); } catch (err) {}
+      }
+      var resAnn = existing
+        ? Solari.Store.updateAnnouncement(existing.id, payload)
+        : Solari.Store.addAnnouncement(payload);
+      if (resAnn && resAnn.mentions && resAnn.mentions.length) {
+        var names = resAnn.mentions.map(function (m) { return '@' + m.name; }).join(', ');
+        maybeShowBrowserNotification('Solari Mention: ' + resAnn.title, 'Mentioned ' + names + ' — ' + (resAnn.body || '').slice(0, 140));
+        Solari.UI.showToast((existing ? 'Announcement updated' : 'Announcement published') + ' · Desktop notification queued for ' + names);
+      } else {
+        Solari.UI.showToast(existing ? 'Announcement updated.' : 'Announcement published.');
+      }
+      Solari.UI.closeModal();
+    });
+  }
+
+  function formatMsToDateAndTime(ms, tz) {
+    var dateKey = Solari.Time.getDateKeyInZone(ms, tz);
+    var parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      hour12: false,
+      hour: '2-digit',
+      minute: '2-digit'
+    }).formatToParts(new Date(ms));
+    var map = {};
+    parts.forEach(function (p) { map[p.type] = p.value; });
+    var h = map.hour === '24' ? '00' : (map.hour || '09');
+    return { dateKey: dateKey, time: h + ':' + (map.minute || '00') };
+  }
+
+  function openEditShiftModal(shiftId) {
+    if (!Solari.Store.isManagerOrUp()) {
+      return Solari.UI.showToast('Only Managers and up can edit timeclocks directly.');
+    }
+    var state = Solari.Store.getState();
+    var tz = state.selectedTimezone;
+    var sh = (state.shifts || []).find(function (item) { return item.id === shiftId; });
+    if (!sh) return Solari.UI.showToast('Shift not found.');
+    var emp = (state.employees || []).find(function (e) { return e.id === sh.employeeId; }) || { name: sh.employeeId };
+    var inDT = formatMsToDateAndTime(sh.clockInMs, tz);
+    var outDT = sh.clockOutMs ? formatMsToDateAndTime(sh.clockOutMs, tz) : formatMsToDateAndTime(Solari.Time.now(), tz);
+    var unpaidMins = Math.round(((sh.breaks || []).filter(function (b) { return !b.paid; }).reduce(function (sum, b) {
+      return sum + ((b.endMs || Solari.Time.now()) - b.startMs);
+    }, 0)) / 60000);
+    var seg0 = (sh.segments && sh.segments[0]) || { projectId: 'ipermit-permit-application', billable: false, note: '' };
+    var allWorkflows = Solari.Store.getAllProjects().concat(Solari.Store.getSolariManagementWorkflows ? Solari.Store.getSolariManagementWorkflows() : []);
+    var wfOpts = allWorkflows.map(function (p) {
+      return '<option value="' + p.id + '"' + (p.id === seg0.projectId ? ' selected' : '') + '>' + p.client.replace(/</g, '&lt;') + ' · ' + p.name.replace(/</g, '&lt;') + '</option>';
+    }).join('');
+
+    Solari.UI.openModal(
+      'Edit Timeclock (' + emp.name + ')',
+      '<form id="form-edit-shift" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div class="grid-3">' +
+          '<div class="form-group"><label class="form-label" for="es-date">Date</label><input id="es-date" class="input" type="date" value="' + inDT.dateKey + '" required /></div>' +
+          '<div class="form-group"><label class="form-label" for="es-in">Clock In</label><input id="es-in" class="input" type="time" value="' + inDT.time + '" required /></div>' +
+          '<div class="form-group"><label class="form-label" for="es-out">Clock Out</label><input id="es-out" class="input" type="time" value="' + outDT.time + '" required /></div>' +
+        '</div>' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="es-wf">Workflow</label><select id="es-wf" class="select">' + wfOpts + '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="es-break">Unpaid Break (min)</label><input id="es-break" class="input" type="number" min="0" max="240" value="' + unpaidMins + '" /></div>' +
+        '</div>' +
+        '<div style="display:flex; align-items:center; gap:12px;">' +
+          '<label class="checkbox-pill"><input id="es-billable" type="checkbox"' + (seg0.billable ? ' checked' : '') + ' /><span>Billable Hours</span></label>' +
+          '<div class="form-group" style="flex:1;"><input id="es-note" class="input" type="text" placeholder="Edit note..." value="' + String(seg0.note || '').replace(/"/g, '&quot;') + '" /></div>' +
+        '</div>' +
+        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="es-cancel">Cancel</button><button type="submit" class="btn btn-primary">Save Timeclock Changes</button></div>' +
+      '</form>'
+    );
+
+    var wfSel = document.getElementById('es-wf');
+    var billChk = document.getElementById('es-billable');
+    function syncEditBillable() {
+      var isMgmt = Solari.Store.isSolariManagementWorkflow && Solari.Store.isSolariManagementWorkflow(wfSel.value);
+      if (isMgmt) {
+        billChk.checked = false;
+        billChk.disabled = true;
+      } else {
+        billChk.disabled = false;
+      }
+    }
+    syncEditBillable();
+    wfSel.addEventListener('change', syncEditBillable);
+    document.getElementById('es-cancel').addEventListener('click', Solari.UI.closeModal);
+    document.getElementById('form-edit-shift').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var dk = document.getElementById('es-date').value;
+      var inMs = Solari.Time.zonedDateTimeToMs(dk, document.getElementById('es-in').value, tz);
+      var outMs = Solari.Time.zonedDateTimeToMs(dk, document.getElementById('es-out').value, tz);
+      if (outMs <= inMs) outMs += 86400000;
+      var res = Solari.Store.updateShift(shiftId, {
+        clockInMs: inMs,
+        clockOutMs: outMs,
+        unpaidBreakMinutes: Number(document.getElementById('es-break').value) || 0,
+        projectId: wfSel.value,
+        billable: billChk.checked,
+        note: document.getElementById('es-note').value
       });
       Solari.UI.closeModal();
-      Solari.UI.showToast('Announcement published.');
+      Solari.UI.showToast(res.ok ? 'Timeclock updated.' : res.error);
+    });
+  }
+
+  function openTimeclockModModal(shiftId) {
+    var state = Solari.Store.getState();
+    var tz = state.selectedTimezone;
+    var emp = Solari.Store.getActiveEmployee();
+    var empShifts = (state.shifts || []).filter(function (s) {
+      return Solari.Store.isManagerOrUp() ? true : s.employeeId === emp.id;
+    }).slice().sort(function (a, b) { return b.clockInMs - a.clockInMs; });
+    var chosen = (shiftId ? empShifts.find(function (s) { return s.id === shiftId; }) : null) || empShifts[0] || null;
+    if (!chosen) {
+      return Solari.UI.showToast('No shifts available yet to request a modification for.');
+    }
+    var inDT = formatMsToDateAndTime(chosen.clockInMs, tz);
+    var outDT = chosen.clockOutMs ? formatMsToDateAndTime(chosen.clockOutMs, tz) : formatMsToDateAndTime(Solari.Time.now(), tz);
+    var seg0 = (chosen.segments && chosen.segments[0]) || { projectId: 'ipermit-permit-application', billable: false };
+    var allWorkflows = Solari.Store.getAllProjects().concat(Solari.Store.getSolariManagementWorkflows ? Solari.Store.getSolariManagementWorkflows() : []);
+    var shiftOpts = empShifts.slice(0, 20).map(function (sh) {
+      var shEmp = (state.employees || []).find(function (e) { return e.id === sh.employeeId; }) || emp;
+      var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
+      return '<option value="' + sh.id + '"' + (sh.id === chosen.id ? ' selected' : '') + '>' +
+        shEmp.name.replace(/</g, '&lt;') + ' · ' + dk + ' (' + Solari.Time.formatTimeInZone(sh.clockInMs, tz, false) + ')' +
+      '</option>';
+    }).join('');
+    var wfOpts = allWorkflows.map(function (p) {
+      return '<option value="' + p.id + '"' + (p.id === seg0.projectId ? ' selected' : '') + '>' + p.client.replace(/</g, '&lt;') + ' · ' + p.name.replace(/</g, '&lt;') + '</option>';
+    }).join('');
+
+    Solari.UI.openModal(
+      'Request Timeclock Modification',
+      '<form id="form-tc-mod" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div style="font-size:12px; color:var(--text-secondary); padding:8px 10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:var(--radius-sm);">' +
+          'Modification requests are routed to <strong>Managers and up</strong> inside <strong>Approval Center → Dispute &amp; Correction</strong>.' +
+        '</div>' +
+        '<div class="form-group"><label class="form-label" for="tm-shift">Shift Record</label><select id="tm-shift" class="select">' + shiftOpts + '</select></div>' +
+        '<div class="grid-3">' +
+          '<div class="form-group"><label class="form-label" for="tm-date">Date</label><input id="tm-date" class="input" type="date" value="' + inDT.dateKey + '" required /></div>' +
+          '<div class="form-group"><label class="form-label" for="tm-in">Requested In</label><input id="tm-in" class="input" type="time" value="' + inDT.time + '" required /></div>' +
+          '<div class="form-group"><label class="form-label" for="tm-out">Requested Out</label><input id="tm-out" class="input" type="time" value="' + outDT.time + '" required /></div>' +
+        '</div>' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="tm-wf">Workflow</label><select id="tm-wf" class="select">' + wfOpts + '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="tm-break">Unpaid Break (min)</label><input id="tm-break" class="input" type="number" min="0" max="240" value="30" /></div>' +
+        '</div>' +
+        '<div class="form-group"><label class="form-label" for="tm-reason">Reason for Correction</label><textarea id="tm-reason" class="textarea" rows="2" required placeholder="e.g., Missed clock-out or wrong workflow selected"></textarea></div>' +
+        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="tm-cancel">Cancel</button><button type="submit" class="btn btn-primary">Send Modification Request</button></div>' +
+      '</form>'
+    );
+
+    document.getElementById('tm-cancel').addEventListener('click', Solari.UI.closeModal);
+    document.getElementById('form-tc-mod').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var shId = document.getElementById('tm-shift').value;
+      var targetSh = (state.shifts || []).find(function (s) { return s.id === shId; }) || chosen;
+      var dk = document.getElementById('tm-date').value;
+      var inMs = Solari.Time.zonedDateTimeToMs(dk, document.getElementById('tm-in').value, tz);
+      var outMs = Solari.Time.zonedDateTimeToMs(dk, document.getElementById('tm-out').value, tz);
+      if (outMs <= inMs) outMs += 86400000;
+      var wfId = document.getElementById('tm-wf').value;
+      var proj = Solari.Store.getProjectById(wfId);
+      Solari.Store.requestTimeclockModification({
+        shiftId: targetSh.id,
+        employeeId: targetSh.employeeId,
+        dateKey: dk,
+        requestedClockInMs: inMs,
+        requestedClockOutMs: outMs,
+        requestedUnpaidBreakMinutes: Number(document.getElementById('tm-break').value) || 0,
+        requestedProjectId: wfId,
+        requestedBillable: proj ? !!proj.defaultBillable : false,
+        reason: document.getElementById('tm-reason').value
+      });
+      Solari.UI.closeModal();
+      Solari.UI.showToast('Timeclock modification submitted to Approval Center.');
+    });
+  }
+
+  function openBillableSignOffModal(shiftId) {
+    if (!Solari.Store.isManagerOrUp()) {
+      return Solari.UI.showToast('Only Managers and up can sign off billable timesheets.');
+    }
+    var state = Solari.Store.getState();
+    var sh = (state.shifts || []).find(function (item) { return item.id === shiftId; });
+    if (!sh) return;
+    var emp = (state.employees || []).find(function (e) { return e.id === sh.employeeId; }) || { name: sh.employeeId };
+    var m = Solari.Time.getShiftMetrics(sh, Solari.Time.now());
+    Solari.UI.openModal(
+      'Approval Manager Sign-Off',
+      '<form id="form-bill-signoff" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div style="padding:10px 12px; border-radius:var(--radius-sm); background:var(--surface-subtle); border:1px solid var(--border); font-size:12.5px;">' +
+          '<strong>' + emp.name.replace(/</g, '&lt;') + '</strong> · Billable: <strong>' + Solari.Time.formatDuration(m.billableMs, false) + '</strong> ($' + m.revenue.toFixed(2) + ')' +
+        '</div>' +
+        '<div class="form-group"><label class="form-label" for="bs-note">Manager Sign-Off Note</label><input id="bs-note" class="input" type="text" value="Verified billable hours &amp; client workflow" /></div>' +
+        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="bs-cancel">Cancel</button><button type="submit" class="btn btn-emerald">Confirm Manager Sign-Off</button></div>' +
+      '</form>'
+    );
+    document.getElementById('bs-cancel').addEventListener('click', Solari.UI.closeModal);
+    document.getElementById('form-bill-signoff').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var res = Solari.Store.signOffBillableShift(shiftId, document.getElementById('bs-note').value);
+      Solari.UI.closeModal();
+      Solari.UI.showToast(res.ok ? 'Manager sign-off recorded.' : res.error);
+    });
+  }
+
+  function openPayrollDisputeModal() {
+    var state = Solari.Store.getState();
+    var emp = Solari.Store.getActiveEmployee();
+    var todayKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
+    var cutoff = Solari.Time.getCutoffPeriod(Solari.Time.now(), state.selectedTimezone);
+    Solari.UI.openModal(
+      'Submit Payroll / Timesheet Dispute',
+      '<form id="form-disp-submit" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="pd-cat">Dispute Category</label><select id="pd-cat" class="select"><option>Hours Discrepancy</option><option>Missing Shift / Auto Clock-Out</option><option>Unpaid Break Deduction</option><option>Pay Rate / Allowance</option></select></div>' +
+          '<div class="form-group"><label class="form-label" for="pd-date">Affected Date</label><input id="pd-date" class="input" type="date" value="' + todayKey + '" required /></div>' +
+        '</div>' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="pd-hrs">Claimed Hours Diff</label><input id="pd-hrs" class="input" type="number" step="0.25" value="1.0" /></div>' +
+          '<div class="form-group"><label class="form-label" for="pd-amt">Claimed PHP Amount (₱)</label><input id="pd-amt" class="input" type="number" step="10" value="0" /></div>' +
+        '</div>' +
+        '<div class="form-group"><label class="form-label" for="pd-cutoff">Cutoff Period</label><input id="pd-cutoff" class="input" type="text" value="' + cutoff.label.replace(/"/g, '&quot;') + '" /></div>' +
+        '<div class="form-group"><label class="form-label" for="pd-reason">Explanation</label><textarea id="pd-reason" class="textarea" rows="2" required placeholder="Describe discrepancy for manager payroll review..."></textarea></div>' +
+        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="pd-cancel">Cancel</button><button type="submit" class="btn btn-primary">Submit Payroll Dispute</button></div>' +
+      '</form>'
+    );
+    document.getElementById('pd-cancel').addEventListener('click', Solari.UI.closeModal);
+    document.getElementById('form-disp-submit').addEventListener('submit', function (e) {
+      e.preventDefault();
+      Solari.Store.submitPayrollDispute({
+        employeeId: emp.id,
+        category: document.getElementById('pd-cat').value,
+        dateKey: document.getElementById('pd-date').value,
+        claimedHours: Number(document.getElementById('pd-hrs').value) || 0,
+        claimedAmountPhp: Number(document.getElementById('pd-amt').value) || 0,
+        cutoffLabel: document.getElementById('pd-cutoff').value,
+        reason: document.getElementById('pd-reason').value
+      });
+      Solari.UI.closeModal();
+      Solari.UI.showToast('Payroll dispute submitted to Approval Center.');
+    });
+  }
+
+  function openDisputeReviewModal(disputeId) {
+    if (!Solari.Store.isManagerOrUp()) {
+      return Solari.UI.showToast('Only Managers and up can review payroll disputes.');
+    }
+    var state = Solari.Store.getState();
+    var d = (state.payrollDisputes || []).find(function (item) { return item.id === disputeId; });
+    if (!d) return;
+    Solari.UI.openModal(
+      'Review Payroll Dispute (' + d.employeeName + ')',
+      '<form id="form-disp-review" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div style="padding:10px 12px; border-radius:var(--radius-sm); background:var(--surface-subtle); border:1px solid var(--border); font-size:12.5px;">' +
+          '<strong>' + d.category.replace(/</g, '&lt;') + '</strong> (' + d.cutoffLabel + ') · ' + d.reason.replace(/</g, '&lt;') +
+        '</div>' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="dr-hrs">Approved Hours</label><input id="dr-hrs" class="input" type="number" step="0.25" value="' + Number(d.claimedHours || 0) + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="dr-amt">Approved PHP (₱)</label><input id="dr-amt" class="input" type="number" step="10" value="' + Number(d.claimedAmountPhp || 0) + '" /></div>' +
+        '</div>' +
+        '<div class="form-group"><label class="form-label" for="dr-note">Resolution Note</label><textarea id="dr-note" class="textarea" rows="2" placeholder="Payroll adjustment decision note..."></textarea></div>' +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-secondary" id="dr-cancel">Cancel</button>' +
+          '<button type="button" class="btn btn-danger" id="dr-reject">Reject Dispute</button>' +
+          '<button type="submit" class="btn btn-emerald">Approve Adjustment</button>' +
+        '</div>' +
+      '</form>'
+    );
+    document.getElementById('dr-cancel').addEventListener('click', Solari.UI.closeModal);
+    document.getElementById('dr-reject').addEventListener('click', function () {
+      var res = Solari.Store.resolvePayrollDispute(disputeId, 'Rejected', {
+        approvedHours: 0,
+        approvedAmountPhp: 0,
+        note: document.getElementById('dr-note').value
+      });
+      Solari.UI.closeModal();
+      Solari.UI.showToast(res.ok ? 'Dispute rejected.' : res.error);
+    });
+    document.getElementById('form-disp-review').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var res = Solari.Store.resolvePayrollDispute(disputeId, 'Approved', {
+        approvedHours: Number(document.getElementById('dr-hrs').value) || 0,
+        approvedAmountPhp: Number(document.getElementById('dr-amt').value) || 0,
+        note: document.getElementById('dr-note').value
+      });
+      Solari.UI.closeModal();
+      Solari.UI.showToast(res.ok ? 'Payroll dispute approved for adjustment.' : res.error);
     });
   }
 
@@ -918,7 +1267,205 @@
     });
   }
 
-  function openContractModal(candId) {
+  function openExamModal(candId) {
+    var state = Solari.Store.getState();
+    var cand = (state.candidates || []).find(function (c) { return c.id === candId; });
+    if (!cand) return;
+    var canReview = Solari.Store.isManagerOrUp() || Solari.Store.hasPermission('manage_recruitment');
+    Solari.UI.openModal(
+      'Interview Assessment Exam · ' + cand.name,
+      '<form id="form-cand-exam" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div style="padding:10px 12px; border-radius:var(--radius-sm); background:var(--surface-subtle); border:1px solid var(--border); font-size:12.5px;">' +
+          'Exam Status: <strong>' + (cand.examApprovalStatus || 'Pending Exam') + '</strong>' +
+          (cand.examAttachmentName ? (' · File: <strong>' + cand.examAttachmentName.replace(/</g, '&lt;') + '</strong>') : ' · No exam file uploaded yet.') +
+        '</div>' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="ex-file">Attach Exam (PDF, Photos, Docs)</label><input id="ex-file" class="input" type="file" accept=".pdf,.doc,.docx,image/*" /></div>' +
+          '<div class="form-group"><label class="form-label" for="ex-score">Assessment Score</label><input id="ex-score" class="input" type="text" value="' + (cand.examScore || cand.score || '').replace(/"/g, '&quot;') + '" placeholder="e.g., 94% / Passed" /></div>' +
+        '</div>' +
+        '<div class="form-group"><label class="form-label" for="ex-note">Reviewer Note</label><textarea id="ex-note" class="textarea" rows="2" placeholder="Interviewer / QA evaluation notes...">' + (cand.examReviewNote || '').replace(/</g, '&lt;') + '</textarea></div>' +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-secondary" id="ex-cancel">Close</button>' +
+          (canReview ? '<button type="button" class="btn btn-danger" id="ex-reject">Reject Exam</button>' : '') +
+          '<button type="submit" class="btn btn-primary">' + (canReview ? 'Attach &amp; Approve Exam' : 'Upload Exam for Approval') + '</button>' +
+        '</div>' +
+      '</form>'
+    );
+    document.getElementById('ex-cancel').addEventListener('click', Solari.UI.closeModal);
+    var rejBtn = document.getElementById('ex-reject');
+    if (rejBtn) {
+      rejBtn.addEventListener('click', function () {
+        readOptionalFileMeta(document.getElementById('ex-file'), function (fm) {
+          if (fm && fm.name) Solari.Store.attachCandidateExam(cand.id, { name: fm.name, data: fm.data, score: document.getElementById('ex-score').value });
+          Solari.Store.reviewCandidateExam(cand.id, 'Rejected', document.getElementById('ex-score').value, document.getElementById('ex-note').value);
+          Solari.UI.closeModal();
+          Solari.UI.showToast('Candidate exam marked Rejected.');
+        });
+      });
+    }
+    document.getElementById('form-cand-exam').addEventListener('submit', function (e) {
+      e.preventDefault();
+      readOptionalFileMeta(document.getElementById('ex-file'), function (fm) {
+        var fName = (fm && fm.name) || cand.examAttachmentName;
+        if (fName) {
+          Solari.Store.attachCandidateExam(cand.id, {
+            name: fName,
+            data: (fm && fm.data) || cand.examAttachmentData || '',
+            score: document.getElementById('ex-score').value
+          });
+        }
+        if (canReview) {
+          if (!fName) {
+            return Solari.UI.showToast('Please attach an exam file before approving.');
+          }
+          Solari.Store.reviewCandidateExam(cand.id, 'Approved', document.getElementById('ex-score').value, document.getElementById('ex-note').value);
+          Solari.UI.showToast('Interview exam attached & approved.');
+        } else {
+          Solari.UI.showToast('Interview exam uploaded for approval.');
+        }
+        Solari.UI.closeModal();
+      });
+    });
+  }
+
+  function linkAndRedirectHiredCandidate(candId) {
+    var draft = Solari.Store.getHiredCandidateOnboardDraft ? Solari.Store.getHiredCandidateOnboardDraft(candId) : null;
+    if (!draft) return false;
+    if (Solari.Views.Employees && typeof Solari.Views.Employees.setOnboardDraft === 'function') {
+      Solari.Views.Employees.setOnboardDraft(draft);
+    }
+    Solari.UI.setView('emp-add');
+    Solari.UI.showToast('Hired candidate pre-filled into Add Employee / User (' + draft.firstName + ' ' + draft.lastName + ').');
+    return true;
+  }
+
+  function getDefaultScopeForWorkflow(workflowName, skillset, clientName) {
+    var key = String(workflowName || '').toLowerCase();
+    var acct = clientName || 'iPermit';
+    if (key.indexOf('final inspection') !== -1) {
+      return 'Contractor (' + skillset + ', ' + acct + ') shall coordinate and schedule municipal/AHJ final building & solar inspections, perform permit package pre-verification against approved engineering sets, log inspection outcomes and deficiency corrective actions in iPermit/CRM, communicate real-time field updates, and support final close-out (Certificate of Completion / Occupancy) processing.';
+    }
+    if (key.indexOf('permit') !== -1) {
+      return 'Contractor (' + skillset + ', ' + acct + ') shall prepare, validate, and submit municipal permit intake packets, verify contractor license/COI/engineered stamp completeness across AHJ portals, track municipal plan-check comments through issuance, and maintain >= 98% first-pass submission accuracy.';
+    }
+    if (key.indexOf('audit') !== -1) {
+      return 'Contractor (' + skillset + ', ' + acct + ') shall audit closed permit files, parcel records, inspection photos, and billing line-items against municipal compliance checklists, flag missing stamps or exception holds, and log final Audit Pass / Exception dispositions.';
+    }
+    if (key.indexOf('invoice') !== -1) {
+      return 'Contractor (' + skillset + ', ' + acct + ') shall reconcile municipal permit & review fee schedules, validate PO / work order references, prepare client billing packets and monthly reconciliations, and maintain remittance tracking status.';
+    }
+    if (key.indexOf('mail') !== -1) {
+      return 'Contractor (' + skillset + ', ' + acct + ') shall verify municipality physical/PO Box dispatch addresses, prepare certified mail / courier manifests and enclosed check requisitions, attach carrier tracking numbers, and confirm delivery timestamps.';
+    }
+    return 'Contractor (' + skillset + ', ' + acct + ') shall perform dedicated ' + (workflowName || 'operations') + ' deliverables in accordance with Solari Staffing quality standards, SLA turnaround targets, and client operational procedures.';
+  }
+
+  function openFormalContractDocument(ctr) {
+    if (!ctr) return;
+    var esc = function (v) {
+      return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    };
+    var baseOrigin = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
+      ? (global.location.origin + '/assets/solari-logo.png')
+      : 'assets/solari-logo.png';
+    var salFmt = Number(ctr.salaryOffered || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    var stipFmt = Number(ctr.internetStipendAmount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    var scopeParagraphs = String(ctr.engagementScope || getDefaultScopeForWorkflow(ctr.workflowName || ctr.roleTitle, ctr.skillset, ctr.client))
+      .split(/\n+/)
+      .filter(Boolean)
+      .map(function (p) { return '<p style="margin:0 0 6px;">' + esc(p) + '</p>'; })
+      .join('');
+
+    var docHtml = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
+      '<title>Independent Contractor Agreement — ' + esc(ctr.candidateName) + '</title>' +
+      '<style>' +
+        '@page { size: letter; margin: 0.65in 0.72in; }' +
+        'body { font-family: Georgia, "Times New Roman", serif; color: #111827; font-size: 11pt; line-height: 1.5; margin: 0; padding: 28px 38px; background: #fff; }' +
+        '.toolbar { font-family: system-ui, sans-serif; display:flex; justify-content:space-between; align-items:center; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:10px 14px; margin-bottom:20px; }' +
+        '.btn { padding:7px 14px; border-radius:6px; border:1px solid #cbd5e1; background:#fff; cursor:pointer; font-weight:600; font-size:12.5px; }' +
+        '.btn-primary { background:#991b1b; color:#fff; border-color:#991b1b; }' +
+        '.doc-header { display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #991b1b; padding-bottom:12px; margin-bottom:18px; }' +
+        '.doc-header img { height:58px; width:auto; object-fit:contain; }' +
+        '.doc-meta { text-align:right; font-family:system-ui,sans-serif; font-size:9.5pt; color:#4b5563; }' +
+        'h1 { text-align:center; font-size:15.5pt; letter-spacing:0.06em; margin:0 0 14px; text-transform:uppercase; color:#111827; }' +
+        'h2 { font-family:system-ui,sans-serif; font-size:10.5pt; font-weight:700; text-transform:uppercase; letter-spacing:0.03em; color:#991b1b; margin:14px 0 5px; border-bottom:1px solid #e5e7eb; padding-bottom:2px; }' +
+        'p { margin:0 0 8px; text-align:justify; }' +
+        'table.comp-table { width:100%; border-collapse:collapse; margin:8px 0 12px; font-family:system-ui,sans-serif; font-size:9.8pt; }' +
+        'table.comp-table th, table.comp-table td { border:1px solid #cbd5e1; padding:7px 10px; text-align:left; }' +
+        'table.comp-table th { background:#f8fafc; font-weight:700; width:36%; color:#334155; }' +
+        '.sig-grid { display:grid; grid-template-columns:1fr 1fr; gap:28px; margin-top:26px; page-break-inside:avoid; }' +
+        '.sig-box { border:1px solid #cbd5e1; border-radius:6px; padding:14px; background:#fafafa; }' +
+        '.sig-line { border-bottom:1px solid #334155; min-height:30px; margin:16px 0 6px; font-style:italic; font-size:12pt; color:#0f172a; }' +
+        '@media print { body { padding:0; } .toolbar { display:none !important; } }' +
+      '</style></head><body>' +
+      '<div class="toolbar">' +
+        '<div><strong>SOLARI STAFFING ERP · Formal Contractor Agreement</strong> — Use Print / Save as PDF</div>' +
+        '<div style="display:flex;gap:8px;"><button class="btn btn-primary" onclick="window.print()">Print / Save as PDF</button><button class="btn" onclick="window.close()">Close</button></div>' +
+      '</div>' +
+      '<div class="doc-header">' +
+        '<img src="' + esc(baseOrigin) + '" alt="Solari Staffing" />' +
+        '<div class="doc-meta"><strong>SOLARI STAFFING PH</strong><br/>DTI Registration #8533608<br/>Effective Date: ' + esc(ctr.startDate) + '<br/>Status: ' + esc(ctr.status || 'Draft') + '</div>' +
+      '</div>' +
+      '<h1>Independent Contractor Agreement</h1>' +
+      '<p>This Independent Contractor Agreement (the &ldquo;Agreement&rdquo;) is entered into and made effective as of <strong>' + esc(ctr.startDate) + '</strong> (the &ldquo;Effective Date&rdquo;), by and between:</p>' +
+      '<table class="comp-table">' +
+        '<tr><th>Company</th><td><strong>Solari Staffing</strong>, operating in the Philippines under DTI Registration <strong>#8533608</strong></td></tr>' +
+        '<tr><th>Independent Contractor</th><td><strong>' + esc(ctr.candidateName) + '</strong> (' + esc(ctr.candidateEmail || 'On file') + ')</td></tr>' +
+        '<tr><th>Contractor Address</th><td>' + esc(ctr.contractorAddress || 'The Philippines') + '</td></tr>' +
+        '<tr><th>Assigned Client / Workflow</th><td>' + esc(ctr.client || 'Solari Staffing') + ' &mdash; <strong>' + esc(ctr.workflowName || ctr.roleTitle) + '</strong> (' + esc(ctr.skillset || 'Non-Voice') + ')</td></tr>' +
+      '</table>' +
+      '<h2>1. Engagement &amp; Scope of Services &mdash; ' + esc(ctr.roleTitle) + '</h2>' +
+      scopeParagraphs +
+      '<h2>2. Work Hours, Workspace Requirements &amp; Availability</h2>' +
+      '<p>Anticipated engagement volume is approximately <strong>40 hours per week</strong> in alignment with assigned client hours. Contractor shall maintain a quiet, distraction-free professional workspace equipped with dual monitors, a high-performance computer, reliable high-speed broadband internet, noise-canceling headset, and an operational webcam kept active during operational check-ins and conferences. Unexcused tardiness, No-Call / No-Show, or three (3) consecutive business days of unexcused absence constitutes job abandonment subject to immediate termination under Section 8.</p>' +
+      '<h2>3. Compensation &amp; Fee Schedule</h2>' +
+      '<table class="comp-table">' +
+        '<tr><th>Monthly Contractor Retainer</th><td><strong>Php ' + salFmt + ' / Month</strong> (pro-rated under No Work, No Pay; est. 40 hrs/week)</td></tr>' +
+        '<tr><th>Monthly Internet Stipend</th><td><strong>Php ' + stipFmt + ' / Month</strong>' + (ctr.includeInternetStipend === false ? ' (Not Included)' : ' (Included)') + '</td></tr>' +
+        '<tr><th>Payment Schedule &amp; Tax Responsibility</th><td>Processed bi-weekly on the 5th and 20th via Wise or authorized remittance channels. Contractor is solely responsible for applicable local and self-employment taxes.</td></tr>' +
+      '</table>' +
+      '<h2>4. Contractual Paid Time Off (PTO) &amp; Sick Leave Credits</h2>' +
+      '<p>&bull; <strong>Paid Time Off (PTO):</strong> Accrues at <strong>3.0 hours per completed billing cycle</strong> up to an annual maximum of <strong>7 days (56 hours)</strong> per calendar year (requested at least 2 weeks in advance).<br/>' +
+      '&bull; <strong>Sick Leave (SL):</strong> Accrues at <strong>1.5 hours per completed billing cycle</strong> up to an annual maximum of <strong>5 days (40 hours)</strong> per calendar year.<br/>' +
+      '&bull; <strong>Non-Carryover &amp; Non-Cashable:</strong> Accrued hours do not carry over across calendar years and carry zero cash surrender value upon separation unless mandated by law.</p>' +
+      '<h2>5. Conduct, Relationship, Intellectual Property &amp; Confidentiality</h2>' +
+      '<p><strong>Independent Contractor Status:</strong> Nothing herein creates an employer-employee relationship, partnership, or joint venture. <strong>Work Product &amp; IP:</strong> All work product created under this engagement constitutes exclusive property of Company and/or assigned Client. <strong>Non-Solicitation (12 Months):</strong> During engagement and for twelve (12) months thereafter, Contractor shall not solicit Company clients or personnel. <strong>Data Privacy Act of 2012 (RA 10173):</strong> Contractor agrees to strictly safeguard all confidential and personal data in compliance with RA 10173 indefinitely and immediately destroy or return all confidential assets upon termination.</p>' +
+      '<h2>6. Termination &amp; Governing Law</h2>' +
+      '<p>Either party may terminate this Agreement for convenience upon thirty (30) days written notice, or Company may terminate immediately for cause, SLA breach, or abandonment. This Agreement shall be governed by and construed under the laws of the <strong>Republic of the Philippines</strong>.</p>' +
+      '<div class="sig-grid">' +
+        '<div class="sig-box">' +
+          '<div style="font-family:system-ui,sans-serif;font-size:9.5pt;font-weight:700;color:#475569;">FOR SOLARI STAFFING (COMPANY)</div>' +
+          '<div class="sig-line">' + esc(ctr.companyRep || '') + '</div>' +
+          '<div><strong>' + esc(ctr.companyRep || '') + '</strong></div>' +
+          '<div style="font-size:9.5pt;color:#475569;">' + esc(ctr.companyRepTitle || 'Authorized Representative') + '</div>' +
+        '</div>' +
+        '<div class="sig-box">' +
+          '<div style="font-family:system-ui,sans-serif;font-size:9.5pt;font-weight:700;color:#475569;">INDEPENDENT CONTRACTOR</div>' +
+          '<div class="sig-line">' + esc(ctr.signedByCandidate || '__________________________') + '</div>' +
+          '<div><strong>' + esc(ctr.candidateName || '') + '</strong></div>' +
+          '<div style="font-size:9.5pt;color:#475569;">' + (ctr.signedByCandidate ? 'Electronically Signed' : 'Pending Contractor Signature') + '</div>' +
+        '</div>' +
+      '</div>' +
+      '</body></html>';
+
+    var win = null;
+    try {
+      win = global.open('', 'SolariContractPdf_' + (ctr.candidateId || 'doc'), 'width=940,height=860,resizable=yes,scrollbars=yes');
+    } catch (err) {
+      win = null;
+    }
+    if (win && !win.closed && win.document) {
+      win.document.open();
+      win.document.write(docHtml);
+      win.document.close();
+      if (win.focus) win.focus();
+      return;
+    }
+    global.print();
+  }
+
+  function openContractModal(candId, opts) {
+    var options = opts || {};
     var state = Solari.Store.getState();
     var cand = (state.candidates || []).find(function (c) { return c.id === candId; });
     if (!cand) return;
@@ -926,62 +1473,241 @@
     var existing = cand.contract || {};
     var salaryPhp = Number(existing.salaryOffered || req.salaryOffered || 32000);
     var skillset = existing.skillset || req.skillset || 'Non-Voice';
-    var stipendIncluded = existing.includeInternetStipend !== undefined ? existing.includeInternetStipend : !!req.includeInternetStipend;
-    var stipendAmt = Number(existing.internetStipendAmount || req.internetStipendAmount || 1500);
+    var stipendIncluded = existing.includeInternetStipend !== undefined ? existing.includeInternetStipend : (req.includeInternetStipend !== undefined ? !!req.includeInternetStipend : true);
+    var stipendAmt = stipendIncluded ? Number(existing.internetStipendAmount || req.internetStipendAmount || 2000) : 0;
     var startDate = existing.startDate || Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
-    var roleTitle = existing.roleTitle || req.title || 'Independent Contractor Specialist';
+    var roleTitle = existing.roleTitle || req.title || 'Final Inspections Scheduler';
     var clientName = existing.client || req.client || 'iPermit';
+    var workflowName = existing.workflowName || roleTitle;
+    var scopeText = existing.engagementScope || getDefaultScopeForWorkflow(workflowName, skillset, clientName);
+    var candAddress = existing.contractorAddress || cand.address || 'The Philippines';
     var activeEmp = Solari.Store.getActiveEmployee();
+    var repName = existing.companyRep || activeEmp.name;
+    var repTitle = existing.companyRepTitle || Solari.Store.getPrimaryEffectiveRole() || 'Authorized Signatory';
+
+    var allWfs = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : (Solari.Data.PROJECTS || []);
+    var wfPresetOpts = '<option value="Custom"' + (!allWfs.some(function (w) { return w.name === workflowName; }) ? ' selected' : '') + '>Custom / General Workflow</option>' +
+      allWfs.map(function (w) {
+        return '<option value="' + w.name.replace(/"/g, '&quot;') + '"' + (workflowName === w.name ? ' selected' : '') + '>' + w.client.replace(/</g, '&lt;') + ' · ' + w.name.replace(/</g, '&lt;') + '</option>';
+      }).join('');
 
     Solari.UI.openModal(
-      'Contractor Service Agreement · ' + cand.name,
+      'Independent Contractor Agreement · ' + cand.name,
       '<form id="form-contract" style="display:flex; flex-direction:column; gap:12px;">' +
-        '<div style="border:1px solid var(--border); border-radius:8px; padding:14px; background:var(--surface-subtle); max-height:290px; overflow-y:auto; font-size:12.5px; line-height:1.55;">' +
-          '<h3 style="margin:0 0 8px; text-align:center;">SOLARI STAFFING PH — INDEPENDENT CONTRACTOR SERVICE AGREEMENT</h3>' +
-          '<p>This Agreement is entered into between <strong>Solari Staffing PH</strong> (&ldquo;Company&rdquo;) and <strong>' + cand.name.replace(/</g, '&lt;') + '</strong> (' + (cand.email || 'candidate').replace(/</g, '&lt;') + ', &ldquo;Contractor&rdquo;), effective <strong id="ctr-view-start">' + startDate + '</strong>.</p>' +
-          '<p><strong>1. Scope &amp; Engagement:</strong> Contractor shall render dedicated <strong>' + skillset + '</strong> support services as <strong>' + roleTitle.replace(/</g, '&lt;') + '</strong> for Client <strong>' + clientName.replace(/</g, '&lt;') + '</strong>.</p>' +
-          '<p><strong>2. Service Fee Compensation:</strong> Fixed Monthly Compensation of <strong>₱' + salaryPhp.toLocaleString('en-US', { minimumFractionDigits: 2 }) + ' PHP / month</strong> (Salary basis), disbursed semi-monthly every <strong>5th and 20th</strong> of the month.' +
-            (stipendIncluded ? (' Plus Internet Connectivity Stipend of <strong>₱' + stipendAmt.toLocaleString('en-US', { minimumFractionDigits: 2 }) + ' / mo</strong>.') : '') + '</p>' +
-          '<p><strong>3. Contractual Paid Time Off (PTO) &amp; Sick Leave (SL) Fee Credits Accrual:</strong><br/>' +
-            '• <em>Paid Time Off (PTO) Accrual:</em> Contractor shall accrue PTO at a rate of <strong>3 Hours per full billing cycle worked</strong>, up to a maximum cap of <strong>7 Days per calendar year</strong>.<br/>' +
-            '• <em>Sick Leave (SL) Accrual:</em> Contractor shall accrue SL at a rate of <strong>1.5 Hours per full billing cycle worked</strong>, up to a maximum cap of <strong>5 Days per calendar year</strong>.<br/>' +
-            '• <em>Scheduling &amp; Notice:</em> PTO must be requested at least <strong>2 Weeks in advance</strong> and is subject to Company approval. Sick Leave may be used for unexpected illness or emergency health needs with immediate notification.<br/>' +
-            '• <em>Non-Monetary Cashout:</em> Accrued PTO and SL do not carry over to the following work year and hold zero cash value upon termination or expiration unless required by law.</p>' +
+        (options.targetStage === 'Offer'
+          ? '<div style="padding:8px 10px; border-radius:var(--radius-sm); background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.35); color:#92400e; font-size:12px;"><strong>Required for Offer Stage:</strong> Complete and save this Contractor Agreement template to move <strong>' + cand.name.replace(/</g, '&lt;') + '</strong> to Offer.</div>'
+          : '') +
+        '<div style="border:1px solid var(--border); border-radius:8px; padding:12px 14px; background:var(--surface-subtle); font-size:12px; line-height:1.5;">' +
+          '<strong>Contract Summary:</strong> DTI #8533608 · Effective <strong id="ctr-view-start">' + startDate + '</strong> · Account: <strong>' + clientName.replace(/</g, '&lt;') + '</strong> · Click <strong>Generate Formal PDF</strong> to preview/export the formal legal document.' +
         '</div>' +
         '<div class="grid-3">' +
-          '<div class="form-group"><label class="form-label" for="ctr-role">Role Title</label><input id="ctr-role" class="input" type="text" value="' + roleTitle.replace(/"/g, '&quot;') + '" required /></div>' +
-          '<div class="form-group"><label class="form-label" for="ctr-salary">Monthly Fee (₱ PHP)</label><input id="ctr-salary" class="input tabular" type="number" step="500" value="' + salaryPhp + '" required /></div>' +
+          '<div class="form-group"><label class="form-label" for="ctr-role">Contractor Role Title</label><input id="ctr-role" class="input" type="text" value="' + roleTitle.replace(/"/g, '&quot;') + '" required /></div>' +
+          '<div class="form-group"><label class="form-label" for="ctr-workflow">Workflow Preset</label><select id="ctr-workflow" class="select">' + wfPresetOpts + '</select></div>' +
           '<div class="form-group"><label class="form-label" for="ctr-start">Effective Date</label><input id="ctr-start" class="input" type="date" value="' + startDate + '" required /></div>' +
         '</div>' +
-        '<div class="grid-2">' +
-          '<div class="form-group"><label class="form-label" for="ctr-rep">Company Signatory</label><input id="ctr-rep" class="input" type="text" value="' + (existing.companyRep || activeEmp.name).replace(/"/g, '&quot;') + '" required /></div>' +
-          '<div class="form-group"><label class="form-label" for="ctr-sign">Candidate E-Signature (Type Full Name to Execute)</label><input id="ctr-sign" class="input" type="text" value="' + (existing.signedByCandidate || '').replace(/"/g, '&quot;') + '" placeholder="Leave blank for Pending Signature" /></div>' +
+        '<div class="form-group">' +
+          '<label class="form-label" for="ctr-scope">1. Engagement &amp; Scope of Services (Editable per Workflow)</label>' +
+          '<textarea id="ctr-scope" class="input" rows="4" required style="resize:vertical;">' + scopeText.replace(/</g, '&lt;') + '</textarea>' +
+        '</div>' +
+        '<div class="grid-3">' +
+          '<div class="form-group"><label class="form-label" for="ctr-salary">Monthly Fee (Php)</label><input id="ctr-salary" class="input tabular" type="number" step="500" value="' + salaryPhp + '" required /></div>' +
+          '<div class="form-group"><label class="form-label" for="ctr-stipend">Internet Stipend (Php/mo)</label><input id="ctr-stipend" class="input tabular" type="number" step="100" value="' + stipendAmt + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="ctr-rep">Company Signatory</label><input id="ctr-rep" class="input" type="text" value="' + repName.replace(/"/g, '&quot;') + '" required /></div>' +
+        '</div>' +
+        '<div class="grid-3">' +
+          '<div class="form-group"><label class="form-label" for="ctr-addr">Contractor Address</label><input id="ctr-addr" class="input" type="text" value="' + candAddress.replace(/"/g, '&quot;') + '" required /></div>' +
+          '<div class="form-group"><label class="form-label" for="ctr-sign">Contractor E-Signature</label><input id="ctr-sign" class="input" type="text" value="' + (existing.signedByCandidate || '').replace(/"/g, '&quot;') + '" placeholder="Type Full Name to Sign" /></div>' +
+          '<div class="form-group"><label class="form-label" for="ctr-attach">Attach Signed Copy (PDF/Doc)</label><input id="ctr-attach" class="input" type="file" accept=".pdf,.doc,.docx,image/*" /></div>' +
         '</div>' +
         '<div class="modal-actions">' +
-          '<button type="button" class="btn btn-secondary" id="ctr-print">Print / Export PDF</button>' +
+          '<button type="button" class="btn btn-secondary" id="ctr-print">Generate Formal PDF</button>' +
           '<button type="button" class="btn btn-secondary" id="ctr-cancel">Close</button>' +
-          '<button type="submit" class="btn btn-primary">Save &amp; Record Contract</button>' +
+          '<button type="submit" class="btn btn-primary">' + (options.targetStage === 'Offer' ? 'Save Contract &amp; Move to Offer' : 'Save &amp; Record Contract') + '</button>' +
         '</div>' +
       '</form>'
     );
-    document.getElementById('ctr-print').addEventListener('click', function () { global.print(); });
+
+    var wfSelect = document.getElementById('ctr-workflow');
+    if (wfSelect) {
+      wfSelect.addEventListener('change', function () {
+        var chosenWf = wfSelect.value === 'Custom' ? document.getElementById('ctr-role').value : wfSelect.value;
+        document.getElementById('ctr-scope').value = getDefaultScopeForWorkflow(chosenWf, skillset, clientName);
+      });
+    }
+
+    document.getElementById('ctr-print').addEventListener('click', function () {
+      openFormalContractDocument({
+        candidateId: cand.id,
+        candidateName: cand.name,
+        candidateEmail: cand.email,
+        contractorAddress: document.getElementById('ctr-addr').value,
+        roleTitle: document.getElementById('ctr-role').value,
+        workflowName: wfSelect && wfSelect.value !== 'Custom' ? wfSelect.value : document.getElementById('ctr-role').value,
+        engagementScope: document.getElementById('ctr-scope').value,
+        client: clientName,
+        skillset: skillset,
+        salaryOffered: Number(document.getElementById('ctr-salary').value || 0),
+        includeInternetStipend: Number(document.getElementById('ctr-stipend').value || 0) > 0,
+        internetStipendAmount: Number(document.getElementById('ctr-stipend').value || 0),
+        startDate: document.getElementById('ctr-start').value,
+        companyRep: document.getElementById('ctr-rep').value,
+        companyRepTitle: repTitle,
+        signedByCandidate: document.getElementById('ctr-sign').value,
+        status: document.getElementById('ctr-sign').value.trim() ? 'Signed' : 'Pending Signature'
+      });
+    });
+
     document.getElementById('ctr-cancel').addEventListener('click', Solari.UI.closeModal);
     document.getElementById('form-contract').addEventListener('submit', function (e) {
       e.preventDefault();
-      var ctr = Solari.Store.saveCandidateContract(cand.id, {
-        roleTitle: document.getElementById('ctr-role').value,
-        client: clientName,
-        skillset: skillset,
-        salaryOffered: document.getElementById('ctr-salary').value,
-        includeInternetStipend: stipendIncluded,
-        internetStipendAmount: stipendAmt,
-        startDate: document.getElementById('ctr-start').value,
-        companyRep: document.getElementById('ctr-rep').value,
-        signedByCandidate: document.getElementById('ctr-sign').value
+      readOptionalFileMeta(document.getElementById('ctr-attach'), function (fm) {
+        var ctr = Solari.Store.saveCandidateContract(cand.id, {
+          roleTitle: document.getElementById('ctr-role').value,
+          workflowName: wfSelect && wfSelect.value !== 'Custom' ? wfSelect.value : document.getElementById('ctr-role').value,
+          engagementScope: document.getElementById('ctr-scope').value,
+          client: clientName,
+          skillset: skillset,
+          contractorAddress: document.getElementById('ctr-addr').value,
+          salaryOffered: document.getElementById('ctr-salary').value,
+          includeInternetStipend: Number(document.getElementById('ctr-stipend').value || 0) > 0,
+          internetStipendAmount: Number(document.getElementById('ctr-stipend').value || 0),
+          startDate: document.getElementById('ctr-start').value,
+          companyRep: document.getElementById('ctr-rep').value,
+          companyRepTitle: repTitle,
+          signedByCandidate: document.getElementById('ctr-sign').value,
+          contractAttachmentName: (fm && fm.name) || existing.contractAttachmentName || '',
+          contractAttachmentData: (fm && fm.data) || existing.contractAttachmentData || '',
+          targetStage: options.targetStage || ''
+        });
+        Solari.UI.closeModal();
+        var updatedCand = (Solari.Store.getState().candidates || []).find(function (c) { return c.id === cand.id; });
+        if (updatedCand && updatedCand.stage === 'Hired' && !updatedCand.linkedEmployeeId) {
+          linkAndRedirectHiredCandidate(cand.id);
+        } else {
+          Solari.UI.showToast('Contract saved (' + (ctr ? ctr.status : 'Recorded') + ').');
+        }
       });
-      Solari.UI.closeModal();
-      Solari.UI.showToast('Contract saved (' + (ctr ? ctr.status : 'Recorded') + ').');
     });
+  }
+
+  function openScheduleDrillDownPopup(empId, existingPopupWin) {
+    var state = Solari.Store.getState();
+    var tz = state.selectedTimezone;
+    var now = Solari.Time.now();
+    var todayKey = Solari.Time.getDateKeyInZone(now, tz);
+    var emp = (state.employees || []).find(function (e) { return e.id === empId; });
+    if (!emp) return Solari.UI.showToast('Employee record not found.');
+
+    var isSupUp = Solari.Store.isSupervisorOrUp();
+    var isMgrUp = Solari.Store.isManagerOrUp();
+    var escHtml = function (v) {
+      return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    };
+
+    var scheds = (state.schedules || []).filter(function (s) { return s.employeeId === emp.id; }).slice().sort(function (a, b) {
+      return String(b.dateKey || '').localeCompare(String(a.dateKey || ''));
+    });
+    var shifts = (state.shifts || []).filter(function (sh) { return sh.employeeId === emp.id; }).slice().sort(function (a, b) {
+      return b.clockInMs - a.clockInMs;
+    });
+
+    var schedRows = scheds.map(function (sc) {
+      var st = Solari.Time.computeScheduleCellStatus(emp, sc, sc.dateKey, state.shifts, state.ptoRequests, todayKey, now, tz);
+      var winStr = sc.flexible ? ('Flex · ' + (sc.targetHours || 8) + ' ' + (sc.targetUnit || 'hrs/day')) : (sc.start + ' – ' + sc.end);
+      var acts = [];
+      if (isSupUp) acts.push('<button type="button" class="act-btn" onclick="popupBridge(\'copySchedule\',\'' + escHtml(sc.id) + '\')">Copy</button>');
+      if (isMgrUp) acts.push('<button type="button" class="act-btn" onclick="popupBridge(\'editSchedule\',\'' + escHtml(sc.id) + '\')">Edit</button>');
+      if (isMgrUp) acts.push('<button type="button" class="act-btn act-danger" onclick="popupBridge(\'deleteSchedule\',\'' + escHtml(sc.id) + '\')">Del</button>');
+      return '<tr data-row-month="' + escHtml(String(sc.dateKey || '').slice(0, 7)) + '" data-row-status="' + escHtml(st.label) + '">' +
+        '<td>' + escHtml(sc.dateKey) + '</td>' +
+        '<td><strong>' + escHtml(winStr) + '</strong></td>' +
+        '<td>' + escHtml(sc.timezone || 'General') + '</td>' +
+        '<td>' + escHtml(sc.workflow || '—') + '</td>' +
+        '<td><span class="pill">' + escHtml(st.label) + '</span></td>' +
+        '<td style="white-space:nowrap;">' + (acts.join(' ') || '—') + '</td>' +
+      '</tr>';
+    }).join('');
+
+    var shiftRows = shifts.map(function (sh) {
+      var m = Solari.Time.getShiftMetrics(sh, now);
+      var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
+      var pProj = sh.segments && sh.segments[0] ? Solari.Store.getProjectById(sh.segments[0].projectId) : Solari.Data.PROJECTS[0];
+      var sActs = ['<button type="button" class="act-btn" onclick="popupBridge(\'requestMod\',\'' + escHtml(sh.id) + '\')">Req Mod</button>'];
+      if (isSupUp && (sh.approvalStatus || 'Pending') !== 'Approved') {
+        sActs.unshift('<button type="button" class="act-btn act-ok" onclick="popupBridge(\'approveShift\',\'' + escHtml(sh.id) + '\')">Approve</button>');
+      }
+      if (isMgrUp) sActs.push('<button type="button" class="act-btn" onclick="popupBridge(\'editShift\',\'' + escHtml(sh.id) + '\')">Edit</button>');
+      return '<tr data-row-month="' + escHtml(String(dk || '').slice(0, 7)) + '" data-row-status="' + escHtml(sh.approvalStatus || 'Pending') + '">' +
+        '<td>' + escHtml(dk) + '</td>' +
+        '<td>' + escHtml(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + ' → ' + (sh.clockOutMs ? escHtml(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : 'Active') + '</td>' +
+        '<td>' + escHtml((pProj ? pProj.client + ' · ' + pProj.name : 'Workflow')) + '</td>' +
+        '<td>' + escHtml(Solari.Time.formatDuration(m.netWorkedMs, false)) + '</td>' +
+        '<td>' + escHtml(Solari.Time.formatDuration(m.billableMs, false)) + '</td>' +
+        '<td><span class="pill">' + escHtml(sh.approvalStatus || 'Pending') + '</span></td>' +
+        '<td style="white-space:nowrap;">' + sActs.join(' ') + '</td>' +
+      '</tr>';
+    }).join('');
+
+    var monthsSet = {};
+    scheds.forEach(function (sc) { if (sc.dateKey) monthsSet[sc.dateKey.slice(0, 7)] = true; });
+    shifts.forEach(function (sh) { monthsSet[Solari.Time.getDateKeyInZone(sh.clockInMs, tz).slice(0, 7)] = true; });
+    var monthOpts = '<option value="">All Months</option>' + Object.keys(monthsSet).sort().reverse().map(function (mk) {
+      return '<option value="' + escHtml(mk) + '">' + escHtml(mk) + '</option>';
+    }).join('');
+
+    var bodyInner =
+      '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">' +
+        '<div><h2 style="margin:0;">Interactive Schedule &amp; Timeclock Drill-Down · ' + escHtml(emp.name) + '</h2>' +
+        '<div style="color:#64748b; font-size:13px;">ID: ' + escHtml(emp.employeeId) + ' · Client: ' + escHtml(emp.assignedClient || 'iPermit') + ' · TZ View: ' + escHtml(tz) + '</div></div>' +
+        '<div class="popup-filter-bar" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+          '<select id="dd-month-filter" class="act-select" onchange="filterDrillRows()">' + monthOpts + '</select>' +
+          '<select id="dd-status-filter" class="act-select" onchange="filterDrillRows()"><option value="">All Statuses</option><option value="Approved">Approved</option><option value="Pending">Pending</option><option value="On Time">On Time</option><option value="Late">Late</option><option value="Missed">Missed</option></select>' +
+          (isSupUp ? '<button type="button" class="act-btn act-primary" onclick="popupBridge(\'addSchedule\',\'' + escHtml(emp.id) + '\')">+ Add Schedule</button>' : '') +
+          '<button type="button" class="act-btn" onclick="popupBridge(\'exportEmpCsv\',\'' + escHtml(emp.id) + '\')">Export CSV</button>' +
+          '<button type="button" class="act-btn" onclick="popupBridge(\'refresh\',\'' + escHtml(emp.id) + '\')">Refresh</button>' +
+        '</div>' +
+      '</div>' +
+      '<div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">' +
+        '<div class="box"><h3>Assigned Schedules (' + scheds.length + ')</h3>' +
+          '<table><thead><tr><th>Date</th><th>Window</th><th>TZ</th><th>Workflow</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
+            (schedRows || '<tr><td colspan="6">No schedules assigned yet.</td></tr>') +
+          '</tbody></table>' +
+        '</div>' +
+        '<div class="box"><h3>Logged Timeclocks (' + shifts.length + ')</h3>' +
+          '<table><thead><tr><th>Date</th><th>Clock In / Out</th><th>Workflow</th><th>Net</th><th>Billable</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
+            (shiftRows || '<tr><td colspan="7">No timeclock entries recorded yet.</td></tr>') +
+          '</tbody></table>' +
+        '</div>' +
+      '</div>';
+
+    var bridgeScript = '<script>' +
+      'function popupBridge(fn, arg){ if(window.opener && window.opener.Solari && window.opener.Solari.PopupBridge && typeof window.opener.Solari.PopupBridge[fn]==="function"){ window.opener.Solari.PopupBridge[fn](arg, "' + escHtml(emp.id) + '", window); } else { alert("Main Solari ERP tab must remain open for interactive actions."); } }' +
+      'function filterDrillRows(){ var m=(document.getElementById("dd-month-filter")||{}).value||""; var s=((document.getElementById("dd-status-filter")||{}).value||"").toLowerCase(); document.querySelectorAll("tbody tr[data-row-month]").forEach(function(tr){ var rm=tr.getAttribute("data-row-month")||""; var rs=(tr.getAttribute("data-row-status")||"").toLowerCase(); var ok=(!m||rm===m)&&(!s||rs.indexOf(s)!==-1); tr.style.display=ok?"":"none"; }); }' +
+      '<\/script>';
+
+    var fullHtml = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Schedule &amp; Timeclock Drill-Down — ' + escHtml(emp.name) + '</title>' +
+      '<style>body{font-family:system-ui,-apple-system,sans-serif;margin:20px;color:#0f172a;background:#f8fafc;} .box{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px;overflow:auto;} h3{margin:0 0 10px;font-size:15px;} table{width:100%;border-collapse:collapse;font-size:12px;} th,td{padding:7px 8px;border-bottom:1px solid #e2e8f0;text-align:left;} th{background:#f1f5f9;font-size:11px;text-transform:uppercase;color:#475569;} .pill{display:inline-block;padding:2px 8px;border-radius:999px;background:#e0e7ff;color:#3730a3;font-size:10.5px;font-weight:600;} .act-btn,.act-select{padding:4px 8px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;cursor:pointer;font-size:11.5px;font-weight:600;} .act-primary{background:#4f46e5;color:#fff;border-color:#4f46e5;} .act-ok{background:#ecfdf5;color:#047857;border-color:#a7f3d0;} .act-danger{color:#b91c1c;border-color:#fecaca;} @media print{.popup-filter-bar,.top-controls{display:none!important;}} @media (max-width:960px){div[style*="grid-template-columns:1fr 1fr"]{grid-template-columns:1fr!important;}}</style>' +
+      '</head><body>' +
+      '<div class="top-controls" style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:10px;"><button onclick="window.print()" class="act-btn">Print / PDF</button><button onclick="window.close()" class="act-btn act-primary">Close Window</button></div>' +
+      bodyInner + bridgeScript + '</body></html>';
+
+    var popup = existingPopupWin || null;
+    if (!popup || popup.closed) {
+      try {
+        popup = global.open('', 'SolariSchedDrill_' + emp.id, 'width=1240,height=780,resizable=yes,scrollbars=yes');
+      } catch (err) {
+        popup = null;
+      }
+    }
+    if (popup && !popup.closed && popup.document) {
+      popup.document.open();
+      popup.document.write(fullHtml);
+      popup.document.close();
+      if (popup.focus) popup.focus();
+      return true;
+    }
+    Solari.UI.openModal('Schedule & Timeclock Drill-Down · ' + emp.name, '<div class="table-wrap">' + bodyInner + '</div>');
+    return false;
   }
 
   function openCrmDealModal() {
@@ -1035,7 +1761,10 @@
             }).join('') +
           '</select></div>' +
         '</div>' +
-        '<div class="form-group"><label class="form-label" for="cp-sub">Operations Scope / Subtitle</label><input id="cp-sub" class="input" type="text" value="' + (existing ? (existing.subtitle || '') : '') + '" placeholder="e.g., Claims Verification &amp; Patient Support" /></div>' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="cp-sub">Workflow Name</label><input id="cp-sub" class="input" type="text" value="' + (existing ? (existing.subtitle || '') : '') + '" placeholder="e.g., Final Inspection" /></div>' +
+          '<div class="form-group"><label class="form-label" for="cp-ftes">Contracted FTEs' + (isEdit ? ' (Initial)' : '') + '</label><input id="cp-ftes" class="input tabular" type="number" min="0" step="1" value="' + (existing ? Number(existing.contractedFtes || 0) : 1) + '" /></div>' +
+        '</div>' +
         '<div class="grid-3">' +
           '<div class="form-group"><label class="form-label" for="cp-rate">Default Rate ($USD/hr)</label><input id="cp-rate" class="input tabular" type="number" step="0.5" min="0" value="' + (existing ? Number(existing.defaultRate || 0) : 15) + '" /></div>' +
           '<div class="form-group"><label class="form-label" for="cp-health">Account Health</label><select id="cp-health" class="select">' +
@@ -1057,10 +1786,13 @@
     document.getElementById('cp-cancel').addEventListener('click', Solari.UI.closeModal);
     document.getElementById('form-client-profile').addEventListener('submit', function (e) {
       e.preventDefault();
+      var wfNameVal = document.getElementById('cp-sub').value.trim();
       var payload = {
         name: document.getElementById('cp-name').value.trim(),
         status: document.getElementById('cp-status').value,
-        subtitle: document.getElementById('cp-sub').value.trim(),
+        subtitle: wfNameVal,
+        workflowName: wfNameVal,
+        contractedFtes: Number((document.getElementById('cp-ftes') || {}).value || 0),
         defaultBillable: document.getElementById('cp-status').value !== 'Internal',
         defaultRate: Number(document.getElementById('cp-rate').value) || 0,
         health: document.getElementById('cp-health').value,
@@ -1082,12 +1814,13 @@
 
   function openClientWorkflowModal(clientName) {
     Solari.UI.openModal(
-      'Add Workflow · ' + clientName,
+      'Add Additional Workflow · ' + clientName,
       '<form id="form-client-wf" style="display:flex; flex-direction:column; gap:12px;">' +
         '<div class="form-group"><label class="form-label" for="cwf-name">Workflow Name</label><input id="cwf-name" class="input" type="text" required placeholder="e.g., Claims Quality Audit" /></div>' +
-        '<div class="grid-2">' +
+        '<div class="grid-3">' +
           '<div class="form-group"><label class="form-label" for="cwf-billable">Billing Mode</label><select id="cwf-billable" class="select"><option value="true" selected>Billable</option><option value="false">Internal / Non-Billable</option></select></div>' +
           '<div class="form-group"><label class="form-label" for="cwf-rate">Client Hourly Rate ($USD)</label><input id="cwf-rate" class="input tabular" type="number" step="0.5" min="0" value="15" /></div>' +
+          '<div class="form-group"><label class="form-label" for="cwf-ftes">Contracted FTEs</label><input id="cwf-ftes" class="input tabular" type="number" step="1" min="0" value="1" /></div>' +
         '</div>' +
         '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="cwf-cancel">Cancel</button><button type="submit" class="btn btn-primary">Add Workflow</button></div>' +
       '</form>'
@@ -1097,10 +1830,11 @@
       e.preventDefault();
       var wf = Solari.Store.addCustomWorkflow(clientName, document.getElementById('cwf-name').value.trim(), {
         billable: document.getElementById('cwf-billable').value === 'true',
-        rate: Number(document.getElementById('cwf-rate').value) || 0
+        rate: Number(document.getElementById('cwf-rate').value) || 0,
+        contractedFtes: Number((document.getElementById('cwf-ftes') || {}).value || 0)
       });
       Solari.UI.closeModal();
-      if (wf) Solari.UI.showToast('Added workflow "' + wf.name + '" to ' + clientName + '.');
+      if (wf) Solari.UI.showToast('Added workflow "' + wf.name + '" (' + (wf.contractedFtes || 0) + ' FTEs) to ' + clientName + '.');
     });
   }
 
@@ -1111,11 +1845,12 @@
       'Edit Workflow · ' + wf.client,
       '<form id="form-edit-client-wf" style="display:flex; flex-direction:column; gap:12px;">' +
         '<div class="form-group"><label class="form-label" for="ecwf-name">Workflow Name</label><input id="ecwf-name" class="input" type="text" required value="' + wf.name.replace(/"/g, '&quot;') + '" /></div>' +
-        '<div class="grid-2">' +
+        '<div class="grid-3">' +
           '<div class="form-group"><label class="form-label" for="ecwf-billable">Billing Mode</label><select id="ecwf-billable" class="select"><option value="true"' + (wf.defaultBillable ? ' selected' : '') + '>Billable</option><option value="false"' + (!wf.defaultBillable ? ' selected' : '') + '>Internal / Non-Billable</option></select></div>' +
-          '<div class="form-group"><label class="form-label" for="ecwf-rate">Workflow Hourly Rate ($USD)</label><input id="ecwf-rate" class="input tabular" type="number" step="0.5" min="0" value="' + Number(wf.rate || 0) + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="ecwf-rate">Hourly Rate ($USD)</label><input id="ecwf-rate" class="input tabular" type="number" step="0.5" min="0" value="' + Number(wf.rate || 0) + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="ecwf-ftes">Contracted FTEs</label><input id="ecwf-ftes" class="input tabular" type="number" step="1" min="0" value="' + Number(wf.contractedFtes || 0) + '" /></div>' +
         '</div>' +
-        '<div style="font-size:12px; color:var(--text-muted);">Updating the hourly rate here recalculates linked Hourly Timesheet Billables immediately.</div>' +
+        '<div style="font-size:12px; color:var(--text-muted);">Updating the hourly rate and contracted FTEs recalculates Client Profiles and Billables immediately.</div>' +
         '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="ecwf-cancel">Cancel</button><button type="submit" class="btn btn-primary">Save Workflow</button></div>' +
       '</form>'
     );
@@ -1125,11 +1860,140 @@
       var updated = Solari.Store.updateWorkflow(wfId, {
         name: document.getElementById('ecwf-name').value.trim(),
         defaultBillable: document.getElementById('ecwf-billable').value === 'true',
-        rate: Number(document.getElementById('ecwf-rate').value) || 0
+        rate: Number(document.getElementById('ecwf-rate').value) || 0,
+        contractedFtes: Number((document.getElementById('ecwf-ftes') || {}).value || 0)
       });
       Solari.UI.closeModal();
-      if (updated) Solari.UI.showToast('Updated workflow "' + updated.name + '" ($' + Number(updated.rate || 0).toFixed(2) + '/hr).');
+      if (updated) Solari.UI.showToast('Updated workflow "' + updated.name + '" (' + (updated.contractedFtes || 0) + ' FTEs · $' + Number(updated.rate || 0).toFixed(2) + '/hr).');
     });
+  }
+
+  function openBillablesInvoiceWindow(monthKey, clientName) {
+    var state = Solari.Store.getState();
+    var appRec = (state.monthlyBillableApprovals || {})[monthKey + '::' + clientName];
+    if (!appRec || appRec.status !== 'Approved') {
+      return Solari.UI.showToast('Admin or CEO sign-off is required before generating this invoice.');
+    }
+    var invData = Solari.Views.Clients.computeMonthlyInvoiceData(state, monthKey, clientName);
+    var clientObj = (Solari.Store.getClients ? Solari.Store.getClients() : []).find(function (c) { return c.name === clientName; }) || {};
+    var esc = function (v) {
+      return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    };
+    var logoUrl = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
+      ? (global.location.origin + '/assets/solari-logo.png')
+      : 'assets/solari-logo.png';
+    var todayStr = Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
+
+    var weekTotals = {};
+    invData.weeks.forEach(function (wk) { weekTotals[wk] = 0; });
+    var pivotRows = invData.workflows.map(function (wf) {
+      var cells = invData.weeks.map(function (wk) {
+        var h = wf.weeks[wk] || 0;
+        weekTotals[wk] += h;
+        return '<td class="num">' + h.toFixed(2) + '</td>';
+      }).join('');
+      return '<tr><td><strong>' + esc(wf.name) + '</strong></td>' + cells +
+        '<td class="num"><strong>' + wf.totalAuthorizedHours.toFixed(2) + '</strong></td>' +
+        '<td class="num">$' + Number(wf.amountUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</td></tr>';
+    }).join('');
+    var pivotTotalRow = '<tr class="total-row"><td><strong>Grand Total</strong></td>' +
+      invData.weeks.map(function (wk) { return '<td class="num"><strong>' + weekTotals[wk].toFixed(2) + '</strong></td>'; }).join('') +
+      '<td class="num"><strong>' + invData.totalAuthorizedHours.toFixed(2) + '</strong></td>' +
+      '<td class="num"><strong>$' + invData.totalInvoiceUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</strong></td></tr>';
+
+    var detailRowsHtml = invData.detailRows.map(function (r) {
+      return '<tr>' +
+        '<td>' + esc(r.name) + '</td>' +
+        '<td>' + esc(r.workflow) + '</td>' +
+        '<td>' + esc(r.client) + '</td>' +
+        '<td>' + esc(r.role) + '</td>' +
+        '<td class="num">' + esc(r.weekOf) + '</td>' +
+        '<td>' + esc(r.monthLabel) + '</td>' +
+        '<td class="num">' + r.regHrs.toFixed(2) + '</td>' +
+        '<td class="num">' + r.otHrs.toFixed(2) + '</td>' +
+        '<td class="num">' + r.slHrs.toFixed(2) + '</td>' +
+        '<td class="num">' + r.ptoHrs.toFixed(2) + '</td>' +
+        '<td class="num"><strong>' + r.authorizedHrs.toFixed(2) + '</strong></td>' +
+        '<td class="num"><strong>$' + r.amountUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</strong></td>' +
+      '</tr>';
+    }).join('');
+
+    var invHtml = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
+      '<title>Monthly Billables Invoice — ' + esc(clientName) + ' (' + esc(invData.monthLabel) + ')</title>' +
+      '<style>' +
+        '@page { size: landscape letter; margin: 0.45in; }' +
+        'body { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; color:#0f172a; margin:0; padding:22px; background:#fff; font-size:11px; }' +
+        '.toolbar { display:flex; justify-content:space-between; align-items:center; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:10px 14px; margin-bottom:16px; }' +
+        '.btn { padding:7px 14px; border-radius:6px; border:1px solid #cbd5e1; background:#fff; cursor:pointer; font-weight:600; font-size:12px; }' +
+        '.btn-primary { background:#991b1b; color:#fff; border-color:#991b1b; }' +
+        '.inv-head { display:flex; justify-content:space-between; align-items:flex-start; border-bottom:3px solid #991b1b; padding-bottom:12px; margin-bottom:14px; }' +
+        '.inv-head img { height:54px; width:auto; object-fit:contain; }' +
+        '.inv-meta-box { text-align:right; }' +
+        '.inv-title { font-size:20px; font-weight:800; color:#991b1b; letter-spacing:0.04em; margin:0 0 4px; }' +
+        '.summary-strip { display:grid; grid-template-columns: repeat(4, 1fr); gap:10px; margin-bottom:16px; }' +
+        '.sum-card { border:1px solid #cbd5e1; border-radius:6px; padding:8px 10px; background:#f8fafc; }' +
+        '.sum-lbl { font-size:9.5px; text-transform:uppercase; color:#64748b; font-weight:700; }' +
+        '.sum-val { font-size:15px; font-weight:800; color:#0f172a; margin-top:2px; }' +
+        'h3 { font-size:12px; text-transform:uppercase; letter-spacing:0.04em; color:#991b1b; margin:14px 0 6px; border-bottom:1px solid #e2e8f0; padding-bottom:3px; }' +
+        'table { width:100%; border-collapse:collapse; margin-bottom:14px; }' +
+        'th, td { border:1px solid #cbd5e1; padding:5px 7px; text-align:left; }' +
+        'th { background:#f1f5f9; font-weight:700; font-size:10px; text-transform:uppercase; color:#334155; }' +
+        '.num { text-align:right; font-variant-numeric:tabular-nums; }' +
+        '.total-row { background:#fef2f2; }' +
+        '.signoff-box { display:flex; justify-content:space-between; align-items:center; border:1px solid #bbf7d0; background:#f0fdf4; border-radius:8px; padding:10px 14px; margin-top:10px; font-size:11px; }' +
+        '@media print { body{padding:0;} .toolbar{display:none!important;} }' +
+      '</style></head><body>' +
+      '<div class="toolbar">' +
+        '<div><strong>SOLARI STAFFING ERP · Formal Monthly Invoice &amp; Billable Hours</strong></div>' +
+        '<div style="display:flex;gap:8px;"><button class="btn btn-primary" onclick="window.print()">Print / Save Formal PDF</button><button class="btn" onclick="window.close()">Close</button></div>' +
+      '</div>' +
+      '<div class="inv-head">' +
+        '<div><img src="' + esc(logoUrl) + '" alt="Solari Staffing" />' +
+          '<div style="margin-top:6px; color:#334155;"><strong>Bill To:</strong> ' + esc(clientName) + (clientObj.billingContact ? (' (' + esc(clientObj.billingContact) + ')') : '') + '<br/>Account Owner: ' + esc(clientObj.accountOwner || 'Jordan Alvarez') + '</div>' +
+        '</div>' +
+        '<div class="inv-meta-box">' +
+          '<div class="inv-title">INVOICE · ' + esc(appRec.invoiceNumber || 'APPROVED') + '</div>' +
+          '<div><strong>Billing Month:</strong> ' + esc(invData.monthLabel) + ' (' + esc(invData.monthKey) + ')</div>' +
+          '<div><strong>Issue Date:</strong> ' + esc(todayStr) + '</div>' +
+          '<div><strong>Terms:</strong> Net 15 · Monthly Cap 40h/user (Excess Manager-Verified)</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="summary-strip">' +
+        '<div class="sum-card"><div class="sum-lbl">Contracted Billed Hours (40h/user)</div><div class="sum-val">' + invData.contractedBilledHours.toFixed(2) + ' hrs</div></div>' +
+        '<div class="sum-card"><div class="sum-lbl">Authorized Billable Hours</div><div class="sum-val">' + invData.totalAuthorizedHours.toFixed(2) + ' hrs</div></div>' +
+        '<div class="sum-card"><div class="sum-lbl">Project Credit</div><div class="sum-val">' + invData.projectCreditHours.toFixed(2) + ' hrs</div></div>' +
+        '<div class="sum-card"><div class="sum-lbl">Total Amount Due (USD)</div><div class="sum-val" style="color:#991b1b;">$' + invData.totalInvoiceUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</div></div>' +
+      '</div>' +
+      '<h3>Workflow (Department) Summary by Week Of</h3>' +
+      '<table><thead><tr><th>Workflow (Department)</th>' +
+        invData.weeks.map(function (wk) { return '<th class="num">' + esc(wk) + '</th>'; }).join('') +
+        '<th class="num">Department Total</th><th class="num">Total USD</th></tr></thead>' +
+        '<tbody>' + pivotRows + pivotTotalRow + '</tbody></table>' +
+      '<h3>Detailed Monthly Billable Hours Breakdown</h3>' +
+      '<table><thead><tr><th>Name</th><th>Department (Workflow)</th><th>Client</th><th>Role</th><th class="num">Week Of</th><th>Month</th><th class="num">REG HRS</th><th class="num">OT</th><th class="num">SL</th><th class="num">PTO</th><th class="num">Total Billable</th><th class="num">Amount USD</th></tr></thead>' +
+        '<tbody>' + (detailRowsHtml || '<tr><td colspan="12">No billable entries.</td></tr>') + '</tbody></table>' +
+      '<div class="signoff-box">' +
+        '<div><strong>Executive Approval Verified:</strong> Signed off by <strong>' + esc(appRec.approvedBy || 'Admin/CEO') + ' (' + esc(appRec.approvedRole || 'CEO') + ')</strong>' +
+          (appRec.requestedBy ? (' · Requested by ' + esc(appRec.requestedBy)) : '') + '</div>' +
+        '<div><strong>Note:</strong> ' + esc(appRec.note || 'Approved for billing release') + '</div>' +
+      '</div>' +
+      '</body></html>';
+
+    var invWin = null;
+    try {
+      invWin = global.open('', 'SolariInvoice_' + monthKey + '_' + clientName.replace(/\W+/g, ''), 'width=1260,height=840,resizable=yes,scrollbars=yes');
+    } catch (e) {
+      invWin = null;
+    }
+    if (invWin && !invWin.closed && invWin.document) {
+      invWin.document.open();
+      invWin.document.write(invHtml);
+      invWin.document.close();
+      if (invWin.focus) invWin.focus();
+      return true;
+    }
+    global.print();
+    return false;
   }
 
   function openCrmStageModal() {
@@ -1366,7 +2230,7 @@
         ? (sched.flexible ? ('Flex ' + (sched.targetHours || 8) + 'h') : (sched.start + '-' + sched.end))
         : ((emp.scheduledStart || '09:00') + ' Scheduled');
       var workedHrs = m.netWorkedMs / 3600000;
-      var overtimeHrs = 0; // No OT recorded; billing capped at 8h per user/day
+      var overtimeHrs = Math.max(0, workedHrs - 8);
       return [
         emp.employeeId || emp.id,
         emp.name,
@@ -1459,6 +2323,15 @@
       Solari.UI.renderAll();
     } else if (action === 'open-announcement-modal') {
       openAnnouncementModal();
+    } else if (action === 'open-edit-announcement-modal') {
+      openAnnouncementModal(target.dataset.annId);
+    } else if (action === 'delete-announcement') {
+      Solari.Store.deleteAnnouncement(target.dataset.annId);
+      Solari.UI.showToast('Announcement deleted.');
+    } else if (action === 'sync-live-now') {
+      Solari.Store.fetchCloudState({ forceRender: true }).then(function () {
+        Solari.UI.showToast('Synced live status.');
+      });
     } else if (action === 'wfm-sched-mode') {
       Solari.Views.WFM.setScheduleMode(target.dataset.mode);
       Solari.UI.renderAll();
@@ -1472,6 +2345,26 @@
     } else if (action === 'wfm-sched-next') {
       Solari.Views.WFM.shiftScheduleOffset(7);
       Solari.UI.renderAll();
+    } else if (action === 'wfm-sched-drill') {
+      openScheduleDrillDownPopup(target.dataset.empId);
+    } else if (action === 'wfm-sched-drill-clear') {
+      Solari.Views.WFM.setScheduleEmployeeFilter('');
+      Solari.UI.renderAll();
+    } else if (action === 'wfm-sched-copy') {
+      if (Solari.Views.WFM && Solari.Views.WFM.setCopiedScheduleId) {
+        Solari.Views.WFM.setCopiedScheduleId(target.dataset.schedId);
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Schedule copied. Click Paste on any day cell or drag shifts to move.');
+      }
+    } else if (action === 'wfm-sched-paste') {
+      var copiedId = Solari.Views.WFM && Solari.Views.WFM.getCopiedScheduleId ? Solari.Views.WFM.getCopiedScheduleId() : '';
+      var pasteRes = Solari.Store.copyPasteScheduleEntry(copiedId, target.dataset.dateKey, target.dataset.empId || '');
+      Solari.UI.showToast(pasteRes.ok ? ('Pasted shift onto ' + target.dataset.dateKey + '.') : pasteRes.error);
+    } else if (action === 'wfm-sched-clear-copy') {
+      if (Solari.Views.WFM && Solari.Views.WFM.setCopiedScheduleId) {
+        Solari.Views.WFM.setCopiedScheduleId('');
+        Solari.UI.renderAll();
+      }
     } else if (action === 'open-swap-modal') {
       openSwapModal({ schedId: target.dataset.schedId, dateKey: target.dataset.dateKey, empId: target.dataset.empId });
     } else if (action === 'swap-approve') {
@@ -1482,6 +2375,28 @@
       Solari.UI.showToast('Schedule swap / coverage declined.');
     } else if (action === 'open-schedule-modal') {
       openScheduleModal();
+    } else if (action === 'open-edit-schedule-modal') {
+      openScheduleModal(target.dataset.schedId);
+    } else if (action === 'delete-schedule') {
+      if (!Solari.Store.isManagerOrUp()) return Solari.UI.showToast('Only Managers and up can delete schedules.');
+      Solari.Store.deleteScheduleShift(target.dataset.schedId);
+      Solari.UI.showToast('Schedule deleted.');
+    } else if (action === 'open-edit-shift-modal') {
+      openEditShiftModal(target.dataset.shiftId);
+    } else if (action === 'open-timeclock-mod-modal') {
+      openTimeclockModModal(target.dataset.shiftId);
+    } else if (action === 'open-billable-signoff-modal') {
+      openBillableSignOffModal(target.dataset.shiftId);
+    } else if (action === 'open-payroll-dispute-modal') {
+      openPayrollDisputeModal();
+    } else if (action === 'open-dispute-review-modal') {
+      openDisputeReviewModal(target.dataset.disputeId);
+    } else if (action === 'mod-approve') {
+      var modAppRes = Solari.Store.resolveTimeclockModification(target.dataset.modId, 'Approved', 'Approved & applied to timesheet');
+      Solari.UI.showToast(modAppRes.ok ? 'Timecard correction approved & applied.' : modAppRes.error);
+    } else if (action === 'mod-decline') {
+      var modDecRes = Solari.Store.resolveTimeclockModification(target.dataset.modId, 'Declined', 'Declined by Manager');
+      Solari.UI.showToast(modDecRes.ok ? 'Timecard correction declined.' : modDecRes.error);
     } else if (action === 'ts-approve') {
       Solari.Store.setShiftApprovalStatus(target.dataset.shiftId, 'Approved');
       Solari.UI.showToast('Timesheet approved.');
@@ -1566,8 +2481,35 @@
       if (Solari.Store.deleteCandidate(target.dataset.candId)) {
         Solari.UI.showToast('Candidate removed from ATS.');
       }
+    } else if (action === 'open-exam-modal') {
+      openExamModal(target.dataset.candId);
+    } else if (action === 'cand-approve-exam') {
+      Solari.Store.reviewCandidateExam(target.dataset.candId, 'Approved');
+      Solari.UI.showToast('Candidate exam approved.');
+    } else if (action === 'cand-reject-exam') {
+      Solari.Store.reviewCandidateExam(target.dataset.candId, 'Rejected');
+      Solari.UI.showToast('Candidate exam rejected.');
     } else if (action === 'open-contract-modal') {
       openContractModal(target.dataset.candId);
+    } else if (action === 'onboard-hired-cand') {
+      linkAndRedirectHiredCandidate(target.dataset.candId);
+    } else if (action === 'emp-remove-att') {
+      var attEmp = Solari.Store.getState().employees.find(function (e) { return e.id === target.dataset.empId; });
+      if (attEmp && Array.isArray(attEmp.requirementAttachments)) {
+        var nextAtts = attEmp.requirementAttachments.slice();
+        nextAtts.splice(Number(target.dataset.attIdx) || 0, 1);
+        Solari.Store.updateEmployeeOverview(attEmp.id, { requirementAttachments: nextAtts });
+        Solari.UI.showToast('Removed requirement attachment.');
+      }
+    } else if (action === 'ob-remove-att') {
+      var draftNow = (Solari.Views.Employees.getOnboardDraft && Solari.Views.Employees.getOnboardDraft()) || {};
+      var dAtts = Array.isArray(draftNow.requirementAttachments) ? draftNow.requirementAttachments.slice() : [];
+      dAtts.splice(Number(target.dataset.attIdx) || 0, 1);
+      Solari.Views.Employees.updateOnboardDraft('requirementAttachments', dAtts);
+      Solari.UI.renderAll();
+    } else if (action === 'ob-clear-draft') {
+      Solari.Views.Employees.clearOnboardDraft();
+      Solari.UI.renderAll();
     } else if (action === 'crm-mode') {
       Solari.Views.Clients.setCrmMode(target.dataset.mode);
       Solari.UI.renderAll();
@@ -1608,12 +2550,34 @@
         Solari.Views.WFM.setEmployeeFilter(target.dataset.empId || 'All');
       }
       Solari.UI.setView('wfm-timesheets');
+    } else if (action === 'cp-open-wo') {
+      if (Solari.Views.Clients && typeof Solari.Views.Clients.selectWorkorder === 'function') {
+        Solari.Views.Clients.selectWorkorder(target.dataset.woId || '');
+      }
+      Solari.UI.setView('client-workorders');
+    } else if (action === 'bill-approve-excess') {
+      var exRes = Solari.Store.approveMonthlyExcessHours(target.dataset.monthKey, target.dataset.empId, Number(target.dataset.hours || 0));
+      Solari.UI.showToast(exRes.ok ? 'Manager approved excess hours (>40h/month).' : exRes.error);
+    } else if (action === 'bill-revoke-excess') {
+      var rvRes = Solari.Store.revokeMonthlyExcessHours(target.dataset.monthKey, target.dataset.empId);
+      Solari.UI.showToast(rvRes.ok ? 'Excess hours approval revoked.' : rvRes.error);
+    } else if (action === 'bill-request-signoff') {
+      var reqInvRes = Solari.Store.requestMonthlyBillableSignOff(target.dataset.monthKey, target.dataset.clientName);
+      Solari.UI.showToast(reqInvRes.ok ? 'Requested Admin / CEO sign-off for ' + target.dataset.clientName + ' (' + target.dataset.monthKey + ').' : reqInvRes.error);
+    } else if (action === 'bill-admin-signoff') {
+      var signRes = Solari.Store.signOffMonthlyBillable(target.dataset.monthKey, target.dataset.clientName, target.dataset.decision || 'Approved');
+      Solari.UI.showToast(signRes.ok ? ('Monthly billables signed off (' + (signRes.record && signRes.record.invoiceNumber) + ') — Generate Invoice unlocked.') : signRes.error);
+    } else if (action === 'generate-billables-invoice') {
+      openBillablesInvoiceWindow(target.dataset.monthKey, target.dataset.clientName);
     } else if (action === 'emp-add-cycle') {
       var cycEmp = Solari.Store.addBillingCycleCredit(target.dataset.empId);
       if (cycEmp) Solari.UI.showToast('Recorded +1 billing cycle for ' + cycEmp.name + ' (+3h PTO, +1.5h SL accrued up to annual caps).');
     } else if (action === 'open-add-user') {
       if (!Solari.Store.hasPermission('add_users')) return Solari.UI.showToast('Permission denied.');
-      openAddUserModal({ selectAfterAdd: false });
+      Solari.UI.setView('emp-add');
+    } else if (action === 'am-open-emp-overview') {
+      if (Solari.Views.Employees) Solari.Views.Employees.openProfile(target.dataset.empId);
+      Solari.UI.setView('emp-directory');
     } else if (action === 'am-tab') {
       Solari.UI.setAccessTab(target.dataset.tab);
     } else if (action === 'am-select-user') {
@@ -1653,27 +2617,52 @@
     } else if (action === 'ws-delete-log') {
       Solari.Store.deleteWorkspaceLog(target.dataset.logId);
       Solari.UI.showToast('Removed workspace entry.');
-    } else if (action === 'ws-fi-mode') {
-      Solari.Views.Workspace.setFiMode(target.dataset.mode);
-      Solari.UI.renderAll();
-    } else if (action === 'fi-sim-select') {
-      Solari.Views.FiSimulator && Solari.Views.FiSimulator.selectScenario(target.dataset.scenId);
-      Solari.UI.renderAll();
-    } else if (action === 'fi-sim-probe') {
-      Solari.Views.FiSimulator && Solari.Views.FiSimulator.markProbe(target.dataset.probeKey);
-      Solari.UI.renderAll();
-    } else if (action === 'fi-sim-move') {
-      Solari.Views.FiSimulator && Solari.Views.FiSimulator.moveBottomUpStep(Number(target.dataset.idx), Number(target.dataset.dir));
-      Solari.UI.renderAll();
-    } else if (action === 'fi-sim-toggle-ref') {
-      Solari.Views.FiSimulator && Solari.Views.FiSimulator.toggleReference();
-      Solari.UI.renderAll();
     } else if (action === 'chat-select-channel') {
       Solari.Views.Employees.selectChatChannel(target.dataset.channel);
       Solari.UI.renderAll();
     } else if (action === 'chat-select-dm') {
       Solari.Views.Employees.selectChatDm(target.dataset.empId);
       Solari.UI.renderAll();
+    } else if (action === 'chat-open-thread') {
+      Solari.Views.Employees.openChatThread(target.dataset.msgId);
+      Solari.UI.renderAll();
+    } else if (action === 'chat-close-thread') {
+      Solari.Views.Employees.closeChatThread();
+      Solari.UI.renderAll();
+    } else if (action === 'chat-toggle-pins-only') {
+      Solari.Views.Employees.toggleChatPinsOnly();
+      Solari.UI.renderAll();
+    } else if (action === 'chat-toggle-reaction') {
+      Solari.Store.toggleChatReaction(target.dataset.msgId, target.dataset.emoji);
+    } else if (action === 'chat-toggle-pin') {
+      var pinnedMsg = Solari.Store.toggleChatPin(target.dataset.msgId);
+      if (pinnedMsg) Solari.UI.showToast(pinnedMsg.isPinned ? 'Message pinned.' : 'Message unpinned.');
+    } else if (action === 'chat-delete-msg') {
+      if (Solari.Store.deleteChatMessage(target.dataset.msgId)) {
+        Solari.UI.showToast('Message deleted.');
+      }
+    } else if (action === 'chat-open-new-channel') {
+      Solari.UI.openModal('Create Team Chat Channel', '' +
+        '<form id="form-create-chat-channel" class="form-stack">' +
+          '<div class="form-group">' +
+            '<label class="form-label" for="new-chat-ch-name">Channel Name</label>' +
+            '<input id="new-chat-ch-name" class="input" type="text" placeholder="e.g. ipermit-escalations" required autocomplete="off" />' +
+          '</div>' +
+          '<div class="form-group">' +
+            '<label class="form-label" for="new-chat-ch-topic">Topic / Description</label>' +
+            '<input id="new-chat-ch-topic" class="input" type="text" placeholder="What is this channel used for?" autocomplete="off" />' +
+          '</div>' +
+          '<label style="display:flex; align-items:center; gap:8px; font-size:13px;">' +
+            '<input id="new-chat-ch-private" type="checkbox" /> Private channel (Supervisors &amp; Leads)' +
+          '</label>' +
+          '<div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">' +
+            '<button type="button" class="btn btn-ghost" data-action="slack-close-modal">Cancel</button>' +
+            '<button type="submit" class="btn btn-primary">Create Channel</button>' +
+          '</div>' +
+        '</form>'
+      );
+    } else if (action && action.indexOf('slack-') === 0 && Solari.SlackImporter) {
+      Solari.SlackImporter.handleAction(action, target);
     } else if (action === 'provision-clerk-user') {
       var targetEmp = Solari.Store.getState().employees.find(function (e) { return e.id === target.dataset.empId; });
       if (targetEmp) {
@@ -1734,6 +2723,25 @@
           return;
         }
         Solari.UI.showToast('Access level: ' + Solari.Store.getEffectiveRoles().join(', '));
+      });
+    }
+
+    var topRolePreviewEl = document.getElementById('topbar-role-preview');
+    if (topRolePreviewEl) {
+      topRolePreviewEl.addEventListener('change', function (e) {
+        if (!Solari.Store.setRolePreview(e.target.value || null)) {
+          Solari.UI.showToast('Only Admin / CEO can impersonate roles.');
+          return;
+        }
+        Solari.UI.showToast('Impersonating role: ' + Solari.Store.getEffectiveRoles().join(', '));
+      });
+    }
+
+    var stopImpBtn = document.getElementById('btn-stop-impersonate');
+    if (stopImpBtn) {
+      stopImpBtn.addEventListener('click', function () {
+        if (Solari.Store.stopImpersonating) Solari.Store.stopImpersonating();
+        Solari.UI.showToast('Returned to your primary Admin/CEO account.');
       });
     }
 
@@ -1816,7 +2824,9 @@
         var obStatus = document.getElementById('ob-status') ? document.getElementById('ob-status').value : 'Hired';
         var obActiveStart = document.getElementById('ob-active-start') ? document.getElementById('ob-active-start').value : '';
         var obMonthlyPhp = Number((document.getElementById('ob-monthly-php') || {}).value || 32000);
-        var obCycles = Number((document.getElementById('ob-cycles') || {}).value || 0);
+        var obCyclesEl = document.getElementById('ob-cycles');
+        var obCycles = obCyclesEl ? Number(obCyclesEl.value || 0) : undefined;
+        var currentDraft = (Solari.Views.Employees.getOnboardDraft && Solari.Views.Employees.getOnboardDraft()) || {};
         var emp = Solari.Store.addEmployee({
           firstName: first,
           lastName: last,
@@ -1840,9 +2850,13 @@
           payType: 'Salary',
           scheduledStart: document.getElementById('ob-start').value,
           roles: roles,
+          requirementAttachments: currentDraft.requirementAttachments || [],
           selectAfterAdd: false
         });
         if (emp) {
+          if (currentDraft.candidateId && Solari.Store.linkHiredCandidateToEmployee) {
+            Solari.Store.linkHiredCandidateToEmployee(currentDraft.candidateId, emp.id);
+          }
           Solari.Views.Employees.clearOnboardDraft();
           Solari.Views.Employees.openProfile(emp.id);
           Solari.UI.setView('emp-directory');
@@ -1854,12 +2868,20 @@
         var ovEmpId = e.target.dataset.empId;
         var eoWorkflows = Array.prototype.map.call(document.querySelectorAll('input[name="eo-workflows"]:checked'), function (el) { return el.value; });
         var updatedOv = Solari.Store.updateEmployeeOverview(ovEmpId, {
+          firstName: document.getElementById('eo-first') ? document.getElementById('eo-first').value : undefined,
+          lastName: document.getElementById('eo-last') ? document.getElementById('eo-last').value : undefined,
+          email: document.getElementById('eo-email') ? document.getElementById('eo-email').value : undefined,
           employeeId: document.getElementById('eo-empid') ? document.getElementById('eo-empid').value : undefined,
+          role: document.getElementById('eo-role') ? document.getElementById('eo-role').value : undefined,
+          department: document.getElementById('eo-dept') ? document.getElementById('eo-dept').value : undefined,
+          location: document.getElementById('eo-loc') ? document.getElementById('eo-loc').value : undefined,
+          country: document.getElementById('eo-country') ? document.getElementById('eo-country').value : undefined,
+          approvalCadence: document.getElementById('eo-cadence') ? document.getElementById('eo-cadence').value : undefined,
           manager: document.getElementById('eo-mgr') ? document.getElementById('eo-mgr').value : undefined,
           assignedClient: document.getElementById('eo-client') ? document.getElementById('eo-client').value : undefined,
           assignedWorkflows: eoWorkflows
         });
-        if (updatedOv) Solari.UI.showToast('Updated Employee Overview, ID & Workflow Assignments.');
+        if (updatedOv) Solari.UI.showToast('Updated Employee Overview, Identity & Workflow Assignments.');
       } else if (e.target && e.target.id === 'form-emp-comp') {
         e.preventDefault();
         var compEmpId = e.target.dataset.empId;
@@ -1898,19 +2920,6 @@
           checklistDone: doneCount
         });
         if (wsItem) Solari.UI.showToast('Logged ' + wsItem.caseNumber + ' in workspace.');
-      } else if (e.target && e.target.id === 'form-fi-sim') {
-        e.preventDefault();
-        if (Solari.Views.FiSimulator) {
-          var simRes = Solari.Views.FiSimulator.gradeSubmission({
-            readiness: document.getElementById('sim-readiness').value,
-            protocol: document.getElementById('sim-protocol').value,
-            identity: document.getElementById('sim-identity').value,
-            channel: document.getElementById('sim-channel').value,
-            template: document.getElementById('sim-template').value,
-            disclaimer: document.getElementById('sim-disclaimer').checked
-          });
-          Solari.UI.showToast('FI02 Simulation graded: ' + simRes.score + '% (' + simRes.passedCount + '/' + simRes.checks.length + ').');
-        }
       } else if (e.target && e.target.id === 'form-emp-chat') {
         e.preventDefault();
         var msgInput = document.getElementById('chat-msg-input');
@@ -1923,6 +2932,36 @@
           var thread = document.getElementById('chat-thread-box');
           if (thread) thread.scrollTop = thread.scrollHeight;
         }
+      } else if (e.target && e.target.id === 'form-chat-thread-reply') {
+        e.preventDefault();
+        var thInput = document.getElementById('chat-thread-input');
+        var thTxt = thInput ? thInput.value : '';
+        var thCh = e.target.dataset.channel || 'general';
+        var thParentId = e.target.dataset.parentId || '';
+        var thToId = e.target.dataset.toId || '';
+        if (thTxt && thParentId && Solari.Store.sendChatMessage({ channel: thCh, toId: thToId, parentId: thParentId, text: thTxt })) {
+          var nextThInput = document.getElementById('chat-thread-input');
+          if (nextThInput) nextThInput.focus();
+          var thScroll = document.querySelector('.chat-thread-drawer-scroll');
+          if (thScroll) thScroll.scrollTop = thScroll.scrollHeight;
+        }
+      } else if (e.target && e.target.id === 'form-create-chat-channel') {
+        e.preventDefault();
+        var chNameEl = document.getElementById('new-chat-ch-name');
+        var chTopicEl = document.getElementById('new-chat-ch-topic');
+        var chPrivEl = document.getElementById('new-chat-ch-private');
+        var createdCh = Solari.Store.createChatChannel({
+          name: chNameEl ? chNameEl.value : '',
+          topic: chTopicEl ? chTopicEl.value : '',
+          isPrivate: Boolean(chPrivEl && chPrivEl.checked),
+          leadOnly: Boolean(chPrivEl && chPrivEl.checked)
+        });
+        if (createdCh) {
+          Solari.Views.Employees.selectChatChannel(createdCh.slug);
+          Solari.UI.closeModal();
+          Solari.UI.renderAll();
+          Solari.UI.showToast('Channel #' + createdCh.name + ' created.');
+        }
       }
     });
 
@@ -1931,15 +2970,53 @@
       if (t.id === 'switch-client') {
         var wfSel = document.getElementById('switch-project');
         if (wfSel) {
-          wfSel.innerHTML = buildWorkflowOptionsHtml(t.value, null, true);
-          var firstProj = Solari.Store.getProjectById(wfSel.value);
-          var switchChk = document.getElementById('switch-billable');
-          if (firstProj && switchChk) switchChk.checked = !!firstProj.defaultBillable;
+          if (t.value === 'Solari Management') {
+            wfSel.innerHTML = (Solari.Store.getSolariManagementWorkflows ? Solari.Store.getSolariManagementWorkflows() : []).map(function (w) {
+              return '<option value="' + w.id + '">' + w.name + ' (Internal)</option>';
+            }).join('');
+            var swChk = document.getElementById('switch-billable');
+            if (swChk) {
+              swChk.checked = false;
+              swChk.disabled = true;
+            }
+          } else {
+            wfSel.innerHTML = buildWorkflowOptionsHtml(t.value, null, true);
+            var firstProj = Solari.Store.getProjectById(wfSel.value);
+            var switchChk = document.getElementById('switch-billable');
+            if (firstProj && switchChk) {
+              switchChk.disabled = false;
+              switchChk.checked = !!firstProj.defaultBillable;
+            }
+          }
         }
       } else if (t.id === 'switch-project') {
         var proj = Solari.Store.getProjectById(t.value);
         var targetChk = document.getElementById('switch-billable');
-        if (proj && targetChk) targetChk.checked = !!proj.defaultBillable;
+        if (proj && targetChk) {
+          var isMgmtSw = Solari.Store.isSolariManagementWorkflow && Solari.Store.isSolariManagementWorkflow(proj);
+          targetChk.disabled = !!isMgmtSw;
+          targetChk.checked = isMgmtSw ? false : !!proj.defaultBillable;
+        }
+      } else if (t.id === 'wfm-sched-emp') {
+        if (t.value) {
+          openScheduleDrillDownPopup(t.value);
+          t.value = '';
+        }
+      } else if (t.id === 'wfm-ts-cadence') {
+        Solari.Views.WFM.setCadenceFilter(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'app-billable-cadence' && Solari.Views.Approvals) {
+        Solari.Views.Approvals.setBillableCadence(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'app-billable-filter' && Solari.Views.Approvals) {
+        Solari.Views.Approvals.setBillableFilter(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'app-leave-filter' && Solari.Views.Approvals) {
+        Solari.Views.Approvals.setLeaveFilter(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'app-dispute-filter' && Solari.Views.Approvals) {
+        Solari.Views.Approvals.setDisputeFilter(t.value);
+        Solari.UI.renderAll();
       } else if (t.id === 'wfm-ts-period') {
         Solari.Views.WFM.setPayPeriod(t.value);
         Solari.UI.renderAll();
@@ -1967,9 +3044,34 @@
       } else if (t.id === 'bill-filter-range') {
         Solari.Views.Clients.setBillFilter('billRange', t.value);
         Solari.UI.renderAll();
+      } else if (t.id === 'bill-invoice-month') {
+        Solari.Views.Clients.setBillFilter('billMonth', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'bill-invoice-client') {
+        Solari.Views.Clients.setBillFilter('billInvoiceClient', t.value);
+        Solari.UI.renderAll();
+      } else if (t.dataset && t.dataset.action === 'live-set-status') {
+        var liveRes = Solari.Store.setEmployeeLiveStatus(t.dataset.empId, t.value);
+        Solari.UI.showToast(liveRes && liveRes.ok ? ('Live status updated: ' + liveRes.status) : ((liveRes && liveRes.error) || 'Could not update status.'));
+        if (!liveRes || !liveRes.ok) Solari.UI.renderAll();
       } else if (t.dataset && t.dataset.action === 'ats-move-stage') {
-        Solari.Store.moveCandidateStage(t.dataset.candId, t.value);
-        Solari.UI.showToast('Candidate stage updated to ' + t.value);
+        var mvRes = Solari.Store.moveCandidateStage(t.dataset.candId, t.value);
+        if (mvRes && mvRes.ok === false) {
+          Solari.UI.renderAll();
+          if (mvRes.reason === 'contract_required') {
+            Solari.UI.showToast(mvRes.error);
+            openContractModal(t.dataset.candId, { targetStage: 'Offer' });
+          } else {
+            Solari.UI.showToast(mvRes.error);
+          }
+        } else if (t.value === 'Interview') {
+          Solari.UI.showToast('Moved to Interview · Please attach & approve candidate exam.');
+          openExamModal(t.dataset.candId);
+        } else if (t.value === 'Hired') {
+          linkAndRedirectHiredCandidate(t.dataset.candId);
+        } else {
+          Solari.UI.showToast('Candidate stage updated to ' + t.value);
+        }
       } else if (t.dataset && t.dataset.action === 'crm-select-stage') {
         Solari.Store.moveCrmDealStage(t.dataset.dealId, t.value);
         Solari.UI.showToast('Deal moved to ' + t.value);
@@ -1984,6 +3086,14 @@
           Solari.UI.renderAll();
         } else {
           Solari.UI.showToast('Updated roles: ' + roleRes.roles.join(', '));
+        }
+      } else if (t.dataset && t.dataset.action === 'am-toggle-perm') {
+        var permRes = Solari.Store.toggleRolePermission(t.dataset.roleId, t.dataset.perm);
+        if (!permRes.ok) {
+          Solari.UI.showToast(permRes.error);
+          Solari.UI.renderAll();
+        } else {
+          Solari.UI.showToast('Updated permissions for ' + t.dataset.roleId + '.');
         }
       } else if (t.id === 'am-show-revoked') {
         Solari.UI.setShowRevoked(t.checked);
@@ -2018,6 +3128,64 @@
         var existingEo = Array.prototype.map.call(document.querySelectorAll('input[name="eo-workflows"]:checked'), function (el) { return el.value; });
         if (eoWfBox && Solari.Views.Employees.buildWorkflowCheckboxesHtml) {
           eoWfBox.innerHTML = Solari.Views.Employees.buildWorkflowCheckboxesHtml('eo-workflows', t.value, existingEo);
+        }
+      } else if (t.id === 'ob-active-start') {
+        Solari.Views.Employees.updateOnboardDraft('activeStartDate', t.value);
+        var autoCyc = Solari.Time.computeCompletedBillingCycles ? Solari.Time.computeCompletedBillingCycles(t.value) : 0;
+        Solari.Views.Employees.updateOnboardDraft('billingCyclesWorked', autoCyc);
+        var obCycEl = document.getElementById('ob-cycles');
+        if (obCycEl) obCycEl.value = String(autoCyc);
+      } else if (t.id === 'ob-attachments') {
+        var filesList = Array.prototype.slice.call(t.files || []);
+        if (filesList.length) {
+          var existingAtts = ((Solari.Views.Employees.getOnboardDraft && Solari.Views.Employees.getOnboardDraft()) || {}).requirementAttachments || [];
+          var nextAtts = existingAtts.slice();
+          var pending = filesList.length;
+          filesList.forEach(function (file) {
+            var reader = new FileReader();
+            reader.onload = function () {
+              nextAtts.push({
+                id: 'att-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 5),
+                name: file.name,
+                category: 'Requirement Doc',
+                size: file.size || 0,
+                data: (typeof reader.result === 'string' && reader.result.length <= 220000) ? reader.result : ''
+              });
+              pending--;
+              if (pending === 0) {
+                Solari.Views.Employees.updateOnboardDraft('requirementAttachments', nextAtts);
+                Solari.UI.renderAll();
+                Solari.UI.showToast('Attached ' + filesList.length + ' requirement file(s).');
+              }
+            };
+            reader.readAsDataURL(file);
+          });
+        }
+      } else if (t.id === 'eo-attach-input') {
+        var eoEmpId = t.dataset.empId;
+        var eoFiles = Array.prototype.slice.call(t.files || []);
+        var eoEmp = eoEmpId ? Solari.Store.getState().employees.find(function (x) { return x.id === eoEmpId; }) : null;
+        if (eoEmp && eoFiles.length) {
+          var eoAtts = Array.isArray(eoEmp.requirementAttachments) ? eoEmp.requirementAttachments.slice() : [];
+          var eoPend = eoFiles.length;
+          eoFiles.forEach(function (file) {
+            var r = new FileReader();
+            r.onload = function () {
+              eoAtts.push({
+                id: 'att-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 5),
+                name: file.name,
+                category: 'Requirement Doc',
+                size: file.size || 0,
+                data: (typeof r.result === 'string' && r.result.length <= 220000) ? r.result : ''
+              });
+              eoPend--;
+              if (eoPend === 0) {
+                Solari.Store.updateEmployeeOverview(eoEmp.id, { requirementAttachments: eoAtts });
+                Solari.UI.showToast('Uploaded ' + eoFiles.length + ' requirement attachment(s).');
+              }
+            };
+            r.readAsDataURL(file);
+          });
         }
       } else if (t.dataset && t.dataset.obField) {
         Solari.Views.Employees.updateOnboardDraft(t.dataset.obField, t.value);
@@ -2054,6 +3222,11 @@
       } else if (t.id === 'emp-dir-search') {
         preserveInputFocus('emp-dir-search', function (v) {
           Solari.Views.Employees.setSearch(v);
+          Solari.UI.renderAll();
+        });
+      } else if (t.id === 'chat-search-input') {
+        preserveInputFocus('chat-search-input', function (v) {
+          Solari.Views.Employees.setChatSearch(v);
           Solari.UI.renderAll();
         });
       } else if (t.dataset && t.dataset.empCol) {
@@ -2114,13 +3287,135 @@
     if (Solari.Auth && typeof Solari.Auth.init === 'function') {
       Solari.Auth.init();
     }
+
+    // Track user activity to distinguish active work vs idle for >9h auto clock-out
+    var markUserActive = function () {
+      if (Solari.Store && typeof Solari.Store.recordShiftActivity === 'function') {
+        Solari.Store.recordShiftActivity();
+      }
+    };
+    ['pointerdown', 'keydown', 'mousemove'].forEach(function (evName) {
+      document.addEventListener(evName, markUserActive, { passive: true });
+    });
+
     setInterval(Solari.UI.updateLiveTicks, 1000);
+    setInterval(function () {
+      if (Solari.Store && typeof Solari.Store.enforceIdleClockOuts === 'function') {
+        var closedShifts = Solari.Store.enforceIdleClockOuts();
+        if (closedShifts && closedShifts.length) {
+          maybeShowBrowserNotification('Solari WFM Watchdog', 'Automatically clocked out after >9 hours working while idle.');
+          Solari.UI.showToast('Auto clock-out executed for shift (>9h working & idle).');
+        }
+      }
+    }, 15000);
+
+    var mainContentEl = document.getElementById('main-content');
+    var draggingSchedId = '';
+    if (mainContentEl) {
+      mainContentEl.addEventListener('dragstart', function (e) {
+        var card = e.target && e.target.closest ? e.target.closest('.sched-dnd-card[data-sched-id]') : null;
+        if (!card) return;
+        draggingSchedId = card.dataset.schedId || '';
+        card.classList.add('dnd-dragging');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          try { e.dataTransfer.setData('text/plain', draggingSchedId); } catch (err) {}
+        }
+      });
+      mainContentEl.addEventListener('dragend', function () {
+        document.querySelectorAll('.dnd-dragging').forEach(function (el) { el.classList.remove('dnd-dragging'); });
+        document.querySelectorAll('.dnd-drop-over').forEach(function (el) { el.classList.remove('dnd-drop-over'); });
+        draggingSchedId = '';
+      });
+      mainContentEl.addEventListener('dragover', function (e) {
+        var zone = e.target && e.target.closest ? e.target.closest('.sched-drop-zone[data-drop-date]') : null;
+        if (!zone || !draggingSchedId) return;
+        e.preventDefault();
+        zone.classList.add('dnd-drop-over');
+      });
+      mainContentEl.addEventListener('dragleave', function (e) {
+        var zone = e.target && e.target.closest ? e.target.closest('.sched-drop-zone') : null;
+        if (zone) zone.classList.remove('dnd-drop-over');
+      });
+      mainContentEl.addEventListener('drop', function (e) {
+        var zone = e.target && e.target.closest ? e.target.closest('.sched-drop-zone[data-drop-date]') : null;
+        if (!zone) return;
+        e.preventDefault();
+        zone.classList.remove('dnd-drop-over');
+        var droppedId = draggingSchedId || (e.dataTransfer ? e.dataTransfer.getData('text/plain') : '');
+        if (!droppedId) return;
+        var mv = Solari.Store.rescheduleShiftEntry(droppedId, zone.dataset.dropDate, zone.dataset.dropEmp || '');
+        Solari.UI.showToast(mv && mv.ok ? ('Moved schedule to ' + zone.dataset.dropDate + '.') : ((mv && mv.error) || 'Move failed.'));
+      });
+    }
+
+    Solari.PopupBridge = {
+      addSchedule: function (empId, _parentEmpId, popWin) {
+        openScheduleModal(null, empId);
+        if (global.focus) global.focus();
+      },
+      editSchedule: function (schedId, parentEmpId, popWin) {
+        openScheduleModal(schedId);
+        if (global.focus) global.focus();
+      },
+      copySchedule: function (schedId, parentEmpId, popWin) {
+        if (Solari.Views.WFM && Solari.Views.WFM.setCopiedScheduleId) {
+          Solari.Views.WFM.setCopiedScheduleId(schedId);
+          Solari.UI.renderAll();
+          Solari.UI.showToast('Schedule copied to clipboard.');
+        }
+      },
+      deleteSchedule: function (schedId, parentEmpId, popWin) {
+        var ok = Solari.Store.deleteScheduleShift(schedId);
+        if (ok) openScheduleDrillDownPopup(parentEmpId, popWin);
+      },
+      approveShift: function (shiftId, parentEmpId, popWin) {
+        Solari.Store.setShiftApprovalStatus(shiftId, 'Approved', { signOff: true });
+        openScheduleDrillDownPopup(parentEmpId, popWin);
+      },
+      editShift: function (shiftId) {
+        openEditShiftModal(shiftId);
+        if (global.focus) global.focus();
+      },
+      requestMod: function (shiftId) {
+        openTimeclockModModal(shiftId);
+        if (global.focus) global.focus();
+      },
+      exportEmpCsv: function (empId) {
+        downloadCsv();
+      },
+      refresh: function (empId, parentEmpId, popWin) {
+        openScheduleDrillDownPopup(empId || parentEmpId, popWin);
+      }
+    };
+
+    // Real-time cloud sync polling across sessions (Home live status, Schedules, Approvals)
+    setInterval(function () {
+      if (document.visibilityState === 'hidden') return;
+      var modalBackdrop = document.getElementById('modal-backdrop');
+      if (modalBackdrop && !modalBackdrop.hidden) return;
+      if (Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
+        Solari.Store.fetchCloudState();
+      }
+    }, 8000);
+
+    global.addEventListener('focus', function () {
+      if (Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
+        Solari.Store.fetchCloudState();
+      }
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible' && Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
+        Solari.Store.fetchCloudState();
+      }
+    });
   }
 
   Solari.App = {
     openClockInModal: openClockInModal,
     ensureContextGateOnLogin: ensureContextGateOnLogin,
-    openClerkProvisionModal: openClerkProvisionModal
+    openClerkProvisionModal: openClerkProvisionModal,
+    openScheduleDrillDownPopup: openScheduleDrillDownPopup
   };
 
   document.addEventListener('DOMContentLoaded', init);
