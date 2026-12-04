@@ -7,12 +7,27 @@
   <link rel="icon" type="image/png" href="assets/favicon.png" />
   <link rel="apple-touch-icon" href="assets/solari-logo.png" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="manifest" href="chat-manifest-prod.json" />
   <script>
     window.SOLARI_REQUIRE_AUTH = true;
     window.SOLARI_AUTH_PROVIDER = 'clerk';
+    try {
+      var prodParams = new URLSearchParams(window.location.search || '');
+      window.SOLARI_CHAT_POPOUT = prodParams.get('popout') === 'chat';
+      window.SOLARI_CHAT_INITIAL_CHANNEL = prodParams.get('channel') || '';
+      window.SOLARI_CHAT_INITIAL_DM = prodParams.get('dm') || '';
+    } catch (e) {
+      window.SOLARI_CHAT_POPOUT = false;
+    }
   </script>
 </head>
 <body>
+  <script>
+    if (window.SOLARI_CHAT_POPOUT) {
+      document.body.classList.add('chat-popout-mode');
+      document.title = 'Solari Team Chat · Standalone Window';
+    }
+  </script>
   <!-- Production Access Gate -->
   <div class="auth-gate" id="auth-gate">
     <div class="auth-card">
@@ -139,6 +154,7 @@
         <button class="nav-item" data-view="emp-chat" data-group="emp" data-tooltip="Internal Chat">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           <span class="nav-label">Team Chat</span>
+          <span class="nav-pill" id="nav-chat-unread" hidden>0</span>
         </button>
 
         <!-- 4. Client Management -->
@@ -316,6 +332,7 @@
   <script defer src="js/views/home.js"></script>
   <script defer src="js/views/wfm.js"></script>
   <script defer src="js/views/approvals.js"></script>
+  <script defer src="js/slack-importer.js"></script>
   <script defer src="js/views/employees.js"></script>
   <script defer src="js/views/clients.js"></script>
   <script defer src="js/views/admin.js"></script>

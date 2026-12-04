@@ -19,6 +19,82 @@
   var seenNotificationIds = {};
   var lastRemoteSignature = '';
   var cloudSyncStatus = { state: 'idle', lastSyncedAt: null, error: null };
+  var crossWindowChannel = null;
+  var windowInstanceId = 'win-' + Math.random().toString(36).slice(2, 8);
+
+  function broadcastCrossWindowSync(reason, detail) {
+    try {
+      if (!crossWindowChannel && typeof global.BroadcastChannel === 'function') {
+        crossWindowChannel = new global.BroadcastChannel('solari_chat_sync_' + STORAGE_KEY);
+      }
+      if (crossWindowChannel) {
+        crossWindowChannel.postMessage({
+          originId: windowInstanceId,
+          reason: reason || 'sync',
+          detail: detail || null,
+          at: Date.now()
+        });
+      }
+    } catch (e) {
+      // ignore BroadcastChannel errors
+    }
+  }
+
+  function reloadFromLocalStorageForSync() {
+    try {
+      var raw = global.localStorage && global.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      var parsed = normalizeState(JSON.parse(raw));
+      var prevActiveId = (state && state.activeEmployeeId) || parsed.activeEmployeeId;
+      var activeEmp = (parsed.employees || []).find(function (e) { return e.id === prevActiveId; }) || (parsed.employees || [])[0];
+      var targetId = activeEmp ? activeEmp.id : prevActiveId;
+
+      var newlyArrived = (parsed.notifications || []).filter(function (n) {
+        if (!n || n.read || seenNotificationIds[n.id]) return false;
+        return n.employeeId === targetId && (n.channel === 'Team Chat Mention' || n.channel === 'Team Chat DM');
+      });
+      (parsed.notifications || []).forEach(function (n) {
+        if (n && n.id) seenNotificationIds[n.id] = true;
+      });
+
+      parsed.activeEmployeeId = targetId;
+      state = parsed;
+      listeners.forEach(function (fn) {
+        try { fn(state); } catch (e) {}
+      });
+
+      if (newlyArrived.length && Solari.UI && typeof Solari.UI.notifyDesktop === 'function') {
+        newlyArrived.slice(0, 2).forEach(function (n) {
+          Solari.UI.notifyDesktop(n.title || 'Solari Team Chat', n.message || '', {
+            channel: n.chatChannel || 'general',
+            messageId: n.messageId || '',
+            tag: n.id
+          });
+        });
+      }
+    } catch (e) {
+      // ignore cross-window sync parse errors
+    }
+  }
+
+  function initCrossWindowSync() {
+    try {
+      if (typeof global.BroadcastChannel === 'function' && !crossWindowChannel) {
+        crossWindowChannel = new global.BroadcastChannel('solari_chat_sync_' + STORAGE_KEY);
+        crossWindowChannel.onmessage = function (ev) {
+          if (ev && ev.data && ev.data.originId === windowInstanceId) return;
+          reloadFromLocalStorageForSync();
+        };
+      }
+    } catch (e) {}
+    if (global.addEventListener) {
+      global.addEventListener('storage', function (ev) {
+        if (ev && ev.key === STORAGE_KEY) {
+          reloadFromLocalStorageForSync();
+        }
+      });
+    }
+  }
   var authenticatedEmployeeId = '';
 
   function nowMs() {
@@ -75,6 +151,9 @@
     }
     if (!parsed.rolePermissionOverrides || typeof parsed.rolePermissionOverrides !== 'object' || Array.isArray(parsed.rolePermissionOverrides)) {
       parsed.rolePermissionOverrides = {};
+    }
+    if (!parsed.chatLastRead || typeof parsed.chatLastRead !== 'object' || Array.isArray(parsed.chatLastRead)) {
+      parsed.chatLastRead = {};
     }
     if (!parsed.monthlyBillableApprovals || typeof parsed.monthlyBillableApprovals !== 'object' || Array.isArray(parsed.monthlyBillableApprovals)) {
       parsed.monthlyBillableApprovals = {};
@@ -1948,7 +2027,7 @@
     var ann = {
       id: uid('ann'),
       pinned: !!payload.pinned,
-      category: payload.category || 'General',
+      category: payload.category || 'General Announcement',
       title: (payload.title || '').trim(),
       body: (payload.body || '').trim(),
       author: getActiveEmployee().name + ' · ' + getPrimaryEffectiveRole(),
@@ -2660,6 +2739,9 @@
       topic: String((payload && payload.topic) || '').trim().slice(0, 180),
       isPrivate: Boolean(payload && payload.isPrivate),
       leadOnly: Boolean(payload && payload.leadOnly),
+      memberIds: Array.isArray(payload && payload.memberIds)
+        ? Array.from(new Set([active ? active.id : ''].concat(payload.memberIds).filter(Boolean)))
+        : (active ? [active.id] : []),
       slackChannelId: (payload && payload.slackChannelId) || '',
       source: (payload && payload.source) || 'solari',
       createdBy: active ? active.id : '',
@@ -2668,36 +2750,521 @@
     s.chatChannels.push(ch);
     emitAction('chatChannel', '#' + ch.slug);
     notifyListeners();
+    broadcastCrossWindowSync('chat-channel-created', { slug: ch.slug });
     return ch;
+  }
+
+  function getChannelMembers(channelSlug) {
+    var s = getState();
+    var emps = s.employees || [];
+    var ch = (s.chatChannels || []).find(function (c) { return c && c.slug === channelSlug; });
+    if (!ch) return [];
+    if (ch.slug === 'general' && (!Array.isArray(ch.memberIds) || ch.memberIds.length === 0)) {
+      return emps.slice();
+    }
+    if (ch.slug === 'leadership' && (!Array.isArray(ch.memberIds) || ch.memberIds.length === 0)) {
+      return emps.filter(function (e) {
+        var r = Array.isArray(e.roles) ? e.roles : [e.role];
+        return r.some(function (x) {
+          return ['CEO', 'Admin', 'Executive', 'Director', 'HR', 'Manager', 'Supervisor'].indexOf(x) !== -1;
+        });
+      });
+    }
+    var idSet = {};
+    (ch.memberIds || []).forEach(function (id) { idSet[id] = true; });
+    return emps.filter(function (e) { return Boolean(idSet[e.id]); });
+  }
+
+  function addMembersToChannel(channelSlug, employeeIds, options) {
+    var opts = options || {};
+    var s = getState();
+    var ch = (s.chatChannels || []).find(function (c) { return c && c.slug === channelSlug; });
+    if (!ch) return { ok: false, error: 'Channel not found.' };
+    var ids = Array.isArray(employeeIds) ? employeeIds.filter(Boolean) : [];
+    if (!ids.length) return { ok: false, error: 'Select at least one employee to add.' };
+
+    if (!Array.isArray(ch.memberIds) || ch.memberIds.length === 0) {
+      ch.memberIds = getChannelMembers(channelSlug).map(function (e) { return e.id; });
+    }
+    var active = getActiveEmployee();
+    if (active && ch.memberIds.indexOf(active.id) === -1) {
+      ch.memberIds.push(active.id);
+    }
+
+    var addedEmps = [];
+    ids.forEach(function (empId) {
+      var emp = (s.employees || []).find(function (e) { return e && e.id === empId; });
+      if (!emp) return;
+      if (ch.memberIds.indexOf(emp.id) === -1) {
+        ch.memberIds.push(emp.id);
+        addedEmps.push(emp);
+      }
+    });
+
+    if (!addedEmps.length) {
+      return { ok: true, addedCount: 0, channel: ch };
+    }
+
+    var actorName = (active && active.name) || 'Admin';
+    var namesStr = addedEmps.map(function (e) { return e.name; }).join(', ');
+    var ts = nowMs();
+
+    if (!opts.silent) {
+      s.chatMessages = s.chatMessages || [];
+      s.chatMessages.push({
+        id: uid('msg-sys'),
+        channel: ch.slug,
+        fromId: active ? active.id : 'system',
+        fromName: actorName,
+        fromInitials: (active && active.initials) || 'SY',
+        toId: '',
+        parentId: '',
+        isSystem: true,
+        text: actorName + ' added ' + namesStr + ' to #' + ch.name,
+        reactions: [],
+        isPinned: false,
+        source: 'solari',
+        at: ts
+      });
+
+      s.notifications = s.notifications || [];
+      addedEmps.forEach(function (emp) {
+        if (active && emp.id === active.id) return;
+        s.notifications.unshift({
+          id: uid('notif-chadd'),
+          employeeId: emp.id,
+          channel: 'Team Chat Mention',
+          isMention: true,
+          chatChannel: ch.slug,
+          fromId: active ? active.id : 'system',
+          fromName: actorName,
+          title: actorName + ' added you to #' + ch.name,
+          message: 'You were added to #' + ch.name + (ch.topic ? (' — ' + ch.topic) : ''),
+          at: ts,
+          read: false
+        });
+      });
+    }
+
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: active ? active.id : '',
+      action: 'Channel Members Added',
+      detail: 'Added ' + namesStr + ' to #' + ch.name,
+      actor: actorName,
+      at: ts
+    });
+
+    emitAction('chatMembers', '+ ' + addedEmps.length + ' in #' + ch.name);
+    notifyListeners();
+    broadcastCrossWindowSync('chat-members-updated', { slug: ch.slug });
+    return { ok: true, addedCount: addedEmps.length, addedEmployees: addedEmps, channel: ch };
+  }
+
+  function removeMemberFromChannel(channelSlug, employeeId) {
+    var s = getState();
+    var ch = (s.chatChannels || []).find(function (c) { return c && c.slug === channelSlug; });
+    if (!ch) return { ok: false, error: 'Channel not found.' };
+    if (ch.slug === 'general') return { ok: false, error: 'Cannot remove members from #general.' };
+    if (!Array.isArray(ch.memberIds) || ch.memberIds.length === 0) {
+      ch.memberIds = getChannelMembers(channelSlug).map(function (e) { return e.id; });
+    }
+    var targetEmp = (s.employees || []).find(function (e) { return e && e.id === employeeId; });
+    var before = ch.memberIds.length;
+    ch.memberIds = ch.memberIds.filter(function (id) { return id !== employeeId; });
+    if (ch.memberIds.length === before) return { ok: false, error: 'Employee is not a member.' };
+
+    var active = getActiveEmployee();
+    var actorName = (active && active.name) || 'Admin';
+    s.chatMessages = s.chatMessages || [];
+    s.chatMessages.push({
+      id: uid('msg-sys'),
+      channel: ch.slug,
+      fromId: active ? active.id : 'system',
+      fromName: actorName,
+      fromInitials: (active && active.initials) || 'SY',
+      toId: '',
+      parentId: '',
+      isSystem: true,
+      text: actorName + ' removed ' + (targetEmp ? targetEmp.name : 'a member') + ' from #' + ch.name,
+      reactions: [],
+      isPinned: false,
+      source: 'solari',
+      at: nowMs()
+    });
+    notifyListeners();
+    broadcastCrossWindowSync('chat-members-updated', { slug: ch.slug });
+    return { ok: true, channel: ch };
+  }
+
+  function syncEmployeesFromSlack(slackUsers, options) {
+    var opts = options || {};
+    var list = Array.isArray(slackUsers) ? slackUsers : [];
+    var s = getState();
+    s.employees = s.employees || [];
+    s.auditTrail = s.auditTrail || [];
+    var active = getActiveEmployee();
+
+    var created = [];
+    var updated = [];
+    var skipped = 0;
+
+    list.forEach(function (su) {
+      if (!su || !su.id || su.isBot) {
+        skipped++;
+        return;
+      }
+      var cleanEmail = String(su.email || '').trim().toLowerCase();
+      var fullName = String(su.realName || su.displayName || su.name || '').trim();
+      if (!fullName && cleanEmail) fullName = cleanEmail.split('@')[0];
+      if (!fullName) {
+        skipped++;
+        return;
+      }
+
+      var existing = s.employees.find(function (e) {
+        if (!e) return false;
+        if (su.id && e.slackUserId && e.slackUserId === su.id) return true;
+        if (cleanEmail && String(e.email || '').trim().toLowerCase() === cleanEmail) return true;
+        if (String(e.name || '').trim().toLowerCase() === fullName.toLowerCase()) return true;
+        return false;
+      });
+
+      if (existing) {
+        var didChange = false;
+        if (existing.slackUserId !== su.id) { existing.slackUserId = su.id; didChange = true; }
+        if (su.name && existing.slackHandle !== su.name) { existing.slackHandle = su.name; didChange = true; }
+        if (cleanEmail && (!existing.email || existing.email.indexOf('@solari.work') !== -1)) {
+          existing.email = cleanEmail;
+          didChange = true;
+        }
+        if (su.title && (!existing.role || existing.role === 'Support Agent')) {
+          existing.role = String(su.title).trim().slice(0, 80);
+          didChange = true;
+        }
+        if (su.tz && !existing.timezone) {
+          existing.timezone = su.tz;
+          didChange = true;
+        }
+        if (didChange) updated.push(existing);
+        else skipped++;
+        return;
+      }
+
+      var parts = fullName.split(/\s+/);
+      var firstName = String(su.firstName || parts[0] || fullName).trim();
+      var lastName = String(su.lastName || parts.slice(1).join(' ') || '-').trim();
+      var fallbackEmail = cleanEmail || (String(su.name || firstName).toLowerCase().replace(/[^a-z0-9._-]/g, '') + '@slack.imported');
+      var assignedRole = su.isAdmin ? 'Admin' : (opts.defaultRole || 'Agent');
+      var newEmp = addEmployee({
+        firstName: firstName,
+        lastName: lastName,
+        name: fullName,
+        email: fallbackEmail,
+        role: String(su.title || (su.isAdmin ? 'Workspace Admin' : 'Team Member')).trim().slice(0, 80),
+        department: String(su.department || opts.defaultDepartment || 'Delivery').trim(),
+        location: opts.defaultLocation || 'Iloilo, Philippines',
+        country: 'Philippines',
+        assignedClient: opts.defaultClient || 'iPermit',
+        timezone: su.tz || s.selectedTimezone || 'Asia/Manila',
+        roles: [assignedRole],
+        status: 'Active',
+        monthlyCompensation: Number(opts.defaultMonthlyPhp) || 32000,
+        selectAfterAdd: false
+      });
+      if (newEmp) {
+        newEmp.slackUserId = su.id;
+        newEmp.slackHandle = su.name || '';
+        newEmp.slackSyncedAt = nowMs();
+        created.push(newEmp);
+      }
+    });
+
+    var genCh = (s.chatChannels || []).find(function (c) { return c && c.slug === 'general'; });
+    if (genCh && Array.isArray(genCh.memberIds) && genCh.memberIds.length > 0) {
+      created.concat(updated).forEach(function (e) {
+        if (e && e.id && genCh.memberIds.indexOf(e.id) === -1) genCh.memberIds.push(e.id);
+      });
+    }
+
+    var summary = {
+      ok: true,
+      workspaceName: String(opts.workspaceName || 'Slack Workspace'),
+      createdCount: created.length,
+      updatedCount: updated.length,
+      skippedCount: skipped,
+      totalProcessed: list.length,
+      createdEmployees: created,
+      updatedEmployees: updated,
+      syncedAt: nowMs()
+    };
+
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: active ? active.id : '',
+      action: 'Slack Employee Sync',
+      detail: summary.workspaceName + ': ' + created.length + ' created, ' + updated.length + ' linked/updated (' + skipped + ' unchanged)',
+      actor: (active && active.name) || 'Admin',
+      at: nowMs()
+    });
+
+    emitAction('slackEmpSync', '+' + created.length + ' new, ' + updated.length + ' linked');
+    notifyListeners();
+    broadcastCrossWindowSync('slack-employees-synced', { createdCount: created.length, updatedCount: updated.length });
+    return summary;
+  }
+
+  function extractChatMentions(text, employees, senderId) {
+    var raw = String(text || '');
+    if (raw.indexOf('@') === -1) return [];
+    var lower = raw.toLowerCase();
+    var allEmps = Array.isArray(employees) ? employees : [];
+    var hitMap = {};
+    var isBroadcast = /(^|\s)@(channel|here|everyone|all)\b/i.test(raw);
+    allEmps.forEach(function (e) {
+      if (!e || !e.id) return;
+      if (isBroadcast) {
+        if (e.id !== senderId) hitMap[e.id] = true;
+        return;
+      }
+      var full = String(e.name || '').trim().toLowerCase();
+      var first = String(e.firstName || (full.split(/\s+/)[0] || '')).trim().toLowerCase();
+      var last = String(e.lastName || '').trim().toLowerCase();
+      var emailPrefix = String(e.email || '').split('@')[0].trim().toLowerCase();
+      var candidates = [full, first, emailPrefix];
+      if (first && last && last !== '-') candidates.push(first + '.' + last);
+      for (var i = 0; i < candidates.length; i++) {
+        var c = candidates[i];
+        if (!c || c.length < 2) continue;
+        var idx = lower.indexOf('@' + c);
+        if (idx !== -1) {
+          var beforeOk = idx === 0 || /[\s(,[{]/.test(lower[idx - 1]);
+          var afterChar = lower[idx + 1 + c.length] || '';
+          var afterOk = !afterChar || /[\s.,!?:;)\]}'"]/.test(afterChar);
+          if (beforeOk && afterOk) {
+            hitMap[e.id] = true;
+            break;
+          }
+        }
+      }
+    });
+    return Object.keys(hitMap);
+  }
+
+  function markChatChannelRead(channelKey, empId) {
+    var s = getState();
+    var targetId = empId || (getActiveEmployee() && getActiveEmployee().id);
+    if (!targetId || !channelKey) return;
+    s.chatLastRead = s.chatLastRead || {};
+    s.chatLastRead[targetId] = s.chatLastRead[targetId] || {};
+    var changed = false;
+    var now = nowMs();
+    if (!s.chatLastRead[targetId][channelKey] || s.chatLastRead[targetId][channelKey] < now - 500) {
+      s.chatLastRead[targetId][channelKey] = now;
+      changed = true;
+    }
+    (s.notifications || []).forEach(function (n) {
+      if (n && !n.read && n.employeeId === targetId && n.chatChannel === channelKey && (n.channel === 'Team Chat Mention' || n.channel === 'Team Chat DM')) {
+        n.read = true;
+        changed = true;
+      }
+    });
+    if (changed) {
+      save();
+      broadcastCrossWindowSync('chat-read');
+    }
+  }
+
+  function dismissChatMentionBanner(notifId) {
+    var s = getState();
+    var n = (s.notifications || []).find(function (x) { return x && x.id === notifId; });
+    if (!n) return false;
+    n.read = true;
+    n.bannerDismissed = true;
+    notifyListeners();
+    broadcastCrossWindowSync('chat-dismiss');
+    return true;
+  }
+
+  function getChatUnreadSummary(empId) {
+    var s = getState();
+    var active = getActiveEmployee();
+    var targetId = empId || (active && active.id) || '';
+    var readMap = (s.chatLastRead && s.chatLastRead[targetId]) || {};
+    var byChannel = {};
+    var totalUnread = 0;
+    var totalMentions = 0;
+
+    (s.chatMessages || []).forEach(function (m) {
+      if (!m || !m.channel) return;
+      if (m.fromId === targetId) return;
+      // Only count DMs involving this employee, or non-DM channels
+      if (String(m.channel).indexOf('dm:') === 0) {
+        if (String(m.channel).indexOf(targetId) === -1 && m.toId !== targetId) return;
+      }
+      var lastRead = Number(readMap[m.channel] || 0);
+      if ((m.at || 0) <= lastRead) return;
+      byChannel[m.channel] = byChannel[m.channel] || { unread: 0, mentions: 0 };
+      byChannel[m.channel].unread += 1;
+      totalUnread += 1;
+      var mentioned = Array.isArray(m.mentionedIds) && m.mentionedIds.indexOf(targetId) !== -1;
+      if (mentioned || m.toId === targetId) {
+        byChannel[m.channel].mentions += 1;
+        totalMentions += 1;
+      }
+    });
+
+    var activeMentionAlerts = (s.notifications || []).filter(function (n) {
+      return n && !n.read && !n.bannerDismissed &&
+        n.employeeId === targetId &&
+        (n.channel === 'Team Chat Mention' || (n.channel === 'Team Chat DM' && n.isMention));
+    });
+
+    var chatNotifications = (s.notifications || []).filter(function (n) {
+      return n && n.employeeId === targetId && (n.channel === 'Team Chat Mention' || n.channel === 'Team Chat DM');
+    }).slice(0, 15);
+
+    var unreadChatNotifCount = chatNotifications.filter(function (n) { return !n.read; }).length;
+    if (unreadChatNotifCount > totalMentions) totalMentions = unreadChatNotifCount;
+
+    return {
+      totalUnread: Math.max(totalUnread, unreadChatNotifCount),
+      totalMentions: totalMentions,
+      byChannel: byChannel,
+      activeMentionAlerts: activeMentionAlerts,
+      chatNotifications: chatNotifications
+    };
   }
 
   function sendChatMessage(payload) {
     var s = getState();
     s.chatMessages = s.chatMessages || [];
-    var sender = getActiveEmployee();
+    s.notifications = s.notifications || [];
+    var active = getActiveEmployee();
+    var sender = active;
+    if (payload && payload.fromEmployeeId) {
+      var customSender = (s.employees || []).find(function (e) { return e.id === payload.fromEmployeeId; });
+      if (customSender) sender = customSender;
+    }
+    var fromId = (payload && payload.simulateFromId) || (sender && sender.id) || 'emp-admin';
+    var fromName = (payload && payload.simulateFromName) || (sender && sender.name) || 'Team Member';
+    var fromInitials = (payload && payload.simulateFromInitials) || (sender && sender.initials) ||
+      String(fromName).split(/\s+/).map(function (p) { return p[0] || ''; }).join('').slice(0, 2).toUpperCase() || 'TM';
+
     var text = String((payload && payload.text) || '').trim();
     if (!text) return null;
+    var channel = (payload && payload.channel) || 'general';
+    var toId = (payload && payload.toId) || '';
+    var ts = nowMs();
+    var mentionedIds = extractChatMentions(text, s.employees || [], fromId);
+
     var msg = {
       id: uid('msg'),
-      channel: (payload && payload.channel) || 'general',
-      fromId: sender.id,
-      fromName: sender.name,
-      fromInitials: sender.initials,
-      toId: (payload && payload.toId) || '',
+      channel: channel,
+      fromId: fromId,
+      fromName: fromName,
+      fromInitials: fromInitials,
+      toId: toId,
       parentId: (payload && payload.parentId) || '',
+      mentionedIds: mentionedIds,
       text: text,
       reactions: [],
       isPinned: false,
       source: 'solari',
-      at: nowMs()
+      at: ts
     };
     s.chatMessages.push(msg);
     if (s.chatMessages.length > 2500) {
       s.chatMessages = s.chatMessages.slice(-2500);
     }
-    emitAction('chat', sender.name + ': ' + text.slice(0, 40));
+
+    // Mark sender's own channel read timestamp
+    s.chatLastRead = s.chatLastRead || {};
+    s.chatLastRead[fromId] = s.chatLastRead[fromId] || {};
+    s.chatLastRead[fromId][channel] = ts;
+
+    var chLabel = String(channel).indexOf('dm:') === 0 ? 'Direct Message' : ('#' + channel);
+    var notifiedIds = {};
+
+    mentionedIds.forEach(function (targetId) {
+      if (!targetId || targetId === fromId) return;
+      notifiedIds[targetId] = true;
+      var notif = {
+        id: uid('notif-chat'),
+        employeeId: targetId,
+        channel: 'Team Chat Mention',
+        isMention: true,
+        chatChannel: channel,
+        messageId: msg.id,
+        fromId: fromId,
+        fromName: fromName,
+        title: fromName + ' mentioned you in ' + chLabel,
+        message: text.slice(0, 180),
+        at: ts,
+        read: false
+      };
+      s.notifications.unshift(notif);
+      if (active && targetId === active.id && Solari.UI && typeof Solari.UI.notifyDesktop === 'function') {
+        Solari.UI.notifyDesktop(notif.title, notif.message, {
+          channel: channel,
+          messageId: msg.id,
+          tag: notif.id
+        });
+      }
+    });
+
+    if (toId && toId !== fromId && !notifiedIds[toId]) {
+      var dmNotif = {
+        id: uid('notif-dm'),
+        employeeId: toId,
+        channel: 'Team Chat DM',
+        isMention: false,
+        chatChannel: channel,
+        messageId: msg.id,
+        fromId: fromId,
+        fromName: fromName,
+        title: 'Direct Message from ' + fromName,
+        message: text.slice(0, 180),
+        at: ts,
+        read: false
+      };
+      s.notifications.unshift(dmNotif);
+      if (active && toId === active.id && Solari.UI && typeof Solari.UI.notifyDesktop === 'function') {
+        Solari.UI.notifyDesktop(dmNotif.title, dmNotif.message, {
+          channel: channel,
+          messageId: msg.id,
+          tag: dmNotif.id
+        });
+      }
+    }
+
+    if (s.notifications.length > 150) {
+      s.notifications = s.notifications.slice(0, 150);
+    }
+
+    emitAction('chat', fromName + ': ' + text.slice(0, 40));
     notifyListeners();
+    broadcastCrossWindowSync('chat-message', { messageId: msg.id, channel: channel });
     return msg;
+  }
+
+  function triggerTestMentionAlert(channelKey) {
+    var s = getState();
+    var active = getActiveEmployee();
+    if (!active) return null;
+    var peer = (s.employees || []).find(function (e) { return e && e.id !== active.id; });
+    var simId = peer ? peer.id : 'emp-qa-notifier';
+    var simName = peer ? peer.name : 'QA Coordinator';
+    var simInit = peer ? peer.initials : 'QA';
+    var ch = channelKey || 'general';
+    return sendChatMessage({
+      channel: ch,
+      simulateFromId: simId,
+      simulateFromName: simName,
+      simulateFromInitials: simInit,
+      text: '@' + active.name + ' Quick check-in: can you review the latest shift handoff in #' + ch + '?'
+    });
   }
 
   function toggleChatReaction(messageId, emoji) {
@@ -2764,8 +3331,21 @@
     s.auditTrail = Array.isArray(s.auditTrail) ? s.auditTrail : [];
 
     var active = getActiveEmployee();
-    var employees = s.employees || [];
     var slackUsers = Array.isArray(payload.users) ? payload.users : [];
+    var empSyncSummary = null;
+    if (payload.syncEmployees && slackUsers.length) {
+      var usersToSync = Array.isArray(payload.syncUserIds) && payload.syncUserIds.length
+        ? slackUsers.filter(function (u) { return u && payload.syncUserIds.indexOf(u.id) !== -1; })
+        : slackUsers;
+      empSyncSummary = syncEmployeesFromSlack(usersToSync, {
+        workspaceName: payload.workspaceName,
+        defaultDepartment: payload.defaultDepartment,
+        defaultClient: payload.defaultClient,
+        defaultRole: payload.defaultRole
+      });
+    }
+
+    var employees = s.employees || [];
     var slackUserMap = {};
     var matchedUserIds = {};
 
@@ -2774,6 +3354,7 @@
       var email = String(su.email || '').trim().toLowerCase();
       var displayName = String(su.realName || su.displayName || su.name || 'Slack User').trim();
       var matchedEmp = employees.find(function (e) {
+        if (su.id && e.slackUserId && e.slackUserId === su.id) return true;
         if (email && String(e.email || '').trim().toLowerCase() === email) return true;
         if (displayName && String(e.name || '').trim().toLowerCase() === displayName.toLowerCase()) return true;
         return false;
@@ -2835,10 +3416,27 @@
       var existing = s.chatChannels.find(function (c) {
         return c && ((sc.id && c.slackChannelId === sc.id) || c.slug === slug);
       });
+      var mappedMemberIds = [];
+      if (active && active.id) mappedMemberIds.push(active.id);
+      if (Array.isArray(sc.memberSlackIds)) {
+        sc.memberSlackIds.forEach(function (suid) {
+          var info = slackUserMap[suid];
+          if (info && info.matched && info.solariId && mappedMemberIds.indexOf(info.solariId) === -1) {
+            mappedMemberIds.push(info.solariId);
+          }
+        });
+      }
+
       if (existing) {
         if (sc.topic) existing.topic = String(sc.topic).slice(0, 180);
         if (sc.purpose || sc.description) existing.description = String(sc.purpose || sc.description).slice(0, 260);
         if (sc.id && !existing.slackChannelId) existing.slackChannelId = sc.id;
+        if (mappedMemberIds.length) {
+          existing.memberIds = Array.isArray(existing.memberIds) ? existing.memberIds : [];
+          mappedMemberIds.forEach(function (mid) {
+            if (existing.memberIds.indexOf(mid) === -1) existing.memberIds.push(mid);
+          });
+        }
         channelsUpdated++;
       } else {
         s.chatChannels.push({
@@ -2848,6 +3446,7 @@
           description: String(sc.purpose || sc.description || '').trim().slice(0, 260),
           topic: String(sc.topic || '').trim().slice(0, 180),
           isPrivate: Boolean(sc.isPrivate),
+          memberIds: mappedMemberIds,
           slackChannelId: sc.id || '',
           source: 'slack',
           createdBy: active ? active.id : '',
@@ -2978,6 +3577,8 @@
       threadsLinked: threadsLinked,
       reactionsImported: reactionsImported,
       usersMatched: Object.keys(matchedUserIds).length,
+      employeesCreated: empSyncSummary ? empSyncSummary.createdCount : 0,
+      employeesUpdated: empSyncSummary ? empSyncSummary.updatedCount : 0,
       importedBy: active ? active.name : 'Admin',
       importedAt: nowMs()
     };
@@ -3264,8 +3865,17 @@
 
     if (incomingNotifs.length && Solari.UI && typeof Solari.UI.notifyDesktop === 'function') {
       incomingNotifs.slice(0, 2).forEach(function (n) {
-        if (n.channel === 'Announcement Mention' || n.channel === 'System WFM Watchdog') {
-          Solari.UI.notifyDesktop(n.title || 'Solari Notification', n.message || '');
+        if (
+          n.channel === 'Announcement Mention' ||
+          n.channel === 'System WFM Watchdog' ||
+          n.channel === 'Team Chat Mention' ||
+          n.channel === 'Team Chat DM'
+        ) {
+          Solari.UI.notifyDesktop(n.title || 'Solari Notification', n.message || '', {
+            channel: n.chatChannel || '',
+            messageId: n.messageId || '',
+            tag: n.id
+          });
         }
       });
     }
@@ -3638,7 +4248,17 @@
     deleteWorkspaceLog: deleteWorkspaceLog,
     getChatChannels: getChatChannels,
     createChatChannel: createChatChannel,
+    getChannelMembers: getChannelMembers,
+    addMembersToChannel: addMembersToChannel,
+    removeMemberFromChannel: removeMemberFromChannel,
+    syncEmployeesFromSlack: syncEmployeesFromSlack,
     sendChatMessage: sendChatMessage,
+    extractChatMentions: extractChatMentions,
+    markChatChannelRead: markChatChannelRead,
+    dismissChatMentionBanner: dismissChatMentionBanner,
+    getChatUnreadSummary: getChatUnreadSummary,
+    triggerTestMentionAlert: triggerTestMentionAlert,
+    initCrossWindowSync: initCrossWindowSync,
     toggleChatReaction: toggleChatReaction,
     toggleChatPin: toggleChatPin,
     deleteChatMessage: deleteChatMessage,

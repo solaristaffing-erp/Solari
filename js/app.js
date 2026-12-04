@@ -810,9 +810,14 @@
   function openAnnouncementModal(editAnnId) {
     var state = Solari.Store.getState();
     var existing = editAnnId ? (state.announcements || []).find(function (a) { return a.id === editAnnId; }) : null;
-    var cats = ['HR & Compliance', 'WFM Policy', 'Client Operations', 'General'];
+    var cats = ['ERP Releases', 'Memos', 'General Announcement', 'Message from the CEO'];
+    var activeCat = existing
+      ? (Solari.Views.Home && Solari.Views.Home.normalizeBoard ? Solari.Views.Home.normalizeBoard(existing.category) : existing.category)
+      : (Solari.Views.Home && Solari.Views.Home.getAnnouncementBoard && Solari.Views.Home.getAnnouncementBoard() !== 'All'
+          ? Solari.Views.Home.getAnnouncementBoard()
+          : 'General Announcement');
     var catOpts = cats.map(function (c) {
-      return '<option' + (existing && existing.category === c ? ' selected' : '') + '>' + c + '</option>';
+      return '<option value="' + c + '"' + (activeCat === c ? ' selected' : '') + '>' + c + '</option>';
     }).join('');
     var mentionHintList = (state.employees || []).slice(0, 6).map(function (e) {
       return '@' + (e.firstName || e.name.split(' ')[0]);
@@ -822,11 +827,11 @@
       existing ? 'Edit Announcement / Memo' : 'Post Announcement / Memo',
       '<form id="form-ann" style="display:flex; flex-direction:column; gap:12px;">' +
         '<div class="grid-2">' +
-          '<div class="form-group"><label class="form-label" for="ann-cat">Category</label><select id="ann-cat" class="select">' + catOpts + '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="ann-cat">Board Type</label><select id="ann-cat" class="select">' + catOpts + '</select></div>' +
           '<label class="checkbox-pill" style="align-self:end;"><input id="ann-pin" type="checkbox"' + (!existing || existing.pinned ? ' checked' : '') + ' /><span>Pin to Top</span></label>' +
         '</div>' +
-        '<div class="form-group"><label class="form-label" for="ann-title">Title</label><input id="ann-title" class="input" type="text" required placeholder="Memo headline..." value="' + (existing ? existing.title.replace(/"/g, '&quot;') : '') + '" /></div>' +
-        '<div class="form-group"><label class="form-label" for="ann-body">Message (tag teammates with @Name or @all for desktop notifications)</label><textarea id="ann-body" class="textarea" rows="3" required>' + (existing ? existing.body.replace(/</g, '&lt;') : '') + '</textarea></div>' +
+        '<div class="form-group"><label class="form-label" for="ann-title">Title</label><input id="ann-title" class="input" type="text" required placeholder="Headline..." value="' + (existing ? existing.title.replace(/"/g, '&quot;') : '') + '" /></div>' +
+        '<div class="form-group"><label class="form-label" for="ann-body">Message (tag teammates with @Name or @all for desktop notifications)</label><textarea id="ann-body" class="textarea" rows="5" required>' + (existing ? existing.body.replace(/</g, '&lt;') : '') + '</textarea></div>' +
         '<div style="font-size:11.5px; color:var(--text-muted);">Quick mentions: ' + (mentionHintList || '@all') + ', @everyone</div>' +
         '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="ann-cancel">Cancel</button><button type="submit" class="btn btn-primary">' + (existing ? 'Save Announcement' : 'Publish Memo') + '</button></div>' +
       '</form>'
@@ -2321,6 +2326,11 @@
     } else if (action === 'home-cal-day') {
       Solari.Views.Home.selectDate(target.dataset.dateKey);
       Solari.UI.renderAll();
+    } else if (action === 'home-ann-board') {
+      if (Solari.Views.Home && Solari.Views.Home.setAnnouncementBoard) {
+        Solari.Views.Home.setAnnouncementBoard(target.dataset.board || 'All');
+      }
+      Solari.UI.renderAll();
     } else if (action === 'open-announcement-modal') {
       openAnnouncementModal();
     } else if (action === 'open-edit-announcement-modal') {
@@ -2619,10 +2629,64 @@
       Solari.UI.showToast('Removed workspace entry.');
     } else if (action === 'chat-select-channel') {
       Solari.Views.Employees.selectChatChannel(target.dataset.channel);
+      if (Solari.Store.markChatChannelRead) Solari.Store.markChatChannelRead(target.dataset.channel);
       Solari.UI.renderAll();
     } else if (action === 'chat-select-dm') {
       Solari.Views.Employees.selectChatDm(target.dataset.empId);
+      var dmSelf = Solari.Store.getActiveEmployee();
+      if (dmSelf && target.dataset.empId && Solari.Store.markChatChannelRead) {
+        Solari.Store.markChatChannelRead('dm:' + [dmSelf.id, target.dataset.empId].sort().join('::'));
+      }
       Solari.UI.renderAll();
+    } else if (action === 'chat-popout-window') {
+      if (Solari.UI.requestDesktopNotificationPermission) {
+        Solari.UI.requestDesktopNotificationPermission({ autoOnce: true, silent: true });
+      }
+      Solari.UI.openChatPopoutWindow({
+        channel: target.dataset.channel || '',
+        dmEmpId: target.dataset.dmId || ''
+      });
+    } else if (action === 'chat-float-pip') {
+      if (Solari.UI.requestDesktopNotificationPermission) {
+        Solari.UI.requestDesktopNotificationPermission({ autoOnce: true, silent: true });
+      }
+      Solari.UI.openChatFloatingWindow({
+        channel: target.dataset.channel || '',
+        dmEmpId: target.dataset.dmId || ''
+      });
+    } else if (action === 'chat-install-app') {
+      Solari.UI.installDesktopChatApp();
+    } else if (action === 'chat-enable-desktop-alerts') {
+      Solari.UI.requestDesktopNotificationPermission({ silent: false });
+    } else if (action === 'chat-test-mention') {
+      if (Solari.UI.requestDesktopNotificationPermission) {
+        Solari.UI.requestDesktopNotificationPermission({ autoOnce: true, silent: true });
+      }
+      var simMsg = Solari.Store.triggerTestMentionAlert(target.dataset.channel || 'general');
+      if (simMsg) {
+        Solari.UI.showToast('Simulated @mention alert — check the top banner, left panel badge, and desktop notification.');
+      }
+    } else if (action === 'chat-jump-mention') {
+      var jumpCh = target.dataset.channel || 'general';
+      var jumpFrom = target.dataset.fromId || '';
+      var jumpNotifId = target.dataset.notifId || '';
+      if (jumpNotifId && Solari.Store.dismissChatMentionBanner) {
+        Solari.Store.dismissChatMentionBanner(jumpNotifId);
+      }
+      if (String(jumpCh).indexOf('dm:') === 0 && jumpFrom) {
+        Solari.Views.Employees.selectChatDm(jumpFrom);
+      } else {
+        Solari.Views.Employees.selectChatChannel(jumpCh);
+      }
+      if (Solari.Store.markChatChannelRead) Solari.Store.markChatChannelRead(jumpCh);
+      Solari.UI.setView('emp-chat');
+    } else if (action === 'chat-dismiss-mention-banner') {
+      if (Solari.Store.dismissChatMentionBanner) {
+        Solari.Store.dismissChatMentionBanner(target.dataset.notifId);
+      }
+    } else if (action === 'chat-open-full-erp') {
+      var erpUrl = (global.SOLARI_ENV === 'qa') ? 'qa.html#/emp-chat' : 'index.html#/emp-chat';
+      global.open(erpUrl, '_blank');
     } else if (action === 'chat-open-thread') {
       Solari.Views.Employees.openChatThread(target.dataset.msgId);
       Solari.UI.renderAll();
@@ -2641,7 +2705,39 @@
       if (Solari.Store.deleteChatMessage(target.dataset.msgId)) {
         Solari.UI.showToast('Message deleted.');
       }
+    } else if (action === 'chat-open-members') {
+      var memSlug = target.dataset.channel || 'general';
+      Solari.UI.openModal(
+        'Channel Members · #' + memSlug,
+        Solari.Views.Employees.renderChannelMembersModalHtml(memSlug, '')
+      );
+    } else if (action === 'chat-remove-member') {
+      var remSlug = target.dataset.channel || '';
+      var remEmpId = target.dataset.empId || '';
+      var remRes = Solari.Store.removeMemberFromChannel(remSlug, remEmpId);
+      if (remRes && remRes.ok) {
+        var modalBodyRem = document.getElementById('modal-body');
+        if (modalBodyRem) {
+          modalBodyRem.innerHTML = Solari.Views.Employees.renderChannelMembersModalHtml(remSlug, '');
+        }
+        Solari.UI.showToast('Removed member from #' + remSlug + '.');
+      } else if (remRes && remRes.error) {
+        Solari.UI.showToast(remRes.error);
+      }
     } else if (action === 'chat-open-new-channel') {
+      var allEmpsForCh = (Solari.Store.getState().employees || []).filter(function (e) {
+        return e && e.id !== Solari.Store.getActiveEmployee().id;
+      });
+      var empPickHtml = allEmpsForCh.length
+        ? allEmpsForCh.map(function (e) {
+            return '<label class="slack-channel-pick">' +
+              '<input type="checkbox" name="new-ch-member" value="' + e.id + '" />' +
+              '<div class="slack-ch-info"><div class="slack-ch-title"><strong>' + e.name + '</strong></div>' +
+              '<div class="slack-ch-desc">' + (e.role || 'Team Member') + (e.department ? (' · ' + e.department) : '') + '</div></div>' +
+            '</label>';
+          }).join('')
+        : '<div class="muted" style="font-size:12px; padding:8px;">No other employees yet — sync from Slack or onboard employees first.</div>';
+
       Solari.UI.openModal('Create Team Chat Channel', '' +
         '<form id="form-create-chat-channel" class="form-stack">' +
           '<div class="form-group">' +
@@ -2653,8 +2749,12 @@
             '<input id="new-chat-ch-topic" class="input" type="text" placeholder="What is this channel used for?" autocomplete="off" />' +
           '</div>' +
           '<label style="display:flex; align-items:center; gap:8px; font-size:13px;">' +
-            '<input id="new-chat-ch-private" type="checkbox" /> Private channel (Supervisors &amp; Leads)' +
+            '<input id="new-chat-ch-private" type="checkbox" /> Private channel (Invite-only / Leads)' +
           '</label>' +
+          '<div class="form-group">' +
+            '<span class="form-label">Add people to this channel (optional)</span>' +
+            '<div class="slack-channel-list" style="max-height:150px;">' + empPickHtml + '</div>' +
+          '</div>' +
           '<div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">' +
             '<button type="button" class="btn btn-ghost" data-action="slack-close-modal">Cancel</button>' +
             '<button type="submit" class="btn btn-primary">Create Channel</button>' +
@@ -2696,6 +2796,9 @@
 
     document.querySelectorAll('.nav-item').forEach(function (btn) {
       btn.addEventListener('click', function () {
+        if (btn.dataset.view === 'emp-chat' && Solari.UI.requestDesktopNotificationPermission) {
+          Solari.UI.requestDesktopNotificationPermission({ autoOnce: true, silent: true });
+        }
         Solari.UI.setView(btn.dataset.view);
       });
     });
@@ -2950,17 +3053,40 @@
         var chNameEl = document.getElementById('new-chat-ch-name');
         var chTopicEl = document.getElementById('new-chat-ch-topic');
         var chPrivEl = document.getElementById('new-chat-ch-private');
+        var pickedMemberIds = Array.prototype.map.call(
+          document.querySelectorAll('input[name="new-ch-member"]:checked'),
+          function (el) { return el.value; }
+        );
         var createdCh = Solari.Store.createChatChannel({
           name: chNameEl ? chNameEl.value : '',
           topic: chTopicEl ? chTopicEl.value : '',
           isPrivate: Boolean(chPrivEl && chPrivEl.checked),
-          leadOnly: Boolean(chPrivEl && chPrivEl.checked)
+          leadOnly: Boolean(chPrivEl && chPrivEl.checked),
+          memberIds: pickedMemberIds
         });
         if (createdCh) {
           Solari.Views.Employees.selectChatChannel(createdCh.slug);
           Solari.UI.closeModal();
           Solari.UI.renderAll();
-          Solari.UI.showToast('Channel #' + createdCh.name + ' created.');
+          Solari.UI.showToast('Channel #' + createdCh.name + ' created' + (pickedMemberIds.length ? (' with ' + pickedMemberIds.length + ' member(s).') : '.'));
+        }
+      } else if (e.target && e.target.id === 'form-add-channel-members') {
+        e.preventDefault();
+        var addSlug = e.target.dataset.channel || 'general';
+        var selectedIds = Array.prototype.map.call(
+          e.target.querySelectorAll('input[name="add-ch-member"]:checked'),
+          function (el) { return el.value; }
+        );
+        if (!selectedIds.length) {
+          return Solari.UI.showToast('Select at least one employee to add.');
+        }
+        var addRes = Solari.Store.addMembersToChannel(addSlug, selectedIds);
+        if (addRes && addRes.ok) {
+          var modalBodyAdd = document.getElementById('modal-body');
+          if (modalBodyAdd) {
+            modalBodyAdd.innerHTML = Solari.Views.Employees.renderChannelMembersModalHtml(addSlug, '');
+          }
+          Solari.UI.showToast('Added ' + addRes.addedCount + ' member(s) to #' + addSlug + '.');
         }
       }
     });
@@ -3229,6 +3355,19 @@
           Solari.Views.Employees.setChatSearch(v);
           Solari.UI.renderAll();
         });
+      } else if (t.id === 'ch-member-search') {
+        var memSearchSlug = t.dataset.channel || 'general';
+        var memPos = t.selectionStart || t.value.length;
+        var memVal = t.value;
+        var modalBodyFilter = document.getElementById('modal-body');
+        if (modalBodyFilter) {
+          modalBodyFilter.innerHTML = Solari.Views.Employees.renderChannelMembersModalHtml(memSearchSlug, memVal);
+          var nextMemInput = document.getElementById('ch-member-search');
+          if (nextMemInput) {
+            nextMemInput.focus();
+            if (nextMemInput.setSelectionRange) nextMemInput.setSelectionRange(memPos, memPos);
+          }
+        }
       } else if (t.dataset && t.dataset.empCol) {
         var col = t.dataset.empCol;
         var pos = t.selectionStart || t.value.length;
@@ -3279,10 +3418,23 @@
       }
     });
 
+    if (Solari.Store.initCrossWindowSync) {
+      Solari.Store.initCrossWindowSync();
+    }
+
     global.addEventListener('hashchange', function () {
       Solari.UI.syncRouteFromHash();
     });
-    Solari.UI.syncRouteFromHash();
+    if (global.SOLARI_CHAT_POPOUT) {
+      if (global.SOLARI_CHAT_INITIAL_DM && Solari.Views && Solari.Views.Employees) {
+        Solari.Views.Employees.selectChatDm(global.SOLARI_CHAT_INITIAL_DM);
+      } else if (global.SOLARI_CHAT_INITIAL_CHANNEL && Solari.Views && Solari.Views.Employees) {
+        Solari.Views.Employees.selectChatChannel(global.SOLARI_CHAT_INITIAL_CHANNEL);
+      }
+      Solari.UI.setView('emp-chat', { skipHash: false });
+    } else {
+      Solari.UI.syncRouteFromHash();
+    }
     Solari.UI.renderAll();
     if (Solari.Auth && typeof Solari.Auth.init === 'function') {
       Solari.Auth.init();

@@ -481,6 +481,7 @@
         { id: 'ch-leadership', slug: 'leadership', name: 'leadership', description: 'Supervisors, Managers, HR, and Leadership coordination', topic: 'Supervisors & Managers+', isPrivate: true, leadOnly: true, source: 'solari', createdAt: Date.now() }
       ],
       chatMessages: [],
+      chatLastRead: {},
       slackImportHistory: [],
       crmStages: ['Lead In', 'Contact Made', 'Proposal Sent', 'Negotiation', 'Won', 'Lost'],
       crmDeals: [],
@@ -1080,9 +1081,45 @@
 
     var announcements = [
       {
-        id: 'ann-1',
+        id: 'ann-rel-qa-v4',
         pinned: true,
-        category: 'HR & Compliance',
+        category: 'ERP Releases',
+        title: 'QA Preview v4 — Dual-Signature E-Sign Contracts, Google Docs Bridge & Slack Sync',
+        body: 'Currently live in QA for testing:\n• Recruitment Requisitions now support Skillset (Non-Voice, Voice, Hybrid) & Assigned Workflow, plus automated Google Doc creation & Gmail dispatch (CC: daryl@solaristaffing.com, jp@solaristaffing.com).\n• Built-in Tokenized E-Sign Portal (?sign=) with drawn signatures and Dual-Signature enforcement (Contractor + CEO Counter-Signature required before Hired status).\n• Upgraded Team Chat with Floating/Pop-Out window, unread badges, @mention alert banner, Slack API importer, Slack-to-ERP employee sync, and channel member management.\n• Added FI02 Final Inspection training simulator and WFM 8h cap / zero-OT / break billability rules.',
+        author: 'Solari ERP Team · QA Release Notes',
+        dateKey: dateKeyOffset(0, defaultTz)
+      },
+      {
+        id: 'ann-rel-day3',
+        pinned: false,
+        category: 'ERP Releases',
+        title: 'Release v3 — Executive Branding, Interactive Schedules, Formal Contracts & CEO Invoice Sign-Off',
+        body: 'Highlights from our latest Production release:\n• SOLARI STAFFING ERP branding with Topbar Role Impersonation (Admin/CEO preview) and Supervisor Live Status controls.\n• Interactive Weekly Schedules supporting drag-and-drop, copy/paste, and US Holiday scheduling.\n• Formal Independent Contractor Agreement PDF generator with customizable workflow scope.\n• Client Profile FTE & Work Order links plus 40-hour cap and Executive Invoice Sign-Off workflow.',
+        author: 'Solari ERP Team · Release Notes',
+        dateKey: dateKeyOffset(0, defaultTz)
+      },
+      {
+        id: 'ann-rel-day2',
+        pinned: false,
+        category: 'ERP Releases',
+        title: 'Release v2 — Workspace, Team Chat, Approval Center, Running Payroll & ATS Hiring',
+        body: 'Major operations & HRIS additions:\n• Launched Agent Workspace, Team Chat, Mon–Fri Weekly Schedules with popup drill-down, and color-coded calendar/swap tracking.\n• Added Approval Center (Timesheet Cadence, Timeclock Modifications, Payroll Disputes, PTO & Billable Sign-Offs) and 5th/20th Running Payroll cutoffs.\n• Enforced strictly non-billable Admin Tasks, >9h idle auto clock-out, automatic Clerk invite emails, HR Role Permissions editing, and ATS Offer → Exam → Hired onboarding flow.',
+        author: 'Solari ERP Team · Release Notes',
+        dateKey: dateKeyOffset(-1, defaultTz)
+      },
+      {
+        id: 'ann-rel-day1',
+        pinned: false,
+        category: 'ERP Releases',
+        title: 'Day 1 Launch — Core Solari Staffing ERP, Clerk Auth & Cloud Sync',
+        body: 'Foundation deployed on erp.solaristaffing.net:\n• Secure Clerk sign-in with Cloudflare KV real-time cloud sync across all users.\n• Multi-timezone Home clocks, Timeclock (Clock In/Out, Paid/Unpaid Breaks, Workflow switching), and post-login Active Context prompt.\n• 9-tier Role-Based Access Control (Agent through CEO/Admin), Employee Onboarding, Client Profiles with billable FTE estimates, and Salary + PTO/SL accrual tracking (56h PTO / 40h SL caps).',
+        author: 'Solari ERP Team · Release Notes',
+        dateKey: dateKeyOffset(-2, defaultTz)
+      },
+      {
+        id: 'ann-1',
+        pinned: false,
+        category: 'Memos',
         title: 'Annual HIPAA & Data Privacy Recertification',
         body: 'All Iloilo and Manila-Remote delivery agents must complete the 2026 data privacy & compliance refresher by Dec 15.',
         author: 'Samira Patel · People Operations',
@@ -1090,8 +1127,8 @@
       },
       {
         id: 'ann-2',
-        pinned: true,
-        category: 'WFM Policy',
+        pinned: false,
+        category: 'Memos',
         title: 'Holiday Shift Differentials & Timecard Approval Cadence',
         body: 'Daily-cadence timecards must be clocked out with verified unpaid meal breaks before 6:00 PM PHT for next-morning digest alerts.',
         author: 'Jordan Alvarez · Workforce Ops',
@@ -1100,7 +1137,7 @@
       {
         id: 'ann-3',
         pinned: false,
-        category: 'Client Operations',
+        category: 'General Announcement',
         title: 'iPermit Portal v4.2 Queue Routing Update',
         body: 'Permit Application and Final Inspection tickets now share unified SLA tags. Use the Client Tools launcher on Home to access the updated portal.',
         author: 'Priya Nair · QA Supervisor',
@@ -1184,6 +1221,7 @@
       chatMessages: [
         { id: 'msg-welcome', channel: 'general', fromId: 'emp-maya', fromName: 'Abigail Rodrigo', fromInitials: 'AR', toId: '', text: 'Welcome to Solari Internal Team Chat! Use this channel for shift handoffs and floor support.', at: Date.now() - 3600000, reactions: [{ emoji: '👋', count: 1, userIds: ['emp-maya'] }], isPinned: true, source: 'solari' }
       ],
+      chatLastRead: {},
       slackImportHistory: [],
       crmStages: crmStages,
       crmDeals: crmDeals,

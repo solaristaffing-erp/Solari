@@ -5,6 +5,18 @@
   var currentView = 'home';
   var extraViews = {};
   var isContextGateBlocking = false;
+  var deferredInstallPrompt = null;
+  var desktopNotifRequestedOnce = false;
+
+  if (global.addEventListener) {
+    global.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      if (Solari.UI && typeof Solari.UI.renderAll === 'function') {
+        Solari.UI.renderAll();
+      }
+    });
+  }
 
   function esc(str) {
     return String(str == null ? '' : str)
@@ -91,14 +103,94 @@
     setView(raw, { skipHash: false });
   }
 
-  function notifyDesktop(title, body) {
+  function getDesktopNotificationPermission() {
+    if (typeof global === 'undefined' || !('Notification' in global) || !global.Notification) {
+      return 'unsupported';
+    }
+    return global.Notification.permission || 'default';
+  }
+
+  function requestDesktopNotificationPermission(options) {
+    var opts = options || {};
+    var perm = getDesktopNotificationPermission();
+    if (perm === 'unsupported') {
+      if (!opts.silent) showToast('Desktop notifications are not supported by this browser.');
+      return Promise.resolve('unsupported');
+    }
+    if (perm === 'granted') {
+      if (!opts.silent) showToast('Desktop notifications are already enabled.');
+      return Promise.resolve('granted');
+    }
+    if (perm === 'denied') {
+      if (!opts.silent) showToast('Desktop notifications are blocked in browser site settings.');
+      return Promise.resolve('denied');
+    }
+    if (opts.autoOnce && desktopNotifRequestedOnce) {
+      return Promise.resolve(perm);
+    }
+    desktopNotifRequestedOnce = true;
+    try {
+      return Promise.resolve(global.Notification.requestPermission()).then(function (result) {
+        if (!opts.silent) {
+          if (result === 'granted') showToast('Desktop notifications activated!');
+          else if (result === 'denied') showToast('Desktop notifications were declined.');
+        }
+        renderAll();
+        return result;
+      }).catch(function () { return perm; });
+    } catch (e) {
+      return Promise.resolve(perm);
+    }
+  }
+
+  function playMentionChime() {
+    try {
+      var AudioCtx = global.AudioContext || global.webkitAudioContext;
+      if (!AudioCtx) return;
+      var ctx = new AudioCtx();
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(784, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(1046.5, ctx.currentTime + 0.12);
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.23);
+    } catch (e) {}
+  }
+
+  function notifyDesktop(title, body, options) {
     if (typeof global === 'undefined') return false;
-    var cleanTitle = String(title || 'Solari Workforce');
+    var opts = options || {};
+    var cleanTitle = String(title || 'Solari Team Chat');
     var cleanBody = String(body || '');
+    playMentionChime();
+
     if ('Notification' in global && global.Notification) {
       if (global.Notification.permission === 'granted') {
         try {
-          new global.Notification(cleanTitle, { body: cleanBody });
+          var n = new global.Notification(cleanTitle, {
+            body: cleanBody,
+            icon: 'assets/favicon.png',
+            badge: 'assets/favicon.png',
+            tag: opts.tag || undefined,
+            requireInteraction: Boolean(opts.requireInteraction)
+          });
+          n.onclick = function () {
+            try { global.focus(); } catch (e) {}
+            if (opts.channel && Solari.Views && Solari.Views.Employees) {
+              if (String(opts.channel).indexOf('dm:') === 0 && opts.dmEmpId) {
+                Solari.Views.Employees.selectChatDm(opts.dmEmpId);
+              } else {
+                Solari.Views.Employees.selectChatChannel(opts.channel);
+              }
+              setView('emp-chat');
+            }
+            try { n.close(); } catch (e) {}
+          };
           return true;
         } catch (e) {
           // ignore desktop notification failure
@@ -106,6 +198,79 @@
       }
     }
     return false;
+  }
+
+  function buildChatPopoutUrl(options) {
+    var opts = options || {};
+    var basePage = (global.SOLARI_ENV === 'qa') ? 'qa.html' : 'index.html';
+    var params = ['popout=chat'];
+    if (opts.dmEmpId) {
+      params.push('dm=' + encodeURIComponent(opts.dmEmpId));
+    } else if (opts.channel && String(opts.channel).indexOf('dm:') !== 0) {
+      params.push('channel=' + encodeURIComponent(opts.channel));
+    }
+    return basePage + '?' + params.join('&') + '#/emp-chat';
+  }
+
+  function openChatPopoutWindow(options) {
+    var url = buildChatPopoutUrl(options);
+    var features = 'popup=yes,width=1120,height=760,menubar=no,toolbar=no,location=no,status=no,resizable=yes,scrollbars=yes';
+    var win = global.open(url, 'solari_team_chat_window', features);
+    if (win) {
+      try { win.focus(); } catch (e) {}
+      showToast('Opened Solari Team Chat in a standalone window.');
+      return win;
+    }
+    showToast('Popup blocked by browser — allow popups for this site to open Chat in a new window.');
+    return null;
+  }
+
+  function openChatFloatingWindow(options) {
+    var url = buildChatPopoutUrl(options);
+    if (global.documentPictureInPicture && typeof global.documentPictureInPicture.requestWindow === 'function') {
+      return global.documentPictureInPicture.requestWindow({ width: 460, height: 680 })
+        .then(function (pipWin) {
+          pipWin.document.title = 'Solari Team Chat · Floating';
+          pipWin.document.body.style.margin = '0';
+          pipWin.document.body.style.overflow = 'hidden';
+          pipWin.document.body.style.background = '#0f172a';
+          var iframe = pipWin.document.createElement('iframe');
+          iframe.src = url;
+          iframe.style.width = '100vw';
+          iframe.style.height = '100vh';
+          iframe.style.border = '0';
+          iframe.style.display = 'block';
+          pipWin.document.body.appendChild(iframe);
+          showToast('Solari Team Chat is now floating on top outside the browser tab.');
+          return pipWin;
+        })
+        .catch(function () {
+          return openChatPopoutWindow(options);
+        });
+    }
+    return Promise.resolve(openChatPopoutWindow(options));
+  }
+
+  function canInstallDesktopChat() {
+    return Boolean(deferredInstallPrompt);
+  }
+
+  function installDesktopChatApp() {
+    if (!deferredInstallPrompt) {
+      openChatPopoutWindow();
+      return Promise.resolve(false);
+    }
+    var promptEv = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    return Promise.resolve(promptEv.prompt()).then(function () {
+      return promptEv.userChoice;
+    }).then(function (choice) {
+      if (choice && choice.outcome === 'accepted') {
+        showToast('Solari Team Chat installed as a standalone desktop app!');
+      }
+      renderAll();
+      return Boolean(choice && choice.outcome === 'accepted');
+    }).catch(function () { return false; });
   }
 
   function isViewAllowed(view) {
@@ -302,6 +467,24 @@
       appDispBadge.hidden = pendingDisputeTotal === 0;
     }
 
+    var chatSummary = Solari.Store.getChatUnreadSummary ? Solari.Store.getChatUnreadSummary(activeEmp.id) : { totalUnread: 0, totalMentions: 0 };
+    var chatNavBadge = document.getElementById('nav-chat-unread');
+    if (chatNavBadge) {
+      if (chatSummary.totalMentions > 0) {
+        chatNavBadge.textContent = '@' + chatSummary.totalMentions;
+        chatNavBadge.classList.add('nav-pill-mention');
+        chatNavBadge.hidden = false;
+      } else if (chatSummary.totalUnread > 0) {
+        chatNavBadge.textContent = String(chatSummary.totalUnread);
+        chatNavBadge.classList.remove('nav-pill-mention');
+        chatNavBadge.hidden = false;
+      } else {
+        chatNavBadge.textContent = '0';
+        chatNavBadge.classList.remove('nav-pill-mention');
+        chatNavBadge.hidden = true;
+      }
+    }
+
     var unreadCount = state.notifications.filter(function (n) {
       return Solari.Store.hasPermission('dispatch_alerts')
         ? !n.read
@@ -319,38 +502,79 @@
     if (!container) return;
     var emp = Solari.Store.getActiveEmployee();
     var tz = state.selectedTimezone;
-    var summary = Solari.Time.getPreviousDaySummary(state, emp.id, tz);
-    var dismissKey = emp.id + '::' + summary.dateKey;
+    var blocks = [];
 
-    if (state.dismissedBannerKeys && state.dismissedBannerKeys[dismissKey]) {
-      container.innerHTML = '';
-      return;
-    }
+    // 1. High-priority Top Alert Banner for unread Team Chat @Mentions
+    var chatSummary = Solari.Store.getChatUnreadSummary ? Solari.Store.getChatUnreadSummary(emp.id) : null;
+    var mentionAlerts = (chatSummary && chatSummary.activeMentionAlerts) || [];
+    var notifPerm = getDesktopNotificationPermission();
 
-    var netStr = Solari.Time.formatDuration(summary.netWorkedMs, false);
-    var billStr = Solari.Time.formatDuration(summary.billableMs, false);
-    var breakStr = Solari.Time.formatDuration(summary.unpaidBreakMs, false);
-
-    container.innerHTML =
-      '<div class="prev-day-banner">' +
-        '<div class="prev-day-banner-left">' +
-          '<div class="banner-icon">' +
-            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>' +
-          '</div>' +
-          '<div>' +
-            '<div class="banner-title">Yesterday\'s Hours Notification for ' + esc(emp.name) + ' (' + esc(summary.formattedDate) + ' · ' + esc(tz) + ')</div>' +
-            '<div class="banner-sub tabular">' +
-              (summary.shiftCount > 0
-                ? 'Total worked: <strong>' + esc(netStr) + '</strong> net · ' + esc(billStr) + ' billable · ' + esc(breakStr) + ' unpaid break'
-                : 'No shifts logged yesterday in ' + esc(tz) + ' (0h 00m total).') +
+    if (mentionAlerts.length > 0) {
+      var latest = mentionAlerts[0];
+      var extraCount = mentionAlerts.length - 1;
+      var chLabel = String(latest.chatChannel || 'general').indexOf('dm:') === 0
+        ? 'Direct Message'
+        : ('#' + (latest.chatChannel || 'general'));
+      blocks.push(
+        '<div class="chat-mention-banner" id="chat-mention-top-banner" role="alert">' +
+          '<div class="prev-day-banner-left">' +
+            '<div class="chat-mention-banner-icon">@</div>' +
+            '<div>' +
+              '<div class="banner-title">' +
+                '<span class="chat-mention-tag">MENTION ALERT</span> ' +
+                esc(latest.fromName || 'Teammate') + ' mentioned you in <strong>' + esc(chLabel) + '</strong>' +
+                (extraCount > 0 ? ' <span class="muted">(+' + extraCount + ' more)</span>' : '') +
+              '</div>' +
+              '<div class="banner-sub">' + esc(latest.message || '') + ' · <span class="tabular">' + esc(Solari.Time.formatTimeInZone(latest.at || Date.now(), tz, false)) + '</span></div>' +
             '</div>' +
           '</div>' +
-        '</div>' +
-        '<div class="prev-day-banner-actions">' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-action="view-alerts">View Digest</button>' +
-          '<button type="button" class="btn-ghost btn-sm" data-action="dismiss-banner" data-date-key="' + esc(summary.dateKey) + '">Dismiss</button>' +
-        '</div>' +
-      '</div>';
+          '<div class="prev-day-banner-actions">' +
+            (notifPerm === 'default'
+              ? '<button type="button" class="btn btn-secondary btn-xs" data-action="chat-enable-desktop-alerts">🔔 Enable Desktop Alerts</button>'
+              : '') +
+            '<button type="button" class="btn btn-primary btn-xs" data-action="chat-jump-mention" data-notif-id="' + esc(latest.id) + '" data-channel="' + esc(latest.chatChannel || 'general') + '" data-from-id="' + esc(latest.fromId || '') + '">Open Chat →</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="chat-popout-window" data-channel="' + esc(latest.chatChannel || 'general') + '" title="Open chat in a standalone window">↗ Pop Out</button>' +
+            '<button type="button" class="btn-ghost btn-xs" data-action="chat-dismiss-mention-banner" data-notif-id="' + esc(latest.id) + '">Dismiss</button>' +
+          '</div>' +
+        '</div>'
+      );
+    }
+
+    // 2. Previous-Day Hours Notification Banner (hidden in standalone chat popout window)
+    if (!global.SOLARI_CHAT_POPOUT) {
+      var summary = Solari.Time.getPreviousDaySummary(state, emp.id, tz);
+      var dismissKey = emp.id + '::' + summary.dateKey;
+
+      if (!(state.dismissedBannerKeys && state.dismissedBannerKeys[dismissKey])) {
+        var netStr = Solari.Time.formatDuration(summary.netWorkedMs, false);
+        var billStr = Solari.Time.formatDuration(summary.billableMs, false);
+        var breakStr = Solari.Time.formatDuration(summary.unpaidBreakMs, false);
+
+        blocks.push(
+          '<div class="prev-day-banner">' +
+            '<div class="prev-day-banner-left">' +
+              '<div class="banner-icon">' +
+                '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>' +
+              '</div>' +
+              '<div>' +
+                '<div class="banner-title">Yesterday\'s Hours Notification for ' + esc(emp.name) + ' (' + esc(summary.formattedDate) + ' · ' + esc(tz) + ')</div>' +
+                '<div class="banner-sub tabular">' +
+                  (summary.shiftCount > 0
+                    ? 'Total worked: <strong>' + esc(netStr) + '</strong> net · ' + esc(billStr) + ' billable · ' + esc(breakStr) + ' unpaid break'
+                    : 'No shifts logged yesterday in ' + esc(tz) + ' (0h 00m total).') +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="prev-day-banner-actions">' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="view-alerts">View Digest</button>' +
+              '<button type="button" class="btn-ghost btn-sm" data-action="dismiss-banner" data-date-key="' + esc(summary.dateKey) + '">Dismiss</button>' +
+            '</div>' +
+          '</div>'
+        );
+      }
+    }
+
+    container.innerHTML = blocks.join('');
   }
 
   function renderAll() {
@@ -469,6 +693,12 @@
     renderAll: renderAll,
     updateLiveTicks: updateLiveTicks,
     notifyDesktop: notifyDesktop,
+    getDesktopNotificationPermission: getDesktopNotificationPermission,
+    requestDesktopNotificationPermission: requestDesktopNotificationPermission,
+    openChatPopoutWindow: openChatPopoutWindow,
+    openChatFloatingWindow: openChatFloatingWindow,
+    canInstallDesktopChat: canInstallDesktopChat,
+    installDesktopChatApp: installDesktopChatApp,
     openModal: openModal,
     closeModal: closeModal,
     isModalBlocking: isModalBlocking,
