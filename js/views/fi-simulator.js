@@ -329,6 +329,8 @@
     selectedId: SCENARIOS[0].id,
     askedProbes: {},
     referenceOpen: false,
+    scriptTab: 'opening',
+    botMessages: {},
     lastResult: null,
     bottomUpOrder: [
       '2. Log Call in Strict 3-Item Format (Job Source, Details, Channel)',
@@ -346,6 +348,87 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  function getSuggestedScript(scen, tabId) {
+    var activeEmp = (Solari.Store && Solari.Store.getActiveEmployee) ? Solari.Store.getActiveEmployee() : { name: 'Specialist' };
+    var firstName = activeEmp.firstName || String(activeEmp.name || 'Specialist').split(' ')[0];
+    var isHcd = scen.expected && scen.expected.callIdentity === 'contractor-behalf';
+    var openerBrand = isHcd
+      ? ('calling on behalf of ' + scen.contractor + ' (DO NOT say iPermit)')
+      : ('"Thank you for calling iPermit, this is ' + firstName + ' calling regarding your Final Inspection."');
+    var scripts = {
+      opening:
+        '1. Greeting (' + (isHcd ? 'Contractor-Behalf Rule' : 'Standard iPermit Line 855-742-8171') + '):\n' +
+        openerBrand + '\n\n' +
+        '"Hi ' + scen.homeowner + ', I\'m reaching out regarding Job #' + scen.jobNumber + ' (' + scen.trade + ') at ' + scen.address + ' under ' + scen.city + ' (Permit #' + scen.permitNumber + '). Do you have a quick moment to run through our 4 pre-inspection checks?"',
+      ladder:
+        '2. Mandatory 4 Probing Questions (Ask ALL 4 Before Booking):\n' +
+        '• Docs: "Can you confirm the ' + scen.permitType + ' permit documents' + (/HERS/i.test(scen.trade) ? ' and HERS documents' : '') + ' are onsite and accessible?"\n' +
+        '• Ladder: "Is an attic/roof ladder needed and available onsite?"\n' +
+        '• Access: "Are there any gate codes, locked side yards, pets, or special arrival instructions for the inspector?"\n' +
+        '• Dates: "What is your preferred inspection date and one backup weekday?"',
+      booking:
+        '3. Routing & Booking Confirmation:\n' +
+        '• Channel: ' + (scen.expected && scen.expected.channel ? scen.expected.channel.toUpperCase() : 'PORTAL') + ' | Contractor Note: ' + scen.contractorRules + '\n' +
+        '• City Rule (' + scen.city + '): ' + scen.cityRules + '\n' +
+        '• Mandatory Disclaimer: "Please note that requested dates and inspection timeframes are NOT guaranteed and remain subject to city inspector availability."',
+      notes:
+        '4. Bottom-Up iPermit Pro Call Log & External Note:\n' +
+        'Job Source: ' + scen.contractor + ' | Job #' + scen.jobNumber + ' | Permit #' + scen.permitNumber + '\n' +
+        'Details: Spoke with ' + scen.homeowner + ' | Docs: Confirmed | Gate/Pets: Verified | Ladder: Verified per SOP\n' +
+        'Channel: ' + (scen.expected && scen.expected.channel ? scen.expected.channel : 'portal') + ' | Reminder: Proof -> Call Log -> Status -> External Note -> Text Last (w/ Disclaimer) -> Assign to Yourself.'
+    };
+    return scripts[tabId || simUi.scriptTab] || scripts.opening;
+  }
+
+  function generateAiBotReply(scen, question) {
+    var q = String(question || '').toLowerCase();
+    var probed = simUi.askedProbes[scen.id] || {};
+    var missingProbes = [];
+    if (!probed.docs) missingProbes.push('Permit Docs');
+    if (!probed.ladder) missingProbes.push('Ladder');
+    if (!probed.access) missingProbes.push('Gate/Pets');
+    if (!probed.dates) missingProbes.push('Preferred + Backup Dates');
+
+    if (q.indexOf('order') !== -1 || q.indexOf('bottom') !== -1 || q.indexOf('document') !== -1) {
+      return 'Follow strict Bottom-Up order in iPermit Pro:\n' + BOTTOM_UP_EXPECTED.join('\n') +
+        '\nRemember: NEVER confirm a homeowner date before verifying ladder/HOLD gates first!';
+    }
+    if (q.indexOf('rule') !== -1 || q.indexOf('city') !== -1 || q.indexOf('contractor') !== -1 || q.indexOf('escalat') !== -1 || q.indexOf('hold') !== -1) {
+      return 'Scenario ' + scen.code + ' SOP Check:\n• Permit/HERS Boxes: Permit=' + scen.boxes.permit + ', HERS=' + scen.boxes.hers +
+        '\n• Contractor Rule: ' + scen.contractorRules +
+        '\n• City Rule (' + scen.city + '): ' + scen.cityRules +
+        '\n• Recommended Readiness: "' + scen.expected.readiness + '" · Protocol: "' + scen.expected.protocol + '".';
+    }
+    if (q.indexOf('ladder') !== -1 || q.indexOf('access') !== -1) {
+      return 'Ladder & Access Check for ' + scen.contractor + ':\n' + scen.contractorRules +
+        '\nNotes: ' + scen.historicalNotes +
+        '\nAlso confirm gate codes, pets secured, and 18+ adult present onsite.';
+    }
+    if (q.indexOf('script') !== -1 || q.indexOf('line') !== -1 || q.indexOf('say') !== -1 || q.indexOf('follow') !== -1) {
+      var stepTip = missingProbes.length
+        ? ('Before booking, ask the remaining probe(s): ' + missingProbes.join(', ') + '.\n\n')
+        : 'All 4 probes completed! Next, confirm channel/protocol and include the no-guarantee disclaimer.\n\n';
+      return stepTip + getSuggestedScript(scen, missingProbes.length ? 'ladder' : 'booking');
+    }
+    return 'AI Coach guidance for ' + scen.code + ' (' + scen.city + '):\n' +
+      '• Readiness: ' + scen.expected.readiness + ' (' + scen.expected.protocol + ')\n' +
+      '• Missing Probes: ' + (missingProbes.length ? missingProbes.join(', ') : 'None (all 4 asked ✓)') + '\n' +
+      '• Key Rule: ' + scen.cityRules + ' | ' + scen.contractorRules;
+  }
+
+  function askAiBot(question) {
+    var q = String(question || '').trim();
+    if (!q) return null;
+    var scen = SCENARIOS.find(function (s) { return s.id === simUi.selectedId; }) || SCENARIOS[0];
+    simUi.botMessages[scen.id] = simUi.botMessages[scen.id] || [
+      { role: 'bot', text: 'Hi! I\'m your FI02 AI Coach for ' + scen.code + ' (' + scen.city + '). Ask me for your next call line, city/contractor exceptions, or Bottom-Up documentation order.' }
+    ];
+    simUi.botMessages[scen.id].push({ role: 'user', text: q });
+    var reply = generateAiBotReply(scen, q);
+    simUi.botMessages[scen.id].push({ role: 'bot', text: reply });
+    return reply;
   }
 
   function statusBoxHtml(label, val) {
@@ -548,6 +631,51 @@
             '</div>' +
           '</div>' +
 
+          '<div class="grid-2" style="gap:12px;">' +
+            '<div class="card" id="fi-suggested-script" style="display:flex; flex-direction:column; gap:10px;">' +
+              '<div class="card-header" style="margin-bottom:4px;">' +
+                '<h3 class="card-title">📝 Suggested Agent Script</h3>' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="fi-sim-copy-script">Copy Script</button>' +
+              '</div>' +
+              '<div class="am-tabs" style="margin-bottom:0;">' +
+                [
+                  { id: 'opening', label: 'Opening' },
+                  { id: 'ladder', label: 'Ladder &amp; Access' },
+                  { id: 'booking', label: 'Booking &amp; Rules' },
+                  { id: 'notes', label: 'Call Log &amp; Note' }
+                ].map(function (t) {
+                  return '<button type="button" class="am-tab' + (simUi.scriptTab === t.id ? ' active' : '') + '" data-action="fi-sim-script-tab" data-tab="' + t.id + '">' + t.label + '</button>';
+                }).join('') +
+              '</div>' +
+              '<pre id="fi-script-body" style="margin:0; padding:10px 12px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px; font-family:inherit; font-size:12px; white-space:pre-wrap; line-height:1.45; max-height:210px; overflow-y:auto;">' + esc(getSuggestedScript(scen, simUi.scriptTab)) + '</pre>' +
+            '</div>' +
+
+            '<div class="card" id="fi-ai-bot-panel" style="display:flex; flex-direction:column; gap:8px;">' +
+              '<div class="card-header" style="margin-bottom:4px;">' +
+                '<h3 class="card-title">🤖 FI02 AI Coach Bot</h3>' +
+                '<button type="button" class="btn-ghost btn-xs" data-action="fi-bot-clear">Clear Chat</button>' +
+              '</div>' +
+              '<div style="display:flex; flex-wrap:wrap; gap:5px;">' +
+                ['Suggest next line', 'Check city & contractor rules', 'Explain Bottom-Up order', 'Ladder & access rules'].map(function (pr) {
+                  return '<button type="button" class="btn btn-secondary btn-xs" data-action="fi-bot-quick" data-prompt="' + esc(pr) + '">' + esc(pr) + '</button>';
+                }).join('') +
+              '</div>' +
+              '<div id="fi-bot-thread" style="display:flex; flex-direction:column; gap:6px; max-height:150px; overflow-y:auto; padding:8px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px;">' +
+                (simUi.botMessages[scen.id] || [
+                  { role: 'bot', text: 'Hi! I\'m your FI02 AI Coach for ' + scen.code + ' (' + scen.city + '). Pick a quick prompt above or ask anything about probing, escalations, or Bottom-Up documentation.' }
+                ]).map(function (m) {
+                  return '<div style="align-self:' + (m.role === 'user' ? 'flex-end' : 'flex-start') + '; max-width:92%; padding:6px 9px; border-radius:8px; font-size:12px; white-space:pre-line; background:' + (m.role === 'user' ? 'var(--primary-soft)' : '#ffffff') + '; border:1px solid var(--border);">' +
+                    '<strong style="font-size:10.5px; color:var(--text-muted);">' + (m.role === 'user' ? 'You' : 'AI Coach') + ':</strong> ' + esc(m.text) +
+                  '</div>';
+                }).join('') +
+              '</div>' +
+              '<form id="form-fi-bot" style="display:flex; gap:6px; margin-top:auto;">' +
+                '<input id="fi-bot-input" class="input" type="text" placeholder="Ask AI Coach about rules, script, or HOLD gates..." />' +
+                '<button type="submit" class="btn btn-primary btn-xs">Ask</button>' +
+              '</form>' +
+            '</div>' +
+          '</div>' +
+
           '<form id="form-fi-sim" class="card" style="display:flex; flex-direction:column; gap:14px;">' +
             '<div class="card-header"><h3 class="card-title">Step 1 · Pre-Audit, Probing Call &amp; Routing Decision</h3></div>' +
             '<div style="display:flex; flex-direction:column; gap:8px;">' +
@@ -722,6 +850,17 @@
     },
     toggleReference: function () {
       simUi.referenceOpen = !simUi.referenceOpen;
+    },
+    selectScriptTab: function (tab) {
+      simUi.scriptTab = tab || 'opening';
+    },
+    getSuggestedScript: function () {
+      var scen = SCENARIOS.find(function (s) { return s.id === simUi.selectedId; }) || SCENARIOS[0];
+      return getSuggestedScript(scen, simUi.scriptTab);
+    },
+    askAiBot: askAiBot,
+    clearBotChat: function () {
+      delete simUi.botMessages[simUi.selectedId];
     },
     gradeSubmission: gradeSubmission
   };

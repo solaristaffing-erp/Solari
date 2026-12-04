@@ -91,6 +91,7 @@
           '<p class="page-subtitle">Production workspace for Final Inspection, Invoice, Auditing, Mailing &amp; Permit Application · SLA: <strong>' + esc(currentPb.sla) + '</strong></p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="fi-simulator">🎓 Open FI02 Simulation &amp; AI Coach →</button>' +
           (isClockedOnThis
             ? '<span class="status-pill status-in"><span class="dot"></span>Clocked In on ' + esc(currentPb.title) + '</span>'
             : '<button type="button" class="btn btn-emerald btn-sm" data-action="ws-clock-switch" data-wf-id="' + esc(wsUi.selectedWfId) + '">' +

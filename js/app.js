@@ -368,16 +368,25 @@
       return '<label class="checkbox-pill"><input type="checkbox" name="ms-week-day" value="' + idx + '"' + (idx < 5 ? ' checked' : '') + ' /><span>' + lbl + '</span></label>';
     }).join('');
 
+    var tzOpts = (Solari.Data.TIMEZONES || [{ id: tz, label: tz }]).map(function (z) {
+      return '<option value="' + z.id + '"' + (z.id === tz ? ' selected' : '') + '>' + (z.label || z.id) + '</option>';
+    }).join('');
+
     Solari.UI.openModal(
-      'Add Manual Shift (' + tz + ')',
+      'Add Manual Shift',
       '<form id="form-manual-shift" style="display:flex; flex-direction:column; gap:12px;">' +
         '<div class="am-tabs" id="ms-mode-tabs">' +
           '<button type="button" class="am-tab active" data-ms-mode="daily">Daily</button>' +
           '<button type="button" class="am-tab" data-ms-mode="weekly">Weekly Selection</button>' +
           '<button type="button" class="am-tab" data-ms-mode="manual">Manual Range</button>' +
         '</div>' +
-        '<div class="form-group"><label class="form-label" for="ms-emp">Employee</label>' +
-          '<select id="ms-emp" class="select"' + (canPickEmp ? '' : ' disabled') + '>' + empOpts + '</select>' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="ms-emp">Employee</label>' +
+            '<select id="ms-emp" class="select"' + (canPickEmp ? '' : ' disabled') + '>' + empOpts + '</select>' +
+          '</div>' +
+          '<div class="form-group"><label class="form-label" for="ms-tz">Timezone</label>' +
+            '<select id="ms-tz" class="select">' + tzOpts + '</select>' +
+          '</div>' +
         '</div>' +
         '<div id="ms-daily-row">' +
           '<div class="form-group"><label class="form-label" for="ms-date">Shift Date</label><input id="ms-date" class="input" type="date" value="' + prevKey + '" /></div>' +
@@ -461,8 +470,9 @@
           guard++;
         }
       }
+      var chosenTz = (document.getElementById('ms-tz') && document.getElementById('ms-tz').value) || tz;
       var createdList = Solari.Store.addManualShiftBatch(targetEmpId, dates, {
-        timezone: tz,
+        timezone: chosenTz,
         startTime: document.getElementById('ms-start').value,
         endTime: document.getElementById('ms-end').value,
         projectId: document.getElementById('ms-project').value,
@@ -1070,23 +1080,28 @@
         '</div>' +
         '<div class="form-group"><label class="form-label" for="pd-cutoff">Cutoff Period</label><input id="pd-cutoff" class="input" type="text" value="' + cutoff.label.replace(/"/g, '&quot;') + '" /></div>' +
         '<div class="form-group"><label class="form-label" for="pd-reason">Explanation</label><textarea id="pd-reason" class="textarea" rows="2" required placeholder="Describe discrepancy for manager payroll review..."></textarea></div>' +
+        '<div class="form-group"><label class="form-label" for="pd-attach">Evidence Attachment (Optional)</label><input id="pd-attach" class="input" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.csv,.txt,image/*" /></div>' +
         '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="pd-cancel">Cancel</button><button type="submit" class="btn btn-primary">Submit Payroll Dispute</button></div>' +
       '</form>'
     );
     document.getElementById('pd-cancel').addEventListener('click', Solari.UI.closeModal);
     document.getElementById('form-disp-submit').addEventListener('submit', function (e) {
       e.preventDefault();
-      Solari.Store.submitPayrollDispute({
-        employeeId: emp.id,
-        category: document.getElementById('pd-cat').value,
-        dateKey: document.getElementById('pd-date').value,
-        claimedHours: Number(document.getElementById('pd-hrs').value) || 0,
-        claimedAmountPhp: Number(document.getElementById('pd-amt').value) || 0,
-        cutoffLabel: document.getElementById('pd-cutoff').value,
-        reason: document.getElementById('pd-reason').value
+      readOptionalFileMeta(document.getElementById('pd-attach'), function (fm) {
+        Solari.Store.submitPayrollDispute({
+          employeeId: emp.id,
+          category: document.getElementById('pd-cat').value,
+          dateKey: document.getElementById('pd-date').value,
+          claimedHours: Number(document.getElementById('pd-hrs').value) || 0,
+          claimedAmountPhp: Number(document.getElementById('pd-amt').value) || 0,
+          cutoffLabel: document.getElementById('pd-cutoff').value,
+          reason: document.getElementById('pd-reason').value,
+          attachmentName: (fm && fm.name) || '',
+          attachmentData: (fm && fm.data) || ''
+        });
+        Solari.UI.closeModal();
+        Solari.UI.showToast('Payroll dispute submitted to Approval Center.');
       });
-      Solari.UI.closeModal();
-      Solari.UI.showToast('Payroll dispute submitted to Approval Center.');
     });
   }
 
@@ -1892,7 +1907,7 @@
     if (!cand || !cand.contract) return Solari.UI.showToast('Save the contract before CEO counter-signing.');
     var ctr = cand.contract;
     var actor = Solari.Store.getActiveEmployee();
-    var defaultCeoName = ctr.ceoSignedBy || (actor && actor.name) || 'JP Zapanta';
+    var defaultCeoName = ctr.ceoSignedBy || (actor && actor.name) || 'Daryl Llorca';
     var defaultCeoTitle = ctr.ceoTitle || 'Chief Executive Officer';
     var escHtml = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
 
@@ -2229,12 +2244,132 @@
     });
   }
 
+  function openWorkflowHoursReviewModal(monthKey, clientName, workflowName) {
+    var state = Solari.Store.getState();
+    var tz = state.selectedTimezone;
+    var invData = Solari.Views.Clients.computeMonthlyInvoiceData(state, monthKey, clientName);
+    var wf = (invData.workflows || []).find(function (w) { return w.name === workflowName; });
+    if (!wf) {
+      return Solari.UI.showToast('No billable timesheet entries found for "' + workflowName + '" in ' + monthKey + '.');
+    }
+    var isManager = Solari.Store.isManagerOrUp();
+    var entries = (wf.shiftEntries || []).slice().sort(function (a, b) {
+      return String(a.dateKey || '').localeCompare(String(b.dateKey || '')) || String(a.employeeName || '').localeCompare(String(b.employeeName || ''));
+    });
+    var escHtml = function (v) {
+      return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    };
+    var appRec = (state.monthlyBillableApprovals || {})[monthKey + '::' + clientName] || {};
+    var curWfRev = (appRec.workflowReviews || {})[workflowName];
+
+    var rowsHtml = entries.map(function (en, idx) {
+      var winStr = Solari.Time.formatTimeInZone(en.clockInMs, tz, false) + ' → ' +
+        (en.clockOutMs ? Solari.Time.formatTimeInZone(en.clockOutMs, tz, false) : 'Active');
+      var ovNote = (en.overrideRecord && en.overrideRecord.note) || '';
+      return '<tr data-shift-id="' + escHtml(en.shiftId) + '" data-orig-hrs="' + en.originalHours.toFixed(4) + '" data-rate="' + Number(en.rate || 0) + '">' +
+        '<td><strong>' + escHtml(en.employeeName) + '</strong></td>' +
+        '<td class="tabular">' + escHtml(en.dateKey) + '</td>' +
+        '<td class="tabular">' + escHtml(winStr) + '</td>' +
+        '<td class="tabular">' + en.originalHours.toFixed(2) + 'h</td>' +
+        '<td>' +
+          (isManager
+            ? '<input type="number" step="0.01" min="0" class="input tabular wf-ov-hrs" data-idx="' + idx + '" value="' + en.effectiveHours.toFixed(2) + '" style="width:92px;" />'
+            : '<strong class="tabular">' + en.effectiveHours.toFixed(2) + 'h</strong>') +
+        '</td>' +
+        '<td>' +
+          (isManager
+            ? '<input type="text" class="input wf-ov-note" data-idx="' + idx + '" value="' + escHtml(ovNote) + '" placeholder="Optional correction reason..." />'
+            : '<span style="font-size:11.5px; color:var(--text-muted);">' + escHtml(ovNote || en.approvalStatus) + '</span>') +
+        '</td>' +
+      '</tr>';
+    }).join('');
+
+    Solari.UI.openModal(
+      'Review Hours · ' + workflowName + ' (' + clientName + ' · ' + invData.monthLabel + ')',
+      '<div style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 12px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:12.5px;">' +
+          '<div><strong>Coverage:</strong> ' + escHtml(invData.coverageRangeLabel) + ' · Rate: <strong>$' + Number(wf.rate || 0).toFixed(2) + '/hr</strong></div>' +
+          '<div class="tabular">Total Reviewed Hours: <strong id="wf-rev-total-hrs">' + wf.totalActualHours.toFixed(2) + 'h</strong> (<strong id="wf-rev-total-usd">$' + (wf.totalActualHours * Number(wf.rate || 0)).toFixed(2) + '</strong>)</div>' +
+        '</div>' +
+        (curWfRev && curWfRev.status === 'Approved'
+          ? '<div style="padding:7px 10px; border-radius:6px; background:var(--emerald-soft); border:1px solid var(--emerald-border); color:#065f46; font-size:12px;">✓ Currently marked <strong>Approved</strong> by ' + escHtml(curWfRev.reviewedBy || 'Manager') + '</div>'
+          : '') +
+        '<div class="table-wrap" style="max-height:360px; overflow-y:auto;">' +
+          '<table>' +
+            '<thead><tr><th>Employee</th><th>Date</th><th>Timesheet Window</th><th class="tabular">Logged Hrs</th><th class="tabular">' + (isManager ? 'Manager Override Hrs' : 'Billable Hrs') + '</th><th>Correction Note</th></tr></thead>' +
+            '<tbody id="wf-rev-tbody">' + rowsHtml + '</tbody>' +
+          '</table>' +
+        '</div>' +
+        '<div class="modal-actions" style="justify-content:space-between; align-items:center;">' +
+          '<span style="font-size:11.5px; color:var(--text-muted);">' + (isManager ? 'Edit any Manager Override cell that needs correction, then click Review Complete.' : 'Manager+ role required to override hours or complete review.') + '</span>' +
+          '<div style="display:flex; gap:8px;">' +
+            '<button type="button" class="btn btn-secondary" id="wf-rev-close">Close</button>' +
+            (isManager ? '<button type="button" class="btn btn-emerald" id="wf-review-complete-btn">✓ Review Complete</button>' : '') +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+
+    var recomputePreview = function () {
+      var sumHrs = 0;
+      var sumUsd = 0;
+      document.querySelectorAll('#wf-rev-tbody tr[data-shift-id]').forEach(function (tr) {
+        var inp = tr.querySelector('.wf-ov-hrs');
+        var h = inp ? Number(inp.value) : Number(tr.dataset.origHrs || 0);
+        if (!isFinite(h) || h < 0) h = 0;
+        sumHrs += h;
+        sumUsd += h * (Number(tr.dataset.rate) || 0);
+      });
+      var hEl = document.getElementById('wf-rev-total-hrs');
+      var uEl = document.getElementById('wf-rev-total-usd');
+      if (hEl) hEl.textContent = sumHrs.toFixed(2) + 'h';
+      if (uEl) uEl.textContent = '$' + sumUsd.toFixed(2);
+      return sumHrs;
+    };
+
+    document.querySelectorAll('#wf-rev-tbody .wf-ov-hrs').forEach(function (inp) {
+      inp.addEventListener('input', recomputePreview);
+    });
+    document.getElementById('wf-rev-close').addEventListener('click', Solari.UI.closeModal);
+
+    var completeBtn = document.getElementById('wf-review-complete-btn');
+    if (completeBtn) {
+      completeBtn.addEventListener('click', function () {
+        var rows = document.querySelectorAll('#wf-rev-tbody tr[data-shift-id]');
+        var overrideCount = 0;
+        rows.forEach(function (tr) {
+          var shiftId = tr.dataset.shiftId;
+          var orig = Number(tr.dataset.origHrs || 0);
+          var hrsInp = tr.querySelector('.wf-ov-hrs');
+          var noteInp = tr.querySelector('.wf-ov-note');
+          var nextHrs = hrsInp ? Number(hrsInp.value) : orig;
+          var noteTxt = noteInp ? noteInp.value.trim() : '';
+          var existingOv = (entries.find(function (x) { return x.shiftId === shiftId; }) || {}).overrideRecord;
+          if (isFinite(nextHrs) && nextHrs >= 0 && (Math.abs(nextHrs - orig) > 0.005 || noteTxt || existingOv)) {
+            Solari.Store.overrideShiftWorkflowHours(shiftId, workflowName, nextHrs, noteTxt);
+            overrideCount++;
+          }
+        });
+        var finalTotalHrs = recomputePreview();
+        var prevReviews = (appRec && appRec.workflowReviews) || {};
+        var allDone = (invData.workflows || []).every(function (w) {
+          return w.name === workflowName || (prevReviews[w.name] && prevReviews[w.name].status === 'Approved');
+        });
+        var res = Solari.Store.completeInvoiceWorkflowReview(monthKey, clientName, workflowName, {
+          totalHours: finalTotalHrs,
+          allWorkflowsApproved: allDone
+        });
+        Solari.UI.closeModal();
+        Solari.UI.showToast(res.ok
+          ? ('Review Complete: "' + workflowName + '" marked Approved' + (overrideCount ? (' (' + overrideCount + ' override saved)') : '') + '.')
+          : res.error);
+      });
+    }
+  }
+
   function openBillablesInvoiceWindow(monthKey, clientName) {
     var state = Solari.Store.getState();
-    var appRec = (state.monthlyBillableApprovals || {})[monthKey + '::' + clientName];
-    if (!appRec || appRec.status !== 'Approved') {
-      return Solari.UI.showToast('Admin or CEO sign-off is required before generating this invoice.');
-    }
+    var appRec = (state.monthlyBillableApprovals || {})[monthKey + '::' + clientName] || {};
     var invData = Solari.Views.Clients.computeMonthlyInvoiceData(state, monthKey, clientName);
     var clientObj = (Solari.Store.getClients ? Solari.Store.getClients() : []).find(function (c) { return c.name === clientName; }) || {};
     var esc = function (v) {
@@ -2313,8 +2448,9 @@
           '<div style="margin-top:6px; color:#334155;"><strong>Bill To:</strong> ' + esc(clientName) + (clientObj.billingContact ? (' (' + esc(clientObj.billingContact) + ')') : '') + '<br/>Account Owner: ' + esc(clientObj.accountOwner || 'Jordan Alvarez') + '</div>' +
         '</div>' +
         '<div class="inv-meta-box">' +
-          '<div class="inv-title">INVOICE · ' + esc(appRec.invoiceNumber || 'APPROVED') + '</div>' +
+          '<div class="inv-title">INVOICE · ' + esc(appRec.invoiceNumber || ('BILL-' + String(monthKey || '').replace(/-/g, ''))) + '</div>' +
           '<div><strong>Billing Month:</strong> ' + esc(invData.monthLabel) + ' (' + esc(invData.monthKey) + ')</div>' +
+          '<div><strong>Coverage Date Range:</strong> ' + esc(invData.coverageRangeLabel) + '</div>' +
           '<div><strong>Issue Date:</strong> ' + esc(todayStr) + '</div>' +
           '<div><strong>Terms:</strong> Net 15 · Monthly Cap 40h/user (Excess Manager-Verified)</div>' +
         '</div>' +
@@ -2325,7 +2461,7 @@
         '<div class="sum-card"><div class="sum-lbl">Project Credit</div><div class="sum-val">' + invData.projectCreditHours.toFixed(2) + ' hrs</div></div>' +
         '<div class="sum-card"><div class="sum-lbl">Total Amount Due (USD)</div><div class="sum-val" style="color:#991b1b;">$' + invData.totalInvoiceUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</div></div>' +
       '</div>' +
-      '<h3>Workflow (Department) Summary by Week Of</h3>' +
+      '<h3>Workflow (Department) Summary by Week Of · Coverage ' + esc(invData.coverageRangeLabel) + '</h3>' +
       '<table><thead><tr><th>Workflow (Department)</th>' +
         invData.weeks.map(function (wk) { return '<th class="num">' + esc(wk) + '</th>'; }).join('') +
         '<th class="num">Department Total</th><th class="num">Total USD</th></tr></thead>' +
@@ -2333,11 +2469,6 @@
       '<h3>Detailed Monthly Billable Hours Breakdown</h3>' +
       '<table><thead><tr><th>Name</th><th>Department (Workflow)</th><th>Client</th><th>Role</th><th class="num">Week Of</th><th>Month</th><th class="num">REG HRS</th><th class="num">OT</th><th class="num">SL</th><th class="num">PTO</th><th class="num">Total Billable</th><th class="num">Amount USD</th></tr></thead>' +
         '<tbody>' + (detailRowsHtml || '<tr><td colspan="12">No billable entries.</td></tr>') + '</tbody></table>' +
-      '<div class="signoff-box">' +
-        '<div><strong>Executive Approval Verified:</strong> Signed off by <strong>' + esc(appRec.approvedBy || 'Admin/CEO') + ' (' + esc(appRec.approvedRole || 'CEO') + ')</strong>' +
-          (appRec.requestedBy ? (' · Requested by ' + esc(appRec.requestedBy)) : '') + '</div>' +
-        '<div><strong>Note:</strong> ' + esc(appRec.note || 'Approved for billing release') + '</div>' +
-      '</div>' +
       '</body></html>';
 
     var invWin = null;
@@ -2391,6 +2522,15 @@
     var prevWoOpts = '<option value="">None (Standalone)</option>' + (state.workorders || []).map(function (w) {
       return '<option value="' + w.id + '">' + w.woNumber + ' · ' + w.clientName + '</option>';
     }).join('');
+
+    function wfRowHtml(wfName, ftes, rate, isPrimary) {
+      return '<div class="wo-wf-row grid-4" style="grid-template-columns:2fr 1fr 1fr auto; gap:8px; align-items:end;">' +
+        '<div class="form-group"><label class="form-label"' + (isPrimary ? ' for="wo-wf"' : '') + '>' + (isPrimary ? 'Primary Workflow ' + helpTip('Core operational queue or service line covered.') : 'Additional Workflow') + '</label><input' + (isPrimary ? ' id="wo-wf"' : '') + ' class="input wo-wf-name" type="text" placeholder="e.g., Prescription Verification" value="' + (wfName || '').replace(/"/g, '&quot;') + '" required /></div>' +
+        '<div class="form-group"><label class="form-label"' + (isPrimary ? ' for="wo-ftes"' : '') + '># FTEs</label><input' + (isPrimary ? ' id="wo-ftes"' : '') + ' class="input tabular wo-wf-ftes" type="number" min="1" value="' + (ftes != null ? ftes : 5) + '" required /></div>' +
+        '<div class="form-group"><label class="form-label"' + (isPrimary ? ' for="wo-rate"' : '') + '>Hourly Rate ($USD)</label><input' + (isPrimary ? ' id="wo-rate"' : '') + ' class="input tabular wo-wf-rate" type="number" step="0.5" value="' + (rate != null ? rate : 11) + '" required /></div>' +
+        '<button type="button" class="btn btn-danger btn-xs wo-wf-del-btn" title="Remove Workflow"' + (isPrimary ? ' style="visibility:hidden;" disabled' : '') + '>✕</button>' +
+      '</div>';
+    }
 
     function kpiRowHtml(metric, target, freq, weight) {
       return '<div class="kpi-builder-row">' +
@@ -2450,11 +2590,12 @@
         '</div>' +
 
         '<div style="border:1px solid var(--border); border-radius:var(--radius-sm); padding:12px;">' +
-          '<div style="font-weight:700; font-size:13px; margin-bottom:10px; color:var(--primary);">2. Scope &amp; Billables</div>' +
-          '<div class="grid-3">' +
-            '<div class="form-group"><label class="form-label" for="wo-wf">Primary Workflow ' + helpTip('Core operational queue or service line covered.') + '</label><input id="wo-wf" class="input" type="text" placeholder="e.g., Prescription Verification" required /></div>' +
-            '<div class="form-group"><label class="form-label" for="wo-ftes"># FTEs ' + helpTip('Full-time equivalent headcount committed (173 hrs/mo per FTE).') + '</label><input id="wo-ftes" class="input tabular" type="number" min="1" value="5" required /></div>' +
-            '<div class="form-group"><label class="form-label" for="wo-rate">Hourly Rate ($USD) ' + helpTip('Client billable hourly rate per active agent hour.') + '</label><input id="wo-rate" class="input tabular" type="number" step="0.5" value="11" required /></div>' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">' +
+            '<div style="font-weight:700; font-size:13px; color:var(--primary);">2. Scope &amp; Billables</div>' +
+            '<button type="button" class="btn btn-secondary btn-xs" id="wo-add-wf">+ Additional Workflow</button>' +
+          '</div>' +
+          '<div id="wo-wf-list" style="display:flex; flex-direction:column; gap:10px;">' +
+            wfRowHtml('', 5, 11, true) +
           '</div>' +
         '</div>' +
 
@@ -2484,6 +2625,26 @@
     }
     if (depSel) depSel.addEventListener('change', syncAutoWoNum);
     if (stSel) stSel.addEventListener('change', syncAutoWoNum);
+
+    var wfListEl = document.getElementById('wo-wf-list');
+    function bindWfDelete() {
+      if (!wfListEl) return;
+      wfListEl.querySelectorAll('.wo-wf-del-btn').forEach(function (btn) {
+        btn.onclick = function () {
+          if (wfListEl.children.length > 1) btn.closest('.wo-wf-row').remove();
+        };
+      });
+    }
+    bindWfDelete();
+    var addWfBtn = document.getElementById('wo-add-wf');
+    if (addWfBtn && wfListEl) {
+      addWfBtn.addEventListener('click', function () {
+        var wrap = document.createElement('div');
+        wrap.innerHTML = wfRowHtml('', 2, 11, false);
+        wfListEl.appendChild(wrap.firstChild);
+        bindWfDelete();
+      });
+    }
 
     var kpiListEl = document.getElementById('wo-kpi-list');
     function bindKpiDelete() {
@@ -2527,13 +2688,10 @@
     document.getElementById('wo-cancel').addEventListener('click', Solari.UI.closeModal);
     document.getElementById('form-wo').addEventListener('submit', function (e) {
       e.preventDefault();
-      var wfName = document.getElementById('wo-wf').value;
-      var ftes = Number(document.getElementById('wo-ftes').value) || 1;
-      var rate = Number(document.getElementById('wo-rate').value) || 10;
-      var budget = ftes * 173 * rate;
       var sigName = document.getElementById('wo-sig-name').value.trim();
       var sigTitle = document.getElementById('wo-sig-title').value.trim();
       var billContact = document.getElementById('wo-bill-contact').value.trim();
+      var center = document.getElementById('wo-center').value;
       var kpis = Array.prototype.map.call(kpiListEl.querySelectorAll('.kpi-builder-row'), function (row) {
         return {
           metric: row.querySelector('.kpi-metric').value.trim(),
@@ -2543,6 +2701,44 @@
         };
       }).filter(function (k) { return k.metric; });
 
+      var wfEntries = Array.prototype.map.call((wfListEl || document).querySelectorAll('.wo-wf-row'), function (row, idx) {
+        var wName = (row.querySelector('.wo-wf-name').value || '').trim();
+        var wFtes = Number(row.querySelector('.wo-wf-ftes').value) || 1;
+        var wRate = Number(row.querySelector('.wo-wf-rate').value) || 10;
+        return {
+          num: idx + 1,
+          name: wName,
+          ftes: wFtes,
+          rate: wRate,
+          budget: wFtes * 173 * wRate
+        };
+      }).filter(function (w) { return w.name; });
+
+      var woWorkflows = wfEntries.map(function (w) {
+        return {
+          num: w.num,
+          name: w.name,
+          branch: center || 'Iloilo',
+          rate: '$' + w.rate + '/hour',
+          prodKpi: kpis[1] ? kpis[1].target : '20/hour',
+          qualKpi: kpis[0] ? kpis[0].target : '95%',
+          otherKpi: kpis[2] ? (kpis[2].metric + ' ' + kpis[2].target) : 'Attendance KPI 95%'
+        };
+      });
+      var woStaffRows = wfEntries.map(function (w) {
+        return {
+          num: w.num,
+          workflow: w.name,
+          ftes: w.ftes,
+          location: center,
+          minHoursWk: w.ftes * 40,
+          hourlyRate: w.rate,
+          monthlyBudget: w.budget,
+          billingPeriod: 'monthly',
+          startDate: 'n/a'
+        };
+      });
+
       var wo = Solari.Store.addWorkorder({
         woNumber: document.getElementById('wo-num').value,
         dependability: depSel ? depSel.value : 'Core Dedicated',
@@ -2550,19 +2746,19 @@
         dependentOnWoId: document.getElementById('wo-prev') ? document.getElementById('wo-prev').value : '',
         date: document.getElementById('wo-date').value,
         clientName: document.getElementById('wo-client').value,
-        deliveryCenter: document.getElementById('wo-center').value,
+        deliveryCenter: center,
         signatoryName: sigName,
         signatoryTitle: sigTitle,
         billingContact: billContact,
         executionClientRep: sigName + (sigTitle ? ', ' + sigTitle : ''),
         kpis: kpis,
-        workflows: [{ num: 1, name: wfName, branch: 'Iloilo', rate: '$' + rate + '/hour', prodKpi: kpis[1] ? kpis[1].target : '20/hour', qualKpi: kpis[0] ? kpis[0].target : '95%', otherKpi: kpis[2] ? (kpis[2].metric + ' ' + kpis[2].target) : 'Attendance KPI 95%' }],
-        staffRows: [{ num: 1, workflow: wfName, ftes: ftes, location: document.getElementById('wo-center').value, minHoursWk: ftes * 40, hourlyRate: rate, monthlyBudget: budget, billingPeriod: 'monthly', startDate: 'n/a' }]
+        workflows: woWorkflows,
+        staffRows: woStaffRows
       });
       Solari.UI.closeModal();
       if (wo) Solari.Views.Clients.selectWorkorder(wo.id);
       Solari.UI.renderAll();
-      Solari.UI.showToast('Generated Work Order ' + wo.woNumber);
+      Solari.UI.showToast('Generated Work Order ' + wo.woNumber + ' (' + wfEntries.length + ' workflow(s))');
     });
   }
 
@@ -2953,14 +3149,48 @@
     } else if (action === 'bill-revoke-excess') {
       var rvRes = Solari.Store.revokeMonthlyExcessHours(target.dataset.monthKey, target.dataset.empId);
       Solari.UI.showToast(rvRes.ok ? 'Excess hours approval revoked.' : rvRes.error);
-    } else if (action === 'bill-request-signoff') {
-      var reqInvRes = Solari.Store.requestMonthlyBillableSignOff(target.dataset.monthKey, target.dataset.clientName);
-      Solari.UI.showToast(reqInvRes.ok ? 'Requested Admin / CEO sign-off for ' + target.dataset.clientName + ' (' + target.dataset.monthKey + ').' : reqInvRes.error);
-    } else if (action === 'bill-admin-signoff') {
-      var signRes = Solari.Store.signOffMonthlyBillable(target.dataset.monthKey, target.dataset.clientName, target.dataset.decision || 'Approved');
-      Solari.UI.showToast(signRes.ok ? ('Monthly billables signed off (' + (signRes.record && signRes.record.invoiceNumber) + ') — Generate Invoice unlocked.') : signRes.error);
+    } else if (action === 'wfm-ts-tab') {
+      if (Solari.Views.WFM && typeof Solari.Views.WFM.setTimesheetTab === 'function') {
+        Solari.Views.WFM.setTimesheetTab(target.dataset.tab);
+      }
+      Solari.UI.renderAll();
+    } else if (action === 'bill-review-wf-hours') {
+      openWorkflowHoursReviewModal(target.dataset.monthKey, target.dataset.clientName, target.dataset.workflowName);
     } else if (action === 'generate-billables-invoice') {
       openBillablesInvoiceWindow(target.dataset.monthKey, target.dataset.clientName);
+    } else if (action === 'fi-sim-select') {
+      if (Solari.Views.FiSimulator) Solari.Views.FiSimulator.selectScenario(target.dataset.scenId);
+      Solari.UI.renderAll();
+    } else if (action === 'fi-sim-probe') {
+      if (Solari.Views.FiSimulator) Solari.Views.FiSimulator.markProbe(target.dataset.probeKey);
+      Solari.UI.renderAll();
+    } else if (action === 'fi-sim-move') {
+      if (Solari.Views.FiSimulator) Solari.Views.FiSimulator.moveBottomUpStep(Number(target.dataset.idx), Number(target.dataset.dir));
+      Solari.UI.renderAll();
+    } else if (action === 'fi-sim-toggle-ref') {
+      if (Solari.Views.FiSimulator) Solari.Views.FiSimulator.toggleReference();
+      Solari.UI.renderAll();
+    } else if (action === 'fi-sim-script-tab') {
+      if (Solari.Views.FiSimulator && Solari.Views.FiSimulator.selectScriptTab) {
+        Solari.Views.FiSimulator.selectScriptTab(target.dataset.tab);
+      }
+      Solari.UI.renderAll();
+    } else if (action === 'fi-sim-copy-script') {
+      var scriptText = Solari.Views.FiSimulator && Solari.Views.FiSimulator.getSuggestedScript ? Solari.Views.FiSimulator.getSuggestedScript() : '';
+      if (scriptText && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(scriptText);
+      }
+      Solari.UI.showToast('Suggested FI02 script copied to clipboard.');
+    } else if (action === 'fi-bot-quick') {
+      if (Solari.Views.FiSimulator && Solari.Views.FiSimulator.askAiBot) {
+        Solari.Views.FiSimulator.askAiBot(target.dataset.prompt || '');
+      }
+      Solari.UI.renderAll();
+    } else if (action === 'fi-bot-clear') {
+      if (Solari.Views.FiSimulator && Solari.Views.FiSimulator.clearBotChat) {
+        Solari.Views.FiSimulator.clearBotChat();
+      }
+      Solari.UI.renderAll();
     } else if (action === 'emp-add-cycle') {
       var cycEmp = Solari.Store.addBillingCycleCredit(target.dataset.empId);
       if (cycEmp) Solari.UI.showToast('Recorded +1 billing cycle for ' + cycEmp.name + ' (+3h PTO, +1.5h SL accrued up to annual caps).');
@@ -3465,7 +3695,7 @@
                     '</div>' +
                     '<div>' +
                       '<label for="pub-sign-name" style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:4px;">' + (signerRole === 'ceo' ? 'CEO Full Legal Name (Required)' : 'Type Full Legal Name (Required)') + '</label>' +
-                      '<input id="pub-sign-name" type="text" required value="' + esc(signerRole === 'ceo' ? (ctr.companyRep || 'JP Zapanta') : (ctr.candidateName || '')) + '" style="width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;" />' +
+                      '<input id="pub-sign-name" type="text" required value="' + esc(signerRole === 'ceo' ? (ctr.companyRep || 'Daryl Llorca') : (ctr.candidateName || '')) + '" style="width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;" />' +
                       (signerRole === 'ceo'
                         ? '<label for="pub-sign-title" style="display:block;font-size:12px;font-weight:600;color:#475569;margin:10px 0 4px;">CEO Title</label>' +
                           '<input id="pub-sign-title" type="text" required value="' + esc(ctr.ceoTitle || 'Chief Executive Officer') + '" style="width:100%;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;" />'
@@ -3800,6 +4030,28 @@
           checklistDone: doneCount
         });
         if (wsItem) Solari.UI.showToast('Logged ' + wsItem.caseNumber + ' in workspace.');
+      } else if (e.target && e.target.id === 'form-fi-sim') {
+        e.preventDefault();
+        if (Solari.Views.FiSimulator && Solari.Views.FiSimulator.gradeSubmission) {
+          var gradeRes = Solari.Views.FiSimulator.gradeSubmission({
+            readiness: document.getElementById('sim-readiness').value,
+            protocol: document.getElementById('sim-protocol').value,
+            identity: document.getElementById('sim-identity').value,
+            channel: document.getElementById('sim-channel').value,
+            template: document.getElementById('sim-template').value,
+            disclaimer: Boolean((document.getElementById('sim-disclaimer') || {}).checked)
+          });
+          Solari.UI.renderAll();
+          Solari.UI.showToast('Simulation graded: ' + gradeRes.score + '% (' + gradeRes.passedCount + '/' + gradeRes.checks.length + ')');
+        }
+      } else if (e.target && e.target.id === 'form-fi-bot') {
+        e.preventDefault();
+        var botInp = document.getElementById('fi-bot-input');
+        var qTxt = botInp ? botInp.value.trim() : '';
+        if (qTxt && Solari.Views.FiSimulator && Solari.Views.FiSimulator.askAiBot) {
+          Solari.Views.FiSimulator.askAiBot(qTxt);
+          Solari.UI.renderAll();
+        }
       } else if (e.target && e.target.id === 'form-emp-chat') {
         e.preventDefault();
         var msgInput = document.getElementById('chat-msg-input');
@@ -4237,7 +4489,13 @@
     global.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && !Solari.UI.isModalBlocking()) {
         var mb = document.getElementById('modal-backdrop');
-        if (mb && !mb.hidden) Solari.UI.closeModal();
+        if (mb && !mb.hidden) {
+          Solari.UI.closeModal();
+        } else if (Solari.Views.WFM && Solari.Views.WFM.getCopiedScheduleId && Solari.Views.WFM.getCopiedScheduleId()) {
+          Solari.Views.WFM.setCopiedScheduleId('');
+          Solari.UI.renderAll();
+          Solari.UI.showToast('Schedule clipboard cleared (ESC).');
+        }
       }
     });
 
