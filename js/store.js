@@ -2030,7 +2030,7 @@
     var ann = {
       id: uid('ann'),
       pinned: !!payload.pinned,
-      category: payload.category || 'General',
+      category: payload.category || 'General Announcement',
       title: (payload.title || '').trim(),
       body: (payload.body || '').trim(),
       author: getActiveEmployee().name + ' · ' + getPrimaryEffectiveRole(),

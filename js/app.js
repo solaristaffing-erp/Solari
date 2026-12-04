@@ -810,9 +810,14 @@
   function openAnnouncementModal(editAnnId) {
     var state = Solari.Store.getState();
     var existing = editAnnId ? (state.announcements || []).find(function (a) { return a.id === editAnnId; }) : null;
-    var cats = ['HR & Compliance', 'WFM Policy', 'Client Operations', 'General'];
+    var cats = ['ERP Releases', 'Memos', 'General Announcement', 'Message from the CEO'];
+    var activeCat = existing
+      ? (Solari.Views.Home && Solari.Views.Home.normalizeBoard ? Solari.Views.Home.normalizeBoard(existing.category) : existing.category)
+      : (Solari.Views.Home && Solari.Views.Home.getAnnouncementBoard && Solari.Views.Home.getAnnouncementBoard() !== 'All'
+          ? Solari.Views.Home.getAnnouncementBoard()
+          : 'General Announcement');
     var catOpts = cats.map(function (c) {
-      return '<option' + (existing && existing.category === c ? ' selected' : '') + '>' + c + '</option>';
+      return '<option value="' + c + '"' + (activeCat === c ? ' selected' : '') + '>' + c + '</option>';
     }).join('');
     var mentionHintList = (state.employees || []).slice(0, 6).map(function (e) {
       return '@' + (e.firstName || e.name.split(' ')[0]);
@@ -822,11 +827,11 @@
       existing ? 'Edit Announcement / Memo' : 'Post Announcement / Memo',
       '<form id="form-ann" style="display:flex; flex-direction:column; gap:12px;">' +
         '<div class="grid-2">' +
-          '<div class="form-group"><label class="form-label" for="ann-cat">Category</label><select id="ann-cat" class="select">' + catOpts + '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="ann-cat">Board Type</label><select id="ann-cat" class="select">' + catOpts + '</select></div>' +
           '<label class="checkbox-pill" style="align-self:end;"><input id="ann-pin" type="checkbox"' + (!existing || existing.pinned ? ' checked' : '') + ' /><span>Pin to Top</span></label>' +
         '</div>' +
-        '<div class="form-group"><label class="form-label" for="ann-title">Title</label><input id="ann-title" class="input" type="text" required placeholder="Memo headline..." value="' + (existing ? existing.title.replace(/"/g, '&quot;') : '') + '" /></div>' +
-        '<div class="form-group"><label class="form-label" for="ann-body">Message (tag teammates with @Name or @all for desktop notifications)</label><textarea id="ann-body" class="textarea" rows="3" required>' + (existing ? existing.body.replace(/</g, '&lt;') : '') + '</textarea></div>' +
+        '<div class="form-group"><label class="form-label" for="ann-title">Title</label><input id="ann-title" class="input" type="text" required placeholder="Headline..." value="' + (existing ? existing.title.replace(/"/g, '&quot;') : '') + '" /></div>' +
+        '<div class="form-group"><label class="form-label" for="ann-body">Message (tag teammates with @Name or @all for desktop notifications)</label><textarea id="ann-body" class="textarea" rows="5" required>' + (existing ? existing.body.replace(/</g, '&lt;') : '') + '</textarea></div>' +
         '<div style="font-size:11.5px; color:var(--text-muted);">Quick mentions: ' + (mentionHintList || '@all') + ', @everyone</div>' +
         '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="ann-cancel">Cancel</button><button type="submit" class="btn btn-primary">' + (existing ? 'Save Announcement' : 'Publish Memo') + '</button></div>' +
       '</form>'
@@ -2676,6 +2681,11 @@
       downloadCsv();
     } else if (action === 'home-cal-day') {
       Solari.Views.Home.selectDate(target.dataset.dateKey);
+      Solari.UI.renderAll();
+    } else if (action === 'home-ann-board') {
+      if (Solari.Views.Home && Solari.Views.Home.setAnnouncementBoard) {
+        Solari.Views.Home.setAnnouncementBoard(target.dataset.board || 'All');
+      }
       Solari.UI.renderAll();
     } else if (action === 'open-announcement-modal') {
       openAnnouncementModal();
