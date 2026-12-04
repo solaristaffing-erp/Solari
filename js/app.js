@@ -1469,10 +1469,26 @@
       '<p>&bull; <strong>Paid Time Off (PTO):</strong> Accrues at <strong>3.0 hours per completed billing cycle</strong> up to an annual maximum of <strong>7 days (56 hours)</strong> per calendar year (requested at least 2 weeks in advance).<br/>' +
       '&bull; <strong>Sick Leave (SL):</strong> Accrues at <strong>1.5 hours per completed billing cycle</strong> up to an annual maximum of <strong>5 days (40 hours)</strong> per calendar year.<br/>' +
       '&bull; <strong>Non-Carryover &amp; Non-Cashable:</strong> Accrued hours do not carry over across calendar years and carry zero cash surrender value upon separation unless mandated by law.</p>' +
-      '<h2>5. Conduct, Relationship, Intellectual Property &amp; Confidentiality</h2>' +
-      '<p><strong>Independent Contractor Status:</strong> Nothing herein creates an employer-employee relationship, partnership, or joint venture. <strong>Work Product &amp; IP:</strong> All work product created under this engagement constitutes exclusive property of Company and/or assigned Client. <strong>Non-Solicitation (12 Months):</strong> During engagement and for twelve (12) months thereafter, Contractor shall not solicit Company clients or personnel. <strong>Data Privacy Act of 2012 (RA 10173):</strong> Contractor agrees to strictly safeguard all confidential and personal data in compliance with RA 10173 indefinitely and immediately destroy or return all confidential assets upon termination.</p>' +
-      '<h2>6. Termination &amp; Governing Law</h2>' +
-      '<p>Either party may terminate this Agreement for convenience upon thirty (30) days written notice, or Company may terminate immediately for cause, SLA breach, or abandonment. This Agreement shall be governed by and construed under the laws of the <strong>Republic of the Philippines</strong>.</p>' +
+      '<h2>5. Code of Conduct &amp; Professional Expectations</h2>' +
+      '<p>&bull; <strong>Professional Integrity:</strong> Perform all services ethically, honestly, and in compliance with all applicable laws.<br/>' +
+      '&bull; <strong>Confidentiality &amp; Data Protection:</strong> Safeguard all proprietary, trade secret, and sensitive information belonging to the Company or its clients.<br/>' +
+      '&bull; <strong>Respectful Communication:</strong> Maintain professional, non-discriminatory, and courteous communication in all interactions.<br/>' +
+      '&bull; <strong>Conflict of Interest:</strong> Promptly disclose any potential or existing conflict of interest that might interfere with Contractor&rsquo;s performance or objectivity.</p>' +
+      '<h2>6. Independent Contractor Status</h2>' +
+      '<p>It is expressly understood and agreed that Contractor is an independent contractor and not an employee, agent, partner, or joint venturer of Company. Contractor shall not be entitled to traditional employee benefits except as explicitly structured as contract credits under Section 4.</p>' +
+      '<h2>7. Intellectual Property Rights</h2>' +
+      '<p>Contractor agrees that all work product, inventions, designs, code, materials, and documentation created or developed by Contractor specifically for the Company under this Agreement (&ldquo;Work Product&rdquo;) shall belong exclusively to the Company upon payment in full.</p>' +
+      '<h2>8. Term &amp; Termination</h2>' +
+      '<p>&bull; <strong>Termination for Convenience:</strong> Either party may terminate this Agreement at any time by providing written notice at least 30 days in advance.<br/>' +
+      '&bull; <strong>Termination for Cause:</strong> Either party may terminate immediately upon material breach, gross misconduct under Section 5, or violation of the Contractor Code of Conduct and Quality Matrix.<br/>' +
+      '&bull; <strong>Data Protection:</strong> Contractor must immediately surrender, return, or securely destroy all Company and Client data upon termination.</p>' +
+      '<h2>9. Governing Law &amp; Dispute Resolution</h2>' +
+      '<p>This Agreement shall be construed and governed in accordance with the laws of the <strong>Republic of the Philippines</strong>. Any disputes arising hereunder shall be resolved through good-faith negotiation, followed by binding arbitration if necessary.</p>' +
+      '<h2>10. Non-Solicitation, Confidentiality &amp; Data Privacy Act of 2012 (RA 10173)</h2>' +
+      '<p>&bull; <strong>Non-Solicitation (12 Months):</strong> During engagement and for twelve (12) months thereafter, Contractor shall not directly or indirectly solicit, recruit, or entice any Company personnel, sub-contractor, or active client.<br/>' +
+      '&bull; <strong>Obligations of Confidentiality:</strong> Contractor shall hold all trade secrets, workflows, client records, pricing, and technical data in strict confidence indefinitely.<br/>' +
+      '&bull; <strong>Compliance with RA 10173:</strong> Contractor agrees to strictly comply with Republic Act No. 10173 (Data Privacy Act of 2012) and maintain physical, organizational, and technical safeguards.<br/>' +
+      '&bull; <strong>Entire Agreement:</strong> This Agreement constitutes the entire agreement between the parties regarding its subject matter and supersedes all prior understandings.</p>' +
       '<div class="sig-grid">' +
         '<div class="sig-box">' +
           '<div style="font-family:system-ui,sans-serif;font-size:9.5pt;font-weight:700;color:#475569;">FOR SOLARI STAFFING (COMPANY)</div>' +
