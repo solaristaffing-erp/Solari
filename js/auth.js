@@ -46,7 +46,7 @@
       if (hasSession && Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
         Solari.Store.fetchCloudState();
       }
-    }, 10000);
+    }, 5000);
   }
 
   function isAuthRequired() {

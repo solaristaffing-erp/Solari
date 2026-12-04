@@ -404,7 +404,7 @@
         '<div class="grid-3">' +
           '<div class="form-group"><label class="form-label" for="ms-start">Clock In</label><input id="ms-start" class="input" type="time" value="09:00" required /></div>' +
           '<div class="form-group"><label class="form-label" for="ms-end">Clock Out</label><input id="ms-end" class="input" type="time" value="17:30" required /></div>' +
-          '<div class="form-group"><label class="form-label" for="ms-break">Unpaid Break (m)</label><input id="ms-break" class="input" type="number" min="0" max="240" value="30" /></div>' +
+          '<div class="form-group"><label class="form-label" for="ms-break">Unpaid Break (m)</label><input id="ms-break" class="input" type="number" min="0" max="240" value="60" /></div>' +
         '</div>' +
         '<div class="grid-2">' +
           '<div class="form-group"><label class="form-label" for="ms-client">Client</label><select id="ms-client" class="select">' + clientOpts + '</select></div>' +
@@ -2486,11 +2486,29 @@
     } else if (action === 'end-break') {
       Solari.Store.endBreak(emp.id);
       Solari.UI.showToast('Break ended. Welcome back!');
+    } else if (action === 'toggle-notifications') {
+      var curOn = Solari.UI.isNotificationsEnabled ? Solari.UI.isNotificationsEnabled() : true;
+      if (Solari.UI.setNotificationsEnabled) {
+        Solari.UI.setNotificationsEnabled(!curOn);
+      }
+      Solari.UI.renderAll();
+      Solari.UI.showToast(!curOn ? 'Notifications turned ON.' : 'Notifications turned OFF.');
+    } else if (action === 'chat-dismiss-float') {
+      var fId = target.dataset.notifId;
+      if (Solari.UI.dismissMentionFloat) Solari.UI.dismissMentionFloat(fId);
+      if (fId && Solari.Store.dismissChatMentionBanner) Solari.Store.dismissChatMentionBanner(fId);
     } else if (action === 'tc-toggle-menu') {
       var tcMenu = document.getElementById('topbar-tc-menu');
       var tcBtn = document.getElementById('topbar-tc-menu-btn');
       if (tcMenu && tcBtn) {
         var nextHidden = !tcMenu.hidden;
+        if (!nextHidden && tcBtn.getBoundingClientRect) {
+          var rect = tcBtn.getBoundingClientRect();
+          tcMenu.style.position = 'fixed';
+          tcMenu.style.top = Math.round(rect.bottom + 6) + 'px';
+          tcMenu.style.right = Math.max(8, Math.round(global.innerWidth - rect.right)) + 'px';
+          tcMenu.style.zIndex = '9999';
+        }
         tcMenu.hidden = nextHidden;
         tcBtn.setAttribute('aria-expanded', String(!nextHidden));
       }
@@ -3450,11 +3468,11 @@
         var msgTxt = msgInput ? msgInput.value : '';
         var ch = e.target.dataset.channel || 'general';
         var toId = e.target.dataset.toId || '';
+        if (msgInput && msgTxt.trim()) msgInput.value = '';
         if (msgTxt && Solari.Store.sendChatMessage({ channel: ch, toId: toId, text: msgTxt })) {
           var nextInput = document.getElementById('chat-msg-input');
           if (nextInput) nextInput.focus();
-          var thread = document.getElementById('chat-thread-box');
-          if (thread) thread.scrollTop = thread.scrollHeight;
+          if (Solari.UI.scrollChatToBottom) Solari.UI.scrollChatToBottom(true);
         }
       } else if (e.target && e.target.id === 'form-chat-thread-reply') {
         e.preventDefault();
@@ -3464,11 +3482,11 @@
         var thCh = e.target.dataset.channel || 'general';
         var thParentId = e.target.dataset.parentId || '';
         var thToId = e.target.dataset.toId || '';
+        if (thInput && thTxt.trim()) thInput.value = '';
         if (thTxt && thParentId && Solari.Store.sendChatMessage({ channel: thCh, toId: thToId, parentId: thParentId, text: thTxt })) {
           var nextThInput = document.getElementById('chat-thread-input');
           if (nextThInput) nextThInput.focus();
-          var thScroll = document.querySelector('.chat-thread-drawer-scroll');
-          if (thScroll) thScroll.scrollTop = thScroll.scrollHeight;
+          if (Solari.UI.scrollChatToBottom) Solari.UI.scrollChatToBottom(true);
         }
       } else if (e.target && e.target.id === 'form-create-chat-channel') {
         e.preventDefault();
@@ -3483,7 +3501,7 @@
           name: chNameEl ? chNameEl.value : '',
           topic: chTopicEl ? chTopicEl.value : '',
           isPrivate: Boolean(chPrivEl && chPrivEl.checked),
-          leadOnly: Boolean(chPrivEl && chPrivEl.checked),
+          leadOnly: false,
           memberIds: pickedMemberIds
         });
         if (createdCh) {
@@ -3879,6 +3897,13 @@
 
     global.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && !Solari.UI.isModalBlocking()) {
+        var tcMenuEsc = document.getElementById('topbar-tc-menu');
+        if (tcMenuEsc && !tcMenuEsc.hidden) {
+          tcMenuEsc.hidden = true;
+          var tcBtnEsc = document.getElementById('topbar-tc-menu-btn');
+          if (tcBtnEsc) tcBtnEsc.setAttribute('aria-expanded', 'false');
+          return;
+        }
         var mb = document.getElementById('modal-backdrop');
         if (mb && !mb.hidden) {
           Solari.UI.closeModal();
@@ -4013,7 +4038,7 @@
       }
     };
 
-    // Real-time cloud sync polling across sessions (Home live status, Schedules, Approvals)
+    // Real-time cloud sync polling across sessions (Team Chat, Mentions, Live status, Approvals)
     setInterval(function () {
       if (document.visibilityState === 'hidden') return;
       var modalBackdrop = document.getElementById('modal-backdrop');
@@ -4021,7 +4046,7 @@
       if (Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
         Solari.Store.fetchCloudState();
       }
-    }, 8000);
+    }, 3000);
 
     global.addEventListener('focus', function () {
       if (Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {

@@ -224,11 +224,16 @@
     }).join('');
 
     var desktopPerm = ('Notification' in global) ? global.Notification.permission : 'unsupported';
+    var alertsOn = (Solari.UI && typeof Solari.UI.isNotificationsEnabled === 'function') ? Solari.UI.isNotificationsEnabled() : true;
 
     return '' +
       '<div class="page-header">' +
-        '<div><h1 class="page-title">Agent Previous-Day Hours Notifications</h1><p class="page-subtitle">Automatically notify agents of their previous day total hours in <strong>' + esc(tz) + '</strong></p></div>' +
-        '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+        '<div><h1 class="page-title">Agent Previous-Day Hours &amp; Chat Notifications</h1><p class="page-subtitle">Manage mention pop-ups, desktop alerts, and previous day hour digests in <strong>' + esc(tz) + '</strong></p></div>' +
+        '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+          '<button type="button" class="notif-switch-card ' + (alertsOn ? 'is-on' : 'is-off') + '" data-action="toggle-notifications" role="switch" aria-checked="' + String(alertsOn) + '">' +
+            '<span class="notif-toggle-track"><span class="notif-toggle-thumb"></span></span>' +
+            '<span>Notifications ' + (alertsOn ? 'ON' : 'OFF') + '</span>' +
+          '</button>' +
           (desktopPerm !== 'granted' && desktopPerm !== 'unsupported' ? '<button type="button" class="btn btn-secondary btn-sm" data-action="enable-desktop-notify">Enable Browser Alerts</button>' : '') +
           (canDispatch ? '<button type="button" class="btn btn-primary btn-sm" data-action="notify-all-prev-day">Notify All Agents of Yesterday\'s Hours</button>' : '') +
         '</div>' +
