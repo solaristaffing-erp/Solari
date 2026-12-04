@@ -1143,6 +1143,25 @@
       check('Breaks (10m/1h/5m), Topbar Break Timer, Private Channel Isolation, Chat Auto-Scroll & Floating Mention Toggle pass',
         Boolean(brkTypesOk && brkTimerVisibleOk && brkTimerHiddenOk && ownerSeesPriv && otherBlockedPriv && otherSidebarHidesPriv && chatUiPolishOk && suppressedOff && shownOn && floatCardVisible),
         'brk=' + brkTypesOk + ',timer=' + (brkTimerVisibleOk && brkTimerHiddenOk) + ',priv=' + (ownerSeesPriv && otherBlockedPriv && otherSidebarHidesPriv) + ',chat=' + chatUiPolishOk + ',float=' + (suppressedOff && shownOn && floatCardVisible));
+
+      // Wave 11 checks: Solari Chat Installable Mobile App (PWA manifest, meta tags, standalone auth-gate skip, mobile install/drawer UI)
+      var hasManifestLink = Boolean(document.querySelector('link[rel="manifest"]'));
+      var hasAppleCapable = Boolean(document.querySelector('meta[name="apple-mobile-web-app-capable"][content="yes"]'));
+      var hasMobileMeta = Boolean(document.querySelector('meta[name="mobile-web-app-capable"][content="yes"]'));
+      var prevPopoutFlag = global.SOLARI_CHAT_POPOUT;
+      global.SOLARI_CHAT_POPOUT = true;
+      var gateSkippedInChatApp = Boolean(Solari.App && typeof Solari.App.ensureContextGateOnLogin === 'function' && Solari.App.ensureContextGateOnLogin() === false);
+      global.SOLARI_CHAT_POPOUT = prevPopoutFlag;
+      Solari.UI.setView('emp-chat');
+      var pwaChatHtml = document.getElementById('main-content').innerHTML;
+      var pwaUiOk = Boolean(
+        Solari.UI && typeof Solari.UI.isStandalonePwa === 'function' &&
+        pwaChatHtml.indexOf('data-action="chat-install-mobile"') !== -1 &&
+        pwaChatHtml.indexOf('data-action="chat-mobile-sidebar-toggle"') !== -1
+      );
+      check('Solari Chat Mobile PWA (manifest, mobile/iOS meta tags, context-gate bypass & mobile drawer UI) passes',
+        Boolean(hasManifestLink && hasAppleCapable && hasMobileMeta && gateSkippedInChatApp && pwaUiOk),
+        'manifest=' + hasManifestLink + ',apple=' + hasAppleCapable + ',mobile=' + hasMobileMeta + ',gateSkip=' + gateSkippedInChatApp + ',ui=' + pwaUiOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

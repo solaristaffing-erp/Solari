@@ -243,7 +243,56 @@
     });
   }
 
+  function openMobileChatInstallModal() {
+    var originUrl = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
+      ? (global.location.origin + '/chat')
+      : 'https://erp.solaristaffing.net/chat';
+    Solari.UI.openModal(
+      'Install Solari Chat on Your Phone',
+      '<div style="display:flex; flex-direction:column; gap:12px; font-size:13px;">' +
+        '<div style="padding:10px 12px; border-radius:9px; background:var(--surface-subtle); border:1px solid var(--border);">' +
+          '<div style="font-size:11.5px; color:var(--text-muted); margin-bottom:4px;">Direct Mobile App URL</div>' +
+          '<div style="display:flex; gap:8px; align-items:center;">' +
+            '<input id="pwa-chat-url-input" class="input" type="text" readonly value="' + originUrl.replace(/"/g, '&quot;') + '" style="flex:1; font-size:12.5px;" />' +
+            '<button type="button" class="btn btn-primary btn-xs" id="btn-copy-pwa-url">Copy URL</button>' +
+          '</div>' +
+        '</div>' +
+        '<div style="padding:10px 12px; border-radius:9px; border:1px solid var(--border);">' +
+          '<div style="font-weight:700; margin-bottom:4px;">📱 iPhone / iPad (Safari)</div>' +
+          '<ol style="margin:0; padding-left:18px; line-height:1.55; color:var(--text-secondary);">' +
+            '<li>Open <strong>' + originUrl.replace(/</g, '&lt;') + '</strong> in <strong>Safari</strong> and sign in.</li>' +
+            '<li>Tap the <strong>Share</strong> icon (square with arrow ↑) at the bottom/top bar.</li>' +
+            '<li>Tap <strong>Add to Home Screen</strong> → tap <strong>Add</strong>.</li>' +
+          '</ol>' +
+        '</div>' +
+        '<div style="padding:10px 12px; border-radius:9px; border:1px solid var(--border);">' +
+          '<div style="font-weight:700; margin-bottom:4px;">🤖 Android (Chrome)</div>' +
+          '<ol style="margin:0; padding-left:18px; line-height:1.55; color:var(--text-secondary);">' +
+            '<li>Open <strong>' + originUrl.replace(/</g, '&lt;') + '</strong> in <strong>Chrome</strong> and sign in.</li>' +
+            '<li>Tap the <strong>⋮ Menu</strong> (top-right) → tap <strong>Install app</strong> (or <strong>Add to Home screen</strong>).</li>' +
+          '</ol>' +
+        '</div>' +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-secondary" id="pwa-modal-close">Done</button>' +
+        '</div>' +
+      '</div>'
+    );
+    var cpyBtn = document.getElementById('btn-copy-pwa-url');
+    if (cpyBtn) {
+      cpyBtn.addEventListener('click', function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(originUrl);
+          Solari.UI.showToast('Copied ' + originUrl + ' to clipboard.');
+        }
+      });
+    }
+    var clsBtn = document.getElementById('pwa-modal-close');
+    if (clsBtn) clsBtn.addEventListener('click', Solari.UI.closeModal);
+  }
+
   function ensureContextGateOnLogin() {
+    if (global.SOLARI_CHAT_POPOUT) return false;
+    if (Solari.UI && typeof Solari.UI.isStandalonePwa === 'function' && Solari.UI.isStandalonePwa()) return false;
     if (!Solari.Auth || !Solari.Auth.isAuthRequired()) return false;
     var emp = Solari.Store.getActiveEmployee();
     if (!emp) return false;
@@ -2905,6 +2954,22 @@
       });
     } else if (action === 'chat-install-app') {
       Solari.UI.installDesktopChatApp();
+    } else if (action === 'chat-install-mobile') {
+      if (Solari.UI.canInstallDesktopChat && Solari.UI.canInstallDesktopChat()) {
+        Solari.UI.installDesktopChatApp();
+      } else {
+        openMobileChatInstallModal();
+      }
+    } else if (action === 'chat-mobile-sidebar-toggle') {
+      if (Solari.Views.Employees && Solari.Views.Employees.toggleMobileSidebar) {
+        Solari.Views.Employees.toggleMobileSidebar();
+      }
+      Solari.UI.renderAll();
+    } else if (action === 'chat-mobile-sidebar-close') {
+      if (Solari.Views.Employees && Solari.Views.Employees.closeMobileSidebar) {
+        Solari.Views.Employees.closeMobileSidebar();
+      }
+      Solari.UI.renderAll();
     } else if (action === 'chat-enable-desktop-alerts') {
       Solari.UI.requestDesktopNotificationPermission({ silent: false });
     } else if (action === 'chat-test-mention') {
