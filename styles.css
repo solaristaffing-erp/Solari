@@ -3491,3 +3491,607 @@ body.chat-popout-mode .chat-thread {
   border-color: var(--primary);
   color: var(--primary);
 }
+
+
+/* ==========================================================================
+   Clean Compact Fit-to-Screen Layout & Single-Row Dark Top Banner (FTO Style)
+   ========================================================================== */
+:root {
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --surface-subtle: #f8fafc;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+}
+
+body {
+  font-size: 13px;
+  line-height: 1.42;
+}
+
+.app-shell {
+  grid-template-columns: 222px 1fr;
+}
+
+.app-shell.sidebar-collapsed {
+  grid-template-columns: 64px 1fr;
+}
+
+.sidebar {
+  padding: 12px 10px;
+}
+
+.brand {
+  padding: 4px 8px 12px;
+  margin-bottom: 10px;
+  gap: 9px;
+}
+
+.brand-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+
+.nav-list {
+  gap: 2px;
+}
+
+.nav-group-label {
+  margin-top: 8px;
+  margin-bottom: 2px;
+  padding: 2px 10px;
+  font-size: 10px;
+}
+
+.nav-item {
+  padding: 7px 10px;
+  font-size: 12.5px;
+  gap: 8px;
+  border-radius: 7px;
+}
+
+.nav-item svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Single-Row Dark Top Banner */
+.topbar {
+  min-height: 46px;
+  height: 46px;
+  padding: 0 14px;
+  background: #0f172a;
+  border-bottom: 1px solid #1e293b;
+  color: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: none;
+}
+
+.topbar::-webkit-scrollbar {
+  display: none;
+}
+
+.topbar-left,
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.topbar-right {
+  margin-left: auto;
+}
+
+.topbar .employee-picker-wrap,
+.topbar .impersonation-box,
+.topbar .tc-widget,
+.topbar .ctx-pill-btn,
+.topbar .tz-control,
+.topbar .cf-user-badge {
+  height: 30px;
+  padding: 0 9px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 7px;
+  color: #f1f5f9;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.topbar .employee-picker-wrap {
+  padding-left: 5px;
+  max-width: 210px;
+}
+
+.topbar .avatar-dot {
+  width: 21px;
+  height: 21px;
+  font-size: 10px;
+}
+
+.topbar .select-clean {
+  color: #f8fafc;
+  font-size: 12px;
+  max-width: 145px;
+}
+
+.topbar .select-clean option {
+  background: #0f172a;
+  color: #f8fafc;
+}
+
+.topbar .impersonation-label {
+  color: #94a3b8;
+  font-size: 10px;
+}
+
+.topbar .impersonation-banner {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.topbar .tc-timer {
+  color: #34d399;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.topbar .tz-control svg {
+  width: 14px;
+  height: 14px;
+  color: #60a5fa;
+}
+
+.topbar .tz-live-clock {
+  color: #93c5fd;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.topbar .icon-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 7px;
+  color: #e2e8f0;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.topbar .icon-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.topbar .icon-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.topbar #btn-clerk-signout,
+.topbar #topbar-tc-menu-btn {
+  height: 24px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #f8fafc;
+  border-radius: 5px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.topbar .tc-menu {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+/* Fit-to-Screen Content Density */
+.content {
+  padding: 14px 18px 22px;
+  max-width: 1380px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.page-header {
+  margin-bottom: 12px;
+  gap: 10px;
+}
+
+.page-title {
+  font-size: 18px;
+  line-height: 1.25;
+}
+
+.page-subtitle {
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.card {
+  padding: 13px 15px;
+  border-radius: 10px;
+  border-color: var(--border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.card-header {
+  margin-bottom: 10px;
+}
+
+.card-title {
+  font-size: 14px;
+}
+
+.grid-main,
+.grid-2,
+.grid-3,
+.grid-4 {
+  gap: 12px;
+}
+
+.home-hero-card {
+  padding: 14px 18px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+}
+
+.home-clocks-grid {
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.home-clock-tile {
+  padding: 7px 10px;
+}
+
+.home-clock-time {
+  font-size: 16px;
+}
+
+.kpi-card {
+  padding: 11px 14px;
+}
+
+.kpi-value {
+  font-size: 20px;
+}
+
+th,
+td {
+  padding: 7px 10px;
+  font-size: 12.5px;
+}
+
+@media (max-width: 960px) {
+  .topbar {
+    min-height: 46px;
+    height: 46px;
+    padding: 0 10px;
+  }
+  .content {
+    padding: 12px;
+  }
+}
+
+
+/* ==========================================================================
+   Clean Compact Fit-to-Screen Layout & Single-Row Dark Top Banner (FTO Style)
+   ========================================================================== */
+:root {
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --surface-subtle: #f8fafc;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+}
+
+body {
+  font-size: 13px;
+  line-height: 1.42;
+}
+
+.app-shell {
+  grid-template-columns: 222px 1fr;
+}
+
+.app-shell.sidebar-collapsed {
+  grid-template-columns: 64px 1fr;
+}
+
+.sidebar {
+  padding: 12px 10px;
+}
+
+.brand {
+  padding: 4px 8px 12px;
+  margin-bottom: 10px;
+  gap: 9px;
+}
+
+.brand-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+
+.nav-list {
+  gap: 2px;
+}
+
+.nav-group-label {
+  margin-top: 8px;
+  margin-bottom: 2px;
+  padding: 2px 10px;
+  font-size: 10px;
+}
+
+.nav-item {
+  padding: 7px 10px;
+  font-size: 12.5px;
+  gap: 8px;
+  border-radius: 7px;
+}
+
+.nav-item svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Single-Row Dark Top Banner */
+.topbar {
+  min-height: 46px;
+  height: 46px;
+  padding: 0 14px;
+  background: #0f172a;
+  border-bottom: 1px solid #1e293b;
+  color: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: none;
+}
+
+.topbar::-webkit-scrollbar {
+  display: none;
+}
+
+.topbar-left,
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.topbar-right {
+  margin-left: auto;
+}
+
+.topbar .employee-picker-wrap,
+.topbar .impersonation-box,
+.topbar .tc-widget,
+.topbar .ctx-pill-btn,
+.topbar .tz-control,
+.topbar .cf-user-badge {
+  height: 30px;
+  padding: 0 9px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 7px;
+  color: #f1f5f9;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.topbar .employee-picker-wrap {
+  padding-left: 5px;
+  max-width: 210px;
+}
+
+.topbar .avatar-dot {
+  width: 21px;
+  height: 21px;
+  font-size: 10px;
+}
+
+.topbar .select-clean {
+  color: #f8fafc;
+  font-size: 12px;
+  max-width: 145px;
+}
+
+.topbar .select-clean option {
+  background: #0f172a;
+  color: #f8fafc;
+}
+
+.topbar .impersonation-label {
+  color: #94a3b8;
+  font-size: 10px;
+}
+
+.topbar .impersonation-banner {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.topbar .tc-timer {
+  color: #34d399;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.topbar .tz-control svg {
+  width: 14px;
+  height: 14px;
+  color: #60a5fa;
+}
+
+.topbar .tz-live-clock {
+  color: #93c5fd;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.topbar .icon-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 7px;
+  color: #e2e8f0;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.topbar .icon-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.topbar .icon-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.topbar #btn-clerk-signout,
+.topbar #topbar-tc-menu-btn {
+  height: 24px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #f8fafc;
+  border-radius: 5px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.topbar .tc-menu {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+/* Fit-to-Screen Content Density */
+.content {
+  padding: 14px 18px 22px;
+  max-width: 1380px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.page-header {
+  margin-bottom: 12px;
+  gap: 10px;
+}
+
+.page-title {
+  font-size: 18px;
+  line-height: 1.25;
+}
+
+.page-subtitle {
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.card {
+  padding: 13px 15px;
+  border-radius: 10px;
+  border-color: var(--border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.card-header {
+  margin-bottom: 10px;
+}
+
+.card-title {
+  font-size: 14px;
+}
+
+.grid-main,
+.grid-2,
+.grid-3,
+.grid-4 {
+  gap: 12px;
+}
+
+.home-hero-card {
+  padding: 14px 18px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+}
+
+.home-clocks-grid {
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.home-clock-tile {
+  padding: 7px 10px;
+}
+
+.home-clock-time {
+  font-size: 16px;
+}
+
+.kpi-card {
+  padding: 11px 14px;
+}
+
+.kpi-value {
+  font-size: 20px;
+}
+
+th,
+td {
+  padding: 7px 10px;
+  font-size: 12.5px;
+}
+
+@media (max-width: 960px) {
+  .topbar {
+    min-height: 46px;
+    height: 46px;
+    padding: 0 10px;
+  }
+  .content {
+    padding: 12px;
+  }
+}
