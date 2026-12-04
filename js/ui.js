@@ -295,16 +295,28 @@
     return false;
   }
 
+  function isStandalonePwa() {
+    try {
+      return Boolean(
+        (global.matchMedia && (global.matchMedia('(display-mode: standalone)').matches || global.matchMedia('(display-mode: window-controls-overlay)').matches)) ||
+        (global.navigator && global.navigator.standalone)
+      );
+    } catch (e) {
+      return false;
+    }
+  }
+
   function buildChatPopoutUrl(options) {
     var opts = options || {};
-    var basePage = (global.SOLARI_ENV === 'qa') ? 'qa.html' : 'index.html';
-    var params = ['popout=chat'];
+    var isHttp = Boolean(global.location && global.location.origin && global.location.origin.indexOf('http') === 0);
+    var basePage = isHttp ? '/chat' : ((global.SOLARI_ENV === 'qa') ? 'qa.html' : 'index.html');
+    var params = isHttp ? [] : ['popout=chat'];
     if (opts.dmEmpId) {
       params.push('dm=' + encodeURIComponent(opts.dmEmpId));
     } else if (opts.channel && String(opts.channel).indexOf('dm:') !== 0) {
       params.push('channel=' + encodeURIComponent(opts.channel));
     }
-    return basePage + '?' + params.join('&') + '#/emp-chat';
+    return basePage + (params.length ? ('?' + params.join('&')) : '') + '#/emp-chat';
   }
 
   function openChatPopoutWindow(options) {
@@ -908,6 +920,7 @@
     notifyDesktop: notifyDesktop,
     getDesktopNotificationPermission: getDesktopNotificationPermission,
     requestDesktopNotificationPermission: requestDesktopNotificationPermission,
+    isStandalonePwa: isStandalonePwa,
     openChatPopoutWindow: openChatPopoutWindow,
     openChatFloatingWindow: openChatFloatingWindow,
     canInstallDesktopChat: canInstallDesktopChat,

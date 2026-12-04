@@ -894,7 +894,8 @@
     toId: '',
     threadParentId: '',
     search: '',
-    pinsOnly: false
+    pinsOnly: false,
+    mobileSidebarOpen: false
   };
 
   function getDmChannelId(idA, idB) {
@@ -1012,7 +1013,8 @@
     var canLead = Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp();
     var canManage = Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp();
     var canImportSlack = Boolean(Solari.SlackImporter) && (canLead || global.SOLARI_ENV === 'qa');
-    var isPopout = Boolean(global.SOLARI_CHAT_POPOUT);
+    var isInstalledPwa = Boolean(Solari.UI && Solari.UI.isStandalonePwa && Solari.UI.isStandalonePwa());
+    var isPopout = Boolean(global.SOLARI_CHAT_POPOUT) || isInstalledPwa;
     var notifPerm = (Solari.UI && Solari.UI.getDesktopNotificationPermission) ? Solari.UI.getDesktopNotificationPermission() : 'default';
     var canInstallApp = Boolean(Solari.UI && Solari.UI.canInstallDesktopChat && Solari.UI.canInstallDesktopChat());
     var unreadSummary = (Solari.Store.getChatUnreadSummary)
@@ -1205,25 +1207,20 @@
     var headerHtml = isPopout
       ? '<div class="chat-popout-bar">' +
           '<div class="chat-popout-brand">' +
-            '<div class="chat-msg-avatar" style="width:26px;height:26px;font-size:11px;">S</div>' +
-            '<div><strong>Solari Team Chat</strong> <span class="status-pill status-in" style="font-size:10.5px; padding:1px 7px;">Standalone Window</span></div>' +
+            '<button type="button" class="btn btn-secondary btn-xs chat-mobile-menu-btn" data-action="chat-mobile-sidebar-toggle" title="Channels &amp; Direct Messages">☰</button>' +
+            '<div class="chat-msg-avatar" style="width:28px;height:28px;font-size:11px;background:#4f46e5;">S</div>' +
+            '<div><strong>Solari Chat</strong> <span class="status-pill status-in" style="font-size:10px; padding:1px 6px;">' + (isInstalledPwa ? 'Mobile / Standalone' : 'Standalone App') + '</span></div>' +
           '</div>' +
           '<div class="chat-popout-actions">' +
-            '<span class="muted" style="font-size:12px;">' + esc(active.name) + '</span>' +
-            '<button type="button" class="btn btn-secondary btn-xs" data-action="chat-enable-desktop-alerts">' +
-              (notifPerm === 'granted' ? '🔔 Desktop ON' : '🔔 Enable Desktop') +
+            '<span class="muted chat-popout-user" style="font-size:12px;">' + esc(active.name) + '</span>' +
+            '<button type="button" class="notif-switch-card ' + (alertsOn ? 'is-on' : 'is-off') + '" data-action="toggle-notifications" role="switch" aria-checked="' + String(alertsOn) + '" title="Toggle mention notifications ON or OFF">' +
+              '<span class="notif-toggle-track"><span class="notif-toggle-thumb"></span></span>' +
+              '<span>' + (alertsOn ? 'ON' : 'OFF') + '</span>' +
             '</button>' +
-            (global.SOLARI_ENV === 'qa'
-              ? '<button type="button" class="btn btn-secondary btn-xs" data-action="chat-test-mention" data-channel="' + esc(activeChannelKey) + '">@ Test Mention</button>'
+            (!isInstalledPwa
+              ? '<button type="button" class="btn btn-primary btn-xs" data-action="chat-install-mobile">' + (canInstallApp ? '⬇ Install App' : '📱 Install on Phone') + '</button>'
               : '') +
-            (canInstallApp
-              ? '<button type="button" class="btn btn-secondary btn-xs" data-action="chat-install-app">⬇ Install Desktop App</button>'
-              : '') +
-            '<button type="button" class="btn btn-secondary btn-xs" data-action="chat-float-pip"' + popoutDataAttrs + ' title="Float always-on-top outside browser tab">📌 Float On Top</button>' +
-            (canImportSlack
-              ? '<button type="button" class="btn btn-primary btn-xs" data-action="slack-open-modal">⚡ Slack Import</button>'
-              : '') +
-            '<button type="button" class="btn btn-ghost btn-xs" data-action="chat-open-full-erp">Open Full ERP ↗</button>' +
+            '<button type="button" class="btn btn-ghost btn-xs" data-action="chat-open-full-erp">Full ERP ↗</button>' +
           '</div>' +
         '</div>'
       : '<div class="page-header">' +
@@ -1235,11 +1232,9 @@
             (lastImport
               ? '<span class="status-pill status-in" title="Last Slack API import">⚡ Slack: ' + esc(lastImport.workspaceName) + '</span>'
               : '') +
+            '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-install-mobile" title="Install Solari Chat on Android, iPhone, or Desktop">📱 Install Mobile App</button>' +
             '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-popout-window"' + popoutDataAttrs + ' title="Open Team Chat in a dedicated standalone window">↗ Pop Out Window</button>' +
             '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-float-pip"' + popoutDataAttrs + ' title="Float Team Chat always-on-top outside the browser">📌 Float Outside Browser</button>' +
-            (canInstallApp
-              ? '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-install-app" title="Install Solari Team Chat as a standalone desktop app">⬇ Install Desktop App</button>'
-              : '') +
             (global.SOLARI_ENV === 'qa'
               ? '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-test-mention" data-channel="' + esc(activeChannelKey) + '" title="Simulate an incoming @mention alert (QA)">@ Test Mention Alert</button>'
               : '') +
@@ -1252,8 +1247,13 @@
 
     return '' +
       headerHtml +
-      '<div class="chat-layout' + (threadParent ? ' has-thread' : '') + '">' +
+      '<div class="chat-layout' + (threadParent ? ' has-thread' : '') + (chatUi.mobileSidebarOpen ? ' chat-mobile-drawer-open' : '') + '">' +
+        '<div class="chat-mobile-backdrop" data-action="chat-mobile-sidebar-close"></div>' +
         '<aside class="card chat-sidebar">' +
+          '<div class="chat-mobile-drawer-head">' +
+            '<strong>Channels &amp; DMs</strong>' +
+            '<button type="button" class="btn-ghost btn-xs" data-action="chat-mobile-sidebar-close" aria-label="Close channels menu">✕</button>' +
+          '</div>' +
           leftNotifsHtml +
           '<div class="chat-sidebar-head" style="margin-top:10px;">' +
             '<div class="field-label" style="margin:0;">Channels (' + channels.length + ')</div>' +
@@ -1266,9 +1266,12 @@
 
         '<section class="card chat-main">' +
           '<div class="chat-main-header">' +
-            '<div class="chat-main-title-wrap">' +
+            '<div class="chat-main-title-row">' +
+              '<button type="button" class="btn btn-secondary btn-xs chat-mobile-menu-btn" data-action="chat-mobile-sidebar-toggle" title="Open channels list">☰ Channels</button>' +
+              '<div class="chat-main-title-wrap">' +
               '<h2 class="card-title">' + esc(activeTitle) + (activeChannelObj && activeChannelObj.isPrivate ? ' <span class="chat-lock-tag">Private</span>' : '') + '</h2>' +
               (activeTopic ? '<span class="chat-topic-text">' + esc(activeTopic) + '</span>' : '') +
+              '</div>' +
             '</div>' +
             '<div class="chat-main-tools">' +
               '<input id="chat-search-input" class="input chat-search-input" type="search" placeholder="Search channel..." value="' + esc(chatUi.search) + '" />' +
@@ -1406,9 +1409,11 @@
           slug = 'general';
         }
       }
-      chatUi.channel = slug; chatUi.toId = ''; chatUi.threadParentId = ''; chatUi.pinsOnly = false;
+      chatUi.channel = slug; chatUi.toId = ''; chatUi.threadParentId = ''; chatUi.pinsOnly = false; chatUi.mobileSidebarOpen = false;
     },
-    selectChatDm: function (empId) { chatUi.toId = empId || ''; chatUi.threadParentId = ''; chatUi.pinsOnly = false; },
+    selectChatDm: function (empId) { chatUi.toId = empId || ''; chatUi.threadParentId = ''; chatUi.pinsOnly = false; chatUi.mobileSidebarOpen = false; },
+    toggleMobileSidebar: function () { chatUi.mobileSidebarOpen = !chatUi.mobileSidebarOpen; },
+    closeMobileSidebar: function () { chatUi.mobileSidebarOpen = false; },
     openChatThread: function (msgId) { chatUi.threadParentId = msgId || ''; },
     closeChatThread: function () { chatUi.threadParentId = ''; },
     setChatSearch: function (q) { chatUi.search = q || ''; },
