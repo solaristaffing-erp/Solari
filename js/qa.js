@@ -890,21 +890,22 @@
       var invBeforeExcess = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), invMonth, 'iPermit');
       Solari.Store.setRolePreview('Manager');
       var exAppRes = Solari.Store.approveMonthlyExcessHours(invMonth, emp.id, 45);
-      var reqSignRes = Solari.Store.requestMonthlyBillableSignOff(invMonth, 'iPermit');
-      var mgrSignBlocked = Solari.Store.signOffMonthlyBillable(invMonth, 'iPermit', 'Approved');
-      Solari.Store.setRolePreview('CEO');
-      var ceoSignOk = Solari.Store.signOffMonthlyBillable(invMonth, 'iPermit', 'Approved');
+      var ovRes = Solari.Store.overrideShiftWorkflowHours(longSh.id, 'Final Inspection', 42, 'Adjusted per QA review');
+      var revWfRes = Solari.Store.completeInvoiceWorkflowReview(invMonth, 'iPermit', 'Final Inspection', { totalHours: 42, allWorkflowsApproved: true });
       Solari.UI.setView('client-billables');
       var billHtml = document.getElementById('main-content').innerHTML;
       var invoiceWorkflowOk = Boolean(
-        longSh && invBeforeExcess.pendingExcessCount >= 1 && exAppRes.ok && reqSignRes.ok &&
-        mgrSignBlocked && !mgrSignBlocked.ok && ceoSignOk && ceoSignOk.ok &&
-        billHtml.indexOf('data-action="generate-billables-invoice"') !== -1
+        longSh && invBeforeExcess.pendingExcessCount >= 1 && invBeforeExcess.coverageStart && invBeforeExcess.coverageEnd &&
+        exAppRes.ok && ovRes.ok && revWfRes.ok && revWfRes.record.workflowReviews['Final Inspection'].status === 'Approved' &&
+        billHtml.indexOf('bill-review-wf-hours') !== -1 &&
+        billHtml.indexOf('generate-billables-invoice') !== -1 &&
+        billHtml.indexOf('bill-request-signoff') === -1 &&
+        billHtml.indexOf('bill-admin-signoff') === -1
       );
       Solari.Store.setRolePreview(null);
 
       var wave3Ok = Boolean(brandOk && canStillSwitchWhileImpersonating && restoredCeo && supLiveOk && holidaysOk && schedInteractivityOk && clientProfileWave3Ok && invoiceWorkflowOk);
-      check('ERP branding, Topbar impersonation, Supervisor live status, US Holidays + DnD/Copy-Paste, Client FTEs/WO links & 40h Cap + CEO Invoice Sign-Off pass',
+      check('ERP branding, Topbar impersonation, Supervisor live status, US Holidays + DnD/Copy-Paste, Client FTEs/WO links & 40h Cap + Per-Workflow Invoice Review pass',
         wave3Ok,
         'brand=' + brandOk + ',imp=' + (canStillSwitchWhileImpersonating && restoredCeo) + ',live=' + supLiveOk + ',hol=' + holidaysOk + ',dnd=' + schedInteractivityOk + ',cli=' + clientProfileWave3Ok + ',inv=' + invoiceWorkflowOk);
 
@@ -985,6 +986,91 @@
       check('Announcement Board toggles (ERP Releases, Memos, General Announcement, Message from the CEO) filter cleanly',
         Boolean(hasAllBoards && hasToggleBtns && relFilteredOk && memoFilteredOk),
         'boards=' + hasAllBoards + ',btns=' + hasToggleBtns + ',relFilter=' + relFilteredOk + ',memoFilter=' + memoFilteredOk);
+
+      // Wave 9 checks: Designations, FI02 Simulator + Script + AI Bot, ESC clipboard clear, Timesheet 2 Tabs, Dispute Attachment, Manual Shift TZ, Invoice Override/Coverage & Workorder Multi-Workflow
+      Solari.Store.setRolePreview('Admin');
+      var cleanSt9 = Solari.Data.createSeedState();
+      var st9 = Solari.Store.getState();
+      var jpEmp9 = (cleanSt9.employees || []).find(function (e) { return e.id === 'emp-admin'; });
+      var darylClean9 = (cleanSt9.employees || []).find(function (e) { return e.email === 'daryl@solaristaffing.com'; });
+      var darylDemo9 = (st9.employees || []).find(function (e) { return e.email === 'daryl@solaristaffing.com'; });
+      var desigOk = Boolean(
+        jpEmp9 && jpEmp9.name === 'JP Zapanta' && jpEmp9.role === 'Executive' &&
+        darylClean9 && darylClean9.name === 'Daryl Llorca' && darylClean9.role === 'CEO' &&
+        darylDemo9 && darylDemo9.name === 'Daryl Llorca' && darylDemo9.role === 'CEO'
+      );
+
+      Solari.UI.setView('fi-simulator');
+      var botReply9 = Solari.Views.FiSimulator && Solari.Views.FiSimulator.askAiBot ? Solari.Views.FiSimulator.askAiBot('Explain Bottom-Up order') : '';
+      var simScript9 = Solari.Views.FiSimulator && Solari.Views.FiSimulator.getSuggestedScript ? Solari.Views.FiSimulator.getSuggestedScript() : '';
+      Solari.UI.renderAll();
+      var fiHtml9 = document.getElementById('main-content').innerHTML;
+      var fiSimOk = Boolean(
+        fiHtml9.indexOf('fi-suggested-script') !== -1 &&
+        fiHtml9.indexOf('fi-ai-bot-panel') !== -1 &&
+        simScript9.indexOf('Permit') !== -1 &&
+        String(botReply9).indexOf('Bottom-Up') !== -1
+      );
+
+      Solari.Views.WFM.setCopiedScheduleId('sch-1');
+      global.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      var escClearOk = Solari.Views.WFM.getCopiedScheduleId() === '';
+
+      var tsDate9 = Solari.Time.getDateKeyInZone(Solari.Time.now(), 'Asia/Manila');
+      var tsManRes = Solari.Store.addManualShiftBatch('emp-maya', [tsDate9], {
+        timezone: 'America/New_York',
+        startTime: '09:00',
+        endTime: '17:00',
+        projectId: 'solari-mgmt-admin',
+        billable: false,
+        note: 'Internal QA Check'
+      });
+      Solari.Views.WFM.setEmployeeFilter('All');
+      Solari.Views.WFM.setPayPeriod('all');
+      Solari.Views.WFM.setStatusFilter('All');
+      Solari.Views.WFM.setCadenceFilter('All');
+      Solari.Views.WFM.setTimesheetTab('billable');
+      Solari.UI.setView('wfm-timesheets');
+      var tsHtmlB = document.getElementById('main-content').innerHTML;
+      var tsBillTabOk = tsHtmlB.indexOf('data-action="wfm-ts-tab"') !== -1 && tsHtmlB.indexOf('Non-Billable (') !== -1;
+      Solari.Views.WFM.setTimesheetTab('non-billable');
+      Solari.UI.renderAll();
+      var tsHtmlNB = document.getElementById('main-content').innerHTML;
+      var tsNonBillOk = tsHtmlNB.indexOf('Administrative Tasks') !== -1;
+      Solari.Views.WFM.setTimesheetTab('billable');
+
+      var dispWithAtt = Solari.Store.submitPayrollDispute({
+        employeeId: 'emp-maya',
+        category: 'Hours Discrepancy',
+        dateKey: '2026-12-03',
+        claimedHours: 2,
+        claimedAmountPhp: 500,
+        reason: 'QA attachment proof test',
+        attachmentName: 'evidence_screenshot.png',
+        attachmentData: 'data:text/plain;base64,cWE='
+      });
+      Solari.UI.setView('approval-disputes');
+      var dispHtml9 = document.getElementById('main-content').innerHTML;
+      var dispOk9 = Boolean(dispWithAtt && dispWithAtt.attachmentName === 'evidence_screenshot.png' && dispHtml9.indexOf('evidence_screenshot.png') !== -1);
+
+      var multiWo9 = Solari.Store.addWorkorder({
+        clientName: 'Wave9 Multi Corp',
+        workflows: [
+          { num: 1, name: 'Primary Queue', branch: 'Iloilo', rate: '$11/hour' },
+          { num: 2, name: 'Secondary Queue', branch: 'Iloilo', rate: '$14/hour' }
+        ],
+        staffRows: [
+          { num: 1, workflow: 'Primary Queue', ftes: 3, location: 'Philippines', minHoursWk: 120, hourlyRate: 11, monthlyBudget: 5709 },
+          { num: 2, workflow: 'Secondary Queue', ftes: 2, location: 'Philippines', minHoursWk: 80, hourlyRate: 14, monthlyBudget: 4844 }
+        ]
+      });
+      var multiWoOk9 = Boolean(multiWo9 && multiWo9.workflows.length === 2 && multiWo9.staffRows.length === 2);
+      if (multiWo9 && multiWo9.id) Solari.Store.deleteWorkorder(multiWo9.id);
+      Solari.Store.setRolePreview(null);
+
+      check('QA Enhancements: Designations, FI02 Simulator + AI Bot, ESC Copy Clear, Timesheet 2 Tabs, Dispute Attach, Manual TZ & Multi-Workflow WO pass',
+        Boolean(desigOk && fiSimOk && escClearOk && tsManRes.length === 1 && tsManRes[0].timezone === 'America/New_York' && tsBillTabOk && tsNonBillOk && dispOk9 && multiWoOk9),
+        'desig=' + desigOk + ',fi=' + fiSimOk + ',esc=' + escClearOk + ',tz=' + (tsManRes[0] && tsManRes[0].timezone) + ',tsTabs=' + (tsBillTabOk && tsNonBillOk) + ',disp=' + dispOk9 + ',wo=' + multiWoOk9);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

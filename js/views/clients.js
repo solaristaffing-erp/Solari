@@ -120,8 +120,14 @@
     var tz = state.selectedTimezone;
     var now = Solari.Time.now();
     var monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-    var mNum = Number(String(monthKey || '').split('-')[1] || 1);
+    var mParts = String(monthKey || '').split('-').map(Number);
+    var mYear = mParts[0] || 2026;
+    var mNum = mParts[1] || 1;
     var monthLabel = monthNames[(mNum - 1 + 12) % 12] || monthKey;
+    var lastDay = new Date(Date.UTC(mYear, mNum, 0)).getUTCDate();
+    var coverageStart = String(monthKey || '2026-01') + '-01';
+    var coverageEnd = String(monthKey || '2026-01') + '-' + String(lastDay).padStart(2, '0');
+    var coverageRangeLabel = coverageStart + ' to ' + coverageEnd;
 
     var weekSet = {};
     var workflowMap = {};
@@ -139,6 +145,7 @@
       };
       var m = Solari.Time.getShiftMetrics(sh, now);
       var weekOf = getWeekOfMondayKey(dk);
+      var shWfBucket = {};
 
       (sh.segments || []).forEach(function (seg) {
         if (!seg.billable) return;
@@ -159,12 +166,40 @@
           ? Solari.Store.getEffectiveWorkflowRate(seg.projectId, fallbackRate)
           : (Number(proj.rate) || fallbackRate);
 
-        weekSet[weekOf] = true;
-        if (!workflowMap[proj.name]) {
-          workflowMap[proj.name] = { name: proj.name, client: proj.client, rate: rate, weeks: {}, totalActualHours: 0, totalAuthorizedHours: 0, amountUsd: 0 };
+        if (!shWfBucket[proj.name]) {
+          shWfBucket[proj.name] = { proj: proj, origHrs: 0, rate: rate };
         }
-        workflowMap[proj.name].weeks[weekOf] = (workflowMap[proj.name].weeks[weekOf] || 0) + hrs;
-        workflowMap[proj.name].totalActualHours += hrs;
+        shWfBucket[proj.name].origHrs += hrs;
+      });
+
+      Object.keys(shWfBucket).forEach(function (wfName) {
+        var b = shWfBucket[wfName];
+        var proj = b.proj;
+        var origHrs = b.origHrs;
+        var ovRec = sh.workflowHourOverrides && sh.workflowHourOverrides[wfName];
+        var hasOv = Boolean(ovRec && typeof ovRec.hours === 'number' && isFinite(ovRec.hours) && ovRec.hours >= 0);
+        var hrs = hasOv ? ovRec.hours : origHrs;
+        var rate = b.rate;
+
+        weekSet[weekOf] = true;
+        if (!workflowMap[wfName]) {
+          workflowMap[wfName] = { name: wfName, client: proj.client, rate: rate, weeks: {}, shiftEntries: [], totalActualHours: 0, totalAuthorizedHours: 0, amountUsd: 0 };
+        }
+        workflowMap[wfName].weeks[weekOf] = (workflowMap[wfName].weeks[weekOf] || 0) + hrs;
+        workflowMap[wfName].totalActualHours += hrs;
+        workflowMap[wfName].shiftEntries.push({
+          shiftId: sh.id,
+          employeeId: emp.id,
+          employeeName: emp.name,
+          dateKey: dk,
+          clockInMs: sh.clockInMs,
+          clockOutMs: sh.clockOutMs,
+          originalHours: origHrs,
+          effectiveHours: hrs,
+          overrideRecord: hasOv ? ovRec : null,
+          rate: rate,
+          approvalStatus: sh.approvalStatus || 'Pending'
+        });
 
         if (!empMonthlyMap[emp.id]) {
           empMonthlyMap[emp.id] = {
@@ -184,12 +219,12 @@
         empMonthlyMap[emp.id].actualHours += hrs;
         empMonthlyMap[emp.id].weightedRateSum += hrs * rate;
 
-        var bKey = emp.id + '::' + proj.name + '::' + weekOf;
+        var bKey = emp.id + '::' + wfName + '::' + weekOf;
         if (!detailBucket[bKey]) {
           detailBucket[bKey] = {
             employeeId: emp.id,
             name: emp.name,
-            workflow: proj.name,
+            workflow: wfName,
             client: proj.client,
             role: emp.role || 'Specialist',
             weekOf: weekOf,
@@ -253,6 +288,9 @@
     return {
       monthKey: monthKey,
       monthLabel: monthLabel,
+      coverageStart: coverageStart,
+      coverageEnd: coverageEnd,
+      coverageRangeLabel: coverageRangeLabel,
       clientName: targetClient || 'All',
       weeks: weeks,
       workflows: workflows,
@@ -375,17 +413,29 @@
       '</tr>';
     }).join('');
 
+    var wfReviewsMap = (invApproval && invApproval.workflowReviews) || {};
     var wfPivotRowsHtml = invData.workflows.map(function (wf) {
       var weekCells = invData.weeks.map(function (wk) {
         var h = wf.weeks[wk] || 0;
         return '<td class="tabular">' + h.toFixed(2) + '</td>';
       }).join('');
-      return '<tr>' +
+      var wfRev = wfReviewsMap[wf.name];
+      var isWfApproved = Boolean(wfRev && wfRev.status === 'Approved');
+      return '<tr' + (isWfApproved ? ' style="background:rgba(16,185,129,0.06);"' : '') + '>' +
         '<td><strong>' + esc(wf.name) + '</strong></td>' +
         weekCells +
         '<td class="tabular"><strong>' + wf.totalActualHours.toFixed(2) + 'h</strong></td>' +
         '<td class="tabular">' + wf.totalAuthorizedHours.toFixed(2) + 'h</td>' +
         '<td class="tabular"><strong>' + esc(formatUsd(wf.amountUsd)) + '</strong></td>' +
+        '<td>' +
+          (isWfApproved
+            ? '<span class="status-pill status-in">☑ Approved</span>' +
+              '<div style="font-size:10.5px; color:var(--text-muted); margin-top:2px;">by ' + esc(wfRev.reviewedBy || 'Manager') + '</div>'
+            : '<span class="status-pill status-break">Pending Review</span>') +
+        '</td>' +
+        '<td style="white-space:nowrap;">' +
+          '<button type="button" class="btn ' + (isWfApproved ? 'btn-secondary' : 'btn-primary') + ' btn-xs" data-action="bill-review-wf-hours" data-month-key="' + esc(invData.monthKey) + '" data-client-name="' + esc(invoiceClient) + '" data-workflow-name="' + esc(wf.name) + '">' + (isWfApproved ? 'Re-Inspect' : 'Review Hours') + '</button>' +
+        '</td>' +
       '</tr>';
     }).join('');
 
@@ -412,22 +462,19 @@
       '</tr>';
     }).join('');
 
-    var invActionsHtml = '';
-    if (isManager && invApproval.status !== 'Requested' && invApproval.status !== 'Approved') {
-      invActionsHtml += '<button type="button" class="btn btn-secondary btn-sm" data-action="bill-request-signoff" data-month-key="' + esc(invData.monthKey) + '" data-client-name="' + esc(invoiceClient) + '">Request Admin/CEO Sign-Off</button>';
-    }
-    if (isAdminCeo && invApproval.status !== 'Approved') {
-      invActionsHtml += '<button type="button" class="btn btn-emerald btn-sm" data-action="bill-admin-signoff" data-month-key="' + esc(invData.monthKey) + '" data-client-name="' + esc(invoiceClient) + '" data-decision="Approved">Sign Off &amp; Approve Invoice</button>';
-    }
-    if (invApproval.status === 'Approved') {
-      invActionsHtml += '<button type="button" class="btn btn-primary btn-sm" data-action="generate-billables-invoice" data-month-key="' + esc(invData.monthKey) + '" data-client-name="' + esc(invoiceClient) + '">📄 Generate Invoice</button>';
-    }
+    var approvedWfCount = invData.workflows.filter(function (w) {
+      return wfReviewsMap[w.name] && wfReviewsMap[w.name].status === 'Approved';
+    }).length;
+    var allWfsReviewed = invData.workflows.length > 0 && approvedWfCount === invData.workflows.length;
+    var invBadgeText = allWfsReviewed ? ('All ' + approvedWfCount + ' Workflows Approved') : (approvedWfCount + ' / ' + invData.workflows.length + ' Workflows Reviewed');
+    var invBadgeCls = allWfsReviewed ? 'status-in' : (approvedWfCount > 0 ? 'status-break' : 'status-out');
+    var invActionsHtml = '<button type="button" class="btn btn-primary btn-sm" data-action="generate-billables-invoice" data-month-key="' + esc(invData.monthKey) + '" data-client-name="' + esc(invoiceClient) + '">📄 Generate Invoice</button>';
 
     return '' +
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">Client Management · Billables</h1>' +
-          '<p class="page-subtitle">Linked to Hourly Timesheets, monthly 40h contractor billing cap, workflow breakdown &amp; Executive Sign-Off invoicing</p>' +
+          '<p class="page-subtitle">Linked to Hourly Timesheets, monthly 40h contractor billing cap, per-workflow hours review &amp; Invoice PDF export</p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
           '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="wfm-timesheets">Hourly Timesheets →</button>' +
@@ -446,7 +493,8 @@
         '<div class="am-toolbar">' +
           '<div class="am-toolbar-left">' +
             '<h2 class="card-title" style="margin:0;">Monthly Invoice &amp; Workflow Billables · ' + esc(invData.monthLabel) + ' (' + esc(invoiceClient) + ')</h2>' +
-            '<span class="status-pill ' + invStatusPillCls + '" style="margin-left:10px;">' + esc(invApproval.status) + (invApproval.approvedBy ? (' · ' + esc(invApproval.approvedBy)) : '') + '</span>' +
+            '<span class="status-pill ' + invBadgeCls + '" style="margin-left:8px;">' + esc(invBadgeText) + '</span>' +
+            '<span class="status-pill status-out tabular" style="margin-left:6px;">Coverage: ' + esc(invData.coverageRangeLabel) + '</span>' +
           '</div>' +
           '<div class="am-toolbar-right">' +
             '<select id="bill-invoice-client" class="select" style="width:auto;">' + invClientOpts + '</select>' +
@@ -454,12 +502,6 @@
             invActionsHtml +
           '</div>' +
         '</div>' +
-        (invApproval.requestedBy
-          ? '<div style="padding:8px 12px; border-radius:var(--radius-sm); background:var(--surface-subtle); border:1px solid var(--border); font-size:12px;">' +
-              '<strong>Sign-Off Trail:</strong> Requested by <strong>' + esc(invApproval.requestedBy) + '</strong>' +
-              (invApproval.approvedBy ? (' · Signed off by <strong>' + esc(invApproval.approvedBy) + ' (' + esc(invApproval.approvedRole || 'Executive') + ')</strong> · Invoice #: <strong>' + esc(invApproval.invoiceNumber || 'Assigned') + '</strong>') : ' · Awaiting Admin / CEO Sign-Off before Generate Invoice unlocks.') +
-            '</div>'
-          : '') +
         (invData.pendingExcessCount > 0
           ? '<div style="padding:8px 12px; border-radius:var(--radius-sm); background:var(--amber-soft); border:1px solid var(--amber-border); color:#92400e; font-size:12px;">' +
               '<strong>Monthly 40h Cap Policy:</strong> ' + invData.pendingExcessCount + ' user(s) logged over 40.00 hours in ' + esc(invData.monthKey) + '. Hours above 40h require Manager approval below before inclusion in Authorized Invoice totals.' +
@@ -475,8 +517,8 @@
           '<div class="form-label" style="margin-bottom:6px;">Monthly Breakdown per Workflow (' + invData.workflows.length + ')</div>' +
           '<div class="table-wrap"><table><thead><tr><th>Workflow (Department)</th>' +
             invData.weeks.map(function (wk) { return '<th class="tabular">Wk ' + esc(wk) + '</th>'; }).join('') +
-            '<th class="tabular">Actual Hrs</th><th class="tabular">Authorized Hrs</th><th class="tabular">Invoice Amt</th></tr></thead>' +
-            '<tbody>' + (wfPivotRowsHtml || '<tr><td colspan="' + (4 + invData.weeks.length) + '" class="empty-state">No monthly workflow hours found for ' + esc(invData.monthKey) + '.</td></tr>') + '</tbody>' +
+            '<th class="tabular">Actual Hrs</th><th class="tabular">Authorized Hrs</th><th class="tabular">Invoice Amt</th><th>Review</th><th>Action</th></tr></thead>' +
+            '<tbody>' + (wfPivotRowsHtml || '<tr><td colspan="' + (6 + invData.weeks.length) + '" class="empty-state">No monthly workflow hours found for ' + esc(invData.monthKey) + '.</td></tr>') + '</tbody>' +
           '</table></div>' +
         '</div>' +
         '<div>' +

@@ -274,7 +274,7 @@
   }
 
   function isViewAllowed(view) {
-    if (view === 'home' || view === 'agent-workspace' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'approval-disputes' || view === 'emp-chat' || view === 'notifications') return true;
+    if (view === 'home' || view === 'agent-workspace' || view === 'fi-simulator' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'approval-disputes' || view === 'emp-chat' || view === 'notifications') return true;
     if (view === 'approval-timesheets') return Solari.Store.hasPermission('approve_timesheets') || Solari.Store.isSupervisorOrUp();
     if (view === 'approval-leave') return Solari.Store.hasPermission('approve_pto') || Solari.Store.hasPermission('approve_timesheets') || Solari.Store.isSupervisorOrUp();
     if (view === 'emp-directory') return Solari.Store.hasPermission('view_employees');
@@ -589,6 +589,8 @@
       main.innerHTML = Solari.Views.Home.render(state);
     } else if (currentView === 'agent-workspace') {
       main.innerHTML = Solari.Views.Workspace.render(state);
+    } else if (currentView === 'fi-simulator' && Solari.Views.FiSimulator) {
+      main.innerHTML = Solari.Views.FiSimulator.render(state);
     } else if (currentView === 'wfm-timeclock') {
       main.innerHTML = Solari.Views.WFM.renderTimeclock(state);
     } else if (currentView === 'wfm-schedules') {

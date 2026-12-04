@@ -321,7 +321,15 @@
         '<td class="tabular">' + esc(d.dateKey) + '</td>' +
         '<td><span class="status-pill status-billable">' + esc(d.category) + '</span></td>' +
         '<td class="tabular">' + Number(d.claimedHours || 0).toFixed(2) + 'h · ₱' + Number(d.claimedAmountPhp || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</td>' +
-        '<td>' + esc(d.reason) + (d.resolutionNote ? '<div style="font-size:11px; color:var(--text-muted);">Resolution: ' + esc(d.resolutionNote) + '</div>' : '') + '</td>' +
+        '<td>' + esc(d.reason) +
+          (d.attachmentName
+            ? '<div style="margin-top:4px; font-size:11.5px;">' +
+                (d.attachmentData
+                  ? '<a href="' + esc(d.attachmentData) + '" download="' + esc(d.attachmentName) + '" target="_blank" rel="noopener noreferrer" style="color:var(--primary); font-weight:600; text-decoration:underline;">📎 ' + esc(d.attachmentName) + '</a>'
+                  : '<span style="color:var(--text-muted);">📎 ' + esc(d.attachmentName) + '</span>') +
+              '</div>'
+            : '') +
+          (d.resolutionNote ? '<div style="font-size:11px; color:var(--text-muted);">Resolution: ' + esc(d.resolutionNote) + '</div>' : '') + '</td>' +
         '<td><span class="status-pill ' + stCls + '">' + esc(d.status) + '</span>' +
           (d.reviewedBy ? '<div style="font-size:10.5px; color:var(--text-muted); margin-top:2px;">by ' + esc(d.reviewedBy) + '</div>' : '') +
         '</td>' +

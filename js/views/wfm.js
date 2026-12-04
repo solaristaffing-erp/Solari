@@ -11,7 +11,8 @@
     payPeriod: 'all',
     tsStatus: 'All',
     tsCadence: 'All',
-    tsEmployeeId: 'All'
+    tsEmployeeId: 'All',
+    tsCategoryTab: 'billable'
   };
 
   function esc(str) {
@@ -382,7 +383,7 @@
     if (!copiedSched) wfmFilter.copiedScheduleId = '';
     var clipboardBarHtml = copiedSched
       ? '<div class="sched-clipboard-bar">' +
-          '<div><strong>Copied Shift:</strong> ' + esc(getEmployee(state, copiedSched.employeeId).name) + ' · ' + esc(copiedSched.dateKey) + ' (' + esc(copiedSched.flexible ? ('Flex ' + copiedSched.targetHours + 'h') : (copiedSched.start + '–' + copiedSched.end)) + ') — Click <strong>Paste</strong> on any Weekly/Monthly cell or drag shifts to reschedule.</div>' +
+          '<div><strong>Copied Shift:</strong> ' + esc(getEmployee(state, copiedSched.employeeId).name) + ' · ' + esc(copiedSched.dateKey) + ' (' + esc(copiedSched.flexible ? ('Flex ' + copiedSched.targetHours + 'h') : (copiedSched.start + '–' + copiedSched.end)) + ') — Click <strong>Paste</strong> on any Weekly/Monthly cell or drag shifts to reschedule. <span style="opacity:0.8;">(Press ESC to clear)</span></div>' +
           '<button type="button" class="btn btn-secondary btn-xs" data-action="wfm-sched-clear-copy">Clear Clipboard</button>' +
         '</div>'
       : '';
@@ -635,7 +636,18 @@
     var canDeleteShift = Solari.Store.hasPermission('delete_shift');
     var canManualShift = Solari.Store.hasPermission('log_manual_shift');
 
-    var shifts = getFilteredShifts(state);
+    var allFilteredShifts = getFilteredShifts(state);
+    var billableShifts = [];
+    var nonBillableShifts = [];
+    allFilteredShifts.forEach(function (sh) {
+      var sm = Solari.Time.getShiftMetrics(sh, now);
+      if (sm.billableMs > 0) billableShifts.push(sh);
+      else nonBillableShifts.push(sh);
+    });
+    if (wfmFilter.tsCategoryTab !== 'billable' && wfmFilter.tsCategoryTab !== 'non-billable') {
+      wfmFilter.tsCategoryTab = 'billable';
+    }
+    var shifts = wfmFilter.tsCategoryTab === 'non-billable' ? nonBillableShifts : billableShifts;
 
     var totals = Solari.Time.summarizeShifts(shifts, now);
     var empOpts = '<option value="All"' + (wfmFilter.tsEmployeeId === 'All' ? ' selected' : '') + '>All Users</option>' + state.employees.map(function (e) {
@@ -697,10 +709,15 @@
         (canSeeRevenue ? '<div class="card kpi-card"><div class="kpi-label">Est. Billable Revenue</div><div class="kpi-value tabular">$' + totals.revenue.toFixed(2) + '</div><div class="kpi-meta">Per Client Profile workflow rates</div></div>' : '') +
       '</div>' +
 
+      '<div class="am-tabs" style="margin-bottom:12px;">' +
+        '<button type="button" class="am-tab' + (wfmFilter.tsCategoryTab === 'billable' ? ' active' : '') + '" data-action="wfm-ts-tab" data-tab="billable">Billable (' + billableShifts.length + ')</button>' +
+        '<button type="button" class="am-tab' + (wfmFilter.tsCategoryTab === 'non-billable' ? ' active' : '') + '" data-action="wfm-ts-tab" data-tab="non-billable">Non-Billable (' + nonBillableShifts.length + ')</button>' +
+      '</div>' +
+
       '<div class="card">' +
         '<div class="am-toolbar">' +
           '<div class="am-toolbar-left">' +
-            '<h2 class="card-title" style="margin:0;">Logged Timesheets (' + shifts.length + ')</h2>' +
+            '<h2 class="card-title" style="margin:0;">Logged ' + (wfmFilter.tsCategoryTab === 'non-billable' ? 'Non-Billable' : 'Billable') + ' Timesheets (' + shifts.length + ')</h2>' +
           '</div>' +
           '<div class="am-toolbar-right">' +
             (showAll ? '<select id="wfm-ts-emp" class="select" style="width:auto;">' + empOpts + '</select>' : '') +
@@ -750,6 +767,8 @@
     setPayPeriod: function (p) { wfmFilter.payPeriod = p; },
     setStatusFilter: function (s) { wfmFilter.tsStatus = s; },
     setCadenceFilter: function (c) { wfmFilter.tsCadence = c || 'All'; },
-    setEmployeeFilter: function (id) { wfmFilter.tsEmployeeId = id; }
+    setEmployeeFilter: function (id) { wfmFilter.tsEmployeeId = id; },
+    setTimesheetTab: function (tab) { wfmFilter.tsCategoryTab = tab === 'non-billable' ? 'non-billable' : 'billable'; },
+    getTimesheetTab: function () { return wfmFilter.tsCategoryTab || 'billable'; }
   };
 })(window);

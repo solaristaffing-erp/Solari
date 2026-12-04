@@ -931,6 +931,7 @@
       id: uid('sh'),
       employeeId: employeeId,
       approvalStatus: 'Pending',
+      timezone: payload.timezone || s.selectedTimezone,
       clockInMs: startMs,
       clockOutMs: endMs,
       breaks: breaks,
@@ -1687,6 +1688,85 @@
     return { ok: true, record: s.monthlyBillableApprovals[key] };
   }
 
+  function overrideShiftWorkflowHours(shiftId, workflowName, overrideHours, note) {
+    if (!isManagerOrUp()) {
+      return { ok: false, error: 'Only Managers and up can override invoice workflow hours.' };
+    }
+    var hrs = Number(overrideHours);
+    if (!isFinite(hrs) || hrs < 0) {
+      return { ok: false, error: 'Override hours must be a non-negative number.' };
+    }
+    var s = getState();
+    var sh = (s.shifts || []).find(function (item) { return item.id === shiftId; });
+    if (!sh) return { ok: false, error: 'Timesheet shift record not found.' };
+    sh.workflowHourOverrides = sh.workflowHourOverrides || {};
+    sh.workflowHourOverrides[workflowName] = {
+      hours: hrs,
+      note: String(note || '').trim(),
+      overriddenBy: getActiveEmployee().name,
+      overriddenAt: nowMs()
+    };
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: sh.employeeId,
+      action: 'Invoice Workflow Hours Override',
+      detail: workflowName + ' adjusted to ' + hrs.toFixed(2) + 'h' + (note ? (' (' + String(note).trim() + ')') : ''),
+      actor: getActiveEmployee().name,
+      at: nowMs()
+    });
+    emitAction('overrideShiftWorkflowHours', workflowName + ' -> ' + hrs.toFixed(2) + 'h');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, shift: sh };
+  }
+
+  function completeInvoiceWorkflowReview(monthKey, clientName, workflowName, summary) {
+    if (!isManagerOrUp()) {
+      return { ok: false, error: 'Only Managers and up can complete workflow hour reviews.' };
+    }
+    var s = getState();
+    s.monthlyBillableApprovals = s.monthlyBillableApprovals || {};
+    var key = monthKey + '::' + clientName;
+    var prev = s.monthlyBillableApprovals[key] || {};
+    var nextReviews = Object.assign({}, prev.workflowReviews || {});
+    nextReviews[workflowName] = {
+      status: 'Approved',
+      reviewedBy: getActiveEmployee().name,
+      reviewedRole: getPrimaryEffectiveRole(),
+      reviewedAt: nowMs(),
+      totalHours: Number((summary && summary.totalHours) || 0)
+    };
+    var invSeq = Object.keys(s.monthlyBillableApprovals).filter(function (k) {
+      return s.monthlyBillableApprovals[k] && s.monthlyBillableApprovals[k].invoiceNumber;
+    }).length + 1;
+    var invNum = prev.invoiceNumber || ('INV-' + String(monthKey || '2026-01').replace(/-/g, '') + '-' + String(invSeq).padStart(3, '0'));
+    var allApproved = Boolean(summary && summary.allWorkflowsApproved);
+    s.monthlyBillableApprovals[key] = Object.assign({}, prev, {
+      monthKey: monthKey,
+      clientName: clientName,
+      workflowReviews: nextReviews,
+      invoiceNumber: invNum,
+      status: allApproved ? 'Approved' : (prev.status || 'In Review'),
+      approvedBy: allApproved ? getActiveEmployee().name : (prev.approvedBy || ''),
+      approvedRole: allApproved ? getPrimaryEffectiveRole() : (prev.approvedRole || ''),
+      approvedAt: allApproved ? nowMs() : (prev.approvedAt || null)
+    });
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: getActiveEmployee().id,
+      action: 'Invoice Workflow Reviewed',
+      detail: clientName + ' · ' + workflowName + ' (' + monthKey + ') marked Approved',
+      actor: getActiveEmployee().name,
+      at: nowMs()
+    });
+    emitAction('completeInvoiceWorkflowReview', clientName + ' · ' + workflowName);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, record: s.monthlyBillableApprovals[key] };
+  }
+
   function addScheduleShift(payload) {
     var s = getState();
     s.schedules = s.schedules || [];
@@ -2151,6 +2231,8 @@
       claimedHours: Number(payload.claimedHours) || 0,
       claimedAmountPhp: Number(payload.claimedAmountPhp) || 0,
       reason: String(payload.reason || '').trim() || 'Payroll dispute filed',
+      attachmentName: String(payload.attachmentName || '').trim(),
+      attachmentData: payload.attachmentData || '',
       status: 'Pending',
       createdAt: nowMs()
     };
@@ -2639,6 +2721,7 @@
       var endMs = Solari.Time.zonedDateTimeToMs(dateKey, (options && options.endTime) || '17:30', tz);
       if (endMs <= startMs) endMs += 86400000;
       var sh = addManualShift(employeeId, {
+        timezone: tz,
         clockInMs: startMs,
         clockOutMs: endMs,
         projectId: options && options.projectId,
@@ -4217,6 +4300,8 @@
     revokeMonthlyExcessHours: revokeMonthlyExcessHours,
     requestMonthlyBillableSignOff: requestMonthlyBillableSignOff,
     signOffMonthlyBillable: signOffMonthlyBillable,
+    overrideShiftWorkflowHours: overrideShiftWorkflowHours,
+    completeInvoiceWorkflowReview: completeInvoiceWorkflowReview,
     addScheduleShift: addScheduleShift,
     addScheduleBatch: addScheduleBatch,
     updateScheduleShift: updateScheduleShift,
