@@ -3021,7 +3021,7 @@
     var lower = raw.toLowerCase();
     var allEmps = Array.isArray(employees) ? employees : [];
     var hitMap = {};
-    var isBroadcast = /(^|\s)@(channel|here|everyone|all)\b/i.test(raw);
+    var isBroadcast = /(^|\s)@(channel|here|everyone|all)(?=[\s.,!?:;)\]}'"]|$)/i.test(raw);
     allEmps.forEach(function (e) {
       if (!e || !e.id) return;
       if (isBroadcast) {
@@ -3031,22 +3031,32 @@
       var full = String(e.name || '').trim().toLowerCase();
       var first = String(e.firstName || (full.split(/\s+/)[0] || '')).trim().toLowerCase();
       var last = String(e.lastName || '').trim().toLowerCase();
+      var fullFirstLast = (first && last && last !== '-') ? (first + ' ' + last) : '';
       var emailPrefix = String(e.email || '').split('@')[0].trim().toLowerCase();
-      var candidates = [full, first, emailPrefix];
+      var slackHandle = String(e.slackHandle || '').trim().toLowerCase().replace(/^@+/, '');
+      var candidates = [full, fullFirstLast, first, emailPrefix, slackHandle];
+      if (last && last !== '-' && last.length >= 3) candidates.push(last);
       if (first && last && last !== '-') candidates.push(first + '.' + last);
+
       for (var i = 0; i < candidates.length; i++) {
         var c = candidates[i];
         if (!c || c.length < 2) continue;
-        var idx = lower.indexOf('@' + c);
-        if (idx !== -1) {
+        var needle = '@' + c;
+        var searchFrom = 0;
+        var matched = false;
+        var idx;
+        while ((idx = lower.indexOf(needle, searchFrom)) !== -1) {
           var beforeOk = idx === 0 || /[\s(,[{]/.test(lower[idx - 1]);
-          var afterChar = lower[idx + 1 + c.length] || '';
+          var afterChar = lower[idx + needle.length] || '';
           var afterOk = !afterChar || /[\s.,!?:;)\]}'"]/.test(afterChar);
           if (beforeOk && afterOk) {
             hitMap[e.id] = true;
+            matched = true;
             break;
           }
+          searchFrom = idx + 1;
         }
+        if (matched) break;
       }
     });
     return Object.keys(hitMap);
