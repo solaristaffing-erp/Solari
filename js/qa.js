@@ -1013,6 +1013,23 @@
       check('Slack -> ERP Employee Sync (idempotent) & Add/Remove Channel Members pass',
         wave7Ok,
         'created=' + (syncRun1.createdCount || 0) + ',reRunNew=' + (syncRun2.createdCount || 0) + ',added=' + (addMemRes.addedCount || 0) + ',dirBtn=' + dirWithSlackBtn);
+
+      var allEmpsNow = Solari.Store.getState().employees || [];
+      var activeNow = Solari.Store.getActiveEmployee();
+      var mentionAfterEmail = claireSynced ? Solari.Store.extractChatMentions('Reach out to test@company.com and @Claire Mendoza please', allEmpsNow, activeNow.id) : [];
+      var mentionByHandle = claireSynced ? Solari.Store.extractChatMentions('Ping @claire.mendoza on Slack handle', allEmpsNow, activeNow.id) : [];
+      Solari.UI.setView('emp-chat');
+      var chatPickerHtml = document.getElementById('main-content').innerHTML;
+      var mentionPickerOk = Boolean(
+        claireSynced &&
+        mentionAfterEmail.indexOf(claireSynced.id) !== -1 &&
+        mentionByHandle.indexOf(claireSynced.id) !== -1 &&
+        chatPickerHtml.indexOf('id="chat-mention-menu"') !== -1 &&
+        chatPickerHtml.indexOf('data-action="chat-insert-at"') !== -1
+      );
+      check('Team Chat @mention autocomplete UI & multi-occurrence/handle parsing pass',
+        mentionPickerOk,
+        'emailSafe=' + (claireSynced ? mentionAfterEmail.indexOf(claireSynced.id) !== -1 : false) + ',handle=' + (claireSynced ? mentionByHandle.indexOf(claireSynced.id) !== -1 : false));
       // Wave 6 checks: Requisition Hybrid skill + assigned workflow & Google Doc/Email Option A contract delivery tracking
       Solari.Store.setRolePreview('Admin');
       var hybridReq = Solari.Store.addRequisition({

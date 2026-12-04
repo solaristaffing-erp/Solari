@@ -906,16 +906,25 @@
     safe = safe.replace(/`([^`\n]+)`/g, '<code class="chat-inline-code">$1</code>');
     safe = safe.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
     safe = safe.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
-    // Highlight full employee @mentions first (e.g. @Abigail Rodrigo), then single-token @mentions
+    // Highlight multi-word employee @mentions longest-first so shorter prefixes don't split longer names
+    var tokens = [];
     if (Array.isArray(employees) && employees.length) {
-      employees.forEach(function (emp) {
-        if (!emp || !emp.name || emp.name.indexOf(' ') === -1) return;
-        var escapedName = esc(emp.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      var multiNames = employees
+        .map(function (emp) { return emp && emp.name ? String(emp.name).trim() : ''; })
+        .filter(function (nm) { return nm && nm.indexOf(' ') !== -1; })
+        .sort(function (a, b) { return b.length - a.length; });
+      multiNames.forEach(function (nm) {
+        var escapedName = esc(nm).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         var fullRe = new RegExp('(^|\\s)(@' + escapedName + ')(?=[\\s.,!?:;)\'"]|$)', 'gi');
-        safe = safe.replace(fullRe, '$1<span class="chat-mention">$2</span>');
+        safe = safe.replace(fullRe, function (_, lead, mention) {
+          var idx = tokens.length;
+          tokens.push('<span class="chat-mention">' + mention + '</span>');
+          return lead + '\u0000M' + idx + '\u0000';
+        });
       });
     }
     safe = safe.replace(/(^|\s)(@[A-Za-z0-9._-]+)/g, '$1<span class="chat-mention">$2</span>');
+    safe = safe.replace(/\u0000M(\d+)\u0000/g, function (_, i) { return tokens[Number(i)] || ''; });
     safe = safe.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer" class="chat-link">$1</a>');
     safe = safe.replace(/\n/g, '<br />');
     return safe;
@@ -1148,10 +1157,14 @@
                 }).join('')
               : '<div class="muted" style="font-size:12px; padding:8px 4px;">No replies yet. Start the thread below.</div>') +
           '</div>' +
-          '<form id="form-chat-thread-reply" class="chat-compose" data-channel="' + esc(activeChannelKey) + '" data-parent-id="' + esc(threadParent.id) + '" data-to-id="' + esc(dmPeer ? dmPeer.id : '') + '">' +
-            '<input id="chat-thread-input" class="input" type="text" placeholder="Reply in thread..." autocomplete="off" required />' +
-            '<button type="submit" class="btn btn-primary btn-xs">Reply</button>' +
-          '</form>' +
+          '<div class="chat-compose-wrap">' +
+            '<div id="chat-thread-mention-menu" class="chat-mention-menu" hidden></div>' +
+            '<form id="form-chat-thread-reply" class="chat-compose" data-channel="' + esc(activeChannelKey) + '" data-parent-id="' + esc(threadParent.id) + '" data-to-id="' + esc(dmPeer ? dmPeer.id : '') + '">' +
+              '<button type="button" class="btn btn-secondary btn-xs chat-at-btn" data-action="chat-insert-at" data-target-input="chat-thread-input" title="Mention a teammate (@)">@</button>' +
+              '<input id="chat-thread-input" class="input" type="text" placeholder="Reply in thread (type @ to mention)..." autocomplete="off" required />' +
+              '<button type="submit" class="btn btn-primary btn-xs">Reply</button>' +
+            '</form>' +
+          '</div>' +
         '</aside>'
       : '';
 
@@ -1241,10 +1254,14 @@
           '<div id="chat-thread-box" class="chat-thread">' +
             (msgsHtml || '<div class="empty-state">' + (chatUi.pinsOnly ? 'No pinned messages in ' + esc(activeTitle) + '.' : (searchQ ? 'No messages matched "' + esc(chatUi.search) + '".' : 'No messages in ' + esc(activeTitle) + ' yet. Say hello!')) + '</div>') +
           '</div>' +
-          '<form id="form-emp-chat" class="chat-compose" data-channel="' + esc(activeChannelKey) + '" data-to-id="' + esc(dmPeer ? dmPeer.id : '') + '">' +
-            '<input id="chat-msg-input" class="input" type="text" placeholder="Message ' + esc(activeTitle) + ' (use @name to mention)..." autocomplete="off" required />' +
-            '<button type="submit" class="btn btn-primary btn-sm">Send</button>' +
-          '</form>' +
+          '<div class="chat-compose-wrap">' +
+            '<div id="chat-mention-menu" class="chat-mention-menu" hidden></div>' +
+            '<form id="form-emp-chat" class="chat-compose" data-channel="' + esc(activeChannelKey) + '" data-to-id="' + esc(dmPeer ? dmPeer.id : '') + '">' +
+              '<button type="button" class="btn btn-secondary btn-sm chat-at-btn" data-action="chat-insert-at" data-target-input="chat-msg-input" title="Mention a teammate (@)">@</button>' +
+              '<input id="chat-msg-input" class="input" type="text" placeholder="Message ' + esc(activeTitle) + ' (type @ to mention)..." autocomplete="off" required />' +
+              '<button type="submit" class="btn btn-primary btn-sm">Send</button>' +
+            '</form>' +
+          '</div>' +
         '</section>' +
 
         threadDrawerHtml +

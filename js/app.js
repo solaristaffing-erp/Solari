@@ -3077,6 +3077,20 @@
       if (Solari.Store.deleteChatMessage(target.dataset.msgId)) {
         Solari.UI.showToast('Message deleted.');
       }
+    } else if (action === 'chat-insert-at') {
+      var atTargetId = target.dataset.targetInput || 'chat-msg-input';
+      var atInput = document.getElementById(atTargetId);
+      if (atInput) {
+        atInput.focus();
+        var curPos = typeof atInput.selectionStart === 'number' ? atInput.selectionStart : atInput.value.length;
+        var before = atInput.value.slice(0, curPos);
+        var after = atInput.value.slice(curPos);
+        var prefix = before && !/\s$/.test(before) ? ' @' : '@';
+        atInput.value = before + prefix + after;
+        var nextPos = before.length + prefix.length;
+        if (atInput.setSelectionRange) atInput.setSelectionRange(nextPos, nextPos);
+        renderChatMentionMenu(atInput);
+      }
     } else if (action === 'chat-open-members') {
       var memSlug = target.dataset.channel || 'general';
       Solari.UI.openModal(
@@ -3141,6 +3155,132 @@
         openClerkProvisionModal(targetEmp);
       }
     }
+  }
+
+  var chatMentionActiveIdx = 0;
+
+  function getMentionMenuForInput(inputEl) {
+    if (!inputEl) return null;
+    if (inputEl.id === 'chat-msg-input') return document.getElementById('chat-mention-menu');
+    if (inputEl.id === 'chat-thread-input') return document.getElementById('chat-thread-mention-menu');
+    return null;
+  }
+
+  function hideAllMentionMenus() {
+    ['chat-mention-menu', 'chat-thread-mention-menu'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) {
+        el.hidden = true;
+        el.innerHTML = '';
+      }
+    });
+    chatMentionActiveIdx = 0;
+  }
+
+  function getMentionTriggerContext(inputEl) {
+    if (!inputEl || typeof inputEl.value !== 'string') return null;
+    var cursor = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : inputEl.value.length;
+    var before = inputEl.value.slice(0, cursor);
+    var m = before.match(/(?:^|\s)@([A-Za-z0-9._ -]{0,30})$/);
+    if (!m) return null;
+    var atIdx = before.lastIndexOf('@');
+    if (atIdx === -1) return null;
+    return { start: atIdx, end: cursor, query: (m[1] || '').toLowerCase() };
+  }
+
+  function escHtmlAttr(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function renderChatMentionMenu(inputEl) {
+    var menu = getMentionMenuForInput(inputEl);
+    if (!menu) return;
+    var ctx = getMentionTriggerContext(inputEl);
+    if (!ctx) {
+      menu.hidden = true;
+      menu.innerHTML = '';
+      chatMentionActiveIdx = 0;
+      return;
+    }
+
+    var state = Solari.Store.getState();
+    var allEmps = state.employees || [];
+    var q = ctx.query.trim();
+
+    var empMatches = allEmps.filter(function (e) {
+      if (!e || !e.name) return false;
+      if (!q) return true;
+      var hay = [e.name, e.firstName, e.lastName, e.email, e.slackHandle, e.role, e.department]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.indexOf(q) !== -1;
+    }).map(function (e) {
+      var isOnline = !!Solari.Store.getOpenShift(e.id);
+      return {
+        insertText: '@' + e.name,
+        label: e.name,
+        initials: e.initials || String(e.name).slice(0, 2).toUpperCase(),
+        meta: (e.role || 'Team Member') + (e.slackHandle ? (' · @' + e.slackHandle) : ''),
+        isOnline: isOnline,
+        isSpecial: false
+      };
+    });
+
+    var specialItems = [
+      { insertText: '@channel', label: '@channel', initials: 'CH', meta: 'Notify everyone in this channel', isOnline: true, isSpecial: true },
+      { insertText: '@here', label: '@here', initials: 'HR', meta: 'Notify active teammates', isOnline: true, isSpecial: true }
+    ].filter(function (sp) {
+      return !q || sp.label.toLowerCase().indexOf('@' + q) !== -1 || sp.label.toLowerCase().indexOf(q) !== -1;
+    });
+
+    var items = empMatches.concat(specialItems).slice(0, 8);
+    if (!items.length) {
+      menu.hidden = true;
+      menu.innerHTML = '';
+      chatMentionActiveIdx = 0;
+      return;
+    }
+
+    if (chatMentionActiveIdx >= items.length) chatMentionActiveIdx = 0;
+
+    menu.innerHTML =
+      '<div class="chat-mention-menu-title">Mention teammate or channel (↑↓ · Enter / Tab)</div>' +
+      items.map(function (it, idx) {
+        return '<button type="button" class="chat-mention-option' + (idx === chatMentionActiveIdx ? ' active' : '') + '" data-mention-insert="' + escHtmlAttr(it.insertText) + '" data-target-input="' + escHtmlAttr(inputEl.id) + '">' +
+          '<span class="chat-msg-avatar' + (it.isSpecial ? ' special' : '') + '" style="width:24px;height:24px;font-size:10px;">' + escHtmlAttr(it.initials) + '</span>' +
+          '<span class="chat-mention-option-main">' +
+            '<strong>' + escHtmlAttr(it.label) + '</strong>' +
+            (!it.isSpecial ? '<span class="dot" style="background:' + (it.isOnline ? 'var(--emerald)' : '#94a3b8') + '; display:inline-block; width:7px; height:7px; border-radius:999px;"></span>' : '') +
+            '<span class="chat-mention-option-meta">' + escHtmlAttr(it.meta) + '</span>' +
+          '</span>' +
+        '</button>';
+      }).join('');
+    menu.hidden = false;
+  }
+
+  function applyChatMentionSelection(inputEl, mentionText) {
+    if (!inputEl || !mentionText) return;
+    var ctx = getMentionTriggerContext(inputEl);
+    var val = inputEl.value || '';
+    var nextVal;
+    var caretPos;
+    if (ctx) {
+      nextVal = val.slice(0, ctx.start) + mentionText + ' ' + val.slice(ctx.end);
+      caretPos = ctx.start + mentionText.length + 1;
+    } else {
+      var sep = val && !/\s$/.test(val) ? ' ' : '';
+      nextVal = val + sep + mentionText + ' ';
+      caretPos = nextVal.length;
+    }
+    inputEl.value = nextVal;
+    hideAllMentionMenus();
+    inputEl.focus();
+    if (inputEl.setSelectionRange) inputEl.setSelectionRange(caretPos, caretPos);
   }
 
   function preserveInputFocus(id, fn) {
@@ -3494,7 +3634,19 @@
       }
     });
 
+    document.addEventListener('mousedown', function (e) {
+      var mentionOpt = e.target.closest('.chat-mention-option[data-mention-insert]');
+      if (mentionOpt) {
+        e.preventDefault();
+        var targetInp = document.getElementById(mentionOpt.dataset.targetInput || 'chat-msg-input');
+        applyChatMentionSelection(targetInp, mentionOpt.dataset.mentionInsert);
+      }
+    });
+
     document.addEventListener('click', function (e) {
+      if (!e.target.closest('.chat-compose-wrap')) {
+        hideAllMentionMenus();
+      }
       var tcWidget = document.getElementById('topbar-timeclock-widget');
       var tcMenu = document.getElementById('topbar-tc-menu');
       var tcTrigger = document.getElementById('topbar-tc-menu-btn');
@@ -3950,6 +4102,9 @@
           Solari.Views.Employees.setSearch(v);
           Solari.UI.renderAll();
         });
+      } else if (t.id === 'chat-msg-input' || t.id === 'chat-thread-input') {
+        chatMentionActiveIdx = 0;
+        renderChatMentionMenu(t);
       } else if (t.id === 'chat-search-input') {
         preserveInputFocus('chat-search-input', function (v) {
           Solari.Views.Employees.setChatSearch(v);
@@ -4012,6 +4167,44 @@
     });
 
     global.addEventListener('keydown', function (e) {
+      var activeEl = document.activeElement;
+      if (activeEl && (activeEl.id === 'chat-msg-input' || activeEl.id === 'chat-thread-input')) {
+        var mMenu = getMentionMenuForInput(activeEl);
+        if (mMenu && !mMenu.hidden) {
+          var opts = mMenu.querySelectorAll('.chat-mention-option[data-mention-insert]');
+          if (opts.length) {
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              chatMentionActiveIdx = (chatMentionActiveIdx + 1) % opts.length;
+              Array.prototype.forEach.call(opts, function (el, idx) {
+                el.classList.toggle('active', idx === chatMentionActiveIdx);
+              });
+              return;
+            }
+            if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              chatMentionActiveIdx = (chatMentionActiveIdx - 1 + opts.length) % opts.length;
+              Array.prototype.forEach.call(opts, function (el, idx) {
+                el.classList.toggle('active', idx === chatMentionActiveIdx);
+              });
+              return;
+            }
+            if (e.key === 'Enter' || e.key === 'Tab') {
+              e.preventDefault();
+              var picked = opts[chatMentionActiveIdx] || opts[0];
+              if (picked) {
+                applyChatMentionSelection(activeEl, picked.dataset.mentionInsert);
+              }
+              return;
+            }
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              hideAllMentionMenus();
+              return;
+            }
+          }
+        }
+      }
       if (e.key === 'Escape' && !Solari.UI.isModalBlocking()) {
         var mb = document.getElementById('modal-backdrop');
         if (mb && !mb.hidden) Solari.UI.closeModal();
