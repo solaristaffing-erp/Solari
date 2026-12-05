@@ -1383,32 +1383,43 @@
         Boolean(relCatalogOk && holAddRes && holAddRes.ok && holBlockRes && holBlockRes.blockedByHoliday && holFedBlockRes && holFedBlockRes.blockedByHoliday && dragHolBlockRes && dragHolBlockRes.blockedByHoliday && schedAutoOutOk && shiftSyncGuardOk && execEligibleOk && execSkipGateOk && execLogEntry),
         'rel=' + relCatalogOk + ',holBlk=' + Boolean(holBlockRes && holBlockRes.blockedByHoliday && holFedBlockRes && holFedBlockRes.blockedByHoliday) + ',schedOut=' + schedAutoOutOk + ',syncGuard=' + shiftSyncGuardOk + ',execLog=' + Boolean(execLogEntry));
 
-      // Wave 13 checks (QA Only): Migrated Invoicing Seed (236 rows), Rebuilt Per-Workflow Workspace + 4 Zoho/QBO Tools, Left-Panel Per-Client -> Per-Workflow Reporting
+      // Wave 13 checks (QA Only): Migrated Invoicing Seed (236 rows), Mission Control Workspace (Queue -> Active Recorder -> Ledger) + 4 Zoho/QBO Tools + Per-Client Reporting
       var seedOk = Array.isArray(Solari.Store.getState().invoicingTracker) && Solari.Store.getState().invoicingTracker.length >= 230 &&
         Array.isArray(Solari.Data.INVOICING_TOOLS) && Solari.Data.INVOICING_TOOLS.length === 4;
-      Solari.Views.Workspace.selectWorkflow('ipermit-invoice');
+      Solari.Views.Workspace.exitMission();
       Solari.UI.setView('agent-workspace');
+      var wsQueueHtml = document.getElementById('main-content').innerHTML;
+      Solari.Views.Workspace.selectWorkflow('ipermit-invoice');
+      Solari.Views.Workspace.setRightMode('docked');
+      Solari.UI.renderAll();
       var wsInvHtml = document.getElementById('main-content').innerHTML;
+      var autoStartedOk = Boolean(Solari.Views.Workspace.isAhtRunning && Solari.Views.Workspace.isAhtRunning());
       var addedInv = Solari.Store.addInvoicingRecord({
         jobId: '9998881', company: 'TEST HVAC CORP', qbInvoiceNumber: '739999',
         feesInExt: true, heldForJenReview: true, zohoPriceVerified: true, qboEmailsChecked: true, qboFeesOrdered: true, handlingSec: 95
       });
+      Solari.Views.Workspace.setRightMode('ledger');
       Solari.UI.renderAll();
-      var wsInvAfterHtml = document.getElementById('main-content').innerHTML;
+      var wsLedgerHtml = document.getElementById('main-content').innerHTML;
       Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
       Solari.UI.renderAll();
       var wsFiHtml = document.getElementById('main-content').innerHTML;
       var wsPerWorkflowOk = Boolean(
+        wsQueueHtml.indexOf('Mission Control') !== -1 &&
+        wsQueueHtml.indexOf('Start Recording') !== -1 &&
+        autoStartedOk &&
         wsInvHtml.indexOf('form-ws-inv') !== -1 &&
         wsInvHtml.indexOf('one.zoho.com') !== -1 &&
         wsInvHtml.indexOf('qbo.intuit.com') !== -1 &&
-        addedInv && addedInv.ok &&
-        wsInvAfterHtml.indexOf('TEST HVAC CORP') !== -1 &&
+        addedInv && addedInv.ok && addedInv.record && addedInv.record.instanceId && addedInv.record.startedAt &&
+        wsLedgerHtml.indexOf('TEST HVAC CORP') !== -1 &&
         wsFiHtml.indexOf('fi-simulator') !== -1
       );
       Solari.UI.setView('client-reporting');
+      Solari.Views.Reporting.resetFilters();
       Solari.Views.Reporting.selectClient('iPermit');
       Solari.Views.Reporting.selectWorkflow('ipermit-invoice');
+      Solari.Views.Reporting.setSubTab('overview');
       Solari.UI.renderAll();
       var repHtml = document.getElementById('main-content').innerHTML;
       var repDigest = Solari.Views.Reporting.buildEmailDigest(Solari.Store.getState());
@@ -1417,10 +1428,42 @@
       var rHasJob = repHtml.indexOf('9998881') !== -1;
       var rHasDig = repDigest.indexOf('TEST HVAC CORP') !== -1;
       var repOk = Boolean(rHasBk && rHasCo && rHasJob && rHasDig);
-      if (addedInv && addedInv.record) Solari.Store.deleteInvoicingRecord(addedInv.record.id);
-      check('Wave 13 QA (Migrated 236-row Invoicing Tracker, Per-Workflow Agent Workspace & Per-Client Reporting) passes',
+      check('Wave 13 QA (Migrated 236-row Invoicing Tracker, Mission Control Workspace & Per-Client Reporting) passes',
         Boolean(seedOk && wsPerWorkflowOk && repOk),
-        'seedLen=' + (Solari.Store.getState().invoicingTracker || []).length + ',wsOk=' + wsPerWorkflowOk + ',repOk=' + repOk + ' [bk=' + rHasBk + ',co=' + rHasCo + ',job=' + rHasJob + ',dig=' + rHasDig + ',view=' + Solari.UI.getView() + ',digHead=' + repDigest.slice(0, 160).replace(/\n/g, '|') + ']');
+        'seedLen=' + (Solari.Store.getState().invoicingTracker || []).length + ',wsOk=' + wsPerWorkflowOk + ',autoStart=' + autoStartedOk + ',repOk=' + repOk);
+
+      // Wave 14 checks (QA Only): Sidebar Reporting Placement After Agent Workspace + Full 4-Tab Analytics (Overview, Pivot, Hourly, Ledger+Inspector)
+      var navViews = Array.prototype.map.call(document.querySelectorAll('.nav-list [data-view]'), function (el) { return el.dataset.view; });
+      var idxWsNav = navViews.indexOf('agent-workspace');
+      var idxRepNav = navViews.indexOf('client-reporting');
+      var idxWfmNav = navViews.indexOf('wfm-timeclock');
+      var sidebarOrderOk = Boolean(idxWsNav !== -1 && idxRepNav > idxWsNav && idxWfmNav > idxRepNav && Boolean(document.querySelector('.nav-group-label[data-nav-group="reporting"]')));
+      var wsHasRepLink = wsInvHtml.indexOf('data-view-jump="client-reporting"') !== -1 && wsQueueHtml.indexOf('data-view-jump="client-reporting"') !== -1;
+
+      Solari.Views.Reporting.setSubTab('pivot');
+      Solari.UI.renderAll();
+      var pivotHtml = document.getElementById('main-content').innerHTML;
+      Solari.Views.Reporting.setSubTab('hourly');
+      Solari.UI.renderAll();
+      var hourlyHtml = document.getElementById('main-content').innerHTML;
+      Solari.Views.Reporting.setSubTab('ledger');
+      Solari.UI.renderAll();
+      var ledgerHtml = document.getElementById('main-content').innerHTML;
+      Solari.Views.Reporting.setSubTab('overview');
+
+      var analyticsTabsOk = Boolean(
+        repHtml.indexOf('Daily Volume Chart') !== -1 &&
+        repHtml.indexOf('Agent Leaderboard') !== -1 &&
+        pivotHtml.indexOf('Outcome / Status Breakdown by Agent') !== -1 &&
+        hourlyHtml.indexOf('Hourly Velocity Matrix') !== -1 &&
+        ledgerHtml.indexOf('Transaction Responses Ledger') !== -1 &&
+        ledgerHtml.indexOf('data-action="rep-inspect-tx"') !== -1
+      );
+      if (addedInv && addedInv.record) Solari.Store.deleteInvoicingRecord(addedInv.record.id);
+      Solari.Views.Workspace.exitMission();
+      check('Wave 14 QA (Sidebar Reporting Position & 4-Tab Production Analytics Suite) passes',
+        Boolean(sidebarOrderOk && wsHasRepLink && analyticsTabsOk),
+        'navOrder=' + sidebarOrderOk + '(' + idxWsNav + '->' + idxRepNav + '->' + idxWfmNav + '),wsLink=' + wsHasRepLink + ',tabs=' + analyticsTabsOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

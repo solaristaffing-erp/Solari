@@ -3385,8 +3385,89 @@
         Solari.UI.showToast(delLife.error);
       }
     } else if (action === 'ws-select-wf') {
-      Solari.Views.Workspace.selectWorkflow(target.dataset.wfId);
+      Solari.Views.Workspace.startMission(target.dataset.wfId);
       Solari.UI.renderAll();
+    } else if (action === 'ws-mc-start') {
+      Solari.Views.Workspace.startMission(target.dataset.wfId);
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Mission Control started — recording handle time.');
+    } else if (action === 'ws-mc-exit') {
+      Solari.Views.Workspace.exitMission();
+      Solari.UI.renderAll();
+    } else if (action === 'ws-mc-new') {
+      Solari.Views.Workspace.resetAht(true);
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Started fresh item timer.');
+    } else if (action === 'ws-mc-width') {
+      Solari.Views.Workspace.setWidthMode(target.dataset.val);
+      Solari.UI.renderAll();
+    } else if (action === 'ws-mc-height') {
+      Solari.Views.Workspace.setHeightMode(target.dataset.val);
+      Solari.UI.renderAll();
+    } else if (action === 'ws-mc-toggle-sop') {
+      Solari.Views.Workspace.toggleSop();
+      Solari.UI.renderAll();
+    } else if (action === 'ws-mc-toggle-capture') {
+      Solari.Views.Workspace.toggleCapture();
+      Solari.UI.renderAll();
+    } else if (action === 'ws-mc-reset-batch') {
+      Solari.Views.Workspace.resetBatch(Solari.Store.getState());
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Daily batch target counter reset to 0 / 25.');
+    } else if (action === 'ws-mc-today-date') {
+      var dateEl = document.getElementById('ws-inv-date');
+      if (dateEl) {
+        var dkNow = Solari.Time.getDateKeyInZone(Solari.Time.now(), (emp && emp.timezone) || Solari.Store.getState().selectedTimezone || 'America/New_York');
+        var ptsD = dkNow.split('-');
+        dateEl.value = ptsD.length === 3 ? (Number(ptsD[1]) + '/' + Number(ptsD[2]) + '/' + ptsD[0]) : dkNow;
+      }
+    } else if (action === 'ws-mc-copy-instance') {
+      var instTxt = Solari.Views.Workspace.getInstanceId ? Solari.Views.Workspace.getInstanceId() : '';
+      if (global.navigator && global.navigator.clipboard && global.navigator.clipboard.writeText) {
+        global.navigator.clipboard.writeText(instTxt).catch(function () {});
+      }
+      Solari.UI.showToast('Copied Instance ID: ' + instTxt);
+    } else if (action === 'ws-mc-preset') {
+      var pMode = target.dataset.preset;
+      var stSel = document.getElementById('ws-inv-status');
+      var chkPrice = document.getElementById('ws-inv-chk-price');
+      var chkEmail = document.getElementById('ws-inv-chk-email');
+      var chkOrder = document.getElementById('ws-inv-chk-order');
+      var chkExt = document.getElementById('ws-inv-chk-ext');
+      var chkJen = document.getElementById('ws-inv-chk-jen');
+      if (pMode === 'fees-ext') {
+        if (stSel) stSel.value = 'Fees in Ext — Needs Review';
+        if (chkExt) chkExt.checked = true;
+        if (chkJen) chkJen.checked = true;
+        Solari.UI.showToast('Applied Fees in Ext Preset (tagged for Jen Review).');
+      } else {
+        if (stSel) stSel.value = 'Completed';
+        if (chkPrice) chkPrice.checked = true;
+        if (chkEmail) chkEmail.checked = true;
+        if (chkOrder) chkOrder.checked = true;
+        if (chkExt) chkExt.checked = false;
+        if (chkJen) chkJen.checked = false;
+        Solari.UI.showToast('Applied Standard Invoice Preset.');
+      }
+    } else if (action === 'ws-mc-launch-docked' || action === 'ws-mc-switch-portal') {
+      var portalUrl = target.dataset.url || (Solari.Views.Workspace.getActivePortalUrl ? Solari.Views.Workspace.getActivePortalUrl() : '');
+      if (target.dataset.url && Solari.Views.Workspace.setActivePortalUrl) {
+        Solari.Views.Workspace.setActivePortalUrl(portalUrl);
+        Solari.UI.renderAll();
+      }
+      if (portalUrl) {
+        var sw = (global.screen && global.screen.availWidth) || 1440;
+        var sh = (global.screen && global.screen.availHeight) || 900;
+        var halfW = Math.max(480, Math.round(sw / 2));
+        global.open(portalUrl, 'solari_docked_client', 'left=' + halfW + ',top=0,width=' + halfW + ',height=' + sh + ',resizable=yes,scrollbars=yes');
+      }
+    } else if (action === 'ws-mc-view-ledger') {
+      Solari.Views.Workspace.setRightMode('ledger');
+      Solari.UI.renderAll();
+    } else if (action === 'ws-mc-complete-next') {
+      submitMissionControlDisposition('');
+    } else if (action === 'ws-mc-submit-disp') {
+      submitMissionControlDisposition(target.dataset.disp || 'Completed');
     } else if (action === 'ws-clock-switch') {
       var wsProj = Solari.Store.getProjectById(target.dataset.wfId);
       if (Solari.Store.getOpenShift(emp.id)) {
@@ -3409,10 +3490,7 @@
       else Solari.Views.Workspace.startAht(false);
       Solari.UI.renderAll();
     } else if (action === 'ws-aht-reset') {
-      Solari.Views.Workspace.resetAht();
-      Solari.UI.renderAll();
-    } else if (action === 'ws-inv-toggle-sop') {
-      Solari.Views.Workspace.toggleSop();
+      Solari.Views.Workspace.resetAht(true);
       Solari.UI.renderAll();
     } else if (action === 'ws-inv-toggle-all') {
       Solari.Views.Workspace.toggleInvShowAll();
@@ -3479,6 +3557,23 @@
     } else if (action === 'rep-print-pdf' && Solari.Views.Reporting) {
       var printed = Solari.Views.Reporting.openPdfPrint(Solari.Store.getState());
       if (!printed) Solari.UI.showToast('Popup blocked — please allow popups to print PDF report.');
+    } else if (action === 'rep-preset' && Solari.Views.Reporting) {
+      Solari.Views.Reporting.setPreset(target.dataset.preset);
+      Solari.UI.renderAll();
+    } else if (action === 'rep-subtab' && Solari.Views.Reporting) {
+      Solari.Views.Reporting.setSubTab(target.dataset.tab);
+      Solari.UI.renderAll();
+    } else if (action === 'rep-run-report' && Solari.Views.Reporting) {
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Analytics report refreshed.');
+    } else if (action === 'rep-log-tag' && Solari.Views.Reporting) {
+      Solari.Views.Reporting.setFilter('logQuickTag', target.dataset.tag || 'All');
+      Solari.UI.renderAll();
+    } else if (action === 'rep-log-page' && Solari.Views.Reporting) {
+      Solari.Views.Reporting.setFilter('logPage', Math.max(1, Number(target.dataset.page) || 1));
+      Solari.UI.renderAll();
+    } else if (action === 'rep-inspect-tx' && Solari.Views.Reporting) {
+      openQaInspectorModal(target.dataset.txId);
     } else if (action === 'chat-select-channel') {
       Solari.Views.Employees.selectChatChannel(target.dataset.channel);
       if (Solari.Store.markChatChannelRead) Solari.Store.markChatChannelRead(target.dataset.channel);
@@ -4275,43 +4370,10 @@
         if (updatedLife) Solari.UI.showToast('Lifecycle updated (' + updatedLife.status + ' · ' + updatedLife.employeeId + ').');
       } else if (e.target && e.target.id === 'form-ws-log') {
         e.preventDefault();
-        var wfId = Solari.Views.Workspace.getSelectedWorkflowId();
-        var doneCount = document.querySelectorAll('.ws-step-chk:checked').length;
-        var wsItem = Solari.Store.addWorkspaceLog({
-          workflowId: wfId,
-          caseNumber: document.getElementById('ws-case-num').value,
-          municipality: document.getElementById('ws-muni').value,
-          status: document.getElementById('ws-status').value,
-          notes: document.getElementById('ws-notes').value,
-          checklistDone: doneCount
-        });
-        if (wsItem) Solari.UI.showToast('Logged ' + wsItem.caseNumber + ' in workspace.');
+        submitMissionControlDisposition('');
       } else if (e.target && e.target.id === 'form-ws-inv') {
         e.preventDefault();
-        var compVal = document.getElementById('ws-inv-company').value;
-        var lockComp = Boolean((document.getElementById('ws-inv-lock-company') || {}).checked);
-        Solari.Views.Workspace.setLockCompany(lockComp, compVal);
-        var invRes = Solari.Store.addInvoicingRecord({
-          jobId: document.getElementById('ws-inv-job').value,
-          date: document.getElementById('ws-inv-date').value,
-          company: compVal,
-          qbInvoiceNumber: document.getElementById('ws-inv-qb').value,
-          status: document.getElementById('ws-inv-status').value,
-          notes: document.getElementById('ws-inv-notes').value,
-          zohoPriceVerified: Boolean((document.getElementById('ws-inv-chk-price') || {}).checked),
-          qboEmailsChecked: Boolean((document.getElementById('ws-inv-chk-email') || {}).checked),
-          qboFeesOrdered: Boolean((document.getElementById('ws-inv-chk-order') || {}).checked),
-          feesInExt: Boolean((document.getElementById('ws-inv-chk-ext') || {}).checked),
-          heldForJenReview: Boolean((document.getElementById('ws-inv-chk-jen') || {}).checked),
-          handlingSec: Solari.Views.Workspace.getAhtElapsedSec()
-        });
-        if (invRes && invRes.ok) {
-          Solari.Views.Workspace.resetAht();
-          Solari.UI.renderAll();
-          Solari.UI.showToast('Saved invoice ' + (invRes.record.jobId || invRes.record.company) + ' to tracker.');
-        } else {
-          Solari.UI.showToast((invRes && invRes.error) || 'Could not save invoice record.');
-        }
+        submitMissionControlDisposition('');
       } else if (e.target && e.target.id === 'form-fi-sim') {
         e.preventDefault();
         if (Solari.Views.FiSimulator && Solari.Views.FiSimulator.gradeSubmission) {
@@ -4479,6 +4541,11 @@
         Solari.UI.renderAll();
       } else if (t.id === 'ws-inv-lock-company') {
         Solari.Views.Workspace.setLockCompany(t.checked, (document.getElementById('ws-inv-company') || {}).value || '');
+      } else if (t.id === 'ws-mc-lock-muni') {
+        Solari.Views.Workspace.setLockMuni(t.checked, (document.getElementById('ws-muni') || {}).value || '');
+      } else if (t.id === 'ws-mc-right-mode') {
+        Solari.Views.Workspace.setRightMode(t.value);
+        Solari.UI.renderAll();
       } else if (t.id === 'ws-inv-csv-file' && t.files && t.files[0]) {
         var csvFile = t.files[0];
         var reader = new FileReader();
@@ -4532,6 +4599,45 @@
         Solari.UI.renderAll();
       } else if (t.id === 'rep-agent' && Solari.Views.Reporting) {
         Solari.Views.Reporting.setFilter('agent', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-client-sel' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.selectClient(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-wf-sel' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.selectWorkflow(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-date-basis' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('dateBasis', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-shift-window' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('shiftWindow', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-custom-start' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('customStart', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-custom-end' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('customEnd', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-pivot-date' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('pivotDate', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-pivot-company' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('pivotCompany', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-pivot-flag' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('pivotFlag', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-pivot-dim' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('pivotDim', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-matrix-dim' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('matrixDim', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-hide-inactive-hrs' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('hideInactiveHours', t.checked);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-log-status' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('logStatus', t.value);
         Solari.UI.renderAll();
       } else if (t.id === 'emp-dir-active') {
         Solari.Views.Employees.setShowActiveOnly(t.checked);
@@ -4726,7 +4832,7 @@
           Solari.Views.Clients.setProfileFilter('profileSearch', v);
           Solari.UI.renderAll();
         });
-      } else if (t.id === 'ws-inv-job') {
+      } else if (t.id === 'ws-inv-job' || t.id === 'ws-case-num') {
         if (t.value && Solari.Views.Workspace && Solari.Views.Workspace.startAht(true)) {
           var ahtClk = document.getElementById('ws-aht-clock');
           if (ahtClk) ahtClk.textContent = Solari.Views.Workspace.formatMmSs(Solari.Views.Workspace.getAhtElapsedSec());
@@ -4734,6 +4840,11 @@
       } else if (t.id === 'ws-inv-search') {
         preserveInputFocus('ws-inv-search', function (v) {
           Solari.Views.Workspace.setInvSearch(v);
+          Solari.UI.renderAll();
+        });
+      } else if (t.id === 'rep-log-search' && Solari.Views.Reporting) {
+        preserveInputFocus('rep-log-search', function (v) {
+          Solari.Views.Reporting.setFilter('logSearch', v);
           Solari.UI.renderAll();
         });
       } else if (t.id === 'rep-search' && Solari.Views.Reporting) {
@@ -4994,11 +5105,16 @@
       }
     };
 
-    // Live AHT timer tick for Invoicing Agent Workspace (in-place DOM update so focus stays intact)
+    // Live AHT timer + SLA monitor tick for Mission Control Agent Workspace
     setInterval(function () {
       if (Solari.Views.Workspace && Solari.Views.Workspace.isAhtRunning && Solari.Views.Workspace.isAhtRunning()) {
+        var sec = Solari.Views.Workspace.getAhtElapsedSec();
         var clk = document.getElementById('ws-aht-clock');
-        if (clk) clk.textContent = Solari.Views.Workspace.formatMmSs(Solari.Views.Workspace.getAhtElapsedSec());
+        if (clk) clk.textContent = Solari.Views.Workspace.formatMmSs(sec);
+        var slaEl = document.getElementById('ws-sla-live-text');
+        if (slaEl && Solari.Views.Workspace.formatSlaStatus) {
+          slaEl.textContent = Solari.Views.Workspace.formatSlaStatus(sec);
+        }
       }
     }, 1000);
 
@@ -5021,6 +5137,153 @@
       if (document.visibilityState === 'visible' && Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
         Solari.Store.fetchCloudState();
       }
+    });
+  }
+
+  function submitMissionControlDisposition(overrideStatus) {
+    if (!Solari.Views.Workspace) return;
+    var wfId = Solari.Views.Workspace.getSelectedWorkflowId();
+    var exitAfter = Boolean((document.getElementById('ws-mc-exit-after') || {}).checked);
+    var hSec = Solari.Views.Workspace.getAhtElapsedSec ? Solari.Views.Workspace.getAhtElapsedSec() : 0;
+    var startedAt = Solari.Views.Workspace.getAhtStartedAtMs ? Solari.Views.Workspace.getAhtStartedAtMs() : (Date.now() - hSec * 1000);
+    var completedAt = Date.now();
+    var instId = Solari.Views.Workspace.getInstanceId ? Solari.Views.Workspace.getInstanceId() : '';
+
+    if (wfId === 'ipermit-invoice') {
+      var jobEl = document.getElementById('ws-inv-job');
+      var compEl = document.getElementById('ws-inv-company');
+      var dateEl = document.getElementById('ws-inv-date');
+      var qbEl = document.getElementById('ws-inv-qb');
+      var stEl = document.getElementById('ws-inv-status');
+      var notesEl = document.getElementById('ws-inv-notes');
+      var jobVal = jobEl ? jobEl.value.trim() : '';
+      var compVal = compEl ? compEl.value.trim() : '';
+      if (!jobVal && !compVal) {
+        Solari.UI.showToast('Please enter a Zoho Job ID or Company Name before submitting.');
+        if (jobEl) jobEl.focus();
+        return;
+      }
+      var lockComp = Boolean((document.getElementById('ws-inv-lock-company') || {}).checked);
+      Solari.Views.Workspace.setLockCompany(lockComp, compVal);
+      var chosenSt = overrideStatus || (stEl ? stEl.value : 'Completed');
+      var isFees = Boolean((document.getElementById('ws-inv-chk-ext') || {}).checked || chosenSt.indexOf('Fees') !== -1);
+      var isJen = Boolean((document.getElementById('ws-inv-chk-jen') || {}).checked || chosenSt.indexOf('Fees') !== -1);
+      var invRes = Solari.Store.addInvoicingRecord({
+        instanceId: instId,
+        jobId: jobVal,
+        date: dateEl ? dateEl.value : '',
+        company: compVal,
+        qbInvoiceNumber: qbEl ? qbEl.value : '',
+        status: chosenSt,
+        notes: notesEl ? notesEl.value : '',
+        zohoPriceVerified: Boolean((document.getElementById('ws-inv-chk-price') || {}).checked),
+        qboEmailsChecked: Boolean((document.getElementById('ws-inv-chk-email') || {}).checked),
+        qboFeesOrdered: Boolean((document.getElementById('ws-inv-chk-order') || {}).checked),
+        feesInExt: isFees,
+        heldForJenReview: isJen,
+        handlingSec: hSec,
+        startedAt: startedAt,
+        completedAt: completedAt
+      });
+      if (invRes && invRes.ok) {
+        if (exitAfter) Solari.Views.Workspace.exitMission();
+        else Solari.Views.Workspace.resetAht(true);
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Recorded ' + (invRes.record.jobId || invRes.record.company) + ' (' + invRes.record.status + ', ' + hSec + 's AHT).');
+      } else {
+        Solari.UI.showToast((invRes && invRes.error) || 'Could not record invoice item.');
+      }
+      return;
+    }
+
+    var caseEl = document.getElementById('ws-case-num');
+    var muniEl = document.getElementById('ws-muni');
+    var wfStEl = document.getElementById('ws-status');
+    var wfNotesEl = document.getElementById('ws-notes');
+    var caseVal = caseEl ? caseEl.value.trim() : '';
+    if (!caseVal) {
+      Solari.UI.showToast('Please enter a Case / Permit / Reference # before submitting.');
+      if (caseEl) caseEl.focus();
+      return;
+    }
+    var lockMuni = Boolean((document.getElementById('ws-mc-lock-muni') || {}).checked);
+    Solari.Views.Workspace.setLockMuni(lockMuni, muniEl ? muniEl.value : '');
+    var doneCount = document.querySelectorAll('.ws-step-chk:checked').length;
+    var wsItem = Solari.Store.addWorkspaceLog({
+      instanceId: instId,
+      workflowId: wfId,
+      caseNumber: caseVal,
+      municipality: muniEl ? muniEl.value : '',
+      status: overrideStatus || (wfStEl ? wfStEl.value : 'Completed'),
+      notes: wfNotesEl ? wfNotesEl.value : '',
+      checklistDone: doneCount,
+      handlingSec: hSec,
+      startedAt: startedAt,
+      completedAt: completedAt
+    });
+    if (wsItem) {
+      if (exitAfter) Solari.Views.Workspace.exitMission();
+      else Solari.Views.Workspace.resetAht(true);
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Recorded ' + wsItem.caseNumber + ' (' + wsItem.status + ', ' + hSec + 's AHT).');
+    }
+  }
+
+  function openQaInspectorModal(txId) {
+    if (!Solari.Views.Reporting || !Solari.Views.Reporting.getTransactionById) return;
+    var state = Solari.Store.getState();
+    var tx = Solari.Views.Reporting.getTransactionById(state, txId);
+    if (!tx) return Solari.UI.showToast('Transaction record not found.');
+    var escM = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    var tz = state.selectedTimezone || 'America/New_York';
+    var stOpts = tx.sourceType === 'invoicing'
+      ? ['Completed', 'Pending', 'Fees in Ext — Needs Review', 'On Hold']
+      : ['Completed', 'Submitted', 'Exception / Hold', 'Escalated'];
+    Solari.UI.openModal(
+      'QA Review Inspector · ' + escM(tx.refNumber),
+      '<form id="form-qa-inspect" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div style="padding:10px 12px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:12px; display:grid; grid-template-columns:1fr 1fr; gap:6px;">' +
+          '<div><strong>Instance Id:</strong> <code class="tabular">' + escM(tx.instanceId) + '</code></div>' +
+          '<div><strong>Client / Workflow:</strong> ' + escM(tx.clientName + ' · ' + tx.workflowName) + '</div>' +
+          '<div><strong>Agent:</strong> ' + escM(tx.agentName + (tx.agentEmail ? ' (' + tx.agentEmail + ')' : '')) + '</div>' +
+          '<div><strong>Handle Time (AHT):</strong> <span class="tabular">' + escM(tx.handlingSec || 0) + 's</span></div>' +
+          '<div><strong>Start Time:</strong> <span class="tabular">' + escM(Solari.Time.getDateKeyInZone(tx.startedAt, tz) + ' ' + Solari.Time.formatTimeInZone(tx.startedAt, tz, true)) + '</span></div>' +
+          '<div><strong>Completion Time:</strong> <span class="tabular">' + escM(Solari.Time.getDateKeyInZone(tx.completedAt, tz) + ' ' + Solari.Time.formatTimeInZone(tx.completedAt, tz, true)) + '</span></div>' +
+        '</div>' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label">Company / Account</label><input class="input" type="text" value="' + escM(tx.company) + '" readonly /></div>' +
+          '<div class="form-group"><label class="form-label" for="qa-ins-status">Disposition / Tag</label><select id="qa-ins-status" class="select">' +
+            stOpts.map(function (s) { return '<option value="' + escM(s) + '"' + (tx.status === s ? ' selected' : '') + '>' + escM(s) + '</option>'; }).join('') +
+          '</select></div>' +
+        '</div>' +
+        (tx.sourceType === 'invoicing'
+          ? '<div class="form-group"><label class="form-label" for="qa-ins-qb">QB Invoice #</label><input id="qa-ins-qb" class="input tabular" type="text" value="' + escM(tx.secondaryRef) + '" /></div>'
+          : '') +
+        '<div class="form-group"><label class="form-label" for="qa-ins-notes">QA / Production Notes</label><textarea id="qa-ins-notes" class="input" rows="3">' + escM(tx.notes) + '</textarea></div>' +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-secondary" id="qa-ins-cancel">Close</button>' +
+          '<button type="submit" class="btn btn-primary">Save QA Review</button>' +
+        '</div>' +
+      '</form>'
+    );
+    document.getElementById('qa-ins-cancel').addEventListener('click', Solari.UI.closeModal);
+    document.getElementById('form-qa-inspect').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var nextSt = document.getElementById('qa-ins-status').value;
+      var nextNotes = document.getElementById('qa-ins-notes').value;
+      if (tx.sourceType === 'invoicing') {
+        var qbInput = document.getElementById('qa-ins-qb');
+        Solari.Store.updateInvoicingRecord(tx.id, {
+          status: nextSt,
+          notes: nextNotes,
+          qbInvoiceNumber: qbInput ? qbInput.value : tx.secondaryRef,
+          feesInExt: nextSt.indexOf('Fees') !== -1 || (tx.raw && tx.raw.feesInExt)
+        });
+      } else {
+        Solari.Store.updateWorkspaceLogStatus(tx.id, { status: nextSt, notes: nextNotes });
+      }
+      Solari.UI.closeModal();
+      Solari.UI.showToast('QA Inspector saved updates for ' + tx.refNumber + '.');
     });
   }
 

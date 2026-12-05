@@ -3168,17 +3168,31 @@
     var s = getState();
     s.workspaceLogs = s.workspaceLogs || [];
     var active = getActiveEmployee();
+    var p = payload || {};
+    var now = nowMs();
+    var hSec = Math.max(0, Number(p.handlingSec) || 0);
+    var completedAt = Number(p.completedAt) || now;
+    var startedAt = Number(p.startedAt) || (completedAt - hSec * 1000);
+    if (!hSec && completedAt > startedAt) hSec = Math.round((completedAt - startedAt) / 1000);
+    var proj = getProjectById(p.workflowId || 'ipermit-permit-application');
     var item = {
       id: uid('ws'),
-      employeeId: (payload && payload.employeeId) || active.id,
+      instanceId: String(p.instanceId || ('inst-' + uid('mc').slice(3))),
+      employeeId: p.employeeId || active.id,
       employeeName: active.name,
-      workflowId: (payload && payload.workflowId) || 'ipermit-permit-application',
-      caseNumber: String((payload && payload.caseNumber) || '').trim(),
-      municipality: String((payload && payload.municipality) || '').trim(),
-      status: (payload && payload.status) || 'Completed',
-      notes: String((payload && payload.notes) || '').trim(),
-      checklistDone: Number(payload && payload.checklistDone) || 4,
-      createdAt: nowMs()
+      agentEmail: (active && active.email) || '',
+      clientName: (proj && proj.client) || 'iPermit',
+      workflowId: p.workflowId || 'ipermit-permit-application',
+      workflowName: (proj && proj.name) || 'Workflow',
+      caseNumber: String(p.caseNumber || '').trim(),
+      municipality: String(p.municipality || '').trim(),
+      status: p.status || 'Completed',
+      notes: String(p.notes || '').trim(),
+      checklistDone: Number(p.checklistDone) || 4,
+      handlingSec: hSec,
+      startedAt: startedAt,
+      completedAt: completedAt,
+      createdAt: now
     };
     if (!item.caseNumber) return null;
     s.workspaceLogs.unshift(item);
@@ -3187,21 +3201,30 @@
       id: uid('aud'),
       employeeId: active.id,
       action: 'Workspace Item Logged',
-      detail: item.caseNumber + ' (' + (getProjectById(item.workflowId).name) + ' · ' + item.status + ')',
+      detail: item.caseNumber + ' (' + ((proj && proj.name) || item.workflowId) + ' · ' + item.status + ')',
       actor: active.name,
-      at: nowMs()
+      at: now
     });
     emitAction('workspaceLog', item.caseNumber);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return item;
   }
 
-  function updateWorkspaceLogStatus(logId, status) {
+  function updateWorkspaceLogStatus(logId, statusOrPatch) {
     var s = getState();
     var item = (s.workspaceLogs || []).find(function (l) { return l.id === logId; });
     if (!item) return null;
-    item.status = status;
+    if (statusOrPatch && typeof statusOrPatch === 'object') {
+      if (statusOrPatch.status !== undefined) item.status = String(statusOrPatch.status).trim();
+      if (statusOrPatch.notes !== undefined) item.notes = String(statusOrPatch.notes).trim();
+      if (statusOrPatch.municipality !== undefined) item.municipality = String(statusOrPatch.municipality).trim();
+    } else {
+      item.status = statusOrPatch;
+    }
+    item.updatedAt = nowMs();
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return item;
   }
 
@@ -3228,10 +3251,16 @@
     })();
     var qbInv = String(p.qbInvoiceNumber || p.invoiceNumber || '').trim();
     var rawStatus = String(p.status || '').trim();
-    var feesInExt = Boolean(p.feesInExt);
+    var feesInExt = Boolean(p.feesInExt || rawStatus.indexOf('Fees') !== -1);
     var status = rawStatus || (feesInExt ? 'Fees in Ext — Needs Review' : (qbInv ? 'Completed' : 'Pending'));
+    var now = nowMs();
+    var hSec = Math.max(0, Number(p.handlingSec) || 0);
+    var completedAt = Number(p.completedAt) || now;
+    var startedAt = Number(p.startedAt) || (completedAt - hSec * 1000);
+    if (!hSec && completedAt > startedAt) hSec = Math.round((completedAt - startedAt) / 1000);
     var item = {
       id: uid('inv'),
+      instanceId: String(p.instanceId || ('inst-' + uid('mc').slice(3))),
       jobId: jobId,
       date: String(p.date || todayUs).trim(),
       company: company,
@@ -3243,13 +3272,17 @@
       zohoPriceVerified: Boolean(p.zohoPriceVerified),
       qboEmailsChecked: Boolean(p.qboEmailsChecked),
       qboFeesOrdered: Boolean(p.qboFeesOrdered),
-      handlingSec: Math.max(0, Number(p.handlingSec) || 0),
+      handlingSec: hSec,
+      startedAt: startedAt,
+      completedAt: completedAt,
       agentId: (activeEmp && activeEmp.id) || '',
       agentName: (activeEmp && activeEmp.name) || 'Jeneza Gallego',
-      workflowId: String(p.workflowId || 'proj-ipermit-inv'),
-      workflowName: String(p.workflowName || 'iPermit · Invoicing'),
-      createdAt: nowMs(),
-      updatedAt: nowMs()
+      agentEmail: (activeEmp && activeEmp.email) || '',
+      clientName: 'iPermit',
+      workflowId: String(p.workflowId || 'ipermit-invoice'),
+      workflowName: String(p.workflowName || 'iPermit · Invoice'),
+      createdAt: now,
+      updatedAt: now
     };
     s.invoicingTracker = s.invoicingTracker || [];
     s.invoicingTracker.unshift(item);
