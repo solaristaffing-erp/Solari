@@ -1292,8 +1292,52 @@
     };
   }
 
+  var ERP_RELEASE_CATALOG = [
+    {
+      id: 'ann-rel-day1',
+      releaseId: 'rel-v1-day1',
+      dateKey: '2026-12-01',
+      pinned: false,
+      category: 'ERP Releases',
+      title: 'Day 1 Launch — Core Solari Staffing ERP, Clerk Auth & Cloud Sync',
+      body: 'Foundation deployed:\n• Secure Clerk sign-in with Cloudflare KV real-time cloud sync across all users.\n• Multi-timezone Home clocks, Timeclock (Clock In/Out, Paid/Unpaid Breaks, Workflow switching), and post-login Active Context prompt.\n• 9-tier Role-Based Access Control (Agent through Executive/CEO), Employee Onboarding, Client Profiles with billable FTE estimates, and Salary + PTO/SL accrual tracking.',
+      author: 'Solari ERP Team · Release Notes'
+    },
+    {
+      id: 'ann-rel-day2',
+      releaseId: 'rel-v2-core',
+      dateKey: '2026-12-02',
+      pinned: false,
+      category: 'ERP Releases',
+      title: 'Release v2 — Workspace, Team Chat, Approval Center & Running Payroll',
+      body: 'Operations & HRIS additions:\n• Agent Workspace, Team Chat, Mon–Fri Weekly Schedules with popup drill-down, and swap tracking.\n• Approval Center (Timesheet Cadence, Timeclock Modifications, Payroll Disputes, PTO & Billable Sign-Offs) and 5th/20th Running Payroll cutoffs.\n• Non-billable internal Admin Tasks, auto clock-out watchdog, Clerk auto-provisioning, and ATS Offer → Exam → Hired flow.',
+      author: 'Solari ERP Team · Release Notes'
+    },
+    {
+      id: 'ann-rel-day3',
+      releaseId: 'rel-v3-workflows',
+      dateKey: '2026-12-03',
+      pinned: false,
+      category: 'ERP Releases',
+      title: 'Release v3 — Interactive Schedules, Client Profiles, FI02 Simulator & Monthly Review',
+      body: 'Workflow & Billing upgrades:\n• Interactive Weekly/Monthly Schedules with drag-and-drop, Copy/Paste (ESC to clear), and US Holidays.\n• Final Inspection (FI02) Simulation with Suggested Script & AI Coach Bot.\n• Billables per-workflow Review Hours with Manager Override, Coverage Date Range on Invoice PDFs, Timesheet Billable/Non-Billable tabs, and multi-workflow Work Orders.',
+      author: 'Solari ERP Team · Release Notes'
+    },
+    {
+      id: 'ann-rel-day4',
+      releaseId: 'rel-v4-chat-wfm',
+      dateKey: '2026-12-05',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v4 — Solari Chat Mobile App (/chat), Floating Mentions, Schedule Auto Clock-Out & Holiday Block',
+      body: 'Latest ERP improvements (automatically synced):\n• Installable Solari Chat PWA at /chat (Android, iPhone & Desktop) with strict Private Channels, live @mention floats across all views, ON/OFF notification switch, auto-scroll, and instant sync.\n• Fixed Work Status dropdown visibility & live topbar Break Timer; standardized Breaks to 10m Break (Paid), 1h Lunch (Unpaid), and 5m Bio Break (Paid).\n• Shift timestamps prevent random workflow/status reverts, Schedule-based Auto Clock-Out closes shifts at scheduled end, Holiday Schedule Blocking + Manager+ Add Holiday, and Executive no-clock-in usage logging.',
+      author: 'Solari ERP Team · Release Notes'
+    }
+  ];
+
   Solari.Data = {
     TIMEZONES: UNIQUE_TIMEZONES,
+    ERP_RELEASE_CATALOG: ERP_RELEASE_CATALOG,
     HOME_CLOCK_ZONES: HOME_CLOCK_ZONES,
     LOGIN_STATUSES: LOGIN_STATUSES,
     BREAK_TYPES: BREAK_TYPES,

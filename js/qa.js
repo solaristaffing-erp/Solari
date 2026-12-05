@@ -1114,18 +1114,18 @@
       check('Dual-Signature E-Sign Portal (Contractor + CEO), drawn signatures, Pending CEO gate & Hired progression pass',
         esignOk,
         'tok=' + Boolean(signCtr && signCtr.signingToken && signCtr.ceoSigningToken) + ',mid=' + midStatus + ',final=' + (ceoRes && ceoRes.contract && ceoRes.contract.status) + ',stage=' + (signedCandAfter && signedCandAfter.stage));
-      // Wave 8 checks: Announcement Board category toggles (ERP Releases, Memos, General Announcement, Message from the CEO)
+      // Wave 8 checks: Announcement Board category toggles (General Announcement, Memos, ERP Releases, Message from Executive)
       Solari.Store.setRolePreview('Admin');
-      var expectedBoards = ['ERP Releases', 'Memos', 'General Announcement', 'Message from the CEO'];
+      var expectedBoards = ['General Announcement', 'Memos', 'ERP Releases', 'Message from Executive'];
       var hasAllBoards = Boolean(
         Solari.Views.Home && Array.isArray(Solari.Views.Home.ANNOUNCEMENT_BOARDS) &&
-        expectedBoards.every(function (b) { return Solari.Views.Home.ANNOUNCEMENT_BOARDS.indexOf(b) !== -1; })
+        JSON.stringify(Solari.Views.Home.ANNOUNCEMENT_BOARDS) === JSON.stringify(expectedBoards)
       );
       var aRel = Solari.Store.addAnnouncement({ category: 'ERP Releases', pinned: true, title: 'QA Board Rel Item', body: 'Release note item' });
       var aMemo = Solari.Store.addAnnouncement({ category: 'Memos', pinned: false, title: 'QA Board Memo Item', body: 'Memo note item' });
       var aLegacy = Solari.Store.addAnnouncement({ category: 'WFM Policy', pinned: false, title: 'QA Legacy Policy Item', body: 'Maps to Memos' });
       var aGen = Solari.Store.addAnnouncement({ category: 'General Announcement', pinned: false, title: 'QA Board Gen Item', body: 'General note item' });
-      var aCeo = Solari.Store.addAnnouncement({ category: 'Message from the CEO', pinned: true, title: 'QA Board CEO Item', body: 'CEO note item' });
+      var aCeo = Solari.Store.addAnnouncement({ category: 'Message from Executive', pinned: true, title: 'QA Board Exec Item', body: 'Executive note item' });
 
       Solari.Views.Home.setAnnouncementBoard('All');
       Solari.UI.setView('home');
@@ -1137,7 +1137,7 @@
       Solari.Views.Home.setAnnouncementBoard('ERP Releases');
       Solari.UI.renderAll();
       var homeRelHtml = document.getElementById('main-content').innerHTML;
-      var relFilteredOk = homeRelHtml.indexOf('QA Board Rel Item') !== -1 && homeRelHtml.indexOf('QA Board CEO Item') === -1 && homeRelHtml.indexOf('QA Board Memo Item') === -1;
+      var relFilteredOk = homeRelHtml.indexOf('QA Board Rel Item') !== -1 && homeRelHtml.indexOf('QA Board Exec Item') === -1 && homeRelHtml.indexOf('QA Board Memo Item') === -1;
 
       Solari.Views.Home.setAnnouncementBoard('Memos');
       Solari.UI.renderAll();
@@ -1149,7 +1149,7 @@
         if (item && item.id) Solari.Store.deleteAnnouncement(item.id);
       });
       Solari.Store.setRolePreview(null);
-      check('Announcement Board toggles (ERP Releases, Memos, General Announcement, Message from the CEO) filter cleanly',
+      check('Announcement Board toggles (General Announcement, Memos, ERP Releases, Message from Executive) filter cleanly',
         Boolean(hasAllBoards && hasToggleBtns && relFilteredOk && memoFilteredOk),
         'boards=' + hasAllBoards + ',btns=' + hasToggleBtns + ',relFilter=' + relFilteredOk + ',memoFilter=' + memoFilteredOk);
 
@@ -1328,6 +1328,99 @@
       check('Solari Chat Mobile PWA (manifest, mobile/iOS meta tags, context-gate bypass & mobile drawer UI) passes',
         Boolean(hasManifestLink && hasAppleCapable && hasMobileMeta && gateSkippedInChatApp && pwaUiOk),
         'manifest=' + hasManifestLink + ',apple=' + hasAppleCapable + ',mobile=' + hasMobileMeta + ',gateSkip=' + gateSkippedInChatApp + ',ui=' + pwaUiOk);
+
+      // Wave 12 checks: Auto ERP Releases, Schedule Auto Clock-Out, Holiday Schedule Block & Manager CRUD, Executive Opt-Out Logging, Shift Sync Merge Guard
+      Solari.Store.setRolePreview('Manager');
+      var st12 = Solari.Store.getState();
+      var relCatalogOk = Array.isArray(Solari.Data.ERP_RELEASE_CATALOG) && Solari.Data.ERP_RELEASE_CATALOG.every(function (rel) {
+        return (st12.announcements || []).some(function (a) { return a && a.id === rel.id; });
+      });
+      var holAddRes = Solari.Store.addCustomHoliday({ dateKey: '2026-12-26', name: 'Solari Year-End Break', type: 'Company Holiday' });
+      var emp12 = (st12.employees || [])[0];
+      var holBlockRes = emp12 ? Solari.Store.addScheduleShift({ employeeId: emp12.id, dateKey: '2026-12-26', start: '09:00', end: '18:00', timezone: 'America/New_York', workflow: 'ipermit-invoice' }) : null;
+      var holFedBlockRes = emp12 ? Solari.Store.addScheduleShift({ employeeId: emp12.id, dateKey: '2026-12-25', start: '09:00', end: '18:00', timezone: 'America/New_York', workflow: 'ipermit-invoice' }) : null;
+      var nonHolSched = emp12 ? Solari.Store.addScheduleShift({ employeeId: emp12.id, dateKey: '2026-12-28', start: '09:00', end: '18:00', timezone: 'America/New_York', workflow: 'ipermit-invoice' }) : null;
+      var dragHolBlockRes = (nonHolSched && nonHolSched.id) ? Solari.Store.rescheduleShiftEntry(nonHolSched.id, '2026-12-26', emp12.id) : null;
+      var schedEndExpectMs = Solari.Time.zonedDateTimeToMs('2026-12-28', '18:00', 'America/New_York');
+      var schedInMs = Solari.Time.zonedDateTimeToMs('2026-12-28', '09:00', 'America/New_York');
+      var testShId = 'sh-w12-sched';
+      st12.shifts.unshift({
+        id: testShId, employeeId: emp12.id, clockInMs: schedInMs, clockOutMs: null, lastActivityMs: schedInMs,
+        updatedAt: Date.now(), loginStatus: 'Work', timezone: 'America/New_York', breaks: [],
+        segments: [{ id: 'seg-w12', projectId: 'ipermit-invoice', billable: true, rate: 85, startMs: schedInMs, endMs: null, loginStatus: 'Work' }],
+        approvalStatus: 'Pending'
+      });
+      var compEndMs = Solari.Store.getScheduledAutoClockOutMs(st12.shifts[0]);
+      var autoClosed = Solari.Store.enforceIdleClockOuts({ nowMs: schedEndExpectMs + 6 * 60000 });
+      var w12ClosedShift = st12.shifts.find(function (s) { return s.id === testShId; });
+      var schedAutoOutOk = Boolean(compEndMs === schedEndExpectMs && autoClosed.some(function (s) { return s.id === testShId; }) && w12ClosedShift && w12ClosedShift.clockOutMs === schedEndExpectMs && w12ClosedShift.autoClockOut);
+      if (nonHolSched && nonHolSched.id) Solari.Store.deleteScheduleShift(nonHolSched.id);
+      if (holAddRes && holAddRes.holiday && holAddRes.holiday.id) Solari.Store.deleteCustomHoliday(holAddRes.holiday.id);
+
+      var liveSh = Solari.Store.clockIn(emp12.id, { projectId: 'ipermit-invoice', billable: true, loginStatus: 'Work' });
+      Solari.Store.setShiftAuxState(emp12.id, 'Training');
+      var staleSnap = JSON.parse(JSON.stringify(Solari.Store.getState()));
+      staleSnap.shifts.forEach(function (rs) {
+        if (liveSh && rs.id === liveSh.id) {
+          rs.loginStatus = 'Work';
+          rs.updatedAt = (liveSh.updatedAt || Date.now()) - 60000;
+        }
+      });
+      Solari.Store.applyRemoteState(staleSnap);
+      var afterRemoteOpen = Solari.Store.getOpenShift(emp12.id);
+      var shiftSyncGuardOk = Boolean(afterRemoteOpen && afterRemoteOpen.loginStatus === 'Training');
+      Solari.Store.clockOut(emp12.id);
+
+      Solari.Store.setRolePreview('Executive');
+      var execEligibleOk = Solari.Store.isExecutiveOptOutEligible();
+      Solari.Store.setExecutiveClockInOptOut(true, false);
+      var execSkipGateOk = Boolean(Solari.App && Solari.App.ensureContextGateOnLogin && Solari.App.ensureContextGateOnLogin() === false);
+      var execLogEntry = Solari.Store.logExecutiveActivity('Wave12 QA Check', 'Verified usage tracking');
+      Solari.Store.setExecutiveClockInOptOut(false, false);
+      Solari.Store.setRolePreview(null);
+
+      check('Wave 12 (Auto ERP Releases, Schedule Auto Clock-Out, Holiday Block & CRUD, Exec Opt-Out & Shift Sync Guard) passes',
+        Boolean(relCatalogOk && holAddRes && holAddRes.ok && holBlockRes && holBlockRes.blockedByHoliday && holFedBlockRes && holFedBlockRes.blockedByHoliday && dragHolBlockRes && dragHolBlockRes.blockedByHoliday && schedAutoOutOk && shiftSyncGuardOk && execEligibleOk && execSkipGateOk && execLogEntry),
+        'rel=' + relCatalogOk + ',holBlk=' + Boolean(holBlockRes && holBlockRes.blockedByHoliday && holFedBlockRes && holFedBlockRes.blockedByHoliday) + ',schedOut=' + schedAutoOutOk + ',syncGuard=' + shiftSyncGuardOk + ',execLog=' + Boolean(execLogEntry));
+
+      // Wave 13 checks (QA Only): Migrated Invoicing Seed (236 rows), Rebuilt Per-Workflow Workspace + 4 Zoho/QBO Tools, Left-Panel Per-Client -> Per-Workflow Reporting
+      var seedOk = Array.isArray(Solari.Store.getState().invoicingTracker) && Solari.Store.getState().invoicingTracker.length >= 230 &&
+        Array.isArray(Solari.Data.INVOICING_TOOLS) && Solari.Data.INVOICING_TOOLS.length === 4;
+      Solari.Views.Workspace.selectWorkflow('ipermit-invoice');
+      Solari.UI.setView('agent-workspace');
+      var wsInvHtml = document.getElementById('main-content').innerHTML;
+      var addedInv = Solari.Store.addInvoicingRecord({
+        jobId: '9998881', company: 'TEST HVAC CORP', qbInvoiceNumber: '739999',
+        feesInExt: true, heldForJenReview: true, zohoPriceVerified: true, qboEmailsChecked: true, qboFeesOrdered: true, handlingSec: 95
+      });
+      Solari.UI.renderAll();
+      var wsInvAfterHtml = document.getElementById('main-content').innerHTML;
+      Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
+      Solari.UI.renderAll();
+      var wsFiHtml = document.getElementById('main-content').innerHTML;
+      var wsPerWorkflowOk = Boolean(
+        wsInvHtml.indexOf('form-ws-inv') !== -1 &&
+        wsInvHtml.indexOf('one.zoho.com') !== -1 &&
+        wsInvHtml.indexOf('qbo.intuit.com') !== -1 &&
+        addedInv && addedInv.ok &&
+        wsInvAfterHtml.indexOf('TEST HVAC CORP') !== -1 &&
+        wsFiHtml.indexOf('fi-simulator') !== -1
+      );
+      Solari.UI.setView('client-reporting');
+      Solari.Views.Reporting.selectClient('iPermit');
+      Solari.Views.Reporting.selectWorkflow('ipermit-invoice');
+      Solari.UI.renderAll();
+      var repHtml = document.getElementById('main-content').innerHTML;
+      var repDigest = Solari.Views.Reporting.buildEmailDigest(Solari.Store.getState());
+      var rHasBk = repHtml.indexOf('Company Breakdown') !== -1;
+      var rHasCo = repHtml.indexOf('TEST HVAC CORP') !== -1;
+      var rHasJob = repHtml.indexOf('9998881') !== -1;
+      var rHasDig = repDigest.indexOf('TEST HVAC CORP') !== -1;
+      var repOk = Boolean(rHasBk && rHasCo && rHasJob && rHasDig);
+      if (addedInv && addedInv.record) Solari.Store.deleteInvoicingRecord(addedInv.record.id);
+      check('Wave 13 QA (Migrated 236-row Invoicing Tracker, Per-Workflow Agent Workspace & Per-Client Reporting) passes',
+        Boolean(seedOk && wsPerWorkflowOk && repOk),
+        'seedLen=' + (Solari.Store.getState().invoicingTracker || []).length + ',wsOk=' + wsPerWorkflowOk + ',repOk=' + repOk + ' [bk=' + rHasBk + ',co=' + rHasCo + ',job=' + rHasJob + ',dig=' + rHasDig + ',view=' + Solari.UI.getView() + ',digHead=' + repDigest.slice(0, 160).replace(/\n/g, '|') + ']');
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

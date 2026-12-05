@@ -149,6 +149,14 @@
           '<input id="ci-note" class="input" type="text" placeholder="Optional work summary or queue..." />' +
         '</div>' +
 
+        ((Solari.Store.isExecutiveOptOutEligible && Solari.Store.isExecutiveOptOutEligible(emp) && !openShift)
+          ? '<div style="padding:10px 12px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); display:flex; flex-direction:column; gap:8px;">' +
+              '<div style="font-size:12px; font-weight:600; color:var(--text);">Executive Option: Work Without Clocking In</div>' +
+              '<label class="checkbox-pill" style="align-self:flex-start; font-size:12px;"><input id="ci-exec-remember" type="checkbox" ' + (Solari.Store.isExecutiveClockInOptedOut && Solari.Store.isExecutiveClockInOptedOut(emp.id) ? 'checked' : '') + ' /><span>Remember my preference (log app usage instead of clock-in)</span></label>' +
+              '<button type="button" class="btn btn-secondary btn-sm" id="ci-exec-skip">Continue Without Clocking In (Log Usage Only)</button>' +
+            '</div>'
+          : '') +
+
         '<div class="modal-actions" style="justify-content:center;">' +
           (blocking && Solari.Auth && Solari.Auth.isAuthRequired() ? '<button type="button" class="btn btn-secondary" id="ci-signout">Sign Out</button>' : '') +
           (!blocking ? '<button type="button" class="btn btn-secondary" id="ci-cancel">Cancel</button>' : '') +
@@ -207,6 +215,16 @@
     if (signOutCtxBtn) {
       signOutCtxBtn.addEventListener('click', function () {
         if (Solari.Auth && typeof Solari.Auth.signOut === 'function') Solari.Auth.signOut();
+      });
+    }
+    var execSkipBtn = document.getElementById('ci-exec-skip');
+    if (execSkipBtn) {
+      execSkipBtn.addEventListener('click', function () {
+        var rem = Boolean((document.getElementById('ci-exec-remember') || {}).checked);
+        if (Solari.Store.setExecutiveClockInOptOut) Solari.Store.setExecutiveClockInOptOut(true, rem);
+        if (Solari.Store.logExecutiveActivity) Solari.Store.logExecutiveActivity('Executive Session', 'Continued into ERP without clocking in (usage logging active)');
+        Solari.UI.closeModal();
+        Solari.UI.showToast('Executive access granted — app usage recorded in Activity Logs.');
       });
     }
 
@@ -296,6 +314,13 @@
     if (!Solari.Auth || !Solari.Auth.isAuthRequired()) return false;
     var emp = Solari.Store.getActiveEmployee();
     if (!emp) return false;
+    if (Solari.Store.isExecutiveOptOutEligible && Solari.Store.isExecutiveOptOutEligible(emp) &&
+        Solari.Store.isExecutiveClockInOptedOut && Solari.Store.isExecutiveClockInOptedOut(emp.id)) {
+      if (Solari.Store.logExecutiveActivity) {
+        Solari.Store.logExecutiveActivity('Executive Login', 'Entered ERP without clock-in (opt-out preference active)');
+      }
+      return false;
+    }
     var openShift = Solari.Store.getOpenShift(emp.id);
     if (!openShift) {
       openClockInModal({ blocking: true });
@@ -398,6 +423,60 @@
       }
     });
     document.getElementById('cp-done').addEventListener('click', Solari.UI.closeModal);
+  }
+
+  function openHolidayModal() {
+    if (!Solari.Store.isManagerOrUp()) {
+      return Solari.UI.showToast('Only Managers and up can record or delete holidays.');
+    }
+    var state = Solari.Store.getState();
+    var todayKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
+    var escH = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    var customList = (state.customHolidays || []).map(function (h) {
+      return '<tr>' +
+        '<td class="tabular"><strong>' + escH(h.dateKey) + '</strong></td>' +
+        '<td>' + escH(h.name) + '</td>' +
+        '<td>' + escH(h.type || 'Company Holiday') + '</td>' +
+        '<td>' + escH(h.addedBy || 'Manager') + '</td>' +
+        '<td><button type="button" class="btn btn-danger btn-xs" data-action="delete-custom-holiday" data-hol-id="' + escH(h.id) + '">Remove</button></td>' +
+      '</tr>';
+    }).join('');
+    Solari.UI.openModal(
+      'Manage Holidays (Blocks Scheduling)',
+      '<div style="display:flex; flex-direction:column; gap:14px;">' +
+        '<form id="form-add-holiday" style="display:flex; flex-direction:column; gap:10px; padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-subtle);">' +
+          '<div style="font-weight:700; font-size:13px;">Add Holiday (Schedule Blocked Automatically)</div>' +
+          '<div class="grid-3">' +
+            '<div class="form-group"><label class="form-label" for="hol-date">Holiday Date</label><input id="hol-date" class="input" type="date" value="' + todayKey + '" required /></div>' +
+            '<div class="form-group"><label class="form-label" for="hol-name">Holiday Name</label><input id="hol-name" class="input" type="text" placeholder="e.g. Bonifacio Day / Company Day" required /></div>' +
+            '<div class="form-group"><label class="form-label" for="hol-type">Type</label><select id="hol-type" class="select"><option>Company Holiday</option><option>PH Holiday</option><option>US Holiday</option></select></div>' +
+          '</div>' +
+          '<div style="display:flex; justify-content:flex-end;"><button type="submit" class="btn btn-primary btn-sm">+ Record Holiday</button></div>' +
+        '</form>' +
+        '<div>' +
+          '<div class="field-label" style="margin-bottom:6px;">Custom Recorded Holidays (' + (state.customHolidays || []).length + ' + US Federal Holidays)</div>' +
+          '<div class="table-wrap" style="max-height:220px; overflow-y:auto;"><table><thead><tr><th>Date</th><th>Holiday</th><th>Type</th><th>Added By</th><th>Action</th></tr></thead><tbody>' +
+            (customList || '<tr><td colspan="5" class="empty-state">No custom holidays recorded yet. US Federal Holidays are blocked automatically.</td></tr>') +
+          '</tbody></table></div>' +
+        '</div>' +
+        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="hol-close">Done</button></div>' +
+      '</div>'
+    );
+    document.getElementById('hol-close').addEventListener('click', Solari.UI.closeModal);
+    document.getElementById('form-add-holiday').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var res = Solari.Store.addCustomHoliday({
+        dateKey: document.getElementById('hol-date').value,
+        name: document.getElementById('hol-name').value,
+        type: document.getElementById('hol-type').value
+      });
+      if (res && res.ok) {
+        Solari.UI.showToast('Recorded holiday ' + res.holiday.dateKey + ' (' + res.holiday.name + '). Scheduling is now blocked on this date.');
+        openHolidayModal();
+      } else {
+        Solari.UI.showToast((res && res.error) || 'Could not record holiday.');
+      }
+    });
   }
 
   function openManualShiftModal() {
@@ -862,14 +941,21 @@
         workflow: document.getElementById('sc-wf').value
       });
       Solari.UI.closeModal();
-      Solari.UI.showToast('Added ' + created.length + ' ' + schedMode + (flexChk.checked ? ' flexible' : '') + ' schedule record(s).');
+      var blockedList = created && created.blockedHolidayDates ? created.blockedHolidayDates : [];
+      if (created.length === 0 && blockedList.length) {
+        Solari.UI.showToast('Schedule blocked: ' + blockedList[0].dateKey + ' is a recorded holiday (' + blockedList[0].name + ').');
+      } else if (blockedList.length) {
+        Solari.UI.showToast('Added ' + created.length + ' schedule(s). Skipped ' + blockedList.length + ' holiday date(s): ' + blockedList.map(function (b) { return b.dateKey; }).join(', ') + '.');
+      } else {
+        Solari.UI.showToast('Added ' + created.length + ' ' + schedMode + (flexChk.checked ? ' flexible' : '') + ' schedule record(s).');
+      }
     });
   }
 
   function openAnnouncementModal(editAnnId) {
     var state = Solari.Store.getState();
     var existing = editAnnId ? (state.announcements || []).find(function (a) { return a.id === editAnnId; }) : null;
-    var cats = ['ERP Releases', 'Memos', 'General Announcement', 'Message from the CEO'];
+    var cats = ['General Announcement', 'Memos', 'ERP Releases', 'Message from Executive'];
     var activeCat = existing
       ? (Solari.Views.Home && Solari.Views.Home.normalizeBoard ? Solari.Views.Home.normalizeBoard(existing.category) : existing.category)
       : (Solari.Views.Home && Solari.Views.Home.getAnnouncementBoard && Solari.Views.Home.getAnnouncementBoard() !== 'All'
@@ -3002,6 +3088,12 @@
     } else if (action === 'swap-decline') {
       Solari.Store.updateScheduleSwapStatus(target.dataset.swapId, 'Declined');
       Solari.UI.showToast('Schedule swap / coverage declined.');
+    } else if (action === 'open-holiday-modal') {
+      openHolidayModal();
+    } else if (action === 'delete-custom-holiday') {
+      var delHolRes = Solari.Store.deleteCustomHoliday(target.dataset.holId);
+      Solari.UI.showToast(delHolRes && delHolRes.ok ? 'Removed custom holiday.' : ((delHolRes && delHolRes.error) || 'Remove failed.'));
+      if (document.getElementById('form-add-holiday')) openHolidayModal();
     } else if (action === 'open-schedule-modal') {
       openScheduleModal();
     } else if (action === 'open-edit-schedule-modal') {
@@ -3306,6 +3398,87 @@
     } else if (action === 'ws-delete-log') {
       Solari.Store.deleteWorkspaceLog(target.dataset.logId);
       Solari.UI.showToast('Removed workspace entry.');
+    } else if (action === 'ws-inv-open-all') {
+      var tools = (Solari.Data && Solari.Data.INVOICING_TOOLS) ? Solari.Data.INVOICING_TOOLS : [];
+      tools.forEach(function (tool) {
+        if (tool && tool.url) global.open(tool.url, '_blank', 'noopener,noreferrer');
+      });
+      Solari.UI.showToast('Launched ' + tools.length + ' Invoicing tool tabs (allow popups if blocked).');
+    } else if (action === 'ws-aht-toggle') {
+      if (Solari.Views.Workspace.isAhtRunning()) Solari.Views.Workspace.pauseAht();
+      else Solari.Views.Workspace.startAht(false);
+      Solari.UI.renderAll();
+    } else if (action === 'ws-aht-reset') {
+      Solari.Views.Workspace.resetAht();
+      Solari.UI.renderAll();
+    } else if (action === 'ws-inv-toggle-sop') {
+      Solari.Views.Workspace.toggleSop();
+      Solari.UI.renderAll();
+    } else if (action === 'ws-inv-toggle-all') {
+      Solari.Views.Workspace.toggleInvShowAll();
+      Solari.UI.renderAll();
+    } else if (action === 'ws-inv-delete') {
+      var delInv = Solari.Store.deleteInvoicingRecord(target.dataset.invId);
+      Solari.UI.showToast(delInv && delInv.ok ? 'Removed invoicing entry.' : ((delInv && delInv.error) || 'Could not remove entry.'));
+    } else if (action === 'ws-inv-export-csv') {
+      var invRows = Solari.Views.Workspace.getFilteredInvoicingRecords(Solari.Store.getState());
+      var csvEsc = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+      var csvText = [['JOB ID', 'Date', 'Company', 'Invoice #', 'Status', 'Notes', 'Fees in Ext', 'Jen Review', 'AHT Sec', 'Agent'].join(',')]
+        .concat(invRows.map(function (r) {
+          return [r.jobId, r.date, r.company, r.qbInvoiceNumber, r.status, r.notes, r.feesInExt ? 'Yes' : 'No', r.heldForJenReview ? 'Yes' : 'No', r.handlingSec || 0, r.agentName || ''].map(csvEsc).join(',');
+        })).join('\n');
+      var invBlob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+      var invUrl = URL.createObjectURL(invBlob);
+      var invA = document.createElement('a');
+      invA.href = invUrl;
+      invA.download = 'ipermit-invoicing-tracker.csv';
+      document.body.appendChild(invA);
+      invA.click();
+      document.body.removeChild(invA);
+      URL.revokeObjectURL(invUrl);
+      Solari.UI.showToast('Exported ' + invRows.length + ' invoicing rows to CSV.');
+    } else if (action === 'rep-select-client' && Solari.Views.Reporting) {
+      Solari.Views.Reporting.selectClient(target.dataset.client);
+      Solari.UI.renderAll();
+    } else if (action === 'rep-select-wf' && Solari.Views.Reporting) {
+      Solari.Views.Reporting.selectWorkflow(target.dataset.wfId);
+      Solari.UI.renderAll();
+    } else if (action === 'rep-reset-filters' && Solari.Views.Reporting) {
+      Solari.Views.Reporting.resetFilters();
+      Solari.UI.renderAll();
+    } else if (action === 'rep-copy-digest' && Solari.Views.Reporting) {
+      var digestText = Solari.Views.Reporting.buildEmailDigest(Solari.Store.getState());
+      if (global.navigator && global.navigator.clipboard && global.navigator.clipboard.writeText) {
+        global.navigator.clipboard.writeText(digestText).then(function () {
+          Solari.UI.showToast('Client email digest copied to clipboard!');
+        }).catch(function () {
+          Solari.UI.openModal('Client Email Digest (Copy Ready)', '<textarea class="input" rows="14" style="width:100%; font-family:monospace; font-size:12px;">' + digestText.replace(/</g, '&lt;') + '</textarea>');
+        });
+      } else {
+        Solari.UI.openModal('Client Email Digest (Copy Ready)', '<textarea class="input" rows="14" style="width:100%; font-family:monospace; font-size:12px;">' + digestText.replace(/</g, '&lt;') + '</textarea>');
+      }
+    } else if (action === 'rep-export-csv' && Solari.Views.Reporting) {
+      var dsCsv = Solari.Views.Reporting.getExportDataset(Solari.Store.getState());
+      var escC = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+      var bodyC = [dsCsv.headers.map(escC).join(',')].concat(dsCsv.rows.map(function (r) { return r.map(escC).join(','); })).join('\n');
+      var bC = new Blob([bodyC], { type: 'text/csv;charset=utf-8;' });
+      var uC = URL.createObjectURL(bC);
+      var aC = document.createElement('a');
+      aC.href = uC;
+      aC.download = (dsCsv.client + '-' + dsCsv.workflow + '-report.csv').toLowerCase().replace(/[^a-z0-9.-]+/g, '-');
+      document.body.appendChild(aC);
+      aC.click();
+      document.body.removeChild(aC);
+      URL.revokeObjectURL(uC);
+      Solari.UI.showToast('Exported client report CSV (' + dsCsv.rows.length + ' rows).');
+    } else if (action === 'rep-export-xlsx' && Solari.Views.Reporting && Solari.XLSX) {
+      var dsX = Solari.Views.Reporting.getExportDataset(Solari.Store.getState());
+      var fname = (dsX.client + '-' + dsX.workflow + '-report.xlsx').toLowerCase().replace(/[^a-z0-9.-]+/g, '-');
+      Solari.XLSX.downloadWorkbook(fname, dsX.workflow.slice(0, 28), dsX.headers, dsX.rows);
+      Solari.UI.showToast('Exported client report Excel (.xlsx).');
+    } else if (action === 'rep-print-pdf' && Solari.Views.Reporting) {
+      var printed = Solari.Views.Reporting.openPdfPrint(Solari.Store.getState());
+      if (!printed) Solari.UI.showToast('Popup blocked — please allow popups to print PDF report.');
     } else if (action === 'chat-select-channel') {
       Solari.Views.Employees.selectChatChannel(target.dataset.channel);
       if (Solari.Store.markChatChannelRead) Solari.Store.markChatChannelRead(target.dataset.channel);
@@ -4113,6 +4286,32 @@
           checklistDone: doneCount
         });
         if (wsItem) Solari.UI.showToast('Logged ' + wsItem.caseNumber + ' in workspace.');
+      } else if (e.target && e.target.id === 'form-ws-inv') {
+        e.preventDefault();
+        var compVal = document.getElementById('ws-inv-company').value;
+        var lockComp = Boolean((document.getElementById('ws-inv-lock-company') || {}).checked);
+        Solari.Views.Workspace.setLockCompany(lockComp, compVal);
+        var invRes = Solari.Store.addInvoicingRecord({
+          jobId: document.getElementById('ws-inv-job').value,
+          date: document.getElementById('ws-inv-date').value,
+          company: compVal,
+          qbInvoiceNumber: document.getElementById('ws-inv-qb').value,
+          status: document.getElementById('ws-inv-status').value,
+          notes: document.getElementById('ws-inv-notes').value,
+          zohoPriceVerified: Boolean((document.getElementById('ws-inv-chk-price') || {}).checked),
+          qboEmailsChecked: Boolean((document.getElementById('ws-inv-chk-email') || {}).checked),
+          qboFeesOrdered: Boolean((document.getElementById('ws-inv-chk-order') || {}).checked),
+          feesInExt: Boolean((document.getElementById('ws-inv-chk-ext') || {}).checked),
+          heldForJenReview: Boolean((document.getElementById('ws-inv-chk-jen') || {}).checked),
+          handlingSec: Solari.Views.Workspace.getAhtElapsedSec()
+        });
+        if (invRes && invRes.ok) {
+          Solari.Views.Workspace.resetAht();
+          Solari.UI.renderAll();
+          Solari.UI.showToast('Saved invoice ' + (invRes.record.jobId || invRes.record.company) + ' to tracker.');
+        } else {
+          Solari.UI.showToast((invRes && invRes.error) || 'Could not save invoice record.');
+        }
       } else if (e.target && e.target.id === 'form-fi-sim') {
         e.preventDefault();
         if (Solari.Views.FiSimulator && Solari.Views.FiSimulator.gradeSubmission) {
@@ -4265,6 +4464,74 @@
         Solari.UI.renderAll();
       } else if (t.id === 'wfm-ts-emp') {
         Solari.Views.WFM.setEmployeeFilter(t.value);
+        Solari.UI.renderAll();
+      } else if (t.classList && t.classList.contains('ws-inv-row-status')) {
+        Solari.Store.updateInvoicingRecord(t.dataset.invId, { status: t.value });
+        Solari.UI.showToast('Updated invoice status to ' + t.value + '.');
+      } else if (t.id === 'ws-inv-filter-status') {
+        Solari.Views.Workspace.setInvStatus(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'ws-inv-filter-date') {
+        Solari.Views.Workspace.setInvDate(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'ws-inv-filter-fees') {
+        Solari.Views.Workspace.setInvFeesOnly(t.checked);
+        Solari.UI.renderAll();
+      } else if (t.id === 'ws-inv-lock-company') {
+        Solari.Views.Workspace.setLockCompany(t.checked, (document.getElementById('ws-inv-company') || {}).value || '');
+      } else if (t.id === 'ws-inv-csv-file' && t.files && t.files[0]) {
+        var csvFile = t.files[0];
+        var reader = new FileReader();
+        reader.onload = function (ev) {
+          var raw = String((ev && ev.target && ev.target.result) || '');
+          var lines = raw.split(/\r?\n/).filter(function (l) { return l.replace(/,/g, '').trim(); });
+          if (lines.length < 2) return Solari.UI.showToast('No valid data rows found in CSV.');
+          var parseLine = function (ln) {
+            var arr = [], cur = '', inQ = false;
+            for (var i = 0; i < ln.length; i++) {
+              var ch = ln[i];
+              if (ch === '"') {
+                if (inQ && ln[i + 1] === '"') { cur += '"'; i++; }
+                else inQ = !inQ;
+              } else if (ch === ',' && !inQ) { arr.push(cur.trim()); cur = ''; }
+              else cur += ch;
+            }
+            arr.push(cur.trim());
+            return arr;
+          };
+          var hdr = parseLine(lines[0]).map(function (h) { return h.toLowerCase(); });
+          var idxJob = hdr.findIndex(function (h) { return h.indexOf('job') !== -1; });
+          var idxDate = hdr.findIndex(function (h) { return h.indexOf('date') !== -1; });
+          var idxComp = hdr.findIndex(function (h) { return h.indexOf('company') !== -1; });
+          var idxInv = hdr.findIndex(function (h) { return h.indexOf('invoice') !== -1; });
+          var idxStat = hdr.findIndex(function (h) { return h.indexOf('status') !== -1; });
+          var idxNotes = hdr.findIndex(function (h) { return h.indexOf('note') !== -1; });
+          var mapped = lines.slice(1).map(function (ln) {
+            var c = parseLine(ln);
+            return {
+              jobId: c[idxJob >= 0 ? idxJob : 0] || '',
+              date: c[idxDate >= 0 ? idxDate : 1] || '12/3/2026',
+              company: c[idxComp >= 0 ? idxComp : 2] || '',
+              qbInvoiceNumber: c[idxInv >= 0 ? idxInv : 3] || '',
+              status: c[idxStat >= 0 ? idxStat : 4] || '',
+              notes: c[idxNotes >= 0 ? idxNotes : 5] || ''
+            };
+          });
+          var impRes = Solari.Store.importInvoicingCsvRows(mapped);
+          Solari.UI.showToast('Imported ' + (impRes ? impRes.added : 0) + ' new invoicing row(s). Total: ' + (impRes ? impRes.total : 0));
+        };
+        reader.readAsText(csvFile);
+      } else if (t.id === 'rep-date' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('date', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-company' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('company', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-status' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('status', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-agent' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('agent', t.value);
         Solari.UI.renderAll();
       } else if (t.id === 'emp-dir-active') {
         Solari.Views.Employees.setShowActiveOnly(t.checked);
@@ -4457,6 +4724,21 @@
       } else if (t.id === 'client-profile-search') {
         preserveInputFocus('client-profile-search', function (v) {
           Solari.Views.Clients.setProfileFilter('profileSearch', v);
+          Solari.UI.renderAll();
+        });
+      } else if (t.id === 'ws-inv-job') {
+        if (t.value && Solari.Views.Workspace && Solari.Views.Workspace.startAht(true)) {
+          var ahtClk = document.getElementById('ws-aht-clock');
+          if (ahtClk) ahtClk.textContent = Solari.Views.Workspace.formatMmSs(Solari.Views.Workspace.getAhtElapsedSec());
+        }
+      } else if (t.id === 'ws-inv-search') {
+        preserveInputFocus('ws-inv-search', function (v) {
+          Solari.Views.Workspace.setInvSearch(v);
+          Solari.UI.renderAll();
+        });
+      } else if (t.id === 'rep-search' && Solari.Views.Reporting) {
+        preserveInputFocus('rep-search', function (v) {
+          Solari.Views.Reporting.setFilter('search', v);
           Solari.UI.renderAll();
         });
       } else if (t.id === 'emp-dir-search') {
@@ -4711,6 +4993,14 @@
         openScheduleDrillDownPopup(empId || parentEmpId, popWin);
       }
     };
+
+    // Live AHT timer tick for Invoicing Agent Workspace (in-place DOM update so focus stays intact)
+    setInterval(function () {
+      if (Solari.Views.Workspace && Solari.Views.Workspace.isAhtRunning && Solari.Views.Workspace.isAhtRunning()) {
+        var clk = document.getElementById('ws-aht-clock');
+        if (clk) clk.textContent = Solari.Views.Workspace.formatMmSs(Solari.Views.Workspace.getAhtElapsedSec());
+      }
+    }, 1000);
 
     // Real-time cloud sync polling across sessions (Team Chat, Mentions, Live status, Approvals)
     setInterval(function () {
