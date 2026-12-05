@@ -118,6 +118,12 @@
         try { global.location.hash = desiredHash; } catch (e) {}
       }
     }
+    if (Solari.Store && typeof Solari.Store.isExecutiveOptOutEligible === 'function' && Solari.Store.isExecutiveOptOutEligible()) {
+      var exEmp = Solari.Store.getActiveEmployee();
+      if (exEmp && !Solari.Store.getOpenShift(exEmp.id) && typeof Solari.Store.logExecutiveActivity === 'function') {
+        Solari.Store.logExecutiveActivity('Navigate View', 'Opened ' + currentView);
+      }
+    }
     var sidebar = document.getElementById('sidebar');
     if (sidebar) sidebar.classList.remove('open');
     renderAll();

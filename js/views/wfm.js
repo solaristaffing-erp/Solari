@@ -57,13 +57,17 @@
     var prevDaySummary = Solari.Time.getPreviousDaySummary(state, emp.id, tz, now);
     var ptoBalance = Solari.Time.computePtoBalance(emp, state.ptoRequests);
 
+    var schedEndMs = (openShift && Solari.Store.getScheduledAutoClockOutMs) ? Solari.Store.getScheduledAutoClockOutMs(openShift) : null;
+    var autoOutBadge = schedEndMs
+      ? ' <span class="status-pill status-pto" title="Shift automatically clocks out after scheduled end time">⏰ Auto Out: ' + esc(Solari.Time.formatTimeInZone(schedEndMs, tz, false)) + '</span>'
+      : '';
     var statusPillHtml = '<span class="status-pill status-out"><span class="dot"></span>Clocked Out</span>';
     if (openShift && activeBreak) {
-      statusPillHtml = activeBreak.isCoaching
+      statusPillHtml = (activeBreak.isCoaching
         ? '<span class="status-pill status-pto"><span class="dot"></span>Coaching</span>'
-        : '<span class="status-pill status-break"><span class="dot"></span>On Break · ' + esc(activeBreak.name) + '</span>';
+        : '<span class="status-pill status-break"><span class="dot"></span>On Break · ' + esc(activeBreak.name) + '</span>') + autoOutBadge;
     } else if (openShift) {
-      statusPillHtml = '<span class="status-pill status-in"><span class="dot"></span>Clocked In · Active</span>';
+      statusPillHtml = '<span class="status-pill status-in"><span class="dot"></span>Clocked In · Active</span>' + autoOutBadge;
     }
 
     var assignedProjects = Solari.Store.getAssignedWorkflowsForEmployee
@@ -374,9 +378,11 @@
       '</div>';
 
     var anchorYear = Number(anchorKey.slice(0, 4)) || new Date(now).getUTCFullYear();
-    var holidaysMap = Solari.Time.getUsHolidaysMap
-      ? Object.assign({}, Solari.Time.getUsHolidaysMap(anchorYear - 1), Solari.Time.getUsHolidaysMap(anchorYear), Solari.Time.getUsHolidaysMap(anchorYear + 1))
-      : {};
+    var holidaysMap = (Solari.Store && typeof Solari.Store.getAllHolidaysMap === 'function')
+      ? Solari.Store.getAllHolidaysMap(anchorYear)
+      : (Solari.Time.getUsHolidaysMap
+          ? Object.assign({}, Solari.Time.getUsHolidaysMap(anchorYear - 1), Solari.Time.getUsHolidaysMap(anchorYear), Solari.Time.getUsHolidaysMap(anchorYear + 1))
+          : {});
     var copiedSched = wfmFilter.copiedScheduleId
       ? (state.schedules || []).find(function (sc) { return sc.id === wfmFilter.copiedScheduleId; })
       : null;
@@ -428,13 +434,13 @@
             dayItems.push('<div class="cal-chip cal-pto">' + esc(emp.name.split(' ')[0]) + ' PTO</div>');
           }
         });
-        var pasteBtnHtml = (canAddSched && copiedSched)
+        var pasteBtnHtml = (canAddSched && copiedSched && !holidayName)
           ? '<button type="button" class="cal-mini-action" style="margin-top:4px;" data-action="wfm-sched-paste" data-date-key="' + esc(dk) + '">+ Paste</button>'
           : '';
-        return '<div class="sched-month-cell sched-drop-zone cal-' + dominantColor + (dk === todayKey ? ' is-today' : '') + '" data-drop-date="' + esc(dk) + '">' +
+        return '<div class="sched-month-cell' + (!holidayName ? ' sched-drop-zone' : '') + ' cal-' + dominantColor + (dk === todayKey ? ' is-today' : '') + '" data-drop-date="' + esc(dk) + '">' +
           '<div class="sched-month-num tabular">' + Number(dk.slice(8)) + (dk === todayKey ? ' · Today' : '') + '</div>' +
-          (holidayName ? '<span class="cal-holiday-pill" title="US Federal Holiday">' + esc(holidayName) + '</span>' : '') +
-          '<div class="sched-month-items">' + (dayItems.join('') || (holidayName ? '' : '<span style="font-size:11px; color:var(--text-muted);">No shift</span>')) + pasteBtnHtml + '</div>' +
+          (holidayName ? '<span class="cal-holiday-pill" title="Holiday — scheduling blocked">🚫 ' + esc(holidayName) + '</span>' : '') +
+          '<div class="sched-month-items">' + (dayItems.join('') || (holidayName ? '<span style="font-size:10.5px; color:var(--text-muted);">Holiday · Blocked</span>' : '<span style="font-size:11px; color:var(--text-muted);">No shift</span>')) + pasteBtnHtml + '</div>' +
         '</div>';
       }).join('');
 
@@ -469,12 +475,12 @@
           var items = (state.schedules || []).filter(function (s) {
             return s.employeeId === emp.id && s.dateKey === dk;
           });
-          var pasteBtnCell = (canAddSched && copiedSched)
+          var pasteBtnCell = (canAddSched && copiedSched && !holidayName)
             ? '<div style="margin-top:4px;"><button type="button" class="cal-mini-action" data-action="wfm-sched-paste" data-date-key="' + esc(dk) + '" data-emp-id="' + esc(emp.id) + '">+ Paste Shift</button></div>'
             : '';
           if (items.length) {
-            return '<td class="sched-cell sched-drop-zone" data-drop-date="' + esc(dk) + '" data-drop-emp="' + esc(emp.id) + '">' +
-              (holidayName ? '<span class="cal-holiday-pill">' + esc(holidayName) + '</span>' : '') +
+            return '<td class="sched-cell' + (!holidayName ? ' sched-drop-zone' : '') + '" data-drop-date="' + esc(dk) + '" data-drop-emp="' + esc(emp.id) + '">' +
+              (holidayName ? '<span class="cal-holiday-pill" title="Holiday — scheduling blocked">🚫 ' + esc(holidayName) + '</span>' : '') +
               items.map(function (it) {
               var st = Solari.Time.computeScheduleCellStatus(emp, it, dk, state.shifts, state.ptoRequests, todayKey, now, tz);
               var timeLabel = it.flexible
@@ -498,9 +504,9 @@
             }).join('') + pasteBtnCell + '</td>';
           }
           var emptySt = Solari.Time.computeScheduleCellStatus(emp, null, dk, state.shifts, state.ptoRequests, todayKey, now, tz);
-          return '<td class="sched-cell sched-drop-zone cal-' + emptySt.color + '" data-drop-date="' + esc(dk) + '" data-drop-emp="' + esc(emp.id) + '">' +
-            (holidayName ? '<span class="cal-holiday-pill">' + esc(holidayName) + '</span>' : '') +
-            '<span class="tabular" style="font-size:11px; color:var(--text-muted);">' + esc(emptySt.label) + '</span>' +
+          return '<td class="sched-cell' + (!holidayName ? ' sched-drop-zone' : '') + ' cal-' + emptySt.color + '" data-drop-date="' + esc(dk) + '" data-drop-emp="' + esc(emp.id) + '">' +
+            (holidayName ? '<span class="cal-holiday-pill" title="Holiday — scheduling blocked">🚫 ' + esc(holidayName) + '</span>' : '') +
+            '<span class="tabular" style="font-size:11px; color:var(--text-muted);">' + esc(holidayName ? 'Holiday · Blocked' : emptySt.label) + '</span>' +
             pasteBtnCell +
           '</td>';
         }).join('');
@@ -580,6 +586,7 @@
           '<button type="button" class="btn btn-secondary btn-xs" data-action="wfm-sched-today">Today</button>' +
           '<button type="button" class="btn btn-secondary btn-xs" data-action="wfm-sched-next">Next →</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-action="open-swap-modal">⇄ Swap / Coverage</button>' +
+          (Solari.Store.isManagerOrUp() ? '<button type="button" class="btn btn-secondary btn-sm" data-action="open-holiday-modal">🗓️ Manage Holidays</button>' : '') +
           (canAddSched ? '<button type="button" class="btn btn-primary btn-sm" data-action="open-schedule-modal">+ Add Schedule</button>' : '') +
         '</div>' +
       '</div>' +

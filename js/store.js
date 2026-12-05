@@ -18,7 +18,14 @@
   var pendingDeletedShiftIds = [];
   var pendingDeletedScheduleIds = [];
   var seenNotificationIds = {};
+  var dirtyShiftIds = {};
   var lastRemoteSignature = '';
+  function markShiftDirty(sh) {
+    if (!sh || !sh.id) return sh;
+    sh.updatedAt = nowMs();
+    dirtyShiftIds[sh.id] = sh.updatedAt;
+    return sh;
+  }
   var cloudSyncStatus = { state: 'idle', lastSyncedAt: null, error: null };
   var crossWindowChannel = null;
   var windowInstanceId = 'win-' + Math.random().toString(36).slice(2, 8);
@@ -113,6 +120,7 @@
       'auditTrail', 'requisitions', 'candidates', 'contracts', 'workspaceLogs', 'chatChannels', 'chatMessages', 'slackImportHistory',
       'crmStages', 'crmDeals', 'workorders', 'customWorkflows', 'customClients',
       'deletedWorkflowIds', 'deletedShiftIds', 'deletedScheduleIds', 'deletedAnnouncementIds',
+      'customHolidays', 'deletedHolidayIds', 'executiveActivityLogs',
       'timeclockModifications', 'payrollDisputes', 'notifications'
     ];
     arrayKeys.forEach(function (k) {
@@ -147,6 +155,25 @@
       parsed.deletedAnnouncementIds.forEach(function (id) { delAnMap[id] = true; });
       parsed.announcements = parsed.announcements.filter(function (an) { return an && !delAnMap[an.id]; });
     }
+    if (Array.isArray(parsed.announcements)) {
+      parsed.announcements.forEach(function (an) {
+        if (an && an.category === 'Message from the CEO') {
+          an.category = 'Message from Executive';
+        }
+      });
+    }
+    var relCatalog = (Solari.Data && Array.isArray(Solari.Data.ERP_RELEASE_CATALOG)) ? Solari.Data.ERP_RELEASE_CATALOG : [];
+    var delAnnSet = {};
+    (parsed.deletedAnnouncementIds || []).forEach(function (id) { delAnnSet[id] = true; });
+    relCatalog.forEach(function (rel) {
+      if (!rel || delAnnSet[rel.id]) return;
+      var hasRel = parsed.announcements.some(function (a) {
+        return a && (a.id === rel.id || (rel.releaseId && a.releaseId === rel.releaseId) || (a.title === rel.title && a.category === 'ERP Releases'));
+      });
+      if (!hasRel) {
+        parsed.announcements.unshift(Object.assign({}, rel, { createdAt: Date.now() }));
+      }
+    });
     if (!parsed.workflowOverrides || typeof parsed.workflowOverrides !== 'object' || Array.isArray(parsed.workflowOverrides)) {
       parsed.workflowOverrides = {};
     }
@@ -752,6 +779,7 @@
       clockInMs: now,
       clockOutMs: null,
       lastActivityMs: now,
+      updatedAt: now,
       loginStatus: loginStatus,
       breaks: [],
       segments: [
@@ -769,8 +797,10 @@
     };
 
     s.shifts.unshift(shift);
+    markShiftDirty(shift);
     emitAction('clockIn', employeeId + ' (' + project.client + ' · ' + project.name + ' · ' + loginStatus + ')');
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return shift;
   }
 
@@ -802,8 +832,10 @@
       note: (opts.note || '').trim()
     };
     shift.segments.push(nextSeg);
+    markShiftDirty(shift);
     emitAction('switchSegment', employeeId + ' -> ' + project.client + ' · ' + project.name + ' (' + (shift.loginStatus || 'Work') + ')');
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return nextSeg;
   }
 
@@ -821,8 +853,10 @@
     }) || '');
     if (normalized) {
       shift.loginStatus = normalized;
+      markShiftDirty(shift);
       emitAction('shiftState', employeeId + ' -> ' + normalized);
       notifyListeners();
+      if (isCloudSyncEnabled()) pushStateToCloud();
       return { isLoginStatus: true, name: normalized, isCoaching: normalized === 'Coaching' };
     }
     var legacyBreakMap = {
@@ -844,8 +878,10 @@
       endMs: null
     };
     shift.breaks.push(brk);
+    markShiftDirty(shift);
     emitAction('shiftState', employeeId + ' -> ' + def.name);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return brk;
   }
 
@@ -859,8 +895,10 @@
     var activeBreak = (shift.breaks || []).find(function (b) { return !b.endMs; });
     if (!activeBreak) return null;
     activeBreak.endMs = nowMs();
+    markShiftDirty(shift);
     emitAction('endBreak', employeeId + ' · ' + activeBreak.name);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return activeBreak;
   }
 
@@ -876,8 +914,10 @@
       if (!seg.endMs) seg.endMs = now;
     });
     shift.clockOutMs = now;
+    markShiftDirty(shift);
     emitAction('clockOut', employeeId);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return shift;
   }
 
@@ -957,6 +997,7 @@
     };
 
     s.shifts.unshift(shift);
+    markShiftDirty(shift);
     notifyListeners();
     return shift;
   }
@@ -996,36 +1037,98 @@
     return true;
   }
 
+  function getScheduledAutoClockOutInfo(shift) {
+    if (!shift || shift.clockOutMs) return null;
+    var s = getState();
+    var emp = (s.employees || []).find(function (e) { return e && e.id === shift.employeeId; });
+    var tz = (emp && emp.timezone) || shift.timezone || s.selectedTimezone || 'America/New_York';
+    var dateKey = Solari.Time.getDateKeyInZone(shift.clockInMs, tz);
+    var sc = (s.schedules || []).find(function (item) {
+      return item && item.employeeId === shift.employeeId && item.dateKey === dateKey;
+    });
+    if (!sc) return null;
+    var scTz = (sc.timezone && sc.timezone !== 'General') ? sc.timezone : tz;
+    if (sc.flexible) {
+      var targetH = Number(sc.targetHours) || 8;
+      var unpaidMs = (shift.breaks || []).reduce(function (acc, b) {
+        if (!b || b.paid || !b.endMs) return acc;
+        return acc + Math.max(0, b.endMs - b.startMs);
+      }, 0);
+      return {
+        schedule: sc,
+        timezone: scTz,
+        endMs: shift.clockInMs + targetH * 3600000 + unpaidMs,
+        label: targetH + 'h Flex'
+      };
+    }
+    if (!sc.start || !sc.end || sc.end === 'Flex') return null;
+    var sStart = Solari.Time.zonedDateTimeToMs(sc.dateKey, sc.start, scTz);
+    var sEnd = Solari.Time.zonedDateTimeToMs(sc.dateKey, sc.end, scTz);
+    if (sEnd <= sStart) sEnd += 86400000;
+    return {
+      schedule: sc,
+      timezone: scTz,
+      endMs: sEnd,
+      label: sc.start + '–' + sc.end + ' (' + scTz + ')'
+    };
+  }
+
+  function getScheduledAutoClockOutMs(shift) {
+    var info = getScheduledAutoClockOutInfo(shift);
+    return info ? info.endMs : null;
+  }
+
   function enforceIdleClockOuts(opts) {
     var s = getState();
     var options = opts || {};
     var now = Number(options.nowMs) || nowMs();
     var maxWorkMs = Number(options.maxWorkMs) || (9 * 3600000);
     var idleWindowMs = options.idleWindowMs !== undefined ? Number(options.idleWindowMs) : (15 * 60000);
+    var schedGraceMs = options.scheduleGraceMs !== undefined ? Number(options.scheduleGraceMs) : (5 * 60000);
     var closed = [];
 
     (s.shifts || []).forEach(function (sh) {
       if (!sh || sh.clockOutMs) return;
-      var lastAct = Number(sh.lastActivityMs) || sh.clockInMs;
-      var workedMs = now - sh.clockInMs;
-      var idleMs = now - lastAct;
-      if (workedMs > maxWorkMs && idleMs >= idleWindowMs) {
+      var schedInfo = getScheduledAutoClockOutInfo(sh);
+      var shouldClose = false;
+      var closeAt = now;
+      var closeReason = '';
+      var auditAction = 'Auto Clock-Out (>9h Idle)';
+
+      if (schedInfo && schedInfo.endMs && now >= schedInfo.endMs + schedGraceMs) {
+        shouldClose = true;
+        closeAt = Math.max(sh.clockInMs + 60000, Math.min(now, schedInfo.endMs));
+        closeReason = 'Auto Clock-Out per Uploaded Schedule (' + schedInfo.label + ')';
+        auditAction = 'Auto Clock-Out (Uploaded Schedule End)';
+      } else if (!schedInfo) {
+        var lastAct = Number(sh.lastActivityMs) || sh.clockInMs;
+        var workedMs = now - sh.clockInMs;
+        var idleMs = now - lastAct;
+        if (workedMs > maxWorkMs && idleMs >= idleWindowMs) {
+          shouldClose = true;
+          closeAt = now;
+          closeReason = 'Automatic clock-out (>9h working & idle)';
+        }
+      }
+
+      if (shouldClose) {
         (sh.breaks || []).forEach(function (b) {
-          if (!b.endMs) b.endMs = now;
+          if (!b.endMs) b.endMs = closeAt;
         });
         (sh.segments || []).forEach(function (seg) {
-          if (!seg.endMs) seg.endMs = now;
+          if (!seg.endMs) seg.endMs = closeAt;
         });
-        sh.clockOutMs = now;
+        sh.clockOutMs = closeAt;
         sh.autoClockOut = true;
-        sh.autoClockOutReason = 'Automatic clock-out (>9h working & idle)';
+        sh.autoClockOutReason = closeReason;
+        markShiftDirty(sh);
         var emp = (s.employees || []).find(function (e) { return e.id === sh.employeeId; });
         s.auditTrail = s.auditTrail || [];
         s.auditTrail.unshift({
           id: uid('aud'),
           employeeId: sh.employeeId,
-          action: 'Auto Clock-Out (>9h Idle)',
-          detail: (emp ? emp.name : sh.employeeId) + ' automatically clocked out after exceeding 9 hours working while idle.',
+          action: auditAction,
+          detail: (emp ? emp.name : sh.employeeId) + ': ' + closeReason,
           actor: 'System WFM Watchdog',
           at: now
         });
@@ -1035,10 +1138,10 @@
           dedupeKey: 'auto-clockout::' + sh.id,
           employeeId: sh.employeeId,
           employeeName: emp ? emp.name : '',
-          dateKey: Solari.Time.getDateKeyInZone(now, s.selectedTimezone),
+          dateKey: Solari.Time.getDateKeyInZone(closeAt, s.selectedTimezone),
           timeZone: (emp && emp.timezone) || s.selectedTimezone,
-          title: 'Automatic Clock-Out (>9h Working & Idle)',
-          message: (emp ? emp.name + ' was' : 'You were') + ' automatically clocked out after working over 9 hours while idle.',
+          title: auditAction,
+          message: closeReason,
           channel: 'System WFM Watchdog',
           read: false,
           dispatchedAt: now
@@ -1048,8 +1151,9 @@
     });
 
     if (closed.length) {
-      emitAction('autoClockOut', closed.length + ' idle shift(s) >9h closed');
+      emitAction('autoClockOut', closed.length + ' shift(s) auto clocked out');
       notifyListeners();
+      if (isCloudSyncEnabled()) pushStateToCloud();
     }
     return closed;
   }
@@ -1775,7 +1879,107 @@
     return { ok: true, record: s.monthlyBillableApprovals[key] };
   }
 
+  function getAllHolidaysMap(year) {
+    var y = Number(year) || new Date(nowMs()).getUTCFullYear();
+    var map = Solari.Time.getUsHolidaysMap
+      ? Object.assign({}, Solari.Time.getUsHolidaysMap(y - 1), Solari.Time.getUsHolidaysMap(y), Solari.Time.getUsHolidaysMap(y + 1))
+      : {};
+    var s = getState();
+    (s.customHolidays || []).forEach(function (h) {
+      if (h && h.dateKey && h.name) {
+        map[h.dateKey] = h.name + (h.type && h.type !== 'US Holiday' ? (' (' + h.type + ')') : '');
+      }
+    });
+    return map;
+  }
+
+  function getHolidayForDate(dateKey) {
+    if (!dateKey) return null;
+    var y = Number(String(dateKey).slice(0, 4)) || new Date(nowMs()).getUTCFullYear();
+    var s = getState();
+    var custom = (s.customHolidays || []).find(function (h) { return h && h.dateKey === dateKey; });
+    if (custom) return { dateKey: dateKey, name: custom.name, type: custom.type || 'Company Holiday', isCustom: true, id: custom.id };
+    var usMap = Solari.Time.getUsHolidaysMap ? Solari.Time.getUsHolidaysMap(y) : {};
+    if (usMap[dateKey]) return { dateKey: dateKey, name: usMap[dateKey], type: 'US Holiday', isCustom: false };
+    return null;
+  }
+
+  function addCustomHoliday(payload) {
+    if (!isManagerOrUp()) {
+      return { ok: false, error: 'Only Managers and up can record holidays.' };
+    }
+    var dateKey = String((payload && payload.dateKey) || '').trim();
+    var name = String((payload && payload.name) || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || !name) {
+      return { ok: false, error: 'Valid YYYY-MM-DD date and holiday name are required.' };
+    }
+    var s = getState();
+    s.customHolidays = s.customHolidays || [];
+    var existing = s.customHolidays.find(function (h) { return h && h.dateKey === dateKey; });
+    var actor = getActiveEmployee();
+    if (existing) {
+      existing.name = name;
+      existing.type = String((payload && payload.type) || existing.type || 'Company Holiday');
+      existing.updatedAt = nowMs();
+      emitAction('updateHoliday', dateKey + ' · ' + name);
+      notifyListeners();
+      if (isCloudSyncEnabled()) pushStateToCloud();
+      return { ok: true, holiday: existing };
+    }
+    var item = {
+      id: uid('hol'),
+      dateKey: dateKey,
+      name: name,
+      type: String((payload && payload.type) || 'Company Holiday'),
+      addedBy: actor ? actor.name : 'Manager',
+      createdAt: nowMs()
+    };
+    s.customHolidays.push(item);
+    s.customHolidays.sort(function (a, b) { return String(a.dateKey).localeCompare(String(b.dateKey)); });
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: actor ? actor.id : '',
+      action: 'Holiday Recorded (Schedule Blocked)',
+      detail: dateKey + ' — ' + name + ' (' + item.type + ')',
+      actor: actor ? actor.name : 'Manager',
+      at: nowMs()
+    });
+    emitAction('addHoliday', dateKey + ' · ' + name);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, holiday: item };
+  }
+
+  function deleteCustomHoliday(holidayId) {
+    if (!isManagerOrUp()) {
+      return { ok: false, error: 'Only Managers and up can remove holidays.' };
+    }
+    var s = getState();
+    s.customHolidays = s.customHolidays || [];
+    var idx = s.customHolidays.findIndex(function (h) { return h && h.id === holidayId; });
+    if (idx === -1) return { ok: false, error: 'Holiday record not found.' };
+    var removed = s.customHolidays.splice(idx, 1)[0];
+    s.deletedHolidayIds = s.deletedHolidayIds || [];
+    if (removed && removed.id && s.deletedHolidayIds.indexOf(removed.id) === -1) {
+      s.deletedHolidayIds.push(removed.id);
+    }
+    emitAction('deleteHoliday', removed ? removed.dateKey : holidayId);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true };
+  }
+
   function addScheduleShift(payload) {
+    var hol = getHolidayForDate(payload && payload.dateKey);
+    if (hol) {
+      return {
+        ok: false,
+        blockedByHoliday: true,
+        holiday: hol,
+        error: 'Schedule blocked: ' + payload.dateKey + ' is a recorded holiday (' + hol.name + ').'
+      };
+    }
     var s = getState();
     s.schedules = s.schedules || [];
     var item = {
@@ -1804,12 +2008,19 @@
     var baseKey = payload.dateKey;
     var count = mode === 'daily' ? 1 : (mode === 'weekly' ? 5 : 20);
     var created = [];
+    var blockedDates = [];
     var cursor = 0;
     var added = 0;
     while (added < count && cursor < 40) {
       var dk = Solari.Time.shiftDateKey(baseKey, cursor);
       cursor++;
       if (mode !== 'daily' && Solari.Time.isWeekendDateKey(dk)) continue;
+      var hol = getHolidayForDate(dk);
+      if (hol) {
+        blockedDates.push({ dateKey: dk, name: hol.name });
+        if (mode === 'daily') break;
+        continue;
+      }
       var s = getState();
       s.schedules = s.schedules || [];
       var item = {
@@ -1830,6 +2041,7 @@
       created.push(item);
       added++;
     }
+    created.blockedHolidayDates = blockedDates;
     emitAction('addScheduleBatch', mode + ' · ' + created.length + ' shifts');
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
@@ -1839,6 +2051,12 @@
   function updateScheduleShift(scheduleId, patch) {
     if (!isManagerOrUp()) {
       return { ok: false, error: 'Only Managers and up can edit schedules.' };
+    }
+    if (patch && patch.dateKey) {
+      var hol = getHolidayForDate(patch.dateKey);
+      if (hol) {
+        return { ok: false, blockedByHoliday: true, error: 'Schedule blocked: ' + patch.dateKey + ' is a recorded holiday (' + hol.name + ').' };
+      }
     }
     var s = getState();
     var item = (s.schedules || []).find(function (sc) { return sc.id === scheduleId; });
@@ -1863,6 +2081,10 @@
     if (!isSupervisorOrUp()) {
       return { ok: false, error: 'Only Supervisors and up can move scheduled shifts.' };
     }
+    var hol = getHolidayForDate(targetDateKey);
+    if (hol) {
+      return { ok: false, blockedByHoliday: true, error: 'Schedule blocked: ' + targetDateKey + ' is a recorded holiday (' + hol.name + ').' };
+    }
     var s = getState();
     var item = (s.schedules || []).find(function (sc) { return sc.id === scheduleId; });
     if (!item || !targetDateKey) return { ok: false, error: 'Schedule entry or target date missing.' };
@@ -1877,6 +2099,10 @@
   function copyPasteScheduleEntry(sourceScheduleId, targetDateKey, targetEmpId) {
     if (!isSupervisorOrUp()) {
       return { ok: false, error: 'Only Supervisors and up can paste scheduled shifts.' };
+    }
+    var hol = getHolidayForDate(targetDateKey);
+    if (hol) {
+      return { ok: false, blockedByHoliday: true, error: 'Schedule blocked: ' + targetDateKey + ' is a recorded holiday (' + hol.name + ').' };
     }
     var s = getState();
     var src = (s.schedules || []).find(function (sc) { return sc.id === sourceScheduleId; });
@@ -3918,6 +4144,8 @@
       crmDeals: s.crmDeals || [],
       workorders: s.workorders || [],
       notifications: s.notifications || [],
+      customHolidays: s.customHolidays || [],
+      deletedHolidayIds: s.deletedHolidayIds || [],
       customWorkflows: s.customWorkflows || [],
       customClients: s.customClients || [],
       workflowOverrides: s.workflowOverrides || {},
@@ -3977,6 +4205,24 @@
         return pendingDeletedScheduleIds.indexOf(sc.id) === -1;
       });
     }
+    var localShiftById = {};
+    (current.shifts || []).forEach(function (sh) {
+      if (sh && sh.id) localShiftById[sh.id] = sh;
+    });
+    normalized.shifts = (normalized.shifts || []).map(function (rSh) {
+      var lSh = rSh && localShiftById[rSh.id];
+      if (!lSh) return rSh;
+      if (dirtyShiftIds[lSh.id] || ((Number(lSh.updatedAt) || 0) > (Number(rSh.updatedAt) || 0))) {
+        return lSh;
+      }
+      return rSh;
+    });
+    (current.shifts || []).forEach(function (lSh) {
+      if (!lSh || !lSh.id) return;
+      if (dirtyShiftIds[lSh.id] && !normalized.shifts.some(function (r) { return r && r.id === lSh.id; })) {
+        normalized.shifts.unshift(lSh);
+      }
+    });
     var sig = buildRemoteSignature(normalized);
 
     if (!opts.forceRender && sig === lastRemoteSignature) {
@@ -4129,6 +4375,7 @@
     var deletedCopy = pendingDeletedEmployeeIds.slice();
     var deletedShiftCopy = pendingDeletedShiftIds.slice();
     var deletedScheduleCopy = pendingDeletedScheduleIds.slice();
+    var dirtyStampSnapshot = Object.assign({}, dirtyShiftIds);
     var currentState = getState();
     var activeEmp = getActiveEmployee();
     return cloudFetchJson('/api/state', 'PUT', {
@@ -4136,8 +4383,14 @@
       deletedEmployeeIds: deletedCopy,
       deletedShiftIds: deletedShiftCopy,
       deletedScheduleIds: deletedScheduleCopy,
+      dirtyShiftIds: Object.keys(dirtyStampSnapshot),
       state: currentState
     }).then(function (res) {
+      Object.keys(dirtyStampSnapshot).forEach(function (sid) {
+        if (dirtyShiftIds[sid] === dirtyStampSnapshot[sid]) {
+          delete dirtyShiftIds[sid];
+        }
+      });
       if (deletedCopy.length) {
         pendingDeletedEmployeeIds = pendingDeletedEmployeeIds.filter(function (id) {
           return deletedCopy.indexOf(id) === -1;
@@ -4307,8 +4560,103 @@
     });
   }
 
+  var lastExecLogStamp = {};
+  var execSessionOptOutMap = {};
+
+  function isExecutiveOptOutEligible(emp) {
+    var target = emp || getActiveEmployee();
+    if (!target) return false;
+    var s = getState();
+    var roles = (s.rolePreview && getActiveEmployee() && target.id === getActiveEmployee().id)
+      ? [s.rolePreview]
+      : (Array.isArray(target.roles) && target.roles.length ? target.roles : [target.role]);
+    return roles.some(function (r) {
+      return r === 'Executive' || r === 'CEO';
+    });
+  }
+
+  function isExecutiveClockInOptedOut(empId) {
+    var targetId = empId || (getActiveEmployee() && getActiveEmployee().id) || '';
+    if (!targetId) return false;
+    if (execSessionOptOutMap[targetId]) return true;
+    try {
+      return Boolean(global.localStorage && global.localStorage.getItem('solari_exec_skip_clockin_' + targetId) === 'true');
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function setExecutiveClockInOptOut(optOut, persist) {
+    var active = getActiveEmployee();
+    if (!active) return false;
+    execSessionOptOutMap[active.id] = Boolean(optOut);
+    if (persist) {
+      try {
+        if (global.localStorage) {
+          global.localStorage.setItem('solari_exec_skip_clockin_' + active.id, optOut ? 'true' : 'false');
+        }
+      } catch (e) {}
+    } else if (!optOut) {
+      try {
+        if (global.localStorage) {
+          global.localStorage.removeItem('solari_exec_skip_clockin_' + active.id);
+        }
+      } catch (e) {}
+    }
+    return Boolean(optOut);
+  }
+
+  function logExecutiveActivity(action, detail) {
+    var s = getState();
+    var active = getActiveEmployee();
+    if (!active) return null;
+    var cleanAct = String(action || 'App Usage').trim();
+    var cleanDet = String(detail || '').trim();
+    var dedupeKey = active.id + '::' + cleanAct + '::' + cleanDet;
+    var ts = nowMs();
+    if (lastExecLogStamp[dedupeKey] && (ts - lastExecLogStamp[dedupeKey]) < 15000) {
+      return null;
+    }
+    lastExecLogStamp[dedupeKey] = ts;
+    var entry = {
+      id: uid('exlog'),
+      employeeId: active.id,
+      employeeName: active.name,
+      role: getPrimaryEffectiveRole(),
+      action: cleanAct,
+      detail: cleanDet,
+      view: (Solari.UI && typeof Solari.UI.getView === 'function') ? Solari.UI.getView() : '',
+      at: ts
+    };
+    s.executiveActivityLogs = s.executiveActivityLogs || [];
+    s.executiveActivityLogs.unshift(entry);
+    if (s.executiveActivityLogs.length > 300) s.executiveActivityLogs.length = 300;
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: active.id,
+      action: 'Executive Usage: ' + cleanAct,
+      detail: cleanDet || ('Viewed ' + (entry.view || 'ERP')),
+      actor: active.name + ' (' + entry.role + ')',
+      at: ts
+    });
+    if (s.auditTrail.length > 250) s.auditTrail.length = 250;
+    save();
+    if (isCloudSyncEnabled()) scheduleCloudPush();
+    return entry;
+  }
+
   Solari.Store = {
     load: load,
+    getScheduledAutoClockOutMs: getScheduledAutoClockOutMs,
+    getAllHolidaysMap: getAllHolidaysMap,
+    getHolidayForDate: getHolidayForDate,
+    addCustomHoliday: addCustomHoliday,
+    deleteCustomHoliday: deleteCustomHoliday,
+    isExecutiveOptOutEligible: isExecutiveOptOutEligible,
+    isExecutiveClockInOptedOut: isExecutiveClockInOptedOut,
+    setExecutiveClockInOptOut: setExecutiveClockInOptOut,
+    logExecutiveActivity: logExecutiveActivity,
     save: save,
     subscribe: subscribe,
     onAction: onAction,

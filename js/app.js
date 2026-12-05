@@ -149,6 +149,14 @@
           '<input id="ci-note" class="input" type="text" placeholder="Optional work summary or queue..." />' +
         '</div>' +
 
+        ((Solari.Store.isExecutiveOptOutEligible && Solari.Store.isExecutiveOptOutEligible(emp) && !openShift)
+          ? '<div style="padding:10px 12px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); display:flex; flex-direction:column; gap:8px;">' +
+              '<div style="font-size:12px; font-weight:600; color:var(--text);">Executive Option: Work Without Clocking In</div>' +
+              '<label class="checkbox-pill" style="align-self:flex-start; font-size:12px;"><input id="ci-exec-remember" type="checkbox" ' + (Solari.Store.isExecutiveClockInOptedOut && Solari.Store.isExecutiveClockInOptedOut(emp.id) ? 'checked' : '') + ' /><span>Remember my preference (log app usage instead of clock-in)</span></label>' +
+              '<button type="button" class="btn btn-secondary btn-sm" id="ci-exec-skip">Continue Without Clocking In (Log Usage Only)</button>' +
+            '</div>'
+          : '') +
+
         '<div class="modal-actions" style="justify-content:center;">' +
           (blocking && Solari.Auth && Solari.Auth.isAuthRequired() ? '<button type="button" class="btn btn-secondary" id="ci-signout">Sign Out</button>' : '') +
           (!blocking ? '<button type="button" class="btn btn-secondary" id="ci-cancel">Cancel</button>' : '') +
@@ -207,6 +215,16 @@
     if (signOutCtxBtn) {
       signOutCtxBtn.addEventListener('click', function () {
         if (Solari.Auth && typeof Solari.Auth.signOut === 'function') Solari.Auth.signOut();
+      });
+    }
+    var execSkipBtn = document.getElementById('ci-exec-skip');
+    if (execSkipBtn) {
+      execSkipBtn.addEventListener('click', function () {
+        var rem = Boolean((document.getElementById('ci-exec-remember') || {}).checked);
+        if (Solari.Store.setExecutiveClockInOptOut) Solari.Store.setExecutiveClockInOptOut(true, rem);
+        if (Solari.Store.logExecutiveActivity) Solari.Store.logExecutiveActivity('Executive Session', 'Continued into ERP without clocking in (usage logging active)');
+        Solari.UI.closeModal();
+        Solari.UI.showToast('Executive access granted — app usage recorded in Activity Logs.');
       });
     }
 
@@ -296,6 +314,13 @@
     if (!Solari.Auth || !Solari.Auth.isAuthRequired()) return false;
     var emp = Solari.Store.getActiveEmployee();
     if (!emp) return false;
+    if (Solari.Store.isExecutiveOptOutEligible && Solari.Store.isExecutiveOptOutEligible(emp) &&
+        Solari.Store.isExecutiveClockInOptedOut && Solari.Store.isExecutiveClockInOptedOut(emp.id)) {
+      if (Solari.Store.logExecutiveActivity) {
+        Solari.Store.logExecutiveActivity('Executive Login', 'Entered ERP without clock-in (opt-out preference active)');
+      }
+      return false;
+    }
     var openShift = Solari.Store.getOpenShift(emp.id);
     if (!openShift) {
       openClockInModal({ blocking: true });
@@ -398,6 +423,60 @@
       }
     });
     document.getElementById('cp-done').addEventListener('click', Solari.UI.closeModal);
+  }
+
+  function openHolidayModal() {
+    if (!Solari.Store.isManagerOrUp()) {
+      return Solari.UI.showToast('Only Managers and up can record or delete holidays.');
+    }
+    var state = Solari.Store.getState();
+    var todayKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
+    var escH = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    var customList = (state.customHolidays || []).map(function (h) {
+      return '<tr>' +
+        '<td class="tabular"><strong>' + escH(h.dateKey) + '</strong></td>' +
+        '<td>' + escH(h.name) + '</td>' +
+        '<td>' + escH(h.type || 'Company Holiday') + '</td>' +
+        '<td>' + escH(h.addedBy || 'Manager') + '</td>' +
+        '<td><button type="button" class="btn btn-danger btn-xs" data-action="delete-custom-holiday" data-hol-id="' + escH(h.id) + '">Remove</button></td>' +
+      '</tr>';
+    }).join('');
+    Solari.UI.openModal(
+      'Manage Holidays (Blocks Scheduling)',
+      '<div style="display:flex; flex-direction:column; gap:14px;">' +
+        '<form id="form-add-holiday" style="display:flex; flex-direction:column; gap:10px; padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-subtle);">' +
+          '<div style="font-weight:700; font-size:13px;">Add Holiday (Schedule Blocked Automatically)</div>' +
+          '<div class="grid-3">' +
+            '<div class="form-group"><label class="form-label" for="hol-date">Holiday Date</label><input id="hol-date" class="input" type="date" value="' + todayKey + '" required /></div>' +
+            '<div class="form-group"><label class="form-label" for="hol-name">Holiday Name</label><input id="hol-name" class="input" type="text" placeholder="e.g. Bonifacio Day / Company Day" required /></div>' +
+            '<div class="form-group"><label class="form-label" for="hol-type">Type</label><select id="hol-type" class="select"><option>Company Holiday</option><option>PH Holiday</option><option>US Holiday</option></select></div>' +
+          '</div>' +
+          '<div style="display:flex; justify-content:flex-end;"><button type="submit" class="btn btn-primary btn-sm">+ Record Holiday</button></div>' +
+        '</form>' +
+        '<div>' +
+          '<div class="field-label" style="margin-bottom:6px;">Custom Recorded Holidays (' + (state.customHolidays || []).length + ' + US Federal Holidays)</div>' +
+          '<div class="table-wrap" style="max-height:220px; overflow-y:auto;"><table><thead><tr><th>Date</th><th>Holiday</th><th>Type</th><th>Added By</th><th>Action</th></tr></thead><tbody>' +
+            (customList || '<tr><td colspan="5" class="empty-state">No custom holidays recorded yet. US Federal Holidays are blocked automatically.</td></tr>') +
+          '</tbody></table></div>' +
+        '</div>' +
+        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="hol-close">Done</button></div>' +
+      '</div>'
+    );
+    document.getElementById('hol-close').addEventListener('click', Solari.UI.closeModal);
+    document.getElementById('form-add-holiday').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var res = Solari.Store.addCustomHoliday({
+        dateKey: document.getElementById('hol-date').value,
+        name: document.getElementById('hol-name').value,
+        type: document.getElementById('hol-type').value
+      });
+      if (res && res.ok) {
+        Solari.UI.showToast('Recorded holiday ' + res.holiday.dateKey + ' (' + res.holiday.name + '). Scheduling is now blocked on this date.');
+        openHolidayModal();
+      } else {
+        Solari.UI.showToast((res && res.error) || 'Could not record holiday.');
+      }
+    });
   }
 
   function openManualShiftModal() {
@@ -862,14 +941,21 @@
         workflow: document.getElementById('sc-wf').value
       });
       Solari.UI.closeModal();
-      Solari.UI.showToast('Added ' + created.length + ' ' + schedMode + (flexChk.checked ? ' flexible' : '') + ' schedule record(s).');
+      var blockedList = created && created.blockedHolidayDates ? created.blockedHolidayDates : [];
+      if (created.length === 0 && blockedList.length) {
+        Solari.UI.showToast('Schedule blocked: ' + blockedList[0].dateKey + ' is a recorded holiday (' + blockedList[0].name + ').');
+      } else if (blockedList.length) {
+        Solari.UI.showToast('Added ' + created.length + ' schedule(s). Skipped ' + blockedList.length + ' holiday date(s): ' + blockedList.map(function (b) { return b.dateKey; }).join(', ') + '.');
+      } else {
+        Solari.UI.showToast('Added ' + created.length + ' ' + schedMode + (flexChk.checked ? ' flexible' : '') + ' schedule record(s).');
+      }
     });
   }
 
   function openAnnouncementModal(editAnnId) {
     var state = Solari.Store.getState();
     var existing = editAnnId ? (state.announcements || []).find(function (a) { return a.id === editAnnId; }) : null;
-    var cats = ['ERP Releases', 'Memos', 'General Announcement', 'Message from the CEO'];
+    var cats = ['General Announcement', 'Memos', 'ERP Releases', 'Message from Executive'];
     var activeCat = existing
       ? (Solari.Views.Home && Solari.Views.Home.normalizeBoard ? Solari.Views.Home.normalizeBoard(existing.category) : existing.category)
       : (Solari.Views.Home && Solari.Views.Home.getAnnouncementBoard && Solari.Views.Home.getAnnouncementBoard() !== 'All'
@@ -2646,6 +2732,12 @@
     } else if (action === 'swap-decline') {
       Solari.Store.updateScheduleSwapStatus(target.dataset.swapId, 'Declined');
       Solari.UI.showToast('Schedule swap / coverage declined.');
+    } else if (action === 'open-holiday-modal') {
+      openHolidayModal();
+    } else if (action === 'delete-custom-holiday') {
+      var delHolRes = Solari.Store.deleteCustomHoliday(target.dataset.holId);
+      Solari.UI.showToast(delHolRes && delHolRes.ok ? 'Removed custom holiday.' : ((delHolRes && delHolRes.error) || 'Remove failed.'));
+      if (document.getElementById('form-add-holiday')) openHolidayModal();
     } else if (action === 'open-schedule-modal') {
       openScheduleModal();
     } else if (action === 'open-edit-schedule-modal') {

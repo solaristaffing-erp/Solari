@@ -3,7 +3,7 @@
 
   var Solari = (global.Solari = global.Solari || {});
   var selectedDateKey = null;
-  var ANNOUNCEMENT_BOARDS = ['ERP Releases', 'Memos', 'General Announcement', 'Message from the CEO'];
+  var ANNOUNCEMENT_BOARDS = ['General Announcement', 'Memos', 'ERP Releases', 'Message from Executive'];
   var selectedAnnBoard = 'All';
 
   function normalizeAnnouncementBoard(cat) {
@@ -11,14 +11,14 @@
     var lc = raw.toLowerCase();
     if (lc === 'erp releases' || lc.indexOf('release') !== -1) return 'ERP Releases';
     if (lc === 'memos' || lc === 'memo' || lc.indexOf('policy') !== -1 || lc.indexOf('compliance') !== -1 || lc.indexOf('operations') !== -1 || lc === 'hr & compliance' || lc === 'wfm policy' || lc === 'client operations') return 'Memos';
-    if (lc === 'message from the ceo' || lc.indexOf('ceo') !== -1 || lc.indexOf('executive') !== -1) return 'Message from the CEO';
+    if (lc === 'message from executive' || lc === 'message from the ceo' || lc.indexOf('ceo') !== -1 || lc.indexOf('executive') !== -1) return 'Message from Executive';
     return 'General Announcement';
   }
 
   function boardPillClass(board) {
     if (board === 'ERP Releases') return 'status-billable';
     if (board === 'Memos') return 'status-break';
-    if (board === 'Message from the CEO') return 'status-pto';
+    if (board === 'Message from Executive') return 'status-pto';
     return 'status-in';
   }
 
