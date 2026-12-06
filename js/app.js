@@ -3107,6 +3107,86 @@
     } else if (action === 'chat-toggle-pin') {
       var pinnedMsg = Solari.Store.toggleChatPin(target.dataset.msgId);
       if (pinnedMsg) Solari.UI.showToast(pinnedMsg.isPinned ? 'Message pinned.' : 'Message unpinned.');
+    } else if (action === 'chat-edit-msg') {
+      var editMsgId = target.dataset.msgId;
+      var editMsgObj = (Solari.Store.getState().chatMessages || []).find(function (m) { return m && m.id === editMsgId; });
+      if (!editMsgObj) return Solari.UI.showToast('Message not found.');
+      var escEdit = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+      Solari.UI.openModal(
+        'Edit Chat Message',
+        '<form id="form-chat-edit-msg" class="form-stack">' +
+          '<div class="form-group">' +
+            '<label class="form-label" for="chat-edit-text">Message Text</label>' +
+            '<textarea id="chat-edit-text" class="input" rows="3" required>' + escEdit(editMsgObj.text) + '</textarea>' +
+          '</div>' +
+          '<div class="modal-actions">' +
+            '<button type="button" class="btn btn-secondary" id="chat-edit-cancel">Cancel</button>' +
+            '<button type="submit" class="btn btn-primary">Save Edit</button>' +
+          '</div>' +
+        '</form>'
+      );
+      document.getElementById('chat-edit-cancel').addEventListener('click', Solari.UI.closeModal);
+      document.getElementById('form-chat-edit-msg').addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var nextText = document.getElementById('chat-edit-text').value;
+        var edited = Solari.Store.editChatMessage(editMsgId, nextText);
+        Solari.UI.closeModal();
+        Solari.UI.showToast(edited ? 'Message updated.' : 'Could not edit message.');
+      });
+    } else if (action === 'chat-load-older') {
+      var olderCh = target.dataset.channel || 'general';
+      var chMsgs = (Solari.Store.getState().chatMessages || []).filter(function (m) { return m && m.channel === olderCh; });
+      var oldestMs = chMsgs.reduce(function (minVal, m) {
+        var t = Number(m.at) || 0;
+        return (!minVal || (t && t < minVal)) ? t : minVal;
+      }, 0);
+      if (Solari.ChatRealtime && Solari.ChatRealtime.loadOlderMessages) {
+        Solari.ChatRealtime.loadOlderMessages(olderCh, oldestMs, 100).then(function (res) {
+          if (res && res.offline) {
+            Solari.UI.showToast('Local sandbox mode — D1 archive pagination activates on hosted Production.');
+          } else {
+            var cnt = (res && Array.isArray(res.messages)) ? res.messages.length : 0;
+            Solari.UI.showToast(cnt ? ('Loaded ' + cnt + ' older message(s) from D1.') : 'No older messages in D1 archive.');
+          }
+        });
+      }
+    } else if (action === 'chat-search-d1') {
+      var d1Ch = target.dataset.channel || 'ALL';
+      Solari.UI.openModal(
+        'Search Unlimited Chat History (D1 FTS5)',
+        '<form id="form-chat-d1-search" class="form-stack">' +
+          '<div class="form-group">' +
+            '<label class="form-label" for="chat-d1-query">Search Keyword / Name / Phrase</label>' +
+            '<input id="chat-d1-query" class="input" type="text" placeholder="e.g., iPermit, Shift, Invoice..." required autofocus />' +
+          '</div>' +
+          '<div class="form-group">' +
+            '<label class="form-label" for="chat-d1-scope">Scope</label>' +
+            '<select id="chat-d1-scope" class="select">' +
+              '<option value="ALL">All Accessible Channels &amp; DMs</option>' +
+              '<option value="' + d1Ch + '" selected>Current Channel (' + d1Ch + ')</option>' +
+            '</select>' +
+          '</div>' +
+          '<div class="modal-actions">' +
+            '<button type="button" class="btn btn-secondary" id="chat-d1-cancel">Cancel</button>' +
+            '<button type="submit" class="btn btn-primary">Search D1 Archive</button>' +
+          '</div>' +
+        '</form>'
+      );
+      document.getElementById('chat-d1-cancel').addEventListener('click', Solari.UI.closeModal);
+      document.getElementById('form-chat-d1-search').addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var q = document.getElementById('chat-d1-query').value;
+        var sc = document.getElementById('chat-d1-scope').value;
+        Solari.UI.closeModal();
+        if (Solari.ChatRealtime && Solari.ChatRealtime.searchHistory) {
+          Solari.ChatRealtime.searchHistory(q, sc);
+        }
+      });
+    } else if (action === 'chat-clear-d1-search') {
+      if (Solari.ChatRealtime && Solari.ChatRealtime.clearD1Search) {
+        Solari.ChatRealtime.clearD1Search();
+        Solari.UI.renderAll();
+      }
     } else if (action === 'chat-delete-msg') {
       if (Solari.Store.deleteChatMessage(target.dataset.msgId)) {
         Solari.UI.showToast('Message deleted.');
@@ -3950,6 +4030,10 @@
       } else if (t.id === 'chat-msg-input' || t.id === 'chat-thread-input') {
         chatMentionActiveIdx = 0;
         renderChatMentionMenu(t);
+        if (t.value && Solari.ChatRealtime && Solari.ChatRealtime.sendTyping) {
+          var typCh = (t.form && t.form.dataset && t.form.dataset.channel) || 'general';
+          Solari.ChatRealtime.sendTyping(typCh);
+        }
       } else if (t.id === 'chat-search-input') {
         preserveInputFocus('chat-search-input', function (v) {
           Solari.Views.Employees.setChatSearch(v);

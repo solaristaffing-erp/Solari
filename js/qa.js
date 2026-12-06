@@ -1218,6 +1218,58 @@
       check('Wave 12 (Auto ERP Releases, Schedule Auto Clock-Out, Holiday Block & CRUD, Exec Opt-Out & Shift Sync Guard) passes',
         Boolean(relCatalogOk && holAddRes && holAddRes.ok && holBlockRes && holBlockRes.blockedByHoliday && holFedBlockRes && holFedBlockRes.blockedByHoliday && dragHolBlockRes && dragHolBlockRes.blockedByHoliday && schedAutoOutOk && shiftSyncGuardOk && execEligibleOk && execSkipGateOk && execLogEntry),
         'rel=' + relCatalogOk + ',holBlk=' + Boolean(holBlockRes && holBlockRes.blockedByHoliday && holFedBlockRes && holFedBlockRes.blockedByHoliday) + ',schedOut=' + schedAutoOutOk + ',syncGuard=' + shiftSyncGuardOk + ',execLog=' + Boolean(execLogEntry));
+
+      // Wave 13 Prod checks: Phase 1 Real-Time WebSocket + D1 Unlimited History Engine
+      var rtApiOk = Boolean(
+        Solari.ChatRealtime &&
+        typeof Solari.ChatRealtime.connect === 'function' &&
+        typeof Solari.ChatRealtime.loadOlderMessages === 'function' &&
+        typeof Solari.ChatRealtime.searchHistory === 'function' &&
+        typeof Solari.ChatRealtime.handleSimulatedEvent === 'function' &&
+        Solari.Store && typeof Solari.Store.editChatMessage === 'function' &&
+        typeof Solari.Store.prependChatHistory === 'function'
+      );
+      Solari.Views.Employees.selectChatChannel('general');
+      Solari.UI.setView('emp-chat');
+      var w13Emp = Solari.Store.getActiveEmployee();
+      var peerW13 = (Solari.Store.getState().employees || []).find(function (e) { return e && e.id !== w13Emp.id; }) || { id: 'emp-peer-w13', name: 'Teammate Peer', initials: 'TP' };
+      Solari.ChatRealtime.handleSimulatedEvent({ type: 'chat:presence', payload: { onlineUserIds: [w13Emp.id, peerW13.id] } });
+      var presenceOk = Boolean(Solari.ChatRealtime.isOnlineUser(peerW13.id));
+      Solari.ChatRealtime.handleSimulatedEvent({ type: 'chat:typing', payload: { channel: 'general', userId: peerW13.id, userName: peerW13.name } });
+      var typingOk = Solari.ChatRealtime.getTypingNames('general').indexOf(peerW13.name) !== -1;
+
+      var rtMsgId = 'msg-rt-prod-live';
+      Solari.ChatRealtime.handleSimulatedEvent({
+        type: 'chat:message',
+        payload: {
+          message: {
+            id: rtMsgId, channel: 'general', fromId: peerW13.id, fromName: peerW13.name, fromInitials: peerW13.initials || 'TP',
+            text: 'Prod Phase 1 WS live message @' + w13Emp.name, mentionedIds: [w13Emp.id], reactions: [], isPinned: false, source: 'solari', at: Date.now()
+          }
+        }
+      });
+      var mySent = Solari.Store.sendChatMessage({ channel: 'general', text: 'Original Prod Phase 1 text' });
+      var editedRes = mySent ? Solari.Store.editChatMessage(mySent.id, 'Edited Prod Phase 1 text') : null;
+      var olderCnt = Solari.Store.prependChatHistory([{
+        id: 'msg-d1-prod-arch-1', channel: 'general', fromId: peerW13.id, fromName: peerW13.name, fromInitials: 'TP',
+        text: 'Archived Prod D1 message', reactions: [], isPinned: false, source: 'solari', at: Date.now() - 86400000 * 30
+      }]);
+      Solari.UI.renderAll();
+      var chatPhase1Html = document.getElementById('main-content').innerHTML;
+      Solari.ChatRealtime.handleSimulatedEvent({ type: 'chat:delete', payload: { messageId: rtMsgId } });
+      var deletedViaWs = !(Solari.Store.getState().chatMessages || []).some(function (m) { return m && m.id === rtMsgId; });
+      if (mySent) Solari.Store.deleteChatMessage(mySent.id);
+      if (Solari.Store.applyRealtimeChatDelete) Solari.Store.applyRealtimeChatDelete('msg-d1-prod-arch-1');
+      check('Wave 13 Prod (Phase 1 WebSocket Events, Typing, Presence, Edit & D1 Archive UI) passes',
+        Boolean(
+          rtApiOk && presenceOk && typingOk && editedRes && editedRes.editedAt && olderCnt === 1 && deletedViaWs &&
+          chatPhase1Html.indexOf('Edited Prod Phase 1 text') !== -1 &&
+          chatPhase1Html.indexOf('(edited)') !== -1 &&
+          chatPhase1Html.indexOf('chat-load-older') !== -1 &&
+          chatPhase1Html.indexOf('chat-typing-bar') !== -1 &&
+          chatPhase1Html.indexOf('chat-search-d1') !== -1
+        ),
+        'api=' + rtApiOk + ',pres=' + presenceOk + ',typ=' + typingOk + ',edit=' + Boolean(editedRes && editedRes.editedAt) + ',older=' + olderCnt + ',delWs=' + deletedViaWs);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

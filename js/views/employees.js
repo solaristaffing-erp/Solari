@@ -982,7 +982,8 @@
             '<button type="button" class="chat-act-btn' + (m.isPinned ? ' active' : '') + '" title="' + (m.isPinned ? 'Unpin' : 'Pin message') + '" data-action="chat-toggle-pin" data-msg-id="' + esc(m.id) + '">📌</button>'
           : '') +
         (canDelete
-          ? '<button type="button" class="chat-act-btn danger" title="Delete message" data-action="chat-delete-msg" data-msg-id="' + esc(m.id) + '">✕</button>'
+          ? '<button type="button" class="chat-act-btn" title="Edit message" data-action="chat-edit-msg" data-msg-id="' + esc(m.id) + '">✏️</button>' +
+            '<button type="button" class="chat-act-btn danger" title="Delete message" data-action="chat-delete-msg" data-msg-id="' + esc(m.id) + '">✕</button>'
           : '') +
       '</div>';
 
@@ -996,6 +997,7 @@
             (isMentioningMe ? '<span class="chat-mention-inline-badge">@You</span>' : '') +
             (m.isPinned && !opts.inThread ? '<span class="chat-pin-badge">📌 Pinned</span>' : '') +
             ' · <span class="tabular">' + esc(Solari.Time.formatTimeInZone(m.at || Date.now(), tz, false)) + '</span>' +
+            (m.editedAt ? ' <span class="chat-edited-tag">(edited)</span>' : '') +
           '</div>' +
           '<div class="chat-text">' + formatChatTextHtml(m.text, opts.allEmps) + '</div>' +
           reactionsHtml +
@@ -1100,7 +1102,8 @@
     }).join('');
 
     var peerButtons = allEmps.filter(function (e) { return e.id !== active.id; }).map(function (e) {
-      var isOpen = !!Solari.Store.getOpenShift(e.id);
+      var isWsOnline = Boolean(Solari.ChatRealtime && Solari.ChatRealtime.isOnlineUser && Solari.ChatRealtime.isOnlineUser(e.id));
+      var isOpen = isWsOnline || !!Solari.Store.getOpenShift(e.id);
       var sel = dmPeer && dmPeer.id === e.id;
       var dmKey = 'dm:' + getDmChannelId(active.id, e.id);
       var cnt = msgCountByChannel[dmKey] || 0;
@@ -1204,12 +1207,38 @@
       ? (' data-dm-id="' + esc(dmPeer.id) + '"')
       : (' data-channel="' + esc(activeChannelKey) + '"');
 
+    var wsStatus = (Solari.ChatRealtime && Solari.ChatRealtime.getStatus) ? Solari.ChatRealtime.getStatus() : 'offline';
+    var wsOnlineCnt = (Solari.ChatRealtime && Solari.ChatRealtime.getOnlineCount) ? Solari.ChatRealtime.getOnlineCount() : 0;
+    var wsBadgeCls = wsStatus === 'connected' ? 'is-live' : (wsStatus === 'connecting' ? 'is-connecting' : 'is-offline');
+    var wsBadgeTxt = wsStatus === 'connected'
+      ? ('⚡ Live WS · D1 History' + (wsOnlineCnt ? (' (' + wsOnlineCnt + ' online)') : ''))
+      : (wsStatus === 'connecting' ? '⟳ Connecting Live WS…' : '● Local / Cloud Sync');
+    var wsBadgeHtml = '<span class="chat-ws-badge ' + wsBadgeCls + '">' + esc(wsBadgeTxt) + '</span>';
+    var d1SearchState = (Solari.ChatRealtime && Solari.ChatRealtime.getSearchState) ? Solari.ChatRealtime.getSearchState() : { query: '', results: null, loading: false };
+    var d1SearchBannerHtml = d1SearchState.results
+      ? '<div class="chat-d1-search-bar">' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">' +
+            '<strong>🔍 D1 Archive Results for “' + esc(d1SearchState.query) + '” (' + d1SearchState.results.length + ')</strong>' +
+            '<button type="button" class="btn-ghost btn-xs" data-action="chat-clear-d1-search">✕ Close Search</button>' +
+          '</div>' +
+          (d1SearchState.results.length
+            ? '<div class="chat-d1-results-list">' + d1SearchState.results.slice(0, 12).map(function (hit) {
+                return '<div class="chat-d1-hit"><strong>' + esc(hit.fromName) + '</strong> <span class="muted">(' + esc(hit.channel) + ' · ' + esc(Solari.Time.getDateKeyInZone(hit.at || Date.now(), tz)) + ')</span>: ' + esc(hit.text) + '</div>';
+              }).join('') + '</div>'
+            : '<div class="muted" style="font-size:12px;">No historical messages matched.</div>') +
+        '</div>'
+      : '';
+    var typingNames = (Solari.ChatRealtime && Solari.ChatRealtime.getTypingNames) ? Solari.ChatRealtime.getTypingNames(activeChannelKey) : [];
+    var typingText = typingNames.length ? ('⋯ ' + typingNames.slice(0, 3).join(', ') + (typingNames.length === 1 ? ' is typing…' : ' are typing…')) : '';
+    var loadingOlder = Boolean(Solari.ChatRealtime && Solari.ChatRealtime.isLoadingOlder && Solari.ChatRealtime.isLoadingOlder(activeChannelKey));
+    var hasMoreOlder = !Solari.ChatRealtime || !Solari.ChatRealtime.hasMoreOlder || Solari.ChatRealtime.hasMoreOlder(activeChannelKey);
+
     var headerHtml = isPopout
       ? '<div class="chat-popout-bar">' +
           '<div class="chat-popout-brand">' +
             '<button type="button" class="btn btn-secondary btn-xs chat-mobile-menu-btn" data-action="chat-mobile-sidebar-toggle" title="Channels &amp; Direct Messages">☰</button>' +
             '<div class="chat-msg-avatar" style="width:28px;height:28px;font-size:11px;background:#4f46e5;">S</div>' +
-            '<div><strong>Solari Chat</strong> <span class="status-pill status-in" style="font-size:10px; padding:1px 6px;">' + (isInstalledPwa ? 'Mobile / Standalone' : 'Standalone App') + '</span></div>' +
+            '<div><strong>Solari Chat</strong> ' + wsBadgeHtml + '</div>' +
           '</div>' +
           '<div class="chat-popout-actions">' +
             '<span class="muted chat-popout-user" style="font-size:12px;">' + esc(active.name) + '</span>' +
@@ -1225,8 +1254,8 @@
         '</div>'
       : '<div class="page-header">' +
           '<div>' +
-            '<h1 class="page-title">Employee Management · Internal Chat</h1>' +
-            '<p class="page-subtitle">Real-time team channels, threads, pins, desktop alerts &amp; Slack migration</p>' +
+            '<h1 class="page-title">Employee Management · Internal Chat ' + wsBadgeHtml + '</h1>' +
+            '<p class="page-subtitle">Real-time WebSocket channels, live typing &amp; presence, threads, unlimited D1 archive &amp; Slack migration</p>' +
           '</div>' +
           '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
             (lastImport
@@ -1275,6 +1304,7 @@
             '</div>' +
             '<div class="chat-main-tools">' +
               '<input id="chat-search-input" class="input chat-search-input" type="search" placeholder="Search channel..." value="' + esc(chatUi.search) + '" />' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="chat-search-d1" data-channel="' + esc(activeChannelKey) + '" title="Search full unlimited D1 archive">🔍 D1 Archive</button>' +
               (!dmPeer
                 ? '<button type="button" class="btn btn-secondary btn-xs" data-action="chat-open-members" data-channel="' + esc(activeChannelKey) + '" title="View or add people to #' + esc(activeChannelKey) + '">👥 ' + activeChannelMembers.length + '</button>' +
                   '<button type="button" class="btn btn-secondary btn-xs" data-action="chat-open-members" data-channel="' + esc(activeChannelKey) + '" title="Add users to this channel">+ Add People</button>'
@@ -1283,9 +1313,14 @@
               '<span class="status-pill status-in tabular">' + visibleMessages.length + ' msgs</span>' +
             '</div>' +
           '</div>' +
+          d1SearchBannerHtml +
           '<div id="chat-thread-box" class="chat-thread" data-channel-key="' + esc(activeChannelKey) + '" data-msg-count="' + visibleMessages.length + '">' +
+            (hasMoreOlder
+              ? '<div class="chat-load-older-wrap"><button type="button" class="btn btn-secondary btn-xs" data-action="chat-load-older" data-channel="' + esc(activeChannelKey) + '"' + (loadingOlder ? ' disabled' : '') + '>' + (loadingOlder ? 'Loading history from D1…' : '↑ Load Older History (D1)') + '</button></div>'
+              : '') +
             (msgsHtml || '<div class="empty-state">' + (chatUi.pinsOnly ? 'No pinned messages in ' + esc(activeTitle) + '.' : (searchQ ? 'No messages matched "' + esc(chatUi.search) + '".' : 'No messages in ' + esc(activeTitle) + ' yet. Say hello!')) + '</div>') +
           '</div>' +
+          '<div id="chat-typing-bar" class="chat-typing-bar" data-channel="' + esc(activeChannelKey) + '"' + (typingText ? '' : ' hidden') + '>' + esc(typingText) + '</div>' +
           '<div class="chat-compose-wrap">' +
             '<div id="chat-mention-menu" class="chat-mention-menu" hidden></div>' +
             '<form id="form-emp-chat" class="chat-compose" data-channel="' + esc(activeChannelKey) + '" data-to-id="' + esc(dmPeer ? dmPeer.id : '') + '">' +
