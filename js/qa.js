@@ -1464,6 +1464,58 @@
       check('Wave 14 QA (Sidebar Reporting Position & 4-Tab Production Analytics Suite) passes',
         Boolean(sidebarOrderOk && wsHasRepLink && analyticsTabsOk),
         'navOrder=' + sidebarOrderOk + '(' + idxWsNav + '->' + idxRepNav + '->' + idxWfmNav + '),wsLink=' + wsHasRepLink + ',tabs=' + analyticsTabsOk);
+
+      // Wave 15 checks (QA Only): Phase 1 Real-Time WebSocket + D1 Unlimited History Engine
+      var rtApiOk = Boolean(
+        Solari.ChatRealtime &&
+        typeof Solari.ChatRealtime.connect === 'function' &&
+        typeof Solari.ChatRealtime.loadOlderMessages === 'function' &&
+        typeof Solari.ChatRealtime.searchHistory === 'function' &&
+        typeof Solari.ChatRealtime.handleSimulatedEvent === 'function' &&
+        Solari.Store && typeof Solari.Store.editChatMessage === 'function' &&
+        typeof Solari.Store.prependChatHistory === 'function'
+      );
+      Solari.Views.Employees.selectChatChannel('general');
+      Solari.UI.setView('emp-chat');
+      var w15Emp = Solari.Store.getActiveEmployee();
+      var peerW15 = (Solari.Store.getState().employees || []).find(function (e) { return e && e.id !== w15Emp.id; }) || { id: 'emp-peer-w15', name: 'Teammate Peer', initials: 'TP' };
+      Solari.ChatRealtime.handleSimulatedEvent({ type: 'chat:presence', payload: { onlineUserIds: [w15Emp.id, peerW15.id] } });
+      var presenceOk = Boolean(Solari.ChatRealtime.isOnlineUser(peerW15.id));
+      Solari.ChatRealtime.handleSimulatedEvent({ type: 'chat:typing', payload: { channel: 'general', userId: peerW15.id, userName: peerW15.name } });
+      var typingOk = Solari.ChatRealtime.getTypingNames('general').indexOf(peerW15.name) !== -1;
+
+      var rtMsgId = 'msg-rt-w15-live';
+      Solari.ChatRealtime.handleSimulatedEvent({
+        type: 'chat:message',
+        payload: {
+          message: {
+            id: rtMsgId, channel: 'general', fromId: peerW15.id, fromName: peerW15.name, fromInitials: peerW15.initials || 'TP',
+            text: 'Phase 1 WS live message @' + w15Emp.name, mentionedIds: [w15Emp.id], reactions: [], isPinned: false, source: 'solari', at: Date.now()
+          }
+        }
+      });
+      var mySent = Solari.Store.sendChatMessage({ channel: 'general', text: 'Original Phase 1 text' });
+      var editedRes = mySent ? Solari.Store.editChatMessage(mySent.id, 'Edited Phase 1 text') : null;
+      var olderCnt = Solari.Store.prependChatHistory([{
+        id: 'msg-d1-arch-1', channel: 'general', fromId: peerW15.id, fromName: peerW15.name, fromInitials: 'TP',
+        text: 'Archived 2025 D1 message', reactions: [], isPinned: false, source: 'solari', at: Date.now() - 86400000 * 30
+      }]);
+      Solari.UI.renderAll();
+      var chatPhase1Html = document.getElementById('main-content').innerHTML;
+      Solari.ChatRealtime.handleSimulatedEvent({ type: 'chat:delete', payload: { messageId: rtMsgId } });
+      var deletedViaWs = !(Solari.Store.getState().chatMessages || []).some(function (m) { return m && m.id === rtMsgId; });
+      if (mySent) Solari.Store.deleteChatMessage(mySent.id);
+      if (Solari.Store.applyRealtimeChatDelete) Solari.Store.applyRealtimeChatDelete('msg-d1-arch-1');
+      check('Wave 15 QA (Phase 1 WebSocket Events, Typing, Presence, Edit & D1 Archive UI) passes',
+        Boolean(
+          rtApiOk && presenceOk && typingOk && editedRes && editedRes.editedAt && olderCnt === 1 && deletedViaWs &&
+          chatPhase1Html.indexOf('Edited Phase 1 text') !== -1 &&
+          chatPhase1Html.indexOf('(edited)') !== -1 &&
+          chatPhase1Html.indexOf('chat-load-older') !== -1 &&
+          chatPhase1Html.indexOf('chat-typing-bar') !== -1 &&
+          chatPhase1Html.indexOf('chat-search-d1') !== -1
+        ),
+        'api=' + rtApiOk + ',pres=' + presenceOk + ',typ=' + typingOk + ',edit=' + Boolean(editedRes && editedRes.editedAt) + ',older=' + olderCnt + ',delWs=' + deletedViaWs);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

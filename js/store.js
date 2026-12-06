@@ -3798,6 +3798,9 @@
     if (changed) {
       save();
       broadcastCrossWindowSync('chat-read');
+      if (isCloudSyncEnabled() && Solari.ChatRealtime && Solari.ChatRealtime.markReadRemote) {
+        Solari.ChatRealtime.markReadRemote(channelKey, now);
+      }
     }
   }
 
@@ -4002,6 +4005,9 @@
     emitAction('chat', fromName + ': ' + text.slice(0, 40));
     notifyListeners();
     if (isCloudSyncEnabled()) {
+      if (Solari.ChatRealtime && Solari.ChatRealtime.pushMessage) {
+        Solari.ChatRealtime.pushMessage(msg);
+      }
       if (cloudPushTimer) {
         global.clearTimeout(cloudPushTimer);
         cloudPushTimer = null;
@@ -4055,7 +4061,30 @@
         }
       }
     }
+    msg.editedAt = msg.editedAt || null;
     notifyListeners();
+    if (isCloudSyncEnabled() && Solari.ChatRealtime && Solari.ChatRealtime.mutateMessage) {
+      Solari.ChatRealtime.mutateMessage(msg.id, { action: 'reaction', emoji: cleanEmoji, reactions: msg.reactions });
+    }
+    return msg;
+  }
+
+  function editChatMessage(messageId, newText) {
+    var s = getState();
+    var active = getActiveEmployee();
+    var msg = (s.chatMessages || []).find(function (m) { return m && m.id === messageId; });
+    var cleanText = String(newText || '').trim();
+    if (!msg || !cleanText) return null;
+    if (active && msg.fromId !== active.id && !(typeof isManagerOrUp === 'function' && isManagerOrUp())) {
+      return null;
+    }
+    msg.text = cleanText;
+    msg.editedAt = nowMs();
+    emitAction('chatEdit', 'Edited message in #' + msg.channel);
+    notifyListeners();
+    if (isCloudSyncEnabled() && Solari.ChatRealtime && Solari.ChatRealtime.mutateMessage) {
+      Solari.ChatRealtime.mutateMessage(msg.id, { action: 'edit', text: cleanText, editedAt: msg.editedAt });
+    }
     return msg;
   }
 
@@ -4066,6 +4095,9 @@
     msg.isPinned = !msg.isPinned;
     emitAction('chatPin', (msg.isPinned ? 'Pinned' : 'Unpinned') + ' message in #' + msg.channel);
     notifyListeners();
+    if (isCloudSyncEnabled() && Solari.ChatRealtime && Solari.ChatRealtime.mutateMessage) {
+      Solari.ChatRealtime.mutateMessage(msg.id, { action: 'pin', isPinned: msg.isPinned });
+    }
     return msg;
   }
 
@@ -4080,7 +4112,124 @@
       return m && m.id !== messageId && m.parentId !== messageId;
     });
     notifyListeners();
+    if (isCloudSyncEnabled() && Solari.ChatRealtime && Solari.ChatRealtime.deleteMessageRemote) {
+      Solari.ChatRealtime.deleteMessageRemote(messageId);
+    }
     return true;
+  }
+
+  function applyRealtimeChatMessage(msg) {
+    if (!msg || !msg.id) return false;
+    var s = getState();
+    s.chatMessages = s.chatMessages || [];
+    var existingIdx = s.chatMessages.findIndex(function (m) { return m && m.id === msg.id; });
+    if (existingIdx !== -1) {
+      s.chatMessages[existingIdx] = Object.assign({}, s.chatMessages[existingIdx], msg);
+    } else {
+      s.chatMessages.push(msg);
+      s.chatMessages.sort(function (a, b) { return (Number(a.at) || 0) - (Number(b.at) || 0); });
+    }
+    save();
+    seenNotificationIds = seenNotificationIds || {};
+    var active = getActiveEmployee();
+    if (active && msg.fromId !== active.id) {
+      var isMentioned = Array.isArray(msg.mentionedIds) && msg.mentionedIds.indexOf(active.id) !== -1;
+      var isDmToMe = msg.toId && msg.toId === active.id;
+      if (isMentioned || isDmToMe) {
+        var notifKey = 'rt-' + msg.id;
+        if (!seenNotificationIds[notifKey]) {
+          seenNotificationIds[notifKey] = true;
+          var chLabel = String(msg.channel || '').indexOf('dm:') === 0 ? 'Direct Message' : ('#' + msg.channel);
+          var notif = {
+            id: 'notif-rt-' + msg.id,
+            employeeId: active.id,
+            channel: isMentioned ? 'Team Chat Mention' : 'Team Chat DM',
+            isMention: isMentioned,
+            chatChannel: msg.channel,
+            messageId: msg.id,
+            fromId: msg.fromId,
+            fromName: msg.fromName,
+            title: isMentioned ? (msg.fromName + ' mentioned you in ' + chLabel) : ('Direct Message from ' + msg.fromName),
+            message: String(msg.text || '').slice(0, 180),
+            at: Number(msg.at) || nowMs(),
+            read: false
+          };
+          s.notifications = s.notifications || [];
+          if (!s.notifications.some(function (n) { return n && n.messageId === msg.id && n.employeeId === active.id; })) {
+            s.notifications.unshift(notif);
+          }
+          if (Solari.UI && typeof Solari.UI.showMentionFloat === 'function') {
+            Solari.UI.showMentionFloat(notif);
+          }
+        }
+      }
+    }
+    notifyListeners();
+    return true;
+  }
+
+  function applyRealtimeChatUpdate(msg) {
+    if (!msg || !msg.id) return false;
+    var s = getState();
+    s.chatMessages = s.chatMessages || [];
+    var idx = s.chatMessages.findIndex(function (m) { return m && m.id === msg.id; });
+    if (idx === -1) return false;
+    s.chatMessages[idx] = Object.assign({}, s.chatMessages[idx], msg);
+    save();
+    notifyListeners();
+    return true;
+  }
+
+  function applyRealtimeChatDelete(messageId) {
+    if (!messageId) return false;
+    var s = getState();
+    var before = (s.chatMessages || []).length;
+    s.chatMessages = (s.chatMessages || []).filter(function (m) {
+      return m && m.id !== messageId && m.parentId !== messageId;
+    });
+    if (s.chatMessages.length !== before) {
+      save();
+      notifyListeners();
+      return true;
+    }
+    return false;
+  }
+
+  function applyRealtimeMention(notif) {
+    if (!notif || !notif.id) return false;
+    var s = getState();
+    s.notifications = s.notifications || [];
+    if (!s.notifications.some(function (n) { return n && n.id === notif.id; })) {
+      s.notifications.unshift(notif);
+      save();
+      if (Solari.UI && typeof Solari.UI.showMentionFloat === 'function') {
+        Solari.UI.showMentionFloat(notif);
+      }
+      notifyListeners();
+    }
+    return true;
+  }
+
+  function prependChatHistory(olderMessages) {
+    if (!Array.isArray(olderMessages) || !olderMessages.length) return 0;
+    var s = getState();
+    s.chatMessages = s.chatMessages || [];
+    var existingIds = {};
+    s.chatMessages.forEach(function (m) { if (m && m.id) existingIds[m.id] = true; });
+    var added = 0;
+    olderMessages.forEach(function (m) {
+      if (m && m.id && !existingIds[m.id]) {
+        existingIds[m.id] = true;
+        s.chatMessages.push(m);
+        added++;
+      }
+    });
+    if (added > 0) {
+      s.chatMessages.sort(function (a, b) { return (Number(a.at) || 0) - (Number(b.at) || 0); });
+      save();
+      notifyListeners();
+    }
+    return added;
   }
 
   function importSlackData(payload) {
@@ -4483,6 +4632,15 @@
     return Boolean(typeof cloudTokenProvider === 'function' && (getApiBaseUrl() || typeof global.SOLARI_API_BASE_URL === 'string'));
   }
 
+  function getCloudAuthToken() {
+    if (typeof cloudTokenProvider !== 'function') return Promise.resolve('');
+    try {
+      return Promise.resolve(cloudTokenProvider()).catch(function () { return ''; });
+    } catch (e) {
+      return Promise.resolve('');
+    }
+  }
+
   function configureCloudSync(options) {
     var opts = options || {};
     if (typeof opts.getToken === 'function') {
@@ -4490,6 +4648,9 @@
     }
     if (opts.profile) {
       cloudProfile = opts.profile;
+    }
+    if (isCloudSyncEnabled() && Solari.ChatRealtime && Solari.ChatRealtime.connect) {
+      Solari.ChatRealtime.connect();
     }
   }
 
@@ -5179,8 +5340,15 @@
     triggerTestMentionAlert: triggerTestMentionAlert,
     initCrossWindowSync: initCrossWindowSync,
     toggleChatReaction: toggleChatReaction,
+    editChatMessage: editChatMessage,
     toggleChatPin: toggleChatPin,
     deleteChatMessage: deleteChatMessage,
+    applyRealtimeChatMessage: applyRealtimeChatMessage,
+    applyRealtimeChatUpdate: applyRealtimeChatUpdate,
+    applyRealtimeChatDelete: applyRealtimeChatDelete,
+    applyRealtimeMention: applyRealtimeMention,
+    prependChatHistory: prependChatHistory,
+    getCloudAuthToken: getCloudAuthToken,
     importSlackData: importSlackData,
     callBackendApi: callBackendApi,
     syncAuthenticatedUser: syncAuthenticatedUser,
