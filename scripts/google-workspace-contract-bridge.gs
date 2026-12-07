@@ -4,23 +4,41 @@
  * Generates a styled Google Doc & PDF matching the Formal Contract PDF + DOCX Template 1:1.
  */
 var DEFAULT_FOLDER_NAME = 'Solari Contractor Agreements';
+var SENDER_EMAIL = 'jp@solaristaffing.com';
+var SENDER_NAME = 'JP Zapanta · Solari Staffing Recruitment';
 var COMPANY_CC_EMAILS = ['daryl@solaristaffing.com', 'jp@solaristaffing.com'];
 var LOGO_URL = 'https://qa.solaristaffing.net/assets/solari-logo.png';
 
-function buildCcString(primaryRecipient, extraList) {
-  var exclude = String(primaryRecipient || '').trim().toLowerCase();
+function buildCcString(primaryRecipient, extraList, senderAddress) {
+  var excludePrimary = String(primaryRecipient || '').trim().toLowerCase();
+  var excludeSender = String(senderAddress || '').trim().toLowerCase();
   var seen = {};
   var out = [];
   var pool = (Array.isArray(extraList) && extraList.length ? extraList : COMPANY_CC_EMAILS).concat(COMPANY_CC_EMAILS);
   for (var i = 0; i < pool.length; i++) {
     var em = String(pool[i] || '').trim();
     var low = em.toLowerCase();
-    if (em && low.indexOf('@') !== -1 && low !== exclude && !seen[low]) {
+    if (em && low.indexOf('@') !== -1 && low !== excludePrimary && low !== excludeSender && !seen[low]) {
       seen[low] = true;
       out.push(em);
     }
   }
   return out.join(',');
+}
+
+function applySenderOptions(mailOpts, requestedSender) {
+  var sender = String(requestedSender || SENDER_EMAIL).trim() || SENDER_EMAIL;
+  mailOpts.name = SENDER_NAME;
+  mailOpts.replyTo = sender;
+  try {
+    var activeEmail = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase();
+    var aliases = GmailApp.getAliases ? (GmailApp.getAliases() || []).map(function (a) { return String(a || '').toLowerCase(); }) : [];
+    var targetLc = sender.toLowerCase();
+    if (targetLc && (activeEmail === targetLc || aliases.indexOf(targetLc) !== -1)) {
+      mailOpts.from = sender;
+    }
+  } catch (_aliasErr) {}
+  return mailOpts;
 }
 
 function getOrCreateContractsFolder(explicitFolderId) {
@@ -38,7 +56,7 @@ function doGet() {
   return ContentService.createTextOutput(JSON.stringify({
     ok: true,
     service: 'Solari Contractor Agreement Bridge',
-    supportsEodEmail: true,
+    senderEmail: SENDER_EMAIL,
     folder: DEFAULT_FOLDER_NAME
   })).setMimeType(ContentService.MimeType.JSON);
 }
@@ -119,26 +137,13 @@ function doPost(e) {
   try {
     var payload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     if (String(payload.actionMode || '') === 'eod_report_email') {
-      var recips = Array.isArray(payload.recipients) ? payload.recipients : String(payload.recipients || '').split(/[,;\n]+/);
-      var cleanRecips = [];
-      for (var ri = 0; ri < recips.length; ri++) {
-        var addr = String(recips[ri] || '').trim();
-        if (addr && addr.indexOf('@') !== -1) cleanRecips.push(addr);
-      }
-      if (!cleanRecips.length) cleanRecips = ['jp@solaristaffing.com', 'jgallego@ipermitusa.com'];
-      var eodSubject = String(payload.subject || 'iPermit Invoicing EOD Report').trim();
-      var eodText = String(payload.plainText || payload.text || '').trim() || eodSubject;
-      var eodHtml = String(payload.htmlBody || payload.html || '').trim();
-      var eodOpts = { name: 'Solari Staffing ERP · Operations Reporting' };
-      if (eodHtml) eodOpts.htmlBody = eodHtml;
-      GmailApp.sendEmail(cleanRecips.join(','), eodSubject, eodText, eodOpts);
       return ContentService.createTextOutput(JSON.stringify({
-        ok: true,
-        emailSent: true,
-        recipients: cleanRecips,
-        provider: 'google_workspace'
+        ok: false,
+        emailSent: false,
+        error: 'This endpoint is the Recruitment Contractor Agreement Bridge only. Deploy scripts/google-workspace-eod-mailer.gs as a separate project for Reporting EOD emails.'
       })).setMimeType(ContentService.MimeType.JSON);
     }
+    var requestedSender = String(payload.senderEmail || SENDER_EMAIL).trim() || SENDER_EMAIL;
     var candidateName = String(payload.candidateName || 'Independent Contractor').trim();
     var candidateEmail = String(payload.candidateEmail || '').trim();
     var roleTitle = String(payload.roleTitle || 'Final Inspections Scheduler').trim();
@@ -161,7 +166,7 @@ function doPost(e) {
     var ceoSigningUrl = String(payload.ceoSigningUrl || '').trim();
     var scope = String(payload.engagementScope || '').trim();
     var actionMode = String(payload.action || 'create_and_send').trim();
-    var ccString = buildCcString(candidateEmail, payload.ccEmails);
+    var ccString = buildCcString(candidateEmail, payload.ccEmails, requestedSender);
 
     // Lightweight notification triggers when contractor or CEO finishes signing via Solari E-Sign Portal
     if (actionMode === 'notify_ceo' || actionMode === 'fully_executed') {
@@ -181,12 +186,12 @@ function doPost(e) {
           (signingUrl ? ('<p><a href="' + signingUrl + '">View Executed Contract &amp; Download Signed PDF &rarr;</a></p>') : '');
       }
       if (notifyTo) {
-        var nCc = buildCcString(notifyTo, payload.ccEmails);
-        var mailOpts = { htmlBody: notifyHtml, name: 'Solari Staffing ERP' };
+        var nCc = buildCcString(notifyTo, payload.ccEmails, requestedSender);
+        var mailOpts = applySenderOptions({ htmlBody: notifyHtml }, requestedSender);
         if (nCc) mailOpts.cc = nCc;
         GmailApp.sendEmail(notifyTo, notifySub, notifySub + ' ' + (ceoSigningUrl || signingUrl), mailOpts);
       }
-      return ContentService.createTextOutput(JSON.stringify({ ok: true, emailSent: true, provider: 'google_workspace' })).setMimeType(ContentService.MimeType.JSON);
+      return ContentService.createTextOutput(JSON.stringify({ ok: true, emailSent: true, senderEmail: requestedSender, provider: 'google_workspace' })).setMimeType(ContentService.MimeType.JSON);
     }
 
     var folder = getOrCreateContractsFolder(payload.folderId || '');
@@ -436,11 +441,10 @@ function doPost(e) {
       var plainText = 'Hi ' + candidateName + ',\n\nPlease review and electronically sign your Independent Contractor Agreement (' + roleTitle + '):\n' +
         (signingUrl || docUrl) + '\n\nReference Doc: ' + docUrl;
 
-      var sendOpts = {
+      var sendOpts = applySenderOptions({
         htmlBody: htmlBody,
-        attachments: [pdfBlob],
-        name: 'Solari Staffing ERP'
-      };
+        attachments: [pdfBlob]
+      }, requestedSender);
       if (ccString) sendOpts.cc = ccString;
       GmailApp.sendEmail(candidateEmail, subject, plainText, sendOpts);
       emailSent = true;
@@ -449,6 +453,7 @@ function doPost(e) {
     return ContentService.createTextOutput(JSON.stringify({
       ok: true,
       emailSent: emailSent,
+      senderEmail: requestedSender,
       googleDocId: doc.getId(),
       googleDocUrl: docUrl,
       folderUrl: folder.getUrl(),

@@ -1611,12 +1611,18 @@
 
       Solari.Store.setIntegrationConfig('googleContractWebhookUrl', 'https://script.google.com/macros/s/CONTRACT-ONLY-TEST/exec');
       var blockedReuseRes = Solari.Store.setEodReportConfig({ eodEmailWebhookUrl: 'https://script.google.com/macros/s/CONTRACT-ONLY-TEST/exec' });
+      Solari.Store.setEodReportConfig({ eodEmailWebhookUrl: 'https://script.google.com/macros/s/EOD-ONLY-TEST/exec' });
+      var blockedContractReuseRes = Solari.Store.setIntegrationConfig('googleContractWebhookUrl', 'https://script.google.com/macros/s/EOD-ONLY-TEST/exec');
       var eodCfgNow = Solari.Store.getEodReportConfig();
+      var integNow = Solari.Store.getState().integrations || {};
       var eodIsolatedOk = Boolean(
         eodCfgNow.senderEmail === 'jp@solaristaffing.com' &&
         eodCfgNow.useContractBridge === false &&
         blockedReuseRes && blockedReuseRes.rejectedContractBridgeUrl === true &&
-        eodCfgNow.eodEmailWebhookUrl === ''
+        blockedContractReuseRes && blockedContractReuseRes.rejectedEodMailerUrl === true &&
+        eodCfgNow.eodEmailWebhookUrl === 'https://script.google.com/macros/s/EOD-ONLY-TEST/exec' &&
+        integNow.googleContractSenderEmail === 'jp@solaristaffing.com' &&
+        integNow.googleContractWebhookUrl === 'https://script.google.com/macros/s/CONTRACT-ONLY-TEST/exec'
       );
 
       var decInv = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), '2026-12', 'iPermit');

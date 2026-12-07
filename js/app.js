@@ -1715,6 +1715,7 @@
   function openGoogleContractBridgeModal(cand, ctr, dispatchRes) {
     var s = Solari.Store.getState();
     var savedHook = (s.integrations && s.integrations.googleContractWebhookUrl) || '';
+    var savedSender = (s.integrations && s.integrations.googleContractSenderEmail) || 'jp@solaristaffing.com';
     var esc = function (v) {
       return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     };
@@ -1751,13 +1752,19 @@
               (dispatchRes && dispatchRes.error ? ('<div style="margin-top:4px;"><strong>Detail:</strong> ' + esc(dispatchRes.error) + '</div>') : '') +
             '</div>') +
         '<form id="form-google-bridge-cfg" style="display:flex; flex-direction:column; gap:10px;">' +
-          '<div class="form-group">' +
-            '<label class="form-label" for="gb-webhook-url">Google Apps Script Web App URL (Option A Bridge)</label>' +
-            '<input id="gb-webhook-url" class="input" type="url" placeholder="https://script.google.com/macros/s/.../exec" value="' + esc(savedHook) + '" />' +
+          '<div class="grid-2">' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="gb-sender-email">Contract Sender Email</label>' +
+              '<input id="gb-sender-email" class="input" type="email" value="' + esc(savedSender) + '" placeholder="jp@solaristaffing.com" required />' +
+            '</div>' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="gb-webhook-url">Google Apps Script Web App URL (Contract Bridge Only)</label>' +
+              '<input id="gb-webhook-url" class="input" type="url" placeholder="https://script.google.com/macros/s/.../exec" value="' + esc(savedHook) + '" />' +
+            '</div>' +
           '</div>' +
           '<div style="font-size:12px; color:var(--text-secondary); line-height:1.5;">' +
-            '<strong>3-Step Setup (personal <code>@gmail.com</code> if Workspace blocks public access):</strong><br/>' +
-            '1. Click <strong>Copy Apps Script (.gs)</strong> below and paste it in <a href="https://script.google.com/" target="_blank" rel="noopener noreferrer" style="color:var(--primary); font-weight:600; text-decoration:underline;">script.google.com</a>.<br/>' +
+            '<strong>3-Step Setup under <code>jp@solaristaffing.com</code> (separate project from Reporting EOD Mailer):</strong><br/>' +
+            '1. Sign into <strong>jp@solaristaffing.com</strong> (or configure <em>Send mail as jp@solaristaffing.com</em> alias in Gmail), click <strong>Copy Apps Script (.gs)</strong> below, and paste it in <a href="https://script.google.com/" target="_blank" rel="noopener noreferrer" style="color:var(--primary); font-weight:600; text-decoration:underline;">script.google.com</a>.<br/>' +
             '2. Click <strong>Deploy → New deployment → Web app</strong> (Execute as: <em>Me</em>, Who has access: <em>Anyone</em>).<br/>' +
             '3. Paste the <code>/exec</code> URL above and click <strong>Save URL' + (cand ? ' &amp; Dispatch Now' : '') + '</strong>. Docs are saved into <strong>Solari Contractor Agreements</strong>.' +
           '</div>' +
@@ -1796,12 +1803,24 @@
     document.getElementById('form-google-bridge-cfg').addEventListener('submit', function (e) {
       e.preventDefault();
       var urlVal = document.getElementById('gb-webhook-url').value.trim();
+      var senderVal = (document.getElementById('gb-sender-email') && document.getElementById('gb-sender-email').value.trim()) || 'jp@solaristaffing.com';
+      var st = Solari.Store.getState();
+      var eodHook = String((st.integrations && st.integrations.eodReportConfig && st.integrations.eodReportConfig.eodEmailWebhookUrl) || '').trim();
+      if (eodHook && urlVal && urlVal === eodHook) {
+        Solari.UI.showToast('Blocked: Recruitment Contract Bridge must be a separate project from the Reporting EOD Mailer URL.');
+        return;
+      }
       if (Solari.Store.setIntegrationConfig) {
-        Solari.Store.setIntegrationConfig('googleContractWebhookUrl', urlVal);
+        Solari.Store.setIntegrationConfig('googleContractSenderEmail', senderVal);
+        var hookRes = Solari.Store.setIntegrationConfig('googleContractWebhookUrl', urlVal);
+        if (hookRes && hookRes.rejectedEodMailerUrl) {
+          Solari.UI.showToast('Blocked: Recruitment Contract Bridge URL cannot reuse the Reporting EOD Mailer URL.');
+          return;
+        }
       }
       if (!cand || !urlVal) {
         Solari.UI.closeModal();
-        Solari.UI.showToast(urlVal ? 'Google Apps Script Web App URL saved.' : 'Bridge URL cleared.');
+        Solari.UI.showToast(urlVal ? ('Recruitment Contract Bridge saved (' + senderVal + ').') : 'Bridge URL cleared.');
         return;
       }
       Solari.UI.showToast('Dispatching Google Doc + Email...');

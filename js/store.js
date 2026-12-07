@@ -248,6 +248,7 @@
       ? parsed.integrations.eodReportConfig
       : {};
     var contractBridgeUrlNorm = String(parsed.integrations.googleContractWebhookUrl || '').trim();
+    parsed.integrations.googleContractSenderEmail = String(parsed.integrations.googleContractSenderEmail || 'jp@solaristaffing.com').trim() || 'jp@solaristaffing.com';
     var rawEodHookNorm = String(rawEod.eodEmailWebhookUrl || '').trim();
     if (contractBridgeUrlNorm && rawEodHookNorm === contractBridgeUrlNorm) {
       rawEodHookNorm = '';
@@ -3017,7 +3018,18 @@
   function setIntegrationConfig(key, value) {
     var s = getState();
     s.integrations = s.integrations || {};
-    s.integrations[key] = value;
+    if (key === 'googleContractWebhookUrl') {
+      var incomingHook = String(value || '').trim();
+      var eodHook = String((s.integrations.eodReportConfig && s.integrations.eodReportConfig.eodEmailWebhookUrl) || '').trim();
+      if (incomingHook && eodHook && incomingHook === eodHook) {
+        return Object.assign({}, s.integrations, { rejectedEodMailerUrl: true });
+      }
+      s.integrations[key] = incomingHook;
+    } else if (key === 'googleContractSenderEmail') {
+      s.integrations[key] = String(value || 'jp@solaristaffing.com').trim() || 'jp@solaristaffing.com';
+    } else {
+      s.integrations[key] = value;
+    }
     emitAction('setIntegration', key);
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
@@ -3031,10 +3043,15 @@
     var ctr = contractOverride || cand.contract;
     if (!ctr) return Promise.resolve({ ok: false, error: 'Save contract before dispatching.' });
     var integrations = s.integrations || {};
+    var eodHook = String((integrations.eodReportConfig && integrations.eodReportConfig.eodEmailWebhookUrl) || '').trim();
+    var contractHook = String(integrations.googleContractWebhookUrl || '').trim();
+    if (eodHook && contractHook === eodHook) contractHook = '';
+    var senderEmail = String(integrations.googleContractSenderEmail || 'jp@solaristaffing.com').trim() || 'jp@solaristaffing.com';
     var body = Object.assign({}, ctr, {
       candidateEmail: ctr.candidateEmail || cand.email || '',
+      senderEmail: senderEmail,
       ccEmails: ['daryl@solaristaffing.com', 'jp@solaristaffing.com'],
-      webhookUrl: integrations.googleContractWebhookUrl || ''
+      webhookUrl: contractHook
     });
     if (!isCloudSyncEnabled() && !global.SOLARI_API_BASE_URL) {
       return Promise.resolve({ ok: false, configured: false, reason: 'missing_webhook_or_email_secret' });
