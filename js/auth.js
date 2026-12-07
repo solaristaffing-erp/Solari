@@ -234,16 +234,21 @@
       startCloudSyncPolling();
     }
 
-    if (lastSyncedClerkUserId !== profile.clerkUserId) {
-      lastSyncedClerkUserId = profile.clerkUserId;
-      showGateSection('loading');
-      if (Solari.Store && typeof Solari.Store.syncUserWithCloud === 'function') {
-        Solari.Store.syncUserWithCloud(profile).then(finalizeSignedInSession);
-        return;
-      }
-      if (Solari.Store && typeof Solari.Store.syncAuthenticatedUser === 'function') {
-        Solari.Store.syncAuthenticatedUser(profile);
-      }
+    if (lastSyncedClerkUserId === profile.clerkUserId) {
+      // Background Clerk token/session refresh for the already-signed-in user:
+      // do not re-render or re-trigger the login clock-in gate every ~50 seconds.
+      unlockAppShell();
+      return;
+    }
+
+    lastSyncedClerkUserId = profile.clerkUserId;
+    showGateSection('loading');
+    if (Solari.Store && typeof Solari.Store.syncUserWithCloud === 'function') {
+      Solari.Store.syncUserWithCloud(profile).then(finalizeSignedInSession);
+      return;
+    }
+    if (Solari.Store && typeof Solari.Store.syncAuthenticatedUser === 'function') {
+      Solari.Store.syncAuthenticatedUser(profile);
     }
 
     finalizeSignedInSession();

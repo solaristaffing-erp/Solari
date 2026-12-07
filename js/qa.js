@@ -758,7 +758,7 @@
 
       // Auto clock-out >9h idle test
       var idleOpen = Solari.Store.clockIn(emp.id, { projectId: 'ipermit-auditing', billable: true });
-      var autoClosedList = Solari.Store.enforceIdleClockOuts({ nowMs: idleOpen.clockInMs + (9 * 3600000) + (20 * 60000), idleWindowMs: 15 * 60000 });
+      var autoClosedList = Solari.Store.enforceIdleClockOuts({ nowMs: idleOpen.clockInMs + (9 * 3600000) + (20 * 60000), idleWindowMs: 15 * 60000, checkAllEmployees: true });
       var autoOutWorked = autoClosedList.length >= 1 && Boolean(idleOpen.autoClockOut && idleOpen.clockOutMs);
 
       Solari.Store.deleteShift(idleOpen.id);
@@ -1688,9 +1688,44 @@
       );
       Solari.Store.setRolePreview(null);
 
+      // Watchdog regressions: post-schedule clock-in must stay open; other browsers must not close another agent's >9h shift
+      var stWd = Solari.Store.getState();
+      var peerEmp = (stWd.employees || []).find(function (e) { return ddTargetEmp && e.id !== ddTargetEmp.id; }) || ddTargetEmp;
+      var wdSched = peerEmp ? Solari.Store.addScheduleShift({ employeeId: peerEmp.id, dateKey: '2026-12-29', start: '09:00', end: '17:00', timezone: 'America/New_York', workflow: 'ipermit-invoice' }) : null;
+      var afterSchedInMs = Solari.Time.zonedDateTimeToMs('2026-12-29', '17:15', 'America/New_York');
+      stWd.shifts.unshift({
+        id: 'sh-w17-postsched', employeeId: peerEmp.id, clockInMs: afterSchedInMs, clockOutMs: null, lastActivityMs: afterSchedInMs,
+        updatedAt: Date.now(), loginStatus: 'Work', timezone: 'America/New_York', breaks: [],
+        segments: [{ id: 'seg-w17-post', projectId: 'ipermit-invoice', billable: true, rate: 7, startMs: afterSchedInMs, endMs: null, loginStatus: 'Work' }],
+        approvalStatus: 'Pending'
+      });
+      var peerIdleInMs = Solari.Time.zonedDateTimeToMs('2026-12-29', '08:00', 'America/New_York');
+      if (ddTargetEmp && peerEmp && ddTargetEmp.id !== peerEmp.id) {
+        stWd.shifts.unshift({
+          id: 'sh-w17-peeridle', employeeId: ddTargetEmp.id, clockInMs: peerIdleInMs, clockOutMs: null, lastActivityMs: peerIdleInMs,
+          updatedAt: Date.now(), loginStatus: 'Work', timezone: 'America/New_York', breaks: [],
+          segments: [{ id: 'seg-w17-peer', projectId: 'ipermit-invoice', billable: true, rate: 7, startMs: peerIdleInMs, endMs: null, loginStatus: 'Work' }],
+          approvalStatus: 'Pending'
+        });
+      }
+      var activeNowForWd = Solari.Store.getActiveEmployee();
+      var otherEmpId = (ddTargetEmp && activeNowForWd && ddTargetEmp.id === activeNowForWd.id) ? (peerEmp && peerEmp.id) : (ddTargetEmp && ddTargetEmp.id);
+      if (otherEmpId === peerEmp.id) {
+        stWd.shifts.unshift({
+          id: 'sh-w17-other-open', employeeId: otherEmpId, clockInMs: peerIdleInMs, clockOutMs: null, lastActivityMs: peerIdleInMs,
+          updatedAt: Date.now(), loginStatus: 'Work', timezone: 'America/New_York', breaks: [],
+          segments: [{ id: 'seg-w17-oth', projectId: 'ipermit-invoice', billable: true, rate: 7, startMs: peerIdleInMs, endMs: null, loginStatus: 'Work' }],
+          approvalStatus: 'Pending'
+        });
+      }
+      var wdClosed = Solari.Store.enforceIdleClockOuts({ nowMs: afterSchedInMs + 20 * 60000 });
+      var postSchedKeptOpen = !wdClosed.some(function (s) { return s.id === 'sh-w17-postsched'; });
+      var peerNotFalselyClosed = !wdClosed.some(function (s) { return s.id === 'sh-w17-peeridle' || s.id === 'sh-w17-other-open'; });
+      if (wdSched && wdSched.id) Solari.Store.deleteScheduleShift(wdSched.id);
+
       check('Wave 17 QA (Ops Hub Scroll/Draft Guard, Drill-Down Layering, Decoupled EOD jp@solaristaffing.com & Month-Ahead Net 30 IP-0002 + Credit Carryover) passes',
-        Boolean(hasLedgerScrollHook && jobDraftAfterRender === '9988776' && jobDraftAfterPoll === '9988776' && modalInFrontOfDrilldown && eodIsolatedOk && decIp0002Ok && creditCarryoverOk),
-        'scrollHook=' + hasLedgerScrollHook + ',draft=' + jobDraftAfterPoll + ',modalZ=' + mbZ + '>ddZ=' + ddZ + ',open=' + modalInFrontOfDrilldown + ',eodIsolated=' + eodIsolatedOk + ',ip0002=' + decIp0002Ok + ',carryover=' + creditCarryoverOk);
+        Boolean(hasLedgerScrollHook && jobDraftAfterRender === '9988776' && jobDraftAfterPoll === '9988776' && modalInFrontOfDrilldown && eodIsolatedOk && decIp0002Ok && creditCarryoverOk && postSchedKeptOpen && peerNotFalselyClosed),
+        'scrollHook=' + hasLedgerScrollHook + ',draft=' + jobDraftAfterPoll + ',modalZ=' + mbZ + '>ddZ=' + ddZ + ',open=' + modalInFrontOfDrilldown + ',eodIsolated=' + eodIsolatedOk + ',ip0002=' + decIp0002Ok + ',carryover=' + creditCarryoverOk + ',postSched=' + postSchedKeptOpen + ',peerSafe=' + peerNotFalselyClosed);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
