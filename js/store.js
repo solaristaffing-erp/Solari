@@ -297,7 +297,7 @@
       senderEmail: String(rawEod.senderEmail || 'jp@solaristaffing.com').trim() || 'jp@solaristaffing.com',
       recipients: Array.isArray(rawEod.recipients) && rawEod.recipients.length
         ? rawEod.recipients.slice()
-        : ['jp@solaristaffing.com', 'jgallego@ipermitusa.com'],
+        : ['jp@solaristaffing.com', 'jgallego@ipermitusa.com', 'jjacoby@ipermitusa.com', 'kjacoby@ipermitusa.com'],
       agentMatch: String(rawEod.agentMatch || 'Jeneza').trim() || 'Jeneza',
       sendHour: rawEod.sendHour !== undefined ? Number(rawEod.sendHour) : 17,
       timezone: String(rawEod.timezone || 'America/New_York').trim() || 'America/New_York',
@@ -3795,7 +3795,7 @@
     return (s.integrations && s.integrations.eodReportConfig) || {
       enabled: true,
       senderEmail: 'jp@solaristaffing.com',
-      recipients: ['jp@solaristaffing.com', 'jgallego@ipermitusa.com'],
+      recipients: ['jp@solaristaffing.com', 'jgallego@ipermitusa.com', 'jjacoby@ipermitusa.com', 'kjacoby@ipermitusa.com'],
       agentMatch: 'Jeneza',
       sendHour: 17,
       timezone: 'America/New_York',
@@ -3817,7 +3817,7 @@
     } else if (typeof p.recipients === 'string') {
       nextRecips = p.recipients.split(/[,;\n]+/).map(function (e) { return e.trim(); }).filter(function (e) { return e.indexOf('@') !== -1; });
     }
-    if (!nextRecips.length) nextRecips = ['jp@solaristaffing.com', 'jgallego@ipermitusa.com'];
+    if (!nextRecips.length) nextRecips = ['jp@solaristaffing.com', 'jgallego@ipermitusa.com', 'jjacoby@ipermitusa.com', 'kjacoby@ipermitusa.com'];
     var contractHook = String((s.integrations && s.integrations.googleContractWebhookUrl) || '').trim();
     var requestedHook = p.eodEmailWebhookUrl !== undefined ? String(p.eodEmailWebhookUrl || '').trim() : prev.eodEmailWebhookUrl;
     var blockedContractHook = Boolean(contractHook && requestedHook && requestedHook === contractHook);

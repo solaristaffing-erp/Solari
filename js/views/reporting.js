@@ -878,7 +878,7 @@
     var dateKey = o.dateKey || Solari.Time.getDateKeyInZone(nowMsVal, tz);
     var recipients = Array.isArray(o.recipients) && o.recipients.length
       ? o.recipients.slice()
-      : (Array.isArray(cfg.recipients) && cfg.recipients.length ? cfg.recipients.slice() : ['jp@solaristaffing.com', 'jgallego@ipermitusa.com']);
+      : (Array.isArray(cfg.recipients) && cfg.recipients.length ? cfg.recipients.slice() : ['jp@solaristaffing.com', 'jgallego@ipermitusa.com', 'jjacoby@ipermitusa.com', 'kjacoby@ipermitusa.com']);
     var agentMatch = String(o.agentMatch || cfg.agentMatch || 'Jeneza').trim() || 'Jeneza';
     var lowMatch = agentMatch.toLowerCase();
 

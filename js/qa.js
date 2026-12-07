@@ -1566,6 +1566,8 @@
         eodObj &&
         eodObj.recipients.indexOf('jp@solaristaffing.com') !== -1 &&
         eodObj.recipients.indexOf('jgallego@ipermitusa.com') !== -1 &&
+        eodObj.recipients.indexOf('jjacoby@ipermitusa.com') !== -1 &&
+        eodObj.recipients.indexOf('kjacoby@ipermitusa.com') !== -1 &&
         eodObj.agentName.indexOf('Jeneza') !== -1 &&
         eodObj.clockInTime !== 'Not Clocked In' &&
         eodObj.invoicedCount >= 1 &&
