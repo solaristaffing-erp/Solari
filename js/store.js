@@ -26,11 +26,15 @@
   var dirtyWorkspaceLogIds = {};
   var dirtyCandidateIds = {};
   var dirtyRequisitionIds = {};
+  var recentLocalShifts = {};
+  var localStateMutationSeq = 0;
   var lastRemoteSignature = '';
   function markShiftDirty(sh) {
     if (!sh || !sh.id) return sh;
     sh.updatedAt = nowMs();
     dirtyShiftIds[sh.id] = sh.updatedAt;
+    recentLocalShifts[sh.id] = { expiresAt: Date.now() + 90000, updatedAt: sh.updatedAt };
+    localStateMutationSeq++;
     return sh;
   }
   function markCandidateDirty(c) {
@@ -1168,128 +1172,16 @@
     return true;
   }
 
-  function getScheduledAutoClockOutInfo(shift) {
-    if (!shift || shift.clockOutMs) return null;
-    var s = getState();
-    var emp = (s.employees || []).find(function (e) { return e && e.id === shift.employeeId; });
-    var tz = (emp && emp.timezone) || shift.timezone || s.selectedTimezone || 'America/New_York';
-    var dateKey = Solari.Time.getDateKeyInZone(shift.clockInMs, tz);
-    var sc = (s.schedules || []).find(function (item) {
-      return item && item.employeeId === shift.employeeId && item.dateKey === dateKey;
-    });
-    if (!sc) return null;
-    var scTz = (sc.timezone && sc.timezone !== 'General') ? sc.timezone : tz;
-    if (sc.flexible) {
-      var targetH = Number(sc.targetHours) || 8;
-      var unpaidMs = (shift.breaks || []).reduce(function (acc, b) {
-        if (!b || b.paid || !b.endMs) return acc;
-        return acc + Math.max(0, b.endMs - b.startMs);
-      }, 0);
-      return {
-        schedule: sc,
-        timezone: scTz,
-        endMs: shift.clockInMs + targetH * 3600000 + unpaidMs,
-        label: targetH + 'h Flex'
-      };
-    }
-    if (!sc.start || !sc.end || sc.end === 'Flex') return null;
-    var sStart = Solari.Time.zonedDateTimeToMs(sc.dateKey, sc.start, scTz);
-    var sEnd = Solari.Time.zonedDateTimeToMs(sc.dateKey, sc.end, scTz);
-    if (sEnd <= sStart) sEnd += 86400000;
-    return {
-      schedule: sc,
-      timezone: scTz,
-      endMs: sEnd,
-      label: sc.start + '–' + sc.end + ' (' + scTz + ')'
-    };
+  function getScheduledAutoClockOutInfo() {
+    return null;
   }
 
-  function getScheduledAutoClockOutMs(shift) {
-    var info = getScheduledAutoClockOutInfo(shift);
-    return info ? info.endMs : null;
+  function getScheduledAutoClockOutMs() {
+    return null;
   }
 
-  function enforceIdleClockOuts(opts) {
-    var s = getState();
-    var options = opts || {};
-    var now = Number(options.nowMs) || nowMs();
-    var maxWorkMs = Number(options.maxWorkMs) || (9 * 3600000);
-    var idleWindowMs = options.idleWindowMs !== undefined ? Number(options.idleWindowMs) : (15 * 60000);
-    var schedGraceMs = options.scheduleGraceMs !== undefined ? Number(options.scheduleGraceMs) : (5 * 60000);
-    var activeEmpObj = getActiveEmployee();
-    var activeEmpId = (activeEmpObj && activeEmpObj.id) || '';
-    var checkAllEmployees = Boolean(options.checkAllEmployees);
-    var closed = [];
-
-    (s.shifts || []).forEach(function (sh) {
-      if (!sh || sh.clockOutMs) return;
-      var schedInfo = getScheduledAutoClockOutInfo(sh);
-      var shouldClose = false;
-      var closeAt = now;
-      var closeReason = '';
-      var auditAction = 'Auto Clock-Out (>9h Idle)';
-
-      if (schedInfo && schedInfo.endMs && sh.clockInMs < schedInfo.endMs && now >= schedInfo.endMs + schedGraceMs) {
-        shouldClose = true;
-        closeAt = Math.max(sh.clockInMs + 60000, Math.min(now, schedInfo.endMs));
-        closeReason = 'Auto Clock-Out per Uploaded Schedule (' + schedInfo.label + ')';
-        auditAction = 'Auto Clock-Out (Uploaded Schedule End)';
-      } else if (checkAllEmployees || !activeEmpId || sh.employeeId === activeEmpId) {
-        var lastAct = Number(sh.lastActivityMs) || sh.clockInMs;
-        var workedMs = now - sh.clockInMs;
-        var idleMs = now - lastAct;
-        if (workedMs > maxWorkMs && idleMs >= idleWindowMs) {
-          shouldClose = true;
-          closeAt = now;
-          closeReason = 'Automatic clock-out (>9h working & idle)';
-        }
-      }
-
-      if (shouldClose) {
-        (sh.breaks || []).forEach(function (b) {
-          if (!b.endMs) b.endMs = closeAt;
-        });
-        (sh.segments || []).forEach(function (seg) {
-          if (!seg.endMs) seg.endMs = closeAt;
-        });
-        sh.clockOutMs = closeAt;
-        sh.autoClockOut = true;
-        sh.autoClockOutReason = closeReason;
-        markShiftDirty(sh);
-        var emp = (s.employees || []).find(function (e) { return e.id === sh.employeeId; });
-        s.auditTrail = s.auditTrail || [];
-        s.auditTrail.unshift({
-          id: uid('aud'),
-          employeeId: sh.employeeId,
-          action: auditAction,
-          detail: (emp ? emp.name : sh.employeeId) + ': ' + closeReason,
-          actor: 'System WFM Watchdog',
-          at: now
-        });
-        s.notifications = s.notifications || [];
-        s.notifications.unshift({
-          id: uid('notif'),
-          dedupeKey: 'auto-clockout::' + sh.id,
-          employeeId: sh.employeeId,
-          employeeName: emp ? emp.name : '',
-          dateKey: Solari.Time.getDateKeyInZone(closeAt, s.selectedTimezone),
-          timeZone: (emp && emp.timezone) || s.selectedTimezone,
-          title: auditAction,
-          message: closeReason,
-          channel: 'System WFM Watchdog',
-          read: false,
-          dispatchedAt: now
-        });
-        closed.push(sh);
-      }
-    });
-
-    if (closed.length) {
-      emitAction('autoClockOut', closed.length + ' shift(s) auto clocked out');
-      notifyListeners();
-      if (isCloudSyncEnabled()) pushStateToCloud();
-    }
-    return closed;
+  function enforceIdleClockOuts() {
+    return [];
   }
 
   function updateShift(shiftId, payload, options) {
@@ -1390,6 +1282,9 @@
     if (pendingDeletedShiftIds.indexOf(shiftId) === -1) {
       pendingDeletedShiftIds.push(shiftId);
     }
+    delete dirtyShiftIds[shiftId];
+    delete recentLocalShifts[shiftId];
+    localStateMutationSeq++;
     emitAction('deleteShift', shiftId);
     notifyListeners();
     if (isCloudSyncEnabled()) {
@@ -5138,6 +5033,24 @@
         return pendingDeletedScheduleIds.indexOf(sc.id) === -1;
       });
     }
+    var nowReal = Date.now();
+    Object.keys(recentLocalShifts).forEach(function (sid) {
+      if (!recentLocalShifts[sid] || recentLocalShifts[sid].expiresAt <= nowReal) {
+        delete recentLocalShifts[sid];
+      }
+    });
+    var remoteDelShMap = {};
+    (normalized.deletedShiftIds || []).forEach(function (id) { remoteDelShMap[id] = true; });
+    function isRecentProtectedShift(lSh) {
+      return Boolean(
+        lSh &&
+        lSh.id &&
+        recentLocalShifts[lSh.id] &&
+        recentLocalShifts[lSh.id].expiresAt > nowReal &&
+        !remoteDelShMap[lSh.id] &&
+        pendingDeletedShiftIds.indexOf(lSh.id) === -1
+      );
+    }
     var localShiftById = {};
     (current.shifts || []).forEach(function (sh) {
       if (sh && sh.id) localShiftById[sh.id] = sh;
@@ -5145,14 +5058,16 @@
     normalized.shifts = (normalized.shifts || []).map(function (rSh) {
       var lSh = rSh && localShiftById[rSh.id];
       if (!lSh) return rSh;
-      if (dirtyShiftIds[lSh.id] || ((Number(lSh.updatedAt) || 0) > (Number(rSh.updatedAt) || 0))) {
+      var lTs = Number(lSh.updatedAt) || 0;
+      var rTs = Number(rSh.updatedAt) || 0;
+      if (dirtyShiftIds[lSh.id] || (lTs > rTs) || (isRecentProtectedShift(lSh) && lTs >= rTs)) {
         return lSh;
       }
       return rSh;
     });
     (current.shifts || []).forEach(function (lSh) {
       if (!lSh || !lSh.id) return;
-      if (dirtyShiftIds[lSh.id] && !normalized.shifts.some(function (r) { return r && r.id === lSh.id; })) {
+      if ((dirtyShiftIds[lSh.id] || isRecentProtectedShift(lSh)) && !remoteDelShMap[lSh.id] && pendingDeletedShiftIds.indexOf(lSh.id) === -1 && !normalized.shifts.some(function (r) { return r && r.id === lSh.id; })) {
         normalized.shifts.unshift(lSh);
       }
     });
@@ -5402,6 +5317,10 @@
 
   function pushStateToCloud() {
     if (!isCloudSyncEnabled()) return Promise.resolve({ skipped: true });
+    if (cloudPushTimer) {
+      global.clearTimeout(cloudPushTimer);
+      cloudPushTimer = null;
+    }
     if (cloudPushInFlight) {
       cloudPushQueued = true;
       return Promise.resolve({ queued: true });
@@ -5511,9 +5430,10 @@
       return Promise.resolve({ skipped: 'sync-busy' });
     }
     cloudFetchInFlight = true;
+    var seqAtStart = localStateMutationSeq;
     return cloudFetchJson('/api/state', 'GET').then(function (res) {
       cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
-      if (res && res.state) {
+      if (res && res.state && localStateMutationSeq === seqAtStart && !cloudPushInFlight && !cloudPushTimer) {
         applyRemoteState(res.state, options);
       }
       return res;
@@ -5572,6 +5492,21 @@
           });
           if (!existsOnServer) {
             serverState.employees.push(locEmp);
+            pushedLocalCarryover = true;
+          }
+        });
+      }
+
+      if (syncedEmp && syncedEmp.id && preSyncLocal && Array.isArray(preSyncLocal.shifts)) {
+        var delShLookup = {};
+        (serverState.deletedShiftIds || []).forEach(function (id) { delShLookup[id] = true; });
+        preSyncLocal.shifts.forEach(function (locSh) {
+          if (!locSh || !locSh.id || locSh.employeeId !== syncedEmp.id || locSh.clockOutMs || delShLookup[locSh.id]) return;
+          var ageMs = Date.now() - (Number(locSh.updatedAt || locSh.clockInMs) || 0);
+          if (ageMs <= 90000 && !(serverState.shifts || []).some(function (srvSh) { return srvSh && srvSh.id === locSh.id; })) {
+            markShiftDirty(locSh);
+            serverState.shifts = Array.isArray(serverState.shifts) ? serverState.shifts : [];
+            serverState.shifts.unshift(locSh);
             pushedLocalCarryover = true;
           }
         });

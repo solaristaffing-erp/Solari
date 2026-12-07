@@ -756,10 +756,10 @@
       var dispReq = Solari.Store.submitPayrollDispute({ employeeId: emp.id, dateKey: nyKey, category: 'Hours Discrepancy', claimedHours: 1, claimedAmountPhp: 500, reason: 'QA dispute' });
       var dispRes = Solari.Store.resolvePayrollDispute(dispReq.id, 'Approved', { approvedHours: 1, approvedAmountPhp: 500, note: 'Settled' });
 
-      // Auto clock-out >9h idle test
+      // Auto clock-out disabled check (>9h idle must stay open)
       var idleOpen = Solari.Store.clockIn(emp.id, { projectId: 'ipermit-auditing', billable: true });
       var autoClosedList = Solari.Store.enforceIdleClockOuts({ nowMs: idleOpen.clockInMs + (9 * 3600000) + (20 * 60000), idleWindowMs: 15 * 60000, checkAllEmployees: true });
-      var autoOutWorked = autoClosedList.length >= 1 && Boolean(idleOpen.autoClockOut && idleOpen.clockOutMs);
+      var autoOutDisabledOk = autoClosedList.length === 0 && Boolean(idleOpen && !idleOpen.autoClockOut && !idleOpen.clockOutMs);
 
       Solari.Store.deleteShift(idleOpen.id);
       var delShiftTomb = (Solari.Store.getState().deletedShiftIds || []).indexOf(idleOpen.id) !== -1;
@@ -776,13 +776,13 @@
         mgmtBillableForcedOff && capBlocked && annHasMention && generalTzDefault && schedDeleted &&
         agentEditBlocked && !agentEditBlocked.ok && mgrEditOk && mgrEditOk.ok &&
         modRes && modRes.ok && billSignRes && billSignRes.ok && dispRes && dispRes.ok &&
-        autoOutWorked && delShiftTomb &&
+        autoOutDisabledOk && delShiftTomb &&
         homeHtmlNew.indexOf('home-recent-activity-section') !== -1 &&
         appTsHtml.indexOf('Approval Manager Sign-Off') !== -1 &&
         appDispHtml.indexOf('Payroll Dispute Review') !== -1);
-      check('Production upgrades (Admin Tasks non-billable, accrual cap, @mention edit, >9h idle auto-out, Schedule TZ/CRUD, Manager timeclock edit/tombstone & Approval Center) pass',
+      check('Production upgrades (Admin Tasks non-billable, accrual cap, @mention edit, auto-out disabled, Schedule TZ/CRUD, Manager timeclock edit/tombstone & Approval Center) pass',
         prodUpgradesOk,
-        'adm=' + Boolean(adminTaskProj) + ',cap=' + capBlocked + ',ann=' + annHasMention + ',tz=' + generalTzDefault + ',idle=' + autoOutWorked + ',app=' + Boolean(modRes && modRes.ok && billSignRes && billSignRes.ok && dispRes && dispRes.ok));
+        'adm=' + Boolean(adminTaskProj) + ',cap=' + capBlocked + ',ann=' + annHasMention + ',tz=' + generalTzDefault + ',autoOutOff=' + autoOutDisabledOk + ',app=' + Boolean(modRes && modRes.ok && billSignRes && billSignRes.ok && dispRes && dispRes.ok));
 
       // Verify Latest Production Wave: Mon-Fri Weekly Grid, Cadence Filter & Drill-Down in Approval Center,
       // Manager Overview/Identity Edit, Solari Staffing Workflow Assignment, Auto Billing Cycles, HR Roles/Permissions, & ATS Offer/Exam/Hired Linking
@@ -1353,7 +1353,8 @@
       var compEndMs = Solari.Store.getScheduledAutoClockOutMs(st12.shifts[0]);
       var autoClosed = Solari.Store.enforceIdleClockOuts({ nowMs: schedEndExpectMs + 6 * 60000 });
       var w12ClosedShift = st12.shifts.find(function (s) { return s.id === testShId; });
-      var schedAutoOutOk = Boolean(compEndMs === schedEndExpectMs && autoClosed.some(function (s) { return s.id === testShId; }) && w12ClosedShift && w12ClosedShift.clockOutMs === schedEndExpectMs && w12ClosedShift.autoClockOut);
+      var schedAutoOutOk = Boolean(compEndMs === null && autoClosed.length === 0 && w12ClosedShift && !w12ClosedShift.clockOutMs && !w12ClosedShift.autoClockOut);
+      Solari.Store.deleteShift(testShId);
       if (nonHolSched && nonHolSched.id) Solari.Store.deleteScheduleShift(nonHolSched.id);
       if (holAddRes && holAddRes.holiday && holAddRes.holiday.id) Solari.Store.deleteCustomHoliday(holAddRes.holiday.id);
 
@@ -1721,7 +1722,22 @@
       var wdClosed = Solari.Store.enforceIdleClockOuts({ nowMs: afterSchedInMs + 20 * 60000 });
       var postSchedKeptOpen = !wdClosed.some(function (s) { return s.id === 'sh-w17-postsched'; });
       var peerNotFalselyClosed = !wdClosed.some(function (s) { return s.id === 'sh-w17-peeridle' || s.id === 'sh-w17-other-open'; });
+      Solari.Store.deleteShift('sh-w17-postsched');
+      Solari.Store.deleteShift('sh-w17-peeridle');
+      Solari.Store.deleteShift('sh-w17-other-open');
       if (wdSched && wdSched.id) Solari.Store.deleteScheduleShift(wdSched.id);
+
+      // Clock-In KV stale-read guard regression: open shift must survive a stale remote snapshot missing the shift
+      var clkTarget = ddTargetEmp || Solari.Store.getActiveEmployee();
+      var prevClkOpen = clkTarget ? Solari.Store.getOpenShift(clkTarget.id) : null;
+      if (prevClkOpen) Solari.Store.clockOut(clkTarget.id);
+      var clkStaleSh = clkTarget ? Solari.Store.clockIn(clkTarget.id, { projectId: 'ipermit-final-inspection', billable: true }) : null;
+      var staleShiftSnap = JSON.parse(JSON.stringify(Solari.Store.getState()));
+      staleShiftSnap.shifts = (staleShiftSnap.shifts || []).filter(function (s) { return clkStaleSh && s && s.id !== clkStaleSh.id; });
+      Solari.Store.applyRemoteState(staleShiftSnap, { forceRender: false });
+      var openAfterStale = clkTarget ? Solari.Store.getOpenShift(clkTarget.id) : null;
+      var clockInSurvivesStaleKv = Boolean(clkStaleSh && openAfterStale && openAfterStale.id === clkStaleSh.id);
+      if (clkStaleSh && clkTarget) Solari.Store.deleteShift(clkStaleSh.id);
 
       // Recruitment sync regression: new candidate + contract survives stale remote sync with candidates:[], deleteCandidate records tombstone
       var sgReqId = (stWd.requisitions && stWd.requisitions[0] && stWd.requisitions[0].id) || 'req-w17-guard';
@@ -1747,8 +1763,8 @@
       );
 
       check('Wave 17 QA (Ops Hub Scroll/Draft Guard, Drill-Down Layering, Decoupled EOD jp@solaristaffing.com & Month-Ahead Net 30 IP-0002 + Credit Carryover) passes',
-        Boolean(hasLedgerScrollHook && jobDraftAfterRender === '9988776' && jobDraftAfterPoll === '9988776' && modalInFrontOfDrilldown && eodIsolatedOk && decIp0002Ok && creditCarryoverOk && postSchedKeptOpen && peerNotFalselyClosed && candSurvivesStalePoll && candTombstoneRecorded),
-        'scrollHook=' + hasLedgerScrollHook + ',draft=' + jobDraftAfterPoll + ',modalZ=' + mbZ + '>ddZ=' + ddZ + ',open=' + modalInFrontOfDrilldown + ',eodIsolated=' + eodIsolatedOk + ',ip0002=' + decIp0002Ok + ',carryover=' + creditCarryoverOk + ',postSched=' + postSchedKeptOpen + ',peerSafe=' + peerNotFalselyClosed + ',candSurvives=' + candSurvivesStalePoll + ',candTombstone=' + candTombstoneRecorded);
+        Boolean(hasLedgerScrollHook && jobDraftAfterRender === '9988776' && jobDraftAfterPoll === '9988776' && modalInFrontOfDrilldown && eodIsolatedOk && decIp0002Ok && creditCarryoverOk && postSchedKeptOpen && peerNotFalselyClosed && clockInSurvivesStaleKv && candSurvivesStalePoll && candTombstoneRecorded),
+        'scrollHook=' + hasLedgerScrollHook + ',draft=' + jobDraftAfterPoll + ',modalZ=' + mbZ + '>ddZ=' + ddZ + ',open=' + modalInFrontOfDrilldown + ',eodIsolated=' + eodIsolatedOk + ',ip0002=' + decIp0002Ok + ',carryover=' + creditCarryoverOk + ',postSched=' + postSchedKeptOpen + ',peerSafe=' + peerNotFalselyClosed + ',clockInKv=' + clockInSurvivesStaleKv + ',candSurvives=' + candSurvivesStalePoll + ',candTombstone=' + candTombstoneRecorded);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

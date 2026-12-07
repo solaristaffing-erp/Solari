@@ -57,17 +57,13 @@
     var prevDaySummary = Solari.Time.getPreviousDaySummary(state, emp.id, tz, now);
     var ptoBalance = Solari.Time.computePtoBalance(emp, state.ptoRequests);
 
-    var schedEndMs = (openShift && Solari.Store.getScheduledAutoClockOutMs) ? Solari.Store.getScheduledAutoClockOutMs(openShift) : null;
-    var autoOutBadge = schedEndMs
-      ? ' <span class="status-pill status-pto" title="Shift automatically clocks out after scheduled end time">⏰ Auto Out: ' + esc(Solari.Time.formatTimeInZone(schedEndMs, tz, false)) + '</span>'
-      : '';
     var statusPillHtml = '<span class="status-pill status-out"><span class="dot"></span>Clocked Out</span>';
     if (openShift && activeBreak) {
       statusPillHtml = (activeBreak.isCoaching
         ? '<span class="status-pill status-pto"><span class="dot"></span>Coaching</span>'
-        : '<span class="status-pill status-break"><span class="dot"></span>On Break · ' + esc(activeBreak.name) + '</span>') + autoOutBadge;
+        : '<span class="status-pill status-break"><span class="dot"></span>On Break · ' + esc(activeBreak.name) + '</span>');
     } else if (openShift) {
-      statusPillHtml = '<span class="status-pill status-in"><span class="dot"></span>Clocked In · Active</span>' + autoOutBadge;
+      statusPillHtml = '<span class="status-pill status-in"><span class="dot"></span>Clocked In · Active</span>';
     }
 
     var assignedProjects = Solari.Store.getAssignedWorkflowsForEmployee

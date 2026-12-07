@@ -14,6 +14,7 @@
   var listenerBound = false;
   var syncPollTimer = null;
   var cfCurrentUser = null;
+  var signedOutConfirmTimer = null;
 
   function getAuthProvider() {
     var raw = (global.SOLARI_AUTH_PROVIDER || 'clerk').toString().trim().toLowerCase();
@@ -449,6 +450,10 @@
       return Promise.resolve();
     }
     if (clerkInstance && typeof clerkInstance.signOut === 'function') {
+      if (signedOutConfirmTimer) {
+        global.clearTimeout(signedOutConfirmTimer);
+        signedOutConfirmTimer = null;
+      }
       return clerkInstance.signOut().then(function () {
         handleSignedOutState(getConfiguredPublishableKey().source);
       });
@@ -604,10 +609,23 @@
         if (!listenerBound && typeof clerkInstance.addListener === 'function') {
           listenerBound = true;
           clerkInstance.addListener(function (resources) {
-            var nextUser = resources && resources.user ? resources.user : clerkInstance.user;
+            var nextUser = (resources && resources.user) || clerkInstance.user || (resources && resources.session && resources.session.user) || null;
             if (nextUser) {
+              if (signedOutConfirmTimer) {
+                global.clearTimeout(signedOutConfirmTimer);
+                signedOutConfirmTimer = null;
+              }
               signInMounted = false;
               handleSignedInUser(nextUser);
+            } else if (lastSyncedClerkUserId) {
+              if (!signedOutConfirmTimer) {
+                signedOutConfirmTimer = global.setTimeout(function () {
+                  signedOutConfirmTimer = null;
+                  if (!clerkInstance || (!clerkInstance.user && !clerkInstance.session)) {
+                    handleSignedOutState(resolved.source);
+                  }
+                }, 1500);
+              }
             } else {
               handleSignedOutState(resolved.source);
             }
