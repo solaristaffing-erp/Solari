@@ -134,6 +134,10 @@
     var paidBreakMs = 0;
     var unpaidBreakMs = 0;
     var activeBreak = null;
+    var isFiTraining = String(shift.loginStatus || '').toLowerCase() === 'training' &&
+      (shift.segments || []).some(function (sg) {
+        return sg && (sg.projectId === 'ipermit-final-inspection' || String(sg.projectId || '').indexOf('final-inspection') !== -1);
+      });
 
     var unpaidIntervals = [];
     (shift.breaks || []).forEach(function (brk) {
@@ -142,7 +146,10 @@
       if (!brk.endMs) {
         activeBreak = brk;
       }
-      if (brk.paid) {
+      var isLunchBrk = String(brk.typeId || '').toLowerCase().indexOf('lunch') !== -1 ||
+        String(brk.name || '').toLowerCase().indexOf('lunch') !== -1;
+      var isPaidBrk = Boolean(brk.paid || (isFiTraining && isLunchBrk));
+      if (isPaidBrk) {
         paidBreakMs += dur;
       } else {
         unpaidBreakMs += dur;

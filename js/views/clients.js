@@ -249,11 +249,25 @@
             excessApproved: false,
             excessRecord: null,
             weightedRateSum: 0,
-            authorizedAmount: 0
+            authorizedAmount: 0,
+            weeklyMap: {}
           };
         }
         empMonthlyMap[emp.id].actualHours += hrs;
         empMonthlyMap[emp.id].weightedRateSum += hrs * rate;
+        if (!empMonthlyMap[emp.id].weeklyMap[weekOf]) {
+          empMonthlyMap[emp.id].weeklyMap[weekOf] = {
+            weekOf: weekOf,
+            actualHours: 0,
+            weightedRateSum: 0,
+            excessHours: 0,
+            excessApproved: false,
+            excessRecord: null,
+            authorizedHours: 0
+          };
+        }
+        empMonthlyMap[emp.id].weeklyMap[weekOf].actualHours += hrs;
+        empMonthlyMap[emp.id].weeklyMap[weekOf].weightedRateSum += hrs * rate;
 
         var bKey = emp.id + '::' + wfName + '::' + weekOf;
         if (!detailBucket[bKey]) {
@@ -280,28 +294,64 @@
 
     var excessApprovals = state.excessHourApprovals || {};
     var pendingExcessCount = 0;
+    var empWeekRatioMap = {};
     var empCaps = Object.keys(empMonthlyMap).map(function (empId) {
       var u = empMonthlyMap[empId];
-      var exRec = excessApprovals[monthKey + '::' + empId] || null;
-      u.excessHours = Math.max(0, u.actualHours - 40);
-      u.excessApproved = Boolean(exRec && exRec.status === 'Approved');
-      u.excessRecord = exRec;
-      u.authorizedHours = u.excessHours > 0 && !u.excessApproved ? 40 : u.actualHours;
-      if (u.excessHours > 0.001 && !u.excessApproved) pendingExcessCount++;
+      var wkKeys = Object.keys(u.weeklyMap || {}).sort();
+      var empMonthRec = excessApprovals[monthKey + '::' + empId] || null;
+      var totalExcess = 0;
+      var totalAuth = 0;
+      var totalAuthAmt = 0;
+      var anyUnapprovedExcess = false;
+      var allExcessApproved = true;
+      var maxWkHrs = 0;
+      var lastExRec = empMonthRec;
+      var overWeekKey = '';
+
+      u.weeklyBreakdown = wkKeys.map(function (wk) {
+        var w = u.weeklyMap[wk];
+        var wkExRec = excessApprovals[monthKey + '::' + empId + '::' + wk] || empMonthRec || null;
+        w.excessHours = Math.max(0, w.actualHours - 40);
+        w.excessApproved = Boolean(wkExRec && wkExRec.status === 'Approved');
+        w.excessRecord = wkExRec;
+        w.authorizedHours = (w.excessHours > 0 && !w.excessApproved) ? 40 : w.actualHours;
+        if (w.actualHours > maxWkHrs) maxWkHrs = w.actualHours;
+        if (w.excessHours > 0.001) {
+          overWeekKey = overWeekKey || wk;
+          if (!w.excessApproved) anyUnapprovedExcess = true;
+        }
+        if (wkExRec) lastExRec = wkExRec;
+        var wkRate = w.actualHours > 0 ? (w.weightedRateSum / w.actualHours) : 0;
+        totalExcess += w.excessHours;
+        totalAuth += w.authorizedHours;
+        totalAuthAmt += w.authorizedHours * wkRate;
+        empWeekRatioMap[empId + '::' + wk] = w.actualHours > 0 ? (w.authorizedHours / w.actualHours) : 1;
+        return w;
+      });
+      if (anyUnapprovedExcess) {
+        pendingExcessCount++;
+        allExcessApproved = false;
+      } else if (totalExcess <= 0.001) {
+        allExcessApproved = false;
+      }
+
+      u.weeksWorked = wkKeys.length;
+      u.weeklyCapTotal = wkKeys.length * 40;
+      u.maxWeekHours = maxWkHrs;
+      u.overWeekKey = overWeekKey;
+      u.excessHours = totalExcess;
+      u.excessApproved = allExcessApproved;
+      u.excessRecord = lastExRec;
+      u.authorizedHours = totalAuth;
       var avgRate = u.actualHours > 0 ? (u.weightedRateSum / u.actualHours) : 0;
       u.avgRate = avgRate;
-      u.authorizedAmount = u.authorizedHours * avgRate;
+      u.authorizedAmount = totalAuthAmt;
       return u;
     }).sort(function (a, b) { return b.actualHours - a.actualHours; });
 
-    var empRatioMap = {};
-    empCaps.forEach(function (u) {
-      empRatioMap[u.employeeId] = u.actualHours > 0 ? (u.authorizedHours / u.actualHours) : 1;
-    });
-
     var detailRows = Object.keys(detailBucket).map(function (k) {
       var row = detailBucket[k];
-      var ratio = empRatioMap[row.employeeId] !== undefined ? empRatioMap[row.employeeId] : 1;
+      var ratio = empWeekRatioMap[row.employeeId + '::' + row.weekOf] !== undefined ? empWeekRatioMap[row.employeeId + '::' + row.weekOf] : 1;
       row.authorizedHrs = row.totalHrs * ratio;
       row.amountUsd = row.authorizedHrs * row.rate;
       if (workflowMap[row.workflow]) {
@@ -493,7 +543,7 @@
       }
     };
 
-    var contractedBilledHours = actualCore.empCaps.reduce(function (s) { return s + 40; }, 0);
+    var contractedBilledHours = actualCore.empCaps.reduce(function (s, u) { return s + (u.weeklyCapTotal || (u.weeksWorked ? u.weeksWorked * 40 : 40)); }, 0);
 
     return {
       monthKey: monthKey,
@@ -675,20 +725,24 @@
 
     var empCapRowsHtml = invData.empCaps.map(function (u) {
       var over = u.excessHours > 0.001;
+      var overWksText = (u.weeklyBreakdown || []).filter(function (w) { return w.excessHours > 0.001; }).map(function (w) {
+        return 'Wk ' + w.weekOf + ': ' + w.actualHours.toFixed(1) + 'h';
+      }).join(', ');
       var statusCell = !over
-        ? '<span class="status-pill status-in">Within 40h Cap</span>'
+        ? '<span class="status-pill status-in">Within 40h/wk Cap</span>'
         : (u.excessApproved
-            ? '<span class="status-pill status-in">Excess Approved (' + esc(u.excessRecord.approvedBy) + ')</span>'
-            : '<span class="status-pill status-late">Exceeds 40h (+' + u.excessHours.toFixed(2) + 'h) · Pending Mgr</span>');
+            ? '<span class="status-pill status-in">Excess Approved (' + esc((u.excessRecord && u.excessRecord.approvedBy) || 'Manager') + ')</span>' + (overWksText ? '<div style="font-size:10.5px; color:var(--text-muted); margin-top:2px;">' + esc(overWksText) + '</div>' : '')
+            : '<span class="status-pill status-late">Exceeds 40h/wk (+' + u.excessHours.toFixed(2) + 'h) · Pending Mgr</span>' + (overWksText ? '<div style="font-size:10.5px; color:#b45309; margin-top:2px;">' + esc(overWksText) + '</div>' : ''));
+      var capDesc = '40.00h/wk' + (u.weeksWorked ? (' (' + u.weeksWorked + ' wk = ' + u.weeklyCapTotal.toFixed(0) + 'h)') : '');
       var actionCell = !over
         ? '<span style="font-size:11.5px; color:var(--text-muted);">No excess</span>'
         : (u.excessApproved
             ? (isManager ? '<button type="button" class="btn-ghost btn-xs" data-action="bill-revoke-excess" data-month-key="' + esc(invData.monthKey) + '" data-emp-id="' + esc(u.employeeId) + '">Revoke</button>' : '<span style="font-size:11.5px; color:#047857;">Approved</span>')
-            : (isManager ? '<button type="button" class="btn btn-secondary btn-xs" data-action="bill-approve-excess" data-month-key="' + esc(invData.monthKey) + '" data-emp-id="' + esc(u.employeeId) + '" data-hours="' + u.actualHours.toFixed(2) + '">Approve Excess Hrs</button>' : '<span style="font-size:11.5px; color:#b45309;">Manager Approval Required</span>'));
+            : (isManager ? '<button type="button" class="btn btn-secondary btn-xs" data-action="bill-approve-excess" data-month-key="' + esc(invData.monthKey) + '" data-emp-id="' + esc(u.employeeId) + '" data-hours="' + (u.maxWeekHours || u.actualHours).toFixed(2) + '">Approve Excess Hrs</button>' : '<span style="font-size:11.5px; color:#b45309;">Manager Approval Required</span>'));
       return '<tr>' +
         '<td><strong>' + esc(u.name) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(u.role) + '</div></td>' +
         '<td class="tabular">' + u.actualHours.toFixed(2) + 'h</td>' +
-        '<td class="tabular">40.00h</td>' +
+        '<td class="tabular">' + esc(capDesc) + '</td>' +
         '<td class="tabular"><strong>' + u.authorizedHours.toFixed(2) + 'h</strong></td>' +
         '<td>' + statusCell + '</td>' +
         '<td class="tabular"><strong>' + esc(formatUsd(u.authorizedAmount)) + '</strong></td>' +
@@ -763,7 +817,7 @@
         '</div>' +
         (invData.pendingExcessCount > 0
           ? '<div style="padding:8px 12px; border-radius:var(--radius-sm); background:var(--amber-soft); border:1px solid var(--amber-border); color:#92400e; font-size:12px;">' +
-              '<strong>Monthly 40h Cap Policy:</strong> ' + invData.pendingExcessCount + ' user(s) logged over 40.00 hours in ' + esc(invData.monthKey) + '. Hours above 40h require Manager approval below before inclusion in Authorized Invoice totals.' +
+              '<strong>Weekly 40h/Employee Cap Policy:</strong> ' + invData.pendingExcessCount + ' user(s) logged over 40.00 hours in a single week in ' + esc(invData.monthKey) + '. Hours above 40h/week require Manager approval below before inclusion in Authorized Invoice totals.' +
             '</div>'
           : '') +
         '<div class="grid-4" style="gap:10px;">' +
@@ -803,8 +857,8 @@
           '</table></div>' +
         '</div>' +
         '<div>' +
-          '<div class="form-label" style="margin-bottom:6px;">40h/Month User Cap &amp; Manager Excess Hours Approval</div>' +
-          '<div class="table-wrap"><table><thead><tr><th>User</th><th>Actual Hrs</th><th>Monthly Cap</th><th>Authorized Hrs</th><th>Cap Status</th><th>Authorized USD</th><th>Manager Action</th></tr></thead>' +
+          '<div class="form-label" style="margin-bottom:6px;">40h/Week Per-Employee Cap &amp; Manager Excess Hours Approval</div>' +
+          '<div class="table-wrap"><table><thead><tr><th>User</th><th>Actual Hrs</th><th>Weekly Cap (40h/wk)</th><th>Authorized Hrs</th><th>Cap Status</th><th>Authorized USD</th><th>Manager Action</th></tr></thead>' +
             '<tbody>' + (empCapRowsHtml || '<tr><td colspan="7" class="empty-state">No employee hours recorded for this month/client.</td></tr>') + '</tbody>' +
           '</table></div>' +
         '</div>' +

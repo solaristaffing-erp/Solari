@@ -6,6 +6,8 @@
   var approvalFilter = {
     billableStatus: 'All',
     billableCadence: 'All',
+    billableEmployeeId: 'All',
+    billableWorkflowId: 'All',
     leaveStatus: 'All',
     disputeStatus: 'All'
   };
@@ -49,6 +51,13 @@
     });
 
     var filtered = billableShifts.filter(function (sh) {
+      if (approvalFilter.billableEmployeeId && approvalFilter.billableEmployeeId !== 'All' && sh.employeeId !== approvalFilter.billableEmployeeId) {
+        return false;
+      }
+      if (approvalFilter.billableWorkflowId && approvalFilter.billableWorkflowId !== 'All') {
+        var hasWfMatch = (sh.segments || []).some(function (sg) { return sg && sg.projectId === approvalFilter.billableWorkflowId; });
+        if (!hasWfMatch) return false;
+      }
       if (approvalFilter.billableStatus === 'PendingSignOff') {
         if (sh.managerSignOff && (sh.approvalStatus || 'Pending') !== 'Pending') return false;
       } else if (approvalFilter.billableStatus === 'SignedOff') {
@@ -61,6 +70,15 @@
       }
       return true;
     });
+    var billEmpOpts = '<option value="All"' + (approvalFilter.billableEmployeeId === 'All' ? ' selected' : '') + '>All Users</option>' +
+      (state.employees || []).map(function (e) {
+        return '<option value="' + esc(e.id) + '"' + (approvalFilter.billableEmployeeId === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';
+      }).join('');
+    var billProjects = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : (Solari.Data.PROJECTS || []);
+    var billWfOpts = '<option value="All"' + (approvalFilter.billableWorkflowId === 'All' ? ' selected' : '') + '>All Workflows</option>' +
+      billProjects.map(function (p) {
+        return '<option value="' + esc(p.id) + '"' + (approvalFilter.billableWorkflowId === p.id ? ' selected' : '') + '>' + esc(p.client + ' · ' + p.name) + '</option>';
+      }).join('');
 
     var totals = Solari.Time.summarizeShifts(filtered, now);
     var pendingCount = billableShifts.filter(function (sh) {
@@ -141,6 +159,8 @@
             '<h2 class="card-title" style="margin:0;">Billable Timeclocks Queue (' + filtered.length + ')</h2>' +
           '</div>' +
           '<div class="am-toolbar-right">' +
+            '<select id="app-billable-emp" class="select" style="width:auto;">' + billEmpOpts + '</select>' +
+            '<select id="app-billable-workflow" class="select" style="width:auto;">' + billWfOpts + '</select>' +
             '<select id="app-billable-cadence" class="select" style="width:auto;">' +
               '<option value="All"' + (approvalFilter.billableCadence === 'All' ? ' selected' : '') + '>All Cadences</option>' +
               '<option value="Daily"' + (approvalFilter.billableCadence === 'Daily' ? ' selected' : '') + '>Daily</option>' +
@@ -183,8 +203,12 @@
       return canApproveSwap ? true : (sw.employeeId === activeEmp.id || sw.targetEmployeeId === activeEmp.id);
     });
 
-    var pendingPto = (state.ptoRequests || []).filter(function (r) { return r.status === 'Pending'; }).length;
-    var pendingSwaps = (state.scheduleSwaps || []).filter(function (sw) { return sw.status === 'Pending'; }).length;
+    var pendingPto = (state.ptoRequests || []).filter(function (r) {
+      return r.status === 'Pending' && (canApprovePto || r.employeeId === activeEmp.id);
+    }).length;
+    var pendingSwaps = (state.scheduleSwaps || []).filter(function (sw) {
+      return sw.status === 'Pending' && (canApproveSwap || sw.employeeId === activeEmp.id || sw.targetEmployeeId === activeEmp.id);
+    }).length;
 
     var ptoRowsHtml = ptoRequests.map(function (req) {
       var emp = getEmployee(state, req.employeeId);
@@ -231,7 +255,7 @@
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">Approval Center · Leave &amp; Absence</h1>' +
-          '<p class="page-subtitle">Time-off (PTO / SL) accrual-verified approvals and shift swap / coverage decisions in <strong>' + esc(tz) + '</strong></p>' +
+          '<p class="page-subtitle">' + (canApprovePto ? 'Time-off (PTO / SL) accrual-verified approvals and shift swap / coverage decisions in ' : 'Your filed time-offs, approval status &amp; shift swap coverage in ') + '<strong>' + esc(tz) + '</strong></p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
           '<select id="app-leave-filter" class="select" style="width:auto;">' +
@@ -393,6 +417,8 @@
     renderDisputesCorrections: renderDisputesCorrections,
     setBillableFilter: function (v) { approvalFilter.billableStatus = v || 'All'; },
     setBillableCadence: function (v) { approvalFilter.billableCadence = v || 'All'; },
+    setBillableEmployee: function (v) { approvalFilter.billableEmployeeId = v || 'All'; },
+    setBillableWorkflow: function (v) { approvalFilter.billableWorkflowId = v || 'All'; },
     setLeaveFilter: function (v) { approvalFilter.leaveStatus = v || 'All'; },
     setDisputeFilter: function (v) { approvalFilter.disputeStatus = v || 'All'; }
   };

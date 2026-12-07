@@ -823,7 +823,8 @@
       Solari.Store.reviewCandidateExam(atsCand.id, 'Approved', '96%');
       var hireBlockedWithoutCtr = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
       Solari.Store.saveCandidateContract(atsCand.id, { salaryOffered: 38000, signedByCandidate: 'Wave Cand', targetStage: 'Offer' });
-      var hireBlockedWithoutCeo = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
+      var hireAllowedWithoutCeo = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
+      Solari.Store.moveCandidateStage(atsCand.id, 'Offer', { force: true });
       var hrBlockedCeoSign = Solari.Store.signContractByCeo(atsCand.id, { ceoSignedBy: 'Not CEO' });
       Solari.Store.setRolePreview('CEO');
       var ceoSignWave = Solari.Store.signContractByCeo(atsCand.id, { ceoSignedBy: 'JP Zapanta', ceoTitle: 'CEO / Founder' });
@@ -838,7 +839,7 @@
         offerBlocked && offerBlocked.reason === 'contract_required' &&
         intMoved && intMoved.ok &&
         hireBlockedWithoutCtr && hireBlockedWithoutCtr.reason === 'requirements_incomplete' &&
-        hireBlockedWithoutCeo && hireBlockedWithoutCeo.reason === 'requirements_incomplete' &&
+        hireAllowedWithoutCeo && hireAllowedWithoutCeo.ok &&
         hrBlockedCeoSign && hrBlockedCeoSign.ok === false &&
         ceoSignWave && ceoSignWave.ok &&
         hiredOk && hiredOk.ok &&
@@ -1242,9 +1243,10 @@
       Solari.Store.setRolePreview(null);
       var brkDefs = Solari.Data.BREAK_TYPES || [];
       var brkTypesOk = Boolean(
-        brkDefs.length === 3 &&
+        brkDefs.length === 4 &&
         brkDefs.some(function (b) { return b.id === 'break-10' && b.expectedMinutes === 10 && b.paid === true; }) &&
         brkDefs.some(function (b) { return b.id === 'lunch-60' && b.expectedMinutes === 60 && b.paid === false; }) &&
+        brkDefs.some(function (b) { return b.id === 'lunch-60-paid' && b.expectedMinutes === 60 && b.paid === true; }) &&
         brkDefs.some(function (b) { return b.id === 'bio-5' && b.expectedMinutes === 5 && b.paid === true; }) &&
         !brkDefs.some(function (b) { return b.id === 'meal-60' || /extended/i.test(b.name); })
       );
@@ -1826,7 +1828,7 @@
         'badBlocked=' + rcRejectedBadUrl + ',norm=' + rcNormOk + ',compact=' + rcCompactUrlOk + ',frame=' + rcIframeRendered + ',preserved=' + rcIframePreserved + ',popout=' + rcPopoutDirectOk + ',badgeHidden=' + rcNavBadgeHidden + ',reset=' + rcResetOk + ',src=' + (topbarSrcOk && endBreakSrcOk) + ',wfm=' + wfmCopyOk);
 
       // Wave 19 checks: Real-Time Rocket.Chat Pop-Up, ERP Release Auto-Board, Sentinel Bot Alert, Hired Auto-Account & Uncrowded ATS
-      var relV5Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v5-rc-sentinel-ats' && a.pinned; }));
+      var relV5Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v5-rc-sentinel-ats'; }));
       Solari.Store.setRocketChatConfig({ enabled: true, workspaceUrl: 'https://chat.solaristaffing.net', defaultPath: 'home', compactLayout: false });
       Solari.UI.setView('wfm-overview');
       var fabRenderedOk = Boolean(document.getElementById('rc-popup-fab') && document.getElementById('rc-persistent-shell'));
@@ -1881,6 +1883,93 @@
       check('Wave 19 QA (Real-time Rocket.Chat pop-up/badges, release auto-publish, Sentinel Bot alert banner, Hired auto-user provisioning & uncrowded ATS) passes',
         Boolean(relV5Ok && fabRenderedOk && popupModeOk && liveUnreadOk && liveFloatOk && sentinelAlertOk && hiredAutoOk && atsBoardOk && atsExpandOk),
         'relV5=' + relV5Ok + ',fab=' + fabRenderedOk + ',popup=' + popupModeOk + ',unread=' + liveUnreadOk + ',float=' + liveFloatOk + ',sentinel=' + sentinelAlertOk + ',hiredAuto=' + hiredAutoOk + ',atsBoard=' + atsBoardOk + ',atsExpand=' + atsExpandOk);
+
+      // Wave 20 checks: Updated Invoice SOP/Locked Date/Invoice#, EOD Weekly + See Total, Billable Lunch & FI Training Paid Lunch,
+      // WFM Per-Workflow + Custom Dates, Approvals User/Workflow + Agent Leave Access, ATS Applicant Statuses + No-CEO Hire, 40h/Wk Cap, & RC UI Fit
+      var relV6Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v6-ops-wfm-ats-rc' && a.pinned; }));
+      var sopV6Ok = Boolean(
+        Array.isArray(Solari.Data.INVOICING_SOP) &&
+        Solari.Data.INVOICING_SOP.some(function (s) { return s.indexOf('Company Price list') !== -1; }) &&
+        Solari.Data.INVOICING_SOP.some(function (s) { return s.indexOf('Preview Invoice') !== -1; })
+      );
+      Solari.Views.Workspace.selectWorkflow('ipermit-invoice');
+      Solari.UI.setView('agent-workspace');
+      var invDateLockedEl = document.getElementById('ws-inv-date');
+      var refRowEl = document.querySelector('.mc-ref-row');
+      var invFormLayoutOk = Boolean(
+        invDateLockedEl && invDateLockedEl.hasAttribute('readonly') &&
+        refRowEl && refRowEl.querySelector('#ws-inv-job') && refRowEl.querySelector('#ws-inv-qb')
+      );
+      Solari.Views.Workspace.exitMission();
+
+      var eodV6 = Solari.Views.Reporting.buildEodReport(Solari.Store.getState());
+      var eodWeeklyOk = Boolean(
+        eodV6 &&
+        eodV6.seeTotalUrl && eodV6.seeTotalUrl.indexOf('/api/public/invoicing-daily') !== -1 &&
+        Array.isArray(eodV6.weeklyDailyRows) && eodV6.weeklyDailyRows.length >= 1 &&
+        eodV6.htmlBody.indexOf('TOTAL INVOICED') !== -1 &&
+        eodV6.htmlBody.indexOf('AHT') !== -1 &&
+        eodV6.htmlBody.indexOf('Itemized Running Weekly Summary') !== -1 &&
+        eodV6.htmlBody.indexOf('See Total') !== -1
+      );
+
+      var fiEmp = Solari.Store.getActiveEmployee();
+      var fiSh = Solari.Store.clockIn(fiEmp.id, { projectId: 'ipermit-final-inspection', billable: true, loginStatus: 'Training' });
+      var fiBrk = Solari.Store.startBreak(fiEmp.id, 'lunch-60', 'break-button');
+      if (fiSh && fiBrk) {
+        fiBrk.startMs = Solari.Time.now() - 3600000;
+        fiSh.clockInMs = Solari.Time.now() - 7200000;
+        fiSh.segments[0].startMs = fiSh.clockInMs;
+      }
+      Solari.Store.endBreak(fiEmp.id);
+      var fiMetrics = fiSh ? Solari.Time.getShiftMetrics(fiSh, Solari.Time.now()) : null;
+      Solari.Store.clockOut(fiEmp.id);
+      var fiPaidLunchOk = Boolean(fiBrk && fiBrk.paid === true && fiMetrics && fiMetrics.unpaidBreakMs === 0 && fiMetrics.paidBreakMs >= 3590000);
+
+      Solari.UI.setView('wfm-timesheets');
+      var tsWfSelOk = Boolean(document.getElementById('wfm-ts-workflow') && !document.getElementById('wfm-ts-cadence'));
+      Solari.Views.WFM.setPayPeriod('custom');
+      Solari.UI.renderAll();
+      var tsCustomDateOk = Boolean(document.getElementById('wfm-ts-custom-start') && document.getElementById('wfm-ts-custom-end'));
+      Solari.Views.WFM.setPayPeriod('all');
+
+      Solari.Store.setRolePreview('Agent');
+      var agentLeaveAllowedOk = Solari.UI.isViewAllowed('approval-leave') === true;
+      Solari.Store.setRolePreview('Manager');
+      Solari.UI.setView('approval-timesheets');
+      var appBillFiltersOk = Boolean(document.getElementById('app-billable-emp') && document.getElementById('app-billable-workflow'));
+      Solari.Store.setRolePreview(null);
+
+      var w20Cand = Solari.Store.addCandidate({ name: 'Wave20 Status Cand', email: 'w20@solaristaffing.net', stage: 'Applied', score: '92%' });
+      var w20AppSt = Solari.Store.setCandidateApplicantStatus(w20Cand.id, 'Reprofiled');
+      Solari.UI.setView('emp-recruitment');
+      var w20RecHtml = document.getElementById('main-content').innerHTML;
+      var atsStatusesOk = Boolean(w20AppSt.ok && w20AppSt.applicantStatus === 'Reprofiled' && w20RecHtml.indexOf('No Show') !== -1 && w20RecHtml.indexOf('Rejected') !== -1 && w20RecHtml.indexOf('Reprofiled') !== -1 && w20RecHtml.indexOf('Accepted') !== -1);
+      Solari.Store.deleteCandidate(w20Cand.id);
+
+      // 40h/week per-employee cap test (two 36h weeks in same month = 72h actual, 0 excess!)
+      var w20EmpCap = Solari.Store.addEmployee({ firstName: 'Weekly', lastName: 'CapTester', email: 'wkcap@solaristaffing.net', role: 'Agent' });
+      var wk1T0 = Solari.Time.zonedDateTimeToMs('2027-03-01', '08:00', 'America/New_York');
+      var wk2T0 = Solari.Time.zonedDateTimeToMs('2027-03-08', '08:00', 'America/New_York');
+      Solari.Store.addManualShift(w20EmpCap.id, { clockInMs: wk1T0, clockOutMs: wk1T0 + 36 * 3600000, unpaidBreakMinutes: 0, projectId: 'ipermit-invoice', billable: true });
+      Solari.Store.addManualShift(w20EmpCap.id, { clockInMs: wk2T0, clockOutMs: wk2T0 + 36 * 3600000, unpaidBreakMinutes: 0, projectId: 'ipermit-invoice', billable: true });
+      var marInv = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), '2027-03', 'iPermit');
+      var w20CapRow = marInv.empCaps.find(function (u) { return u.employeeId === w20EmpCap.id; });
+      var weekly40CapOk = Boolean(w20CapRow && Math.abs(w20CapRow.actualHours - 72) < 0.01 && Math.abs(w20CapRow.excessHours) < 0.01 && Math.abs(w20CapRow.authorizedHours - 72) < 0.01 && w20CapRow.weeksWorked === 2);
+
+      Solari.Store.setRocketChatConfig({ enabled: true, workspaceUrl: 'https://chat.solaristaffing.net', defaultPath: 'home', compactLayout: false });
+      Solari.UI.setView('emp-chat');
+      var rcSteadyOk = document.body.classList.contains('view-emp-chat-locked');
+      Solari.UI.handleRocketChatPostMessage({ origin: 'https://chat.solaristaffing.net', data: { eventName: 'notification', data: { title: 'RC Float', text: 'Styled notice', payload: { _id: 'w20rc1', name: 'general' } } } });
+      var rcFloatStyleOk = Boolean(document.querySelector('[data-float-notif-id="rc-live-w20rc1"].is-rc-float'));
+      Solari.UI.dismissMentionFloat('rc-live-w20rc1');
+      Solari.Store.setRocketChatConfig({ enabled: false, workspaceUrl: '', defaultPath: 'home', compactLayout: false });
+      Solari.UI.setView('home');
+      var brandImgOnlyOk = Boolean(document.querySelector('.brand-logo-full') && !document.querySelector('.brand .brand-text'));
+
+      check('Wave 20 QA (Updated SOP/Locked Date/Inv#, EOD Weekly + See Total, Billable Lunch & FI Training Paid, WFM Workflow/Custom Date, Approvals Filters + Agent Leave, ATS Statuses + No-CEO Hired, 40h/Wk Cap, Steady RC & Logo) passes',
+        Boolean(relV6Ok && sopV6Ok && invFormLayoutOk && eodWeeklyOk && fiPaidLunchOk && tsWfSelOk && tsCustomDateOk && agentLeaveAllowedOk && appBillFiltersOk && atsStatusesOk && weekly40CapOk && rcSteadyOk && rcFloatStyleOk && brandImgOnlyOk),
+        'relV6=' + relV6Ok + ',sop=' + sopV6Ok + ',invForm=' + invFormLayoutOk + ',eodWk=' + eodWeeklyOk + ',fiLunch=' + fiPaidLunchOk + ',tsWf=' + tsWfSelOk + ',tsDate=' + tsCustomDateOk + ',agLeave=' + agentLeaveAllowedOk + ',appFilt=' + appBillFiltersOk + ',atsSt=' + atsStatusesOk + ',wkCap=' + weekly40CapOk + ',rcLock=' + rcSteadyOk + ',rcFloat=' + rcFloatStyleOk + ',logoOnly=' + brandImgOnlyOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

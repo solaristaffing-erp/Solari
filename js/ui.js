@@ -224,21 +224,22 @@
       ? 'Direct Message'
       : ('#' + (notif.chatChannel || 'general'));
     var isSentinel = notif.channel === 'Sentinel Bot Alert';
-    var isRc = notif.channel === 'Rocket.Chat Message' || notif.fromRocketChat;
+    var rcActiveFloat = Boolean(Solari.Store && typeof Solari.Store.isRocketChatActive === 'function' && Solari.Store.isRocketChatActive());
+    var isRc = !isSentinel && (notif.channel === 'Rocket.Chat Message' || notif.fromRocketChat || rcActiveFloat);
     var isDm = notif.channel === 'Team Chat DM';
     var tz = (Solari.Store && Solari.Store.getState) ? Solari.Store.getState().selectedTimezone : 'America/New_York';
     var timeStr = (Solari.Time && Solari.Time.formatTimeInZone) ? Solari.Time.formatTimeInZone(notif.at || Date.now(), tz, false) : '';
 
     var card = document.createElement('div');
-    card.className = 'mention-float-card' + (isSentinel ? ' is-sentinel-float' : '');
+    card.className = 'mention-float-card' + (isSentinel ? ' is-sentinel-float' : (isRc ? ' is-rc-float' : ''));
     card.setAttribute('data-float-notif-id', notif.id);
     card.setAttribute('role', 'status');
-    var avatarIcon = isSentinel ? '🤖' : (isRc ? '🚀' : (isDm ? '💬' : '@'));
+    var avatarIcon = isSentinel ? '🤖' : (isRc ? 'RC' : (isDm ? '💬' : '@'));
     var badgeText = isSentinel ? 'Sentinel Bot' : (isRc ? 'Rocket.Chat' : (isDm ? 'Direct Message' : 'Mention'));
     var actionBtnHtml = isSentinel
       ? '<button type="button" class="btn btn-primary btn-xs" data-view-jump="notifications">Inspect Alerts →</button>'
       : (isRc
-          ? '<button type="button" class="btn btn-primary btn-xs" data-action="rc-open-popup" data-notif-id="' + esc(notif.id) + '">Open Chat Pop-Up →</button>'
+          ? '<button type="button" class="btn btn-primary btn-xs" data-action="rc-open-popup" data-notif-id="' + esc(notif.id) + '">Open Rocket.Chat →</button>'
           : '<button type="button" class="btn btn-primary btn-xs" data-action="chat-jump-mention" data-notif-id="' + esc(notif.id) + '" data-channel="' + esc(notif.chatChannel || 'general') + '" data-from-id="' + esc(notif.fromId || '') + '">Open Chat →</button>');
     card.innerHTML = '' +
       '<div class="mention-float-top">' +
@@ -404,9 +405,8 @@
   }
 
   function isViewAllowed(view) {
-    if (view === 'home' || view === 'agent-workspace' || view === 'client-reporting' || view === 'fi-simulator' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'approval-disputes' || view === 'emp-chat' || view === 'notifications') return true;
+    if (view === 'home' || view === 'agent-workspace' || view === 'client-reporting' || view === 'fi-simulator' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'approval-leave' || view === 'approval-disputes' || view === 'emp-chat' || view === 'notifications') return true;
     if (view === 'approval-timesheets') return Solari.Store.hasPermission('approve_timesheets') || Solari.Store.isSupervisorOrUp();
-    if (view === 'approval-leave') return Solari.Store.hasPermission('approve_pto') || Solari.Store.hasPermission('approve_timesheets') || Solari.Store.isSupervisorOrUp();
     if (view === 'emp-directory') return Solari.Store.hasPermission('view_employees');
     if (view === 'emp-add') return Solari.Store.hasPermission('add_users');
     if (view === 'emp-recruitment') return Solari.Store.hasPermission('view_recruitment');
@@ -593,8 +593,14 @@
     }
 
     // Badges
-    var pendingPtoCount = (state.ptoRequests || []).filter(function (r) { return r.status === 'Pending'; }).length;
-    var pendingSwapCount = (state.scheduleSwaps || []).filter(function (sw) { return sw.status === 'Pending'; }).length;
+    var canApproveLeaveNav = Solari.Store.hasPermission('approve_pto') || Solari.Store.isSupervisorOrUp();
+    var canApproveSwapNav = Solari.Store.isSupervisorOrUp() || Solari.Store.hasPermission('manage_schedules');
+    var pendingPtoCount = (state.ptoRequests || []).filter(function (r) {
+      return r.status === 'Pending' && (canApproveLeaveNav || r.employeeId === activeEmp.id);
+    }).length;
+    var pendingSwapCount = (state.scheduleSwaps || []).filter(function (sw) {
+      return sw.status === 'Pending' && (canApproveSwapNav || sw.employeeId === activeEmp.id || sw.targetEmployeeId === activeEmp.id);
+    }).length;
     var pendingLeaveTotal = pendingPtoCount + pendingSwapCount;
     var pendingBillableTsCount = (state.shifts || []).filter(function (sh) {
       if (!sh || !sh.clockOutMs) return false;
@@ -869,11 +875,13 @@
     }
     if (!rcResizeBound && global.addEventListener) {
       rcResizeBound = true;
-      global.addEventListener('resize', function () {
+      var syncRcPos = function () {
         if (Solari.Store && Solari.Store.isRocketChatActive && Solari.Store.isRocketChatActive()) {
           positionPersistentRocketChat();
         }
-      });
+      };
+      global.addEventListener('resize', syncRcPos);
+      global.addEventListener('scroll', syncRcPos, true);
     }
   }
 
@@ -926,11 +934,13 @@
     var fab = document.getElementById('rc-popup-fab');
 
     if (!rcActive || isStandalone || !document.body) {
+      if (document.body) document.body.classList.remove('view-emp-chat-locked');
       if (shell && shell.parentNode) shell.parentNode.removeChild(shell);
       if (fab && fab.parentNode) fab.parentNode.removeChild(fab);
       rcLiveUnread = 0;
       return;
     }
+    document.body.classList.toggle('view-emp-chat-locked', currentView === 'emp-chat');
 
     var cfg = Solari.Store.getRocketChatConfig();
     var embedUrl = Solari.Store.buildRocketChatEmbedUrl(cfg);
@@ -984,6 +994,7 @@
     if (typeof global.requestAnimationFrame === 'function') {
       global.requestAnimationFrame(positionPersistentRocketChat);
     }
+    setTimeout(positionPersistentRocketChat, 60);
     updateRocketChatBadges();
   }
 

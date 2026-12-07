@@ -405,15 +405,9 @@
     var formHtml = isInv
       ? '<form id="form-ws-inv" style="display:flex; flex-direction:column; gap:9px;">' +
           '<datalist id="ws-inv-companies">' + companyOptions + '</datalist>' +
-          '<div class="grid-2">' +
-            '<div class="form-group">' +
-              '<div style="display:flex; justify-content:space-between; align-items:center;"><label class="form-label" for="ws-inv-date">Date (Tracker) *</label><span class="mc-sticky-pill">Today</span></div>' +
-              '<div style="display:flex; gap:6px;"><input id="ws-inv-date" class="input tabular" type="text" value="' + esc(todayUs) + '" required /><button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-today-date">Today</button></div>' +
-            '</div>' +
-            '<div class="form-group">' +
-              '<div style="display:flex; justify-content:space-between; align-items:center;"><label class="form-label" for="ws-inv-qb">QB Invoice #</label><span class="mc-sticky-pill">QBO</span></div>' +
-              '<input id="ws-inv-qb" class="input tabular" type="text" placeholder="e.g., 734810 (optional if pending)" />' +
-            '</div>' +
+          '<div class="form-group">' +
+            '<div style="display:flex; justify-content:space-between; align-items:center;"><label class="form-label" for="ws-inv-date">Date (Tracker · Real-Time)</label><span class="mc-sticky-pill">Auto Today</span></div>' +
+            '<input id="ws-inv-date" class="input tabular" type="text" value="' + esc(todayUs) + '" readonly aria-readonly="true" style="background:var(--surface-subtle); cursor:not-allowed; color:var(--text-secondary);" required />' +
           '</div>' +
           '<div class="form-group">' +
             '<div style="display:flex; justify-content:space-between; align-items:center;">' +
@@ -581,10 +575,11 @@
 
         '<div class="mc-pane-body">' +
           '<div class="mc-ref-box">' +
-            '<label class="form-label" for="' + (isInv ? 'ws-inv-job' : 'ws-case-num') + '" style="margin:0;">' + (isInv ? 'Zoho Job ID * (Required &mdash; Recorded to Client Reporting)' : 'Case / Permit / Reference # *') + '</label>' +
+            '<label class="form-label" for="' + (isInv ? 'ws-inv-job' : 'ws-case-num') + '" style="margin:0;">' + (isInv ? 'Zoho Job ID * &amp; Invoice # (Recorded to Client Reporting)' : 'Case / Permit / Reference # *') + '</label>' +
             '<div class="mc-ref-row">' +
               (isInv
-                ? '<input id="ws-inv-job" class="input tabular" type="text" placeholder="Paste or type Zoho Job ID (e.g., 2278550)..." required />'
+                ? '<input id="ws-inv-job" class="input tabular" type="text" placeholder="Zoho Job ID (e.g., 2278550)..." required />' +
+                  '<input id="ws-inv-qb" class="input tabular" type="text" style="max-width:190px;" placeholder="Invoice # (e.g., 734810)" aria-label="Invoice Number" />'
                 : '<input id="ws-case-num" class="input tabular" type="text" placeholder="Paste Case / Permit # (e.g., PERM-2026-4418)..." required />') +
               '<button type="button" class="btn btn-secondary btn-xs" style="white-space:nowrap;" data-action="ws-mc-complete-next">' + (isInv ? 'Invoiced &amp; Next' : 'Complete &amp; Next') + '</button>' +
             '</div>' +

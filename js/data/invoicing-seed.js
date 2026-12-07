@@ -34,12 +34,11 @@
 ];
   Solari.Data.INVOICING_SOP = [
   "1. Open Zoho CRM Invoices Queue (Jen's saved filter: No QB Invoice #) & click Job ID (or batch same company).",
-  "2. Open Zoho Company Price List (2nd Zoho tab) -> switch to Standard View -> verify Service Fee against company rate sheet.",
-  "3. Inspect Zoho External Notes for extra Permit Fees or Processing Fees that cannot be edited inside Zoho.",
-  "4. Open QBO Customer Detail & Invoice: verify ALL billing emails (check multiple comma/semicolon addresses).",
-  "5. In QuickBooks Online, place Permit Fees & Processing Fees ABOVE Service Fees (matching dates & notes).",
-  "6. Verify final Service Fee + Email + Notes -> Save & Close in QBO, copy QB Invoice # & Job ID here.",
-  "7. Check \"fees in ext\" / \"Held for Jen Review\" if External Notes had extra fees so Jen & team can verify."
+  "2. Open the Company Info in Zoho. Switch to Standard View. Scroll down and look for the Company Price list. Verify Service Fee against company rate sheet. If the service fee in Zoho is wrong, change it and follow the company price list for iPermit Services.",
+  "3. Inspect Zoho Internal and External notes for additional permit fees and city processing fees. Note: we cannot add the additional permit fees and processing fees in Zoho so we need to add a tag on it: \"Fees in notes\" or \"Fees in EXT Notes\".",
+  "4. Once you've verified everything, click Preview Invoice. Zoho will then create an invoice in QB and automatically open QB showing the invoice that was made. If it won't open a new tab, manually open QB and search for the invoice using the JOB ID. Note: Even if it shows an error while creating the invoice, still search the JOB ID in QB because most of the time it still created the invoice.",
+  "5. Open another tab for QB and search again for the company name and verify the email. (QB will only generate one company saved email per invoice) — check if the company has multiple emails and manually add those emails in the invoice.",
+  "6. On the invoice, add the additional permit fees and city processing fees that were in the internal and external notes, Save & Close in QB, and record the Job ID + Invoice # here."
 ];
   Solari.Data.INVOICING_TRACKER_SEED = [
   {
