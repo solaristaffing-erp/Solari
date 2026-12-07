@@ -117,6 +117,27 @@ function addStyledTableCell(cell, text, opts) {
 function doPost(e) {
   try {
     var payload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (String(payload.actionMode || '') === 'eod_report_email') {
+      var recips = Array.isArray(payload.recipients) ? payload.recipients : String(payload.recipients || '').split(/[,;\n]+/);
+      var cleanRecips = [];
+      for (var ri = 0; ri < recips.length; ri++) {
+        var addr = String(recips[ri] || '').trim();
+        if (addr && addr.indexOf('@') !== -1) cleanRecips.push(addr);
+      }
+      if (!cleanRecips.length) cleanRecips = ['jp@solaristaffing.com', 'jgallego@ipermitusa.com'];
+      var eodSubject = String(payload.subject || 'iPermit Invoicing EOD Report').trim();
+      var eodText = String(payload.plainText || payload.text || '').trim() || eodSubject;
+      var eodHtml = String(payload.htmlBody || payload.html || '').trim();
+      var eodOpts = { name: 'Solari Staffing ERP · Operations Reporting' };
+      if (eodHtml) eodOpts.htmlBody = eodHtml;
+      GmailApp.sendEmail(cleanRecips.join(','), eodSubject, eodText, eodOpts);
+      return ContentService.createTextOutput(JSON.stringify({
+        ok: true,
+        emailSent: true,
+        recipients: cleanRecips,
+        provider: 'google_workspace'
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
     var candidateName = String(payload.candidateName || 'Independent Contractor').trim();
     var candidateEmail = String(payload.candidateEmail || '').trim();
     var roleTitle = String(payload.roleTitle || 'Final Inspections Scheduler').trim();

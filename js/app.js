@@ -3390,7 +3390,7 @@
     } else if (action === 'ws-mc-start') {
       Solari.Views.Workspace.startMission(target.dataset.wfId);
       Solari.UI.renderAll();
-      Solari.UI.showToast('Mission Control started — recording handle time.');
+      Solari.UI.showToast('Operations Hub started — recording handle time.');
     } else if (action === 'ws-mc-exit') {
       Solari.Views.Workspace.exitMission();
       Solari.UI.renderAll();
@@ -3435,18 +3435,21 @@
       var chkOrder = document.getElementById('ws-inv-chk-order');
       var chkExt = document.getElementById('ws-inv-chk-ext');
       var chkJen = document.getElementById('ws-inv-chk-jen');
+      var chkRev = document.getElementById('ws-inv-chk-review');
       if (pMode === 'fees-ext') {
         if (stSel) stSel.value = 'Fees in Ext — Needs Review';
         if (chkExt) chkExt.checked = true;
         if (chkJen) chkJen.checked = true;
-        Solari.UI.showToast('Applied Fees in Ext Preset (tagged for Jen Review).');
+        if (chkRev) chkRev.checked = true;
+        Solari.UI.showToast('Applied Fees in Ext Preset (tagged & flagged for review).');
       } else {
-        if (stSel) stSel.value = 'Completed';
+        if (stSel) stSel.value = 'Invoiced';
         if (chkPrice) chkPrice.checked = true;
         if (chkEmail) chkEmail.checked = true;
         if (chkOrder) chkOrder.checked = true;
         if (chkExt) chkExt.checked = false;
         if (chkJen) chkJen.checked = false;
+        if (chkRev) chkRev.checked = false;
         Solari.UI.showToast('Applied Standard Invoice Preset.');
       }
     } else if (action === 'ws-mc-launch-docked' || action === 'ws-mc-switch-portal') {
@@ -3466,8 +3469,10 @@
       Solari.UI.renderAll();
     } else if (action === 'ws-mc-complete-next') {
       submitMissionControlDisposition('');
+    } else if (action === 'ws-mc-flag-review') {
+      submitMissionControlDisposition('', { forceReview: true });
     } else if (action === 'ws-mc-submit-disp') {
-      submitMissionControlDisposition(target.dataset.disp || 'Completed');
+      submitMissionControlDisposition(target.dataset.disp || 'Invoiced');
     } else if (action === 'ws-clock-switch') {
       var wsProj = Solari.Store.getProjectById(target.dataset.wfId);
       if (Solari.Store.getOpenShift(emp.id)) {
@@ -3495,6 +3500,13 @@
     } else if (action === 'ws-inv-toggle-all') {
       Solari.Views.Workspace.toggleInvShowAll();
       Solari.UI.renderAll();
+    } else if (action === 'ws-inv-toggle-review') {
+      var revTog = Solari.Store.toggleInvoicingReviewFlag(target.dataset.invId);
+      if (revTog && revTog.ok && revTog.record) {
+        Solari.UI.showToast(revTog.record.needsReview
+          ? ('Flagged Job #' + (revTog.record.jobId || '—') + ' for Review (Operations Hub + EOD).')
+          : ('Cleared Review flag on Job #' + (revTog.record.jobId || '—') + '.'));
+      }
     } else if (action === 'ws-inv-delete') {
       var delInv = Solari.Store.deleteInvoicingRecord(target.dataset.invId);
       Solari.UI.showToast(delInv && delInv.ok ? 'Removed invoicing entry.' : ((delInv && delInv.error) || 'Could not remove entry.'));
@@ -3574,6 +3586,18 @@
       Solari.UI.renderAll();
     } else if (action === 'rep-inspect-tx' && Solari.Views.Reporting) {
       openQaInspectorModal(target.dataset.txId);
+    } else if (action === 'rep-open-eod-modal' && Solari.Views.Reporting) {
+      openEodEmailModal(null);
+    } else if (action === 'rep-send-eod-now' && Solari.Views.Reporting) {
+      var builtNow = Solari.Views.Reporting.buildEodReport(Solari.Store.getState());
+      Solari.UI.showToast('Dispatching End-of-Day report to ' + builtNow.recipients.join(', ') + '...');
+      Solari.Store.sendEodReportEmail(Object.assign({}, builtNow, { trigger: 'manual' })).then(function (eodRes) {
+        if (eodRes && eodRes.ok && eodRes.emailSent) {
+          Solari.UI.showToast('EOD Report emailed to ' + (eodRes.recipients || builtNow.recipients).join(', ') + '!');
+        } else {
+          openEodEmailModal(eodRes || { ok: false, configured: false, error: 'Automatic mailer bridge not yet configured.' });
+        }
+      });
     } else if (action === 'chat-select-channel') {
       Solari.Views.Employees.selectChatChannel(target.dataset.channel);
       if (Solari.Store.markChatChannelRead) Solari.Store.markChatChannelRead(target.dataset.channel);
@@ -4619,6 +4643,9 @@
       } else if (t.id === 'ws-inv-filter-fees') {
         Solari.Views.Workspace.setInvFeesOnly(t.checked);
         Solari.UI.renderAll();
+      } else if (t.id === 'ws-inv-filter-review') {
+        Solari.Views.Workspace.setInvReviewOnly(t.checked);
+        Solari.UI.renderAll();
       } else if (t.id === 'ws-inv-lock-company') {
         Solari.Views.Workspace.setLockCompany(t.checked, (document.getElementById('ws-inv-company') || {}).value || '');
       } else if (t.id === 'ws-mc-lock-muni') {
@@ -5007,6 +5034,16 @@
 
     document.addEventListener('keydown', function (e) {
       var activeEl = document.activeElement;
+      if (activeEl && activeEl.id === 'ws-inv-job' && e.key === 'Enter') {
+        e.preventDefault();
+        var compElEnter = document.getElementById('ws-inv-company');
+        if (activeEl.value.trim() && (!compElEnter || !compElEnter.value.trim())) {
+          if (compElEnter) compElEnter.focus();
+        } else {
+          submitMissionControlDisposition('');
+        }
+        return;
+      }
       if (!activeEl || (activeEl.id !== 'chat-msg-input' && activeEl.id !== 'chat-thread-input')) return;
       var mMenu = getMentionMenuForInput(activeEl);
       if (!mMenu || mMenu.hidden) return;
@@ -5224,7 +5261,7 @@
     });
   }
 
-  function submitMissionControlDisposition(overrideStatus) {
+  function submitMissionControlDisposition(overrideStatus, opts) {
     if (!Solari.Views.Workspace) return;
     var wfId = Solari.Views.Workspace.getSelectedWorkflowId();
     var exitAfter = Boolean((document.getElementById('ws-mc-exit-after') || {}).checked);
@@ -5232,6 +5269,7 @@
     var startedAt = Solari.Views.Workspace.getAhtStartedAtMs ? Solari.Views.Workspace.getAhtStartedAtMs() : (Date.now() - hSec * 1000);
     var completedAt = Date.now();
     var instId = Solari.Views.Workspace.getInstanceId ? Solari.Views.Workspace.getInstanceId() : '';
+    var forceRev = Boolean(opts && opts.forceReview);
 
     if (wfId === 'ipermit-invoice') {
       var jobEl = document.getElementById('ws-inv-job');
@@ -5240,24 +5278,32 @@
       var qbEl = document.getElementById('ws-inv-qb');
       var stEl = document.getElementById('ws-inv-status');
       var notesEl = document.getElementById('ws-inv-notes');
+      var revChkEl = document.getElementById('ws-inv-chk-review');
+      var revNoteEl = document.getElementById('ws-inv-review-note');
       var jobVal = jobEl ? jobEl.value.trim() : '';
       var compVal = compEl ? compEl.value.trim() : '';
-      if (!jobVal && !compVal) {
-        Solari.UI.showToast('Please enter a Zoho Job ID or Company Name before submitting.');
+      var qbVal = qbEl ? qbEl.value.trim() : '';
+      if (!jobVal) {
+        Solari.UI.showToast('Please enter a Zoho Job ID before recording.');
         if (jobEl) jobEl.focus();
         return;
       }
       var lockComp = Boolean((document.getElementById('ws-inv-lock-company') || {}).checked);
       Solari.Views.Workspace.setLockCompany(lockComp, compVal);
-      var chosenSt = overrideStatus || (stEl ? stEl.value : 'Completed');
+      var chosenSt = overrideStatus || (stEl ? stEl.value : 'Invoiced');
+      if (chosenSt === 'Completed') chosenSt = 'Invoiced';
+      if (forceRev && !overrideStatus && chosenSt === 'Invoiced' && !qbVal) {
+        chosenSt = 'On Hold';
+      }
       var isFees = Boolean((document.getElementById('ws-inv-chk-ext') || {}).checked || chosenSt.indexOf('Fees') !== -1);
-      var isJen = Boolean((document.getElementById('ws-inv-chk-jen') || {}).checked || chosenSt.indexOf('Fees') !== -1);
+      var needsRev = Boolean(forceRev || (revChkEl && revChkEl.checked) || isFees);
+      var isJen = Boolean((document.getElementById('ws-inv-chk-jen') || {}).checked || isFees || needsRev);
       var invRes = Solari.Store.addInvoicingRecord({
         instanceId: instId,
         jobId: jobVal,
         date: dateEl ? dateEl.value : '',
-        company: compVal,
-        qbInvoiceNumber: qbEl ? qbEl.value : '',
+        company: compVal || 'Unspecified Company',
+        qbInvoiceNumber: qbVal,
         status: chosenSt,
         notes: notesEl ? notesEl.value : '',
         zohoPriceVerified: Boolean((document.getElementById('ws-inv-chk-price') || {}).checked),
@@ -5265,15 +5311,18 @@
         qboFeesOrdered: Boolean((document.getElementById('ws-inv-chk-order') || {}).checked),
         feesInExt: isFees,
         heldForJenReview: isJen,
+        needsReview: needsRev,
+        reviewNote: revNoteEl ? revNoteEl.value : '',
         handlingSec: hSec,
         startedAt: startedAt,
         completedAt: completedAt
       });
       if (invRes && invRes.ok) {
+        if (Solari.Views.Workspace.setLastRecorded) Solari.Views.Workspace.setLastRecorded(invRes.record);
         if (exitAfter) Solari.Views.Workspace.exitMission();
         else Solari.Views.Workspace.resetAht(true);
         Solari.UI.renderAll();
-        Solari.UI.showToast('Recorded ' + (invRes.record.jobId || invRes.record.company) + ' (' + invRes.record.status + ', ' + hSec + 's AHT).');
+        Solari.UI.showToast('Recorded Job #' + invRes.record.jobId + ' (' + invRes.record.status + (invRes.record.needsReview ? ' · Flagged Review' : '') + ', ' + hSec + 's AHT).');
       } else {
         Solari.UI.showToast((invRes && invRes.error) || 'Could not record invoice item.');
       }
@@ -5313,6 +5362,103 @@
     }
   }
 
+  function openEodEmailModal(dispatchRes) {
+    if (!Solari.Views.Reporting || !Solari.Views.Reporting.buildEodReport) return;
+    var state = Solari.Store.getState();
+    var cfg = Solari.Store.getEodReportConfig();
+    var eod = Solari.Views.Reporting.buildEodReport(state);
+    var escE = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    var mailtoHref = 'mailto:' + encodeURIComponent(eod.recipients.join(',')) +
+      '?subject=' + encodeURIComponent(eod.subject) +
+      '&body=' + encodeURIComponent(eod.plainText);
+    var logsHtml = (state.eodEmailLogs || []).slice(0, 6).map(function (lg) {
+      return '<div style="display:flex; justify-content:space-between; font-size:11.5px; padding:4px 0; border-bottom:1px solid var(--border);">' +
+        '<span><strong>' + escE(lg.dateKey) + '</strong> -> ' + escE((lg.recipients || []).join(', ')) + ' (' + escE(lg.trigger || 'manual') + ')</span>' +
+        '<span class="status-pill ' + (lg.emailSent ? 'status-in' : 'status-break') + '" style="font-size:10px;">' + (lg.emailSent ? 'Sent (' + escE(lg.provider || 'mailer') + ')' : 'Queued / Fallback') + '</span>' +
+      '</div>';
+    }).join('');
+    var statusBanner = '';
+    if (dispatchRes) {
+      if (dispatchRes.ok && dispatchRes.emailSent) {
+        statusBanner = '<div style="padding:10px 12px; border-radius:8px; background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; font-size:12.5px;"><strong>Email Sent!</strong> Delivered via <strong>' + escE(dispatchRes.provider || 'Email Bridge') + '</strong> to ' + escE((dispatchRes.recipients || eod.recipients).join(', ')) + '.</div>';
+      } else {
+        statusBanner = '<div style="padding:10px 12px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:12.5px;">' +
+          '<strong>Automatic Sender Needs 1-Step Mail Bridge Activation:</strong> ' + escE((dispatchRes && dispatchRes.error) || 'No EOD email webhook or mail key configured.') +
+          '<div style="margin-top:4px; font-size:11.5px;">Paste your updated <strong>Google Apps Script Web App URL</strong> (with <code>actionMode: eod_report_email</code>) below, or click <strong>Open in Mail App</strong> right now.</div>' +
+        '</div>';
+      }
+    }
+    Solari.UI.openModal(
+      'Automated End-of-Day Report · ' + escE(eod.dateKey),
+      '<div style="display:flex; flex-direction:column; gap:12px;">' +
+        statusBanner +
+        '<div style="padding:10px 12px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:12px; display:flex; flex-direction:column; gap:5px;">' +
+          '<div><strong>Recipients:</strong> ' + escE(eod.recipients.join(', ')) + '</div>' +
+          '<div><strong>' + escE(eod.agentName) + ' Clock In/Out:</strong> <span class="tabular">' + escE(eod.clockSummaryText) + '</span></div>' +
+          '<div><strong>Today Summary:</strong> <strong>' + eod.invoicedCount + '</strong> Invoiced &bull; <strong>' + eod.onHoldCount + '</strong> On Hold &bull; <strong>' + eod.totalToday + '</strong> Total &bull; <strong style="color:#b45309;">' + eod.flaggedRows.length + ' Job ID(s) Flagged for Review</strong></div>' +
+        '</div>' +
+        '<div class="form-group"><label class="form-label">Live EOD Email Preview</label><textarea class="input tabular" rows="9" readonly style="font-size:11.5px; font-family:monospace;">' + escE(eod.plainText) + '</textarea></div>' +
+        '<form id="form-eod-cfg" style="display:flex; flex-direction:column; gap:9px; padding-top:6px; border-top:1px solid var(--border);">' +
+          '<div style="display:flex; gap:12px; flex-wrap:wrap;">' +
+            '<label class="checkbox-pill"><input id="eod-cfg-enabled" type="checkbox"' + (cfg.enabled ? ' checked' : '') + ' /><span>Enable Auto-EOD Report</span></label>' +
+            '<label class="checkbox-pill"><input id="eod-cfg-clockout" type="checkbox"' + (cfg.sendOnClockOut ? ' checked' : '') + ' /><span>Auto-Send when Jeneza Clocks Out</span></label>' +
+            '<label class="checkbox-pill"><input id="eod-cfg-use-contract-hook" type="checkbox"' + (cfg.useContractBridge ? ' checked' : '') + ' /><span>Reuse Contract Google Bridge URL</span></label>' +
+          '</div>' +
+          '<div class="grid-2">' +
+            '<div class="form-group"><label class="form-label" for="eod-cfg-recipients">Recipients (comma-separated)</label><input id="eod-cfg-recipients" class="input" type="text" value="' + escE((cfg.recipients || []).join(', ')) + '" required /></div>' +
+            '<div class="form-group"><label class="form-label" for="eod-cfg-hour">Daily Auto-Send Hour (0-23 · ' + escE(cfg.timezone || 'America/New_York') + ')</label><input id="eod-cfg-hour" class="input tabular" type="number" min="0" max="23" value="' + escE(cfg.sendHour !== undefined ? cfg.sendHour : 17) + '" /></div>' +
+          '</div>' +
+          '<div class="form-group"><label class="form-label" for="eod-cfg-webhook">Google Apps Script EOD Mailer URL (optional override)</label><input id="eod-cfg-webhook" class="input" type="url" placeholder="https://script.google.com/macros/s/.../exec" value="' + escE(cfg.eodEmailWebhookUrl || '') + '" /></div>' +
+          '<div class="modal-actions">' +
+            '<button type="button" class="btn btn-secondary btn-xs" id="eod-copy-gs">Copy Updated Apps Script (.gs)</button>' +
+            '<a class="btn btn-secondary btn-xs" href="' + escE(mailtoHref) + '">&#9993; Open in Mail App</a>' +
+            '<button type="submit" class="btn btn-secondary btn-xs">Save EOD Settings</button>' +
+            '<button type="button" class="btn btn-primary btn-xs" id="eod-send-modal-btn">&#128231; Send EOD Email Now</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" id="eod-close-btn">Close</button>' +
+          '</div>' +
+        '</form>' +
+        (logsHtml ? '<div style="padding-top:6px; border-top:1px solid var(--border);"><strong style="font-size:12px;">Recent EOD Dispatches</strong>' + logsHtml + '</div>' : '') +
+      '</div>'
+    );
+    document.getElementById('eod-close-btn').addEventListener('click', Solari.UI.closeModal);
+    document.getElementById('eod-copy-gs').addEventListener('click', function () {
+      fetch('scripts/google-workspace-contract-bridge.gs').then(function (r) { return r.text(); }).then(function (txt) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard.writeText(txt).then(function () { Solari.UI.showToast('Copied updated Apps Script (.gs) with EOD mailer support!'); });
+        }
+        global.open('scripts/google-workspace-contract-bridge.gs', '_blank');
+      }).catch(function () { global.open('scripts/google-workspace-contract-bridge.gs', '_blank'); });
+    });
+    document.getElementById('form-eod-cfg').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      Solari.Store.setEodReportConfig({
+        enabled: Boolean(document.getElementById('eod-cfg-enabled').checked),
+        sendOnClockOut: Boolean(document.getElementById('eod-cfg-clockout').checked),
+        useContractBridge: Boolean(document.getElementById('eod-cfg-use-contract-hook').checked),
+        recipients: document.getElementById('eod-cfg-recipients').value,
+        sendHour: Number(document.getElementById('eod-cfg-hour').value),
+        eodEmailWebhookUrl: document.getElementById('eod-cfg-webhook').value.trim()
+      });
+      Solari.UI.showToast('Saved EOD auto-email configuration.');
+      openEodEmailModal(null);
+    });
+    document.getElementById('eod-send-modal-btn').addEventListener('click', function () {
+      Solari.Store.setEodReportConfig({
+        enabled: Boolean(document.getElementById('eod-cfg-enabled').checked),
+        sendOnClockOut: Boolean(document.getElementById('eod-cfg-clockout').checked),
+        useContractBridge: Boolean(document.getElementById('eod-cfg-use-contract-hook').checked),
+        recipients: document.getElementById('eod-cfg-recipients').value,
+        sendHour: Number(document.getElementById('eod-cfg-hour').value),
+        eodEmailWebhookUrl: document.getElementById('eod-cfg-webhook').value.trim()
+      });
+      var latestEod = Solari.Views.Reporting.buildEodReport(Solari.Store.getState());
+      Solari.UI.showToast('Sending EOD Report...');
+      Solari.Store.sendEodReportEmail(Object.assign({}, latestEod, { trigger: 'manual' })).then(function (resSend) {
+        openEodEmailModal(resSend);
+      });
+    });
+  }
+
   function openQaInspectorModal(txId) {
     if (!Solari.Views.Reporting || !Solari.Views.Reporting.getTransactionById) return;
     var state = Solari.Store.getState();
@@ -5321,7 +5467,7 @@
     var escM = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
     var tz = state.selectedTimezone || 'America/New_York';
     var stOpts = tx.sourceType === 'invoicing'
-      ? ['Completed', 'Pending', 'Fees in Ext — Needs Review', 'On Hold']
+      ? ['Invoiced', 'On Hold', 'Fees in Ext — Needs Review', 'Pending']
       : ['Completed', 'Submitted', 'Exception / Hold', 'Escalated'];
     Solari.UI.openModal(
       'QA Review Inspector · ' + escM(tx.refNumber),
@@ -5341,7 +5487,12 @@
           '</select></div>' +
         '</div>' +
         (tx.sourceType === 'invoicing'
-          ? '<div class="form-group"><label class="form-label" for="qa-ins-qb">QB Invoice #</label><input id="qa-ins-qb" class="input tabular" type="text" value="' + escM(tx.secondaryRef) + '" /></div>'
+          ? '<div class="grid-2">' +
+              '<div class="form-group"><label class="form-label" for="qa-ins-job">Zoho Job ID</label><input id="qa-ins-job" class="input tabular" type="text" value="' + escM(tx.refNumber === '—' ? '' : tx.refNumber) + '" /></div>' +
+              '<div class="form-group"><label class="form-label" for="qa-ins-qb">QB Invoice #</label><input id="qa-ins-qb" class="input tabular" type="text" value="' + escM(tx.secondaryRef) + '" /></div>' +
+            '</div>' +
+            '<label class="checkbox-pill" style="border-color:#f59e0b; background:#fffbeb; color:#92400e;"><input id="qa-ins-review" type="checkbox"' + (tx.needsReview ? ' checked' : '') + ' /><span>&#128681; Flag Job ID for Review (Operations Hub + EOD Report)</span></label>' +
+            '<div class="form-group"><label class="form-label" for="qa-ins-review-note">Review Note</label><input id="qa-ins-review-note" class="input" type="text" value="' + escM(tx.reviewNote || '') + '" placeholder="Important review note for EOD report..." /></div>'
           : '') +
         '<div class="form-group"><label class="form-label" for="qa-ins-notes">QA / Production Notes</label><textarea id="qa-ins-notes" class="input" rows="3">' + escM(tx.notes) + '</textarea></div>' +
         '<div class="modal-actions">' +
@@ -5356,11 +5507,17 @@
       var nextSt = document.getElementById('qa-ins-status').value;
       var nextNotes = document.getElementById('qa-ins-notes').value;
       if (tx.sourceType === 'invoicing') {
+        var jobInput = document.getElementById('qa-ins-job');
         var qbInput = document.getElementById('qa-ins-qb');
+        var revInput = document.getElementById('qa-ins-review');
+        var revNoteInput = document.getElementById('qa-ins-review-note');
         Solari.Store.updateInvoicingRecord(tx.id, {
+          jobId: jobInput ? jobInput.value : tx.refNumber,
           status: nextSt,
           notes: nextNotes,
           qbInvoiceNumber: qbInput ? qbInput.value : tx.secondaryRef,
+          needsReview: revInput ? Boolean(revInput.checked) : tx.needsReview,
+          reviewNote: revNoteInput ? revNoteInput.value : tx.reviewNote,
           feesInExt: nextSt.indexOf('Fees') !== -1 || (tx.raw && tx.raw.feesInExt)
         });
       } else {

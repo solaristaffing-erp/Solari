@@ -17,8 +17,11 @@
   var pendingDeletedEmployeeIds = [];
   var pendingDeletedShiftIds = [];
   var pendingDeletedScheduleIds = [];
+  var pendingDeletedInvoicingIds = [];
   var seenNotificationIds = {};
   var dirtyShiftIds = {};
+  var dirtyInvoicingIds = {};
+  var dirtyWorkspaceLogIds = {};
   var lastRemoteSignature = '';
   function markShiftDirty(sh) {
     if (!sh || !sh.id) return sh;
@@ -119,8 +122,8 @@
       'schedules', 'scheduleSwaps', 'announcements', 'clientTools', 'compensationRequests',
       'auditTrail', 'requisitions', 'candidates', 'contracts', 'workspaceLogs', 'chatChannels', 'chatMessages', 'slackImportHistory',
       'crmStages', 'crmDeals', 'workorders', 'customWorkflows', 'customClients',
-      'deletedWorkflowIds', 'deletedShiftIds', 'deletedScheduleIds', 'deletedAnnouncementIds',
-      'customHolidays', 'deletedHolidayIds', 'executiveActivityLogs', 'invoicingTracker',
+      'deletedWorkflowIds', 'deletedShiftIds', 'deletedScheduleIds', 'deletedAnnouncementIds', 'deletedInvoicingIds',
+      'customHolidays', 'deletedHolidayIds', 'executiveActivityLogs', 'invoicingTracker', 'eodEmailLogs',
       'timeclockModifications', 'payrollDisputes', 'notifications'
     ];
     arrayKeys.forEach(function (k) {
@@ -178,6 +181,17 @@
       var invSeed = (Solari.Data && Array.isArray(Solari.Data.INVOICING_TRACKER_SEED)) ? Solari.Data.INVOICING_TRACKER_SEED : [];
       parsed.invoicingTracker = invSeed.map(function (r) { return Object.assign({}, r); });
     }
+    if (parsed.deletedInvoicingIds.length && Array.isArray(parsed.invoicingTracker)) {
+      var delInvMap = {};
+      parsed.deletedInvoicingIds.forEach(function (id) { delInvMap[id] = true; });
+      parsed.invoicingTracker = parsed.invoicingTracker.filter(function (r) { return r && !delInvMap[r.id]; });
+    }
+    (parsed.invoicingTracker || []).forEach(function (r) {
+      if (!r) return;
+      if (!r.status || r.status === 'Completed') r.status = 'Invoiced';
+      r.needsReview = Boolean(r.needsReview || r.heldForJenReview);
+      r.reviewNote = String(r.reviewNote || '');
+    });
     if (!parsed.workflowOverrides || typeof parsed.workflowOverrides !== 'object' || Array.isArray(parsed.workflowOverrides)) {
       parsed.workflowOverrides = {};
     }
@@ -196,6 +210,22 @@
     if (!parsed.integrations || typeof parsed.integrations !== 'object' || Array.isArray(parsed.integrations)) {
       parsed.integrations = {};
     }
+    var rawEod = (parsed.integrations.eodReportConfig && typeof parsed.integrations.eodReportConfig === 'object')
+      ? parsed.integrations.eodReportConfig
+      : {};
+    parsed.integrations.eodReportConfig = {
+      enabled: rawEod.enabled !== false,
+      recipients: Array.isArray(rawEod.recipients) && rawEod.recipients.length
+        ? rawEod.recipients.slice()
+        : ['jp@solaristaffing.com', 'jgallego@ipermitusa.com'],
+      agentMatch: String(rawEod.agentMatch || 'Jeneza').trim() || 'Jeneza',
+      sendHour: rawEod.sendHour !== undefined ? Number(rawEod.sendHour) : 17,
+      timezone: String(rawEod.timezone || 'America/New_York').trim() || 'America/New_York',
+      sendOnClockOut: rawEod.sendOnClockOut !== false,
+      eodEmailWebhookUrl: String(rawEod.eodEmailWebhookUrl || '').trim(),
+      useContractBridge: Boolean(rawEod.useContractBridge),
+      lastSentDateKey: String(rawEod.lastSentDateKey || '')
+    };
     parsed.customClients = (parsed.customClients || []).filter(function (c) {
       return c && c.name !== 'Wisconsin Vision Associates, Inc.' && c.name !== 'Solari';
     });
@@ -925,6 +955,27 @@
     emitAction('clockOut', employeeId);
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
+    try {
+      var sOut = getState();
+      var outEmp = (sOut.employees || []).find(function (e) { return e && e.id === employeeId; });
+      var eodCfg = (sOut.integrations && sOut.integrations.eodReportConfig) || {};
+      var agentMatchLow = String(eodCfg.agentMatch || 'Jeneza').trim().toLowerCase();
+      if (
+        isCloudSyncEnabled() &&
+        eodCfg.enabled &&
+        eodCfg.sendOnClockOut &&
+        outEmp &&
+        String(outEmp.name || '').toLowerCase().indexOf(agentMatchLow) !== -1 &&
+        Solari.Views && Solari.Views.Reporting && typeof Solari.Views.Reporting.buildEodReport === 'function'
+      ) {
+        var eodTz = eodCfg.timezone || sOut.selectedTimezone || 'America/New_York';
+        var todayDkEod = Solari.Time.getDateKeyInZone(now, eodTz);
+        if (eodCfg.lastSentDateKey !== todayDkEod) {
+          var builtEod = Solari.Views.Reporting.buildEodReport(getState(), { dateKey: todayDkEod, timezone: eodTz });
+          sendEodReportEmail(Object.assign({}, builtEod, { autoTriggered: true, trigger: 'clock-out' })).catch(function () {});
+        }
+      }
+    } catch (eodErr) {}
     return shift;
   }
 
@@ -1107,7 +1158,7 @@
         closeAt = Math.max(sh.clockInMs + 60000, Math.min(now, schedInfo.endMs));
         closeReason = 'Auto Clock-Out per Uploaded Schedule (' + schedInfo.label + ')';
         auditAction = 'Auto Clock-Out (Uploaded Schedule End)';
-      } else if (!schedInfo) {
+      } else {
         var lastAct = Number(sh.lastActivityMs) || sh.clockInMs;
         var workedMs = now - sh.clockInMs;
         var idleMs = now - lastAct;
@@ -3192,10 +3243,12 @@
       handlingSec: hSec,
       startedAt: startedAt,
       completedAt: completedAt,
-      createdAt: now
+      createdAt: now,
+      updatedAt: now
     };
     if (!item.caseNumber) return null;
     s.workspaceLogs.unshift(item);
+    dirtyWorkspaceLogIds[item.id] = item.updatedAt;
     s.auditTrail = s.auditTrail || [];
     s.auditTrail.unshift({
       id: uid('aud'),
@@ -3223,6 +3276,7 @@
       item.status = statusOrPatch;
     }
     item.updatedAt = nowMs();
+    dirtyWorkspaceLogIds[item.id] = item.updatedAt;
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return item;
@@ -3231,6 +3285,7 @@
   function deleteWorkspaceLog(logId) {
     var s = getState();
     s.workspaceLogs = (s.workspaceLogs || []).filter(function (l) { return l.id !== logId; });
+    delete dirtyWorkspaceLogIds[logId];
     notifyListeners();
   }
 
@@ -3238,12 +3293,12 @@
     var p = payload || {};
     var jobId = String(p.jobId || '').trim();
     var company = String(p.company || '').trim();
-    if (!jobId && !company) {
-      return { ok: false, error: 'Please enter a Job ID or Company Name.' };
+    if (!jobId) {
+      return { ok: false, error: 'Please enter a Zoho Job ID before recording.' };
     }
     var s = getState();
     var activeEmp = getActiveEmployee();
-    var tz = (activeEmp && activeEmp.timezone) || s.selectedTimezone || 'America/New_York';
+    var tz = s.selectedTimezone || (activeEmp && activeEmp.timezone) || 'America/New_York';
     var todayUs = (function () {
       var dk = Solari.Time.getDateKeyInZone(nowMs(), tz);
       var pts = dk.split('-');
@@ -3251,8 +3306,10 @@
     })();
     var qbInv = String(p.qbInvoiceNumber || p.invoiceNumber || '').trim();
     var rawStatus = String(p.status || '').trim();
+    if (rawStatus === 'Completed') rawStatus = 'Invoiced';
     var feesInExt = Boolean(p.feesInExt || rawStatus.indexOf('Fees') !== -1);
-    var status = rawStatus || (feesInExt ? 'Fees in Ext — Needs Review' : (qbInv ? 'Completed' : 'Pending'));
+    var needsReview = Boolean(p.needsReview || p.heldForJenReview || feesInExt);
+    var status = rawStatus || (feesInExt ? 'Fees in Ext — Needs Review' : 'Invoiced');
     var now = nowMs();
     var hSec = Math.max(0, Number(p.handlingSec) || 0);
     var completedAt = Number(p.completedAt) || now;
@@ -3263,12 +3320,16 @@
       instanceId: String(p.instanceId || ('inst-' + uid('mc').slice(3))),
       jobId: jobId,
       date: String(p.date || todayUs).trim(),
-      company: company,
+      company: company || 'Unspecified Company',
       qbInvoiceNumber: qbInv,
       status: status,
       notes: String(p.notes || '').trim(),
       feesInExt: feesInExt,
-      heldForJenReview: Boolean(p.heldForJenReview || feesInExt),
+      heldForJenReview: Boolean(p.heldForJenReview || feesInExt || needsReview),
+      needsReview: needsReview,
+      reviewNote: String(p.reviewNote || '').trim(),
+      reviewFlaggedAt: needsReview ? now : 0,
+      reviewFlaggedBy: needsReview ? ((activeEmp && activeEmp.name) || 'Jeneza Gallego') : '',
       zohoPriceVerified: Boolean(p.zohoPriceVerified),
       qboEmailsChecked: Boolean(p.qboEmailsChecked),
       qboFeesOrdered: Boolean(p.qboFeesOrdered),
@@ -3287,7 +3348,8 @@
     s.invoicingTracker = s.invoicingTracker || [];
     s.invoicingTracker.unshift(item);
     s.invoicingSeedCleared = false;
-    emitAction('addInvoicingRecord', (item.jobId || item.company) + ' -> ' + (item.qbInvoiceNumber || item.status));
+    dirtyInvoicingIds[item.id] = item.updatedAt;
+    emitAction('addInvoicingRecord', 'Job #' + item.jobId + ' -> ' + item.status);
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return { ok: true, record: item };
@@ -3298,22 +3360,136 @@
     var item = (s.invoicingTracker || []).find(function (r) { return r && r.id === recordId; });
     if (!item) return { ok: false, error: 'Invoicing record not found.' };
     var pt = patch || {};
+    var activeEmp = getActiveEmployee();
     if (pt.jobId !== undefined) item.jobId = String(pt.jobId).trim();
     if (pt.date !== undefined) item.date = String(pt.date).trim();
     if (pt.company !== undefined) item.company = String(pt.company).trim();
     if (pt.qbInvoiceNumber !== undefined) item.qbInvoiceNumber = String(pt.qbInvoiceNumber).trim();
-    if (pt.status !== undefined) item.status = String(pt.status).trim();
+    if (pt.status !== undefined) {
+      var nextSt = String(pt.status).trim();
+      item.status = nextSt === 'Completed' ? 'Invoiced' : nextSt;
+    }
     if (pt.notes !== undefined) item.notes = String(pt.notes).trim();
     if (typeof pt.feesInExt === 'boolean') item.feesInExt = pt.feesInExt;
     if (typeof pt.heldForJenReview === 'boolean') item.heldForJenReview = pt.heldForJenReview;
+    if (typeof pt.needsReview === 'boolean') {
+      item.needsReview = pt.needsReview;
+      item.heldForJenReview = pt.needsReview || Boolean(item.feesInExt);
+      if (pt.needsReview) {
+        item.reviewFlaggedAt = item.reviewFlaggedAt || nowMs();
+        item.reviewFlaggedBy = item.reviewFlaggedBy || ((activeEmp && activeEmp.name) || 'Agent');
+      } else {
+        item.reviewFlaggedAt = 0;
+        item.reviewFlaggedBy = '';
+      }
+    }
+    if (pt.reviewNote !== undefined) item.reviewNote = String(pt.reviewNote).trim();
     if (typeof pt.zohoPriceVerified === 'boolean') item.zohoPriceVerified = pt.zohoPriceVerified;
     if (typeof pt.qboEmailsChecked === 'boolean') item.qboEmailsChecked = pt.qboEmailsChecked;
     if (typeof pt.qboFeesOrdered === 'boolean') item.qboFeesOrdered = pt.qboFeesOrdered;
     item.updatedAt = nowMs();
+    dirtyInvoicingIds[item.id] = item.updatedAt;
     emitAction('updateInvoicingRecord', item.jobId + ' · ' + item.status);
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return { ok: true, record: item };
+  }
+
+  function toggleInvoicingReviewFlag(recordId, reviewNote) {
+    var s = getState();
+    var item = (s.invoicingTracker || []).find(function (r) { return r && r.id === recordId; });
+    if (!item) return { ok: false, error: 'Invoicing record not found.' };
+    var nextFlag = !Boolean(item.needsReview);
+    var patch = { needsReview: nextFlag };
+    if (reviewNote !== undefined) patch.reviewNote = String(reviewNote || '').trim();
+    return updateInvoicingRecord(recordId, patch);
+  }
+
+  function getEodReportConfig() {
+    var s = getState();
+    return (s.integrations && s.integrations.eodReportConfig) || {
+      enabled: true,
+      recipients: ['jp@solaristaffing.com', 'jgallego@ipermitusa.com'],
+      agentMatch: 'Jeneza',
+      sendHour: 17,
+      timezone: 'America/New_York',
+      sendOnClockOut: true,
+      eodEmailWebhookUrl: '',
+      useContractBridge: false,
+      lastSentDateKey: ''
+    };
+  }
+
+  function setEodReportConfig(patch) {
+    var s = getState();
+    s.integrations = s.integrations || {};
+    var prev = getEodReportConfig();
+    var p = patch || {};
+    var nextRecips = prev.recipients.slice();
+    if (Array.isArray(p.recipients)) {
+      nextRecips = p.recipients.map(function (e) { return String(e || '').trim(); }).filter(function (e) { return e.indexOf('@') !== -1; });
+    } else if (typeof p.recipients === 'string') {
+      nextRecips = p.recipients.split(/[,;\n]+/).map(function (e) { return e.trim(); }).filter(function (e) { return e.indexOf('@') !== -1; });
+    }
+    if (!nextRecips.length) nextRecips = ['jp@solaristaffing.com', 'jgallego@ipermitusa.com'];
+    s.integrations.eodReportConfig = {
+      enabled: p.enabled !== undefined ? Boolean(p.enabled) : prev.enabled,
+      recipients: nextRecips,
+      agentMatch: p.agentMatch !== undefined ? (String(p.agentMatch || 'Jeneza').trim() || 'Jeneza') : prev.agentMatch,
+      sendHour: p.sendHour !== undefined ? Math.max(0, Math.min(23, Number(p.sendHour) || 0)) : prev.sendHour,
+      timezone: p.timezone !== undefined ? (String(p.timezone || 'America/New_York').trim() || 'America/New_York') : prev.timezone,
+      sendOnClockOut: p.sendOnClockOut !== undefined ? Boolean(p.sendOnClockOut) : prev.sendOnClockOut,
+      eodEmailWebhookUrl: p.eodEmailWebhookUrl !== undefined ? String(p.eodEmailWebhookUrl || '').trim() : prev.eodEmailWebhookUrl,
+      useContractBridge: p.useContractBridge !== undefined ? Boolean(p.useContractBridge) : prev.useContractBridge,
+      lastSentDateKey: p.lastSentDateKey !== undefined ? String(p.lastSentDateKey || '') : prev.lastSentDateKey
+    };
+    emitAction('setEodReportConfig', nextRecips.join(', '));
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return s.integrations.eodReportConfig;
+  }
+
+  function sendEodReportEmail(payload) {
+    var s = getState();
+    var cfg = getEodReportConfig();
+    var body = Object.assign({
+      recipients: cfg.recipients,
+      webhookUrl: cfg.eodEmailWebhookUrl || (cfg.useContractBridge ? (s.integrations && s.integrations.googleContractWebhookUrl) : '') || '',
+      useContractBridge: Boolean(cfg.useContractBridge),
+      dateKey: (payload && payload.dateKey) || Solari.Time.getDateKeyInZone(nowMs(), cfg.timezone || 'America/New_York')
+    }, payload || {});
+    if (!isCloudSyncEnabled() && !global.SOLARI_API_BASE_URL) {
+      return Promise.resolve({
+        ok: false,
+        configured: false,
+        offline: true,
+        error: 'Cloud Worker sync/email requires hosted QA login.'
+      });
+    }
+    return callBackendApi('/api/reporting/send-eod-email', 'POST', body).then(function (res) {
+      if (res && res.ok) {
+        s.eodEmailLogs = s.eodEmailLogs || [];
+        s.eodEmailLogs.unshift({
+          id: uid('eod'),
+          dateKey: body.dateKey,
+          recipients: res.recipients || body.recipients,
+          subject: body.subject || 'iPermit EOD Report',
+          provider: res.provider || 'worker',
+          emailSent: Boolean(res.emailSent),
+          trigger: body.trigger || 'manual',
+          sentAt: nowMs()
+        });
+        s.eodEmailLogs = s.eodEmailLogs.slice(0, 50);
+        if (res.emailSent && s.integrations && s.integrations.eodReportConfig) {
+          s.integrations.eodReportConfig.lastSentDateKey = body.dateKey;
+        }
+        emitAction('sendEodReportEmail', (res.emailSent ? 'Sent -> ' : 'Queued -> ') + (res.recipients || body.recipients || []).join(', '));
+        notifyListeners();
+      }
+      return res;
+    }).catch(function (err) {
+      return { ok: false, configured: false, error: (err && err.message) || 'EOD email request failed.' };
+    });
   }
 
   function deleteInvoicingRecord(recordId) {
@@ -3325,6 +3501,14 @@
       return { ok: false, error: 'Only Supervisors+ or the logging agent can delete this record.' };
     }
     s.invoicingTracker = (s.invoicingTracker || []).filter(function (r) { return r && r.id !== recordId; });
+    s.deletedInvoicingIds = s.deletedInvoicingIds || [];
+    if (s.deletedInvoicingIds.indexOf(recordId) === -1) {
+      s.deletedInvoicingIds.push(recordId);
+    }
+    if (pendingDeletedInvoicingIds.indexOf(recordId) === -1) {
+      pendingDeletedInvoicingIds.push(recordId);
+    }
+    delete dirtyInvoicingIds[recordId];
     if (s.invoicingTracker.length === 0) s.invoicingSeedCleared = true;
     emitAction('deleteInvoicingRecord', target.jobId || recordId);
     notifyListeners();
@@ -3348,6 +3532,7 @@
       var company = String(row.company || row.Company || '').trim();
       var invNum = String(row.qbInvoiceNumber || row['Invoice #'] || row.Invoice || '').trim();
       var rawStatus = String(row.status || row.Status || '').trim();
+      if (rawStatus === 'Completed') rawStatus = 'Invoiced';
       var notes = String(row.notes || row.Notes || '').trim();
       if (!jobId && !company && !invNum) return;
       var key = jobId + '::' + invNum;
@@ -3355,16 +3540,21 @@
       existingKey[key] = true;
       var combined = rawStatus + ' ' + notes;
       var feesInExt = /fees?\s*in\s*ext|external|permit|processing/i.test(combined);
+      var needsRev = Boolean(feesInExt || /jen|review|hold/i.test(combined));
+      var newId = uid('invimp') + '-' + idx;
+      var nowImp = nowMs();
       s.invoicingTracker.unshift({
-        id: uid('invimp') + '-' + idx,
+        id: newId,
         jobId: jobId,
         date: date,
         company: company,
         qbInvoiceNumber: invNum,
-        status: rawStatus || (invNum ? 'Completed' : 'Pending'),
+        status: rawStatus || (invNum ? 'Invoiced' : 'Pending'),
         notes: notes,
         feesInExt: feesInExt,
-        heldForJenReview: Boolean(feesInExt || /jen|review|hold/i.test(combined)),
+        heldForJenReview: needsRev,
+        needsReview: needsRev,
+        reviewNote: '',
         zohoPriceVerified: Boolean(invNum),
         qboEmailsChecked: Boolean(invNum),
         qboFeesOrdered: Boolean(invNum),
@@ -3373,9 +3563,10 @@
         agentName: (activeEmp && activeEmp.name) || 'Jeneza Gallego',
         workflowId: 'proj-ipermit-inv',
         workflowName: 'iPermit · Invoicing',
-        createdAt: nowMs(),
-        updatedAt: nowMs()
+        createdAt: nowImp,
+        updatedAt: nowImp
       });
+      dirtyInvoicingIds[newId] = nowImp;
       added++;
     });
     if (added > 0) {
@@ -4674,6 +4865,8 @@
       contracts: s.contracts || [],
       workspaceLogs: s.workspaceLogs || [],
       invoicingTracker: s.invoicingTracker || [],
+      deletedInvoicingIds: s.deletedInvoicingIds || [],
+      eodEmailLogs: (s.eodEmailLogs || []).slice(0, 50),
       chatChannels: s.chatChannels || [],
       chatMessages: s.chatMessages || [],
       slackImportHistory: s.slackImportHistory || [],
@@ -4758,6 +4951,47 @@
       if (!lSh || !lSh.id) return;
       if (dirtyShiftIds[lSh.id] && !normalized.shifts.some(function (r) { return r && r.id === lSh.id; })) {
         normalized.shifts.unshift(lSh);
+      }
+    });
+    if (pendingDeletedInvoicingIds.length) {
+      normalized.invoicingTracker = (normalized.invoicingTracker || []).filter(function (inv) {
+        return pendingDeletedInvoicingIds.indexOf(inv.id) === -1;
+      });
+    }
+    var localInvById = {};
+    (current.invoicingTracker || []).forEach(function (inv) {
+      if (inv && inv.id) localInvById[inv.id] = inv;
+    });
+    normalized.invoicingTracker = (normalized.invoicingTracker || []).map(function (rInv) {
+      var lInv = rInv && localInvById[rInv.id];
+      if (!lInv) return rInv;
+      if (dirtyInvoicingIds[lInv.id] || ((Number(lInv.updatedAt) || 0) > (Number(rInv.updatedAt) || 0))) {
+        return lInv;
+      }
+      return rInv;
+    });
+    (current.invoicingTracker || []).forEach(function (lInv) {
+      if (!lInv || !lInv.id) return;
+      if (dirtyInvoicingIds[lInv.id] && !normalized.invoicingTracker.some(function (r) { return r && r.id === lInv.id; })) {
+        normalized.invoicingTracker.unshift(lInv);
+      }
+    });
+    var localWsById = {};
+    (current.workspaceLogs || []).forEach(function (w) {
+      if (w && w.id) localWsById[w.id] = w;
+    });
+    normalized.workspaceLogs = (normalized.workspaceLogs || []).map(function (rWs) {
+      var lWs = rWs && localWsById[rWs.id];
+      if (!lWs) return rWs;
+      if (dirtyWorkspaceLogIds[lWs.id] || ((Number(lWs.updatedAt || lWs.createdAt) || 0) > (Number(rWs.updatedAt || rWs.createdAt) || 0))) {
+        return lWs;
+      }
+      return rWs;
+    });
+    (current.workspaceLogs || []).forEach(function (lWs) {
+      if (!lWs || !lWs.id) return;
+      if (dirtyWorkspaceLogIds[lWs.id] && !normalized.workspaceLogs.some(function (r) { return r && r.id === lWs.id; })) {
+        normalized.workspaceLogs.unshift(lWs);
       }
     });
     var sig = buildRemoteSignature(normalized);
@@ -4912,7 +5146,10 @@
     var deletedCopy = pendingDeletedEmployeeIds.slice();
     var deletedShiftCopy = pendingDeletedShiftIds.slice();
     var deletedScheduleCopy = pendingDeletedScheduleIds.slice();
+    var deletedInvCopy = pendingDeletedInvoicingIds.slice();
     var dirtyStampSnapshot = Object.assign({}, dirtyShiftIds);
+    var dirtyInvSnapshot = Object.assign({}, dirtyInvoicingIds);
+    var dirtyWsSnapshot = Object.assign({}, dirtyWorkspaceLogIds);
     var currentState = getState();
     var activeEmp = getActiveEmployee();
     return cloudFetchJson('/api/state', 'PUT', {
@@ -4920,12 +5157,23 @@
       deletedEmployeeIds: deletedCopy,
       deletedShiftIds: deletedShiftCopy,
       deletedScheduleIds: deletedScheduleCopy,
+      deletedInvoicingIds: deletedInvCopy,
       dirtyShiftIds: Object.keys(dirtyStampSnapshot),
       state: currentState
     }).then(function (res) {
       Object.keys(dirtyStampSnapshot).forEach(function (sid) {
         if (dirtyShiftIds[sid] === dirtyStampSnapshot[sid]) {
           delete dirtyShiftIds[sid];
+        }
+      });
+      Object.keys(dirtyInvSnapshot).forEach(function (iid) {
+        if (dirtyInvoicingIds[iid] === dirtyInvSnapshot[iid]) {
+          delete dirtyInvoicingIds[iid];
+        }
+      });
+      Object.keys(dirtyWsSnapshot).forEach(function (wid) {
+        if (dirtyWorkspaceLogIds[wid] === dirtyWsSnapshot[wid]) {
+          delete dirtyWorkspaceLogIds[wid];
         }
       });
       if (deletedCopy.length) {
@@ -4941,6 +5189,11 @@
       if (deletedScheduleCopy.length) {
         pendingDeletedScheduleIds = pendingDeletedScheduleIds.filter(function (id) {
           return deletedScheduleCopy.indexOf(id) === -1;
+        });
+      }
+      if (deletedInvCopy.length) {
+        pendingDeletedInvoicingIds = pendingDeletedInvoicingIds.filter(function (id) {
+          return deletedInvCopy.indexOf(id) === -1;
         });
       }
       cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
@@ -5323,6 +5576,10 @@
     deleteWorkspaceLog: deleteWorkspaceLog,
     addInvoicingRecord: addInvoicingRecord,
     updateInvoicingRecord: updateInvoicingRecord,
+    toggleInvoicingReviewFlag: toggleInvoicingReviewFlag,
+    getEodReportConfig: getEodReportConfig,
+    setEodReportConfig: setEodReportConfig,
+    sendEodReportEmail: sendEodReportEmail,
     deleteInvoicingRecord: deleteInvoicingRecord,
     importInvoicingCsvRows: importInvoicingCsvRows,
     canUserAccessChannel: canUserAccessChannel,

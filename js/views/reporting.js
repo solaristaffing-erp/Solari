@@ -120,9 +120,11 @@
       var isoTracker = parseUsOrIsoToIso(r.date, completedAt, tz);
       var isoCompleted = Solari.Time.getDateKeyInZone(completedAt, tz);
       var empObj = (r.agentId && empById[r.agentId]) || (r.agentName && empByName[String(r.agentName).toLowerCase()]) || null;
-      var feeFlag = r.feesInExt && r.heldForJenReview
-        ? 'Fees in Ext + Jen Review'
-        : (r.feesInExt ? 'Fees in Ext' : (r.heldForJenReview ? 'Jen Review' : 'Standard'));
+      var normStatus = (!r.status || r.status === 'Completed') ? 'Invoiced' : r.status;
+      var needsReview = Boolean(r.needsReview || r.heldForJenReview || r.feesInExt);
+      var feeFlag = r.feesInExt && needsReview
+        ? 'Fees in Ext + Review'
+        : (r.feesInExt ? 'Fees in Ext' : (needsReview ? 'Needs Review' : 'Standard'));
       var slaBucket = !hSec ? 'Untimed' : (hSec <= 300 ? 'Standard (<=5m)' : 'Extended (>5m)');
       list.push({
         id: r.id,
@@ -140,8 +142,10 @@
         company: r.company || 'Unspecified',
         agentName: r.agentName || (empObj && empObj.name) || 'Jeneza Gallego',
         agentEmail: r.agentEmail || (empObj && empObj.email) || '',
-        status: r.status || 'Pending',
+        status: normStatus,
         feeFlag: feeFlag,
+        needsReview: needsReview,
+        reviewNote: String(r.reviewNote || ''),
         slaBucket: slaBucket,
         handlingSec: hSec,
         startedAt: startedAt,
@@ -177,7 +181,9 @@
         agentName: l.employeeName || (empObj && empObj.name) || 'Agent',
         agentEmail: l.agentEmail || (empObj && empObj.email) || '',
         status: l.status || 'Completed',
-        feeFlag: 'Standard',
+        feeFlag: l.needsReview ? 'Needs Review' : 'Standard',
+        needsReview: Boolean(l.needsReview),
+        reviewNote: String(l.reviewNote || ''),
         slaBucket: slaBucket,
         handlingSec: hSec,
         startedAt: startedAt,
@@ -252,7 +258,7 @@
   }
 
   function isCompletedDisposition(st) {
-    return st === 'Completed' || st === 'Submitted' || st === 'Approved';
+    return st === 'Invoiced' || st === 'Completed' || st === 'Submitted' || st === 'Approved';
   }
 
   function buildCompanyBreakdown(rows) {
@@ -383,7 +389,7 @@
         '<td>' + esc(tx.agentName) + '</td>' +
         '<td style="max-width:200px;"><strong>' + esc(tx.company) + '</strong></td>' +
         '<td>' + esc(tx.workflowName) + '</td>' +
-        '<td>' + (tx.feeFlag !== 'Standard' ? '<span class="status-pill status-late" style="font-size:10.5px;">' + esc(tx.feeFlag) + '</span>' : '<span style="font-size:11.5px; color:var(--text-muted);">Standard</span>') + '</td>' +
+        '<td>' + (tx.needsReview ? '<span class="status-pill status-late" style="font-size:10.5px; background:#fef3c7; color:#92400e; border-color:#f59e0b;">&#128681; ' + esc(tx.feeFlag) + '</span>' : (tx.feeFlag !== 'Standard' ? '<span class="status-pill status-late" style="font-size:10.5px;">' + esc(tx.feeFlag) + '</span>' : '<span style="font-size:11.5px; color:var(--text-muted);">Standard</span>')) + (tx.reviewNote ? '<div style="font-size:10.5px; color:#92400e; margin-top:2px;">' + esc(tx.reviewNote) + '</div>' : '') + '</td>' +
         '<td class="tabular">' + formatDurationSec(tx.handlingSec) + '</td>' +
         '<td><span class="status-pill ' + stCls + '">' + esc(tx.status) + '</span></td>' +
         '<td><button type="button" class="rep-inspect-btn" data-action="rep-inspect-tx" data-tx-id="' + esc(tx.id) + '">Inspect</button></td>' +
@@ -398,9 +404,9 @@
           '<div style="font-size:11.5px; color:var(--text-muted);">Across ' + dayKeys.length + ' day(s) (' + esc(minD) + ' to ' + esc(maxD) + ')</div>' +
         '</div>' +
         '<div class="rep-kpi-card accent-emerald">' +
-          '<div class="rep-kpi-title">COMPLETED WORKFLOW ITEMS</div>' +
+          '<div class="rep-kpi-title">' + (repUi.selectedWfId === 'ipermit-invoice' ? 'INVOICED ITEMS' : 'INVOICED / COMPLETED ITEMS') + '</div>' +
           '<div class="rep-kpi-num tabular" style="color:#059669;">' + completedCnt + '</div>' +
-          '<div style="font-size:11.5px; color:var(--text-muted);">' + pctComp + '% Completed / Submitted rate</div>' +
+          '<div style="font-size:11.5px; color:var(--text-muted);">' + pctComp + '% Invoiced / Completed rate</div>' +
         '</div>' +
         '<div class="rep-kpi-card accent-cyan">' +
           '<div class="rep-kpi-title">ACTIVE AGENTS</div>' +
@@ -455,7 +461,7 @@
       '<div class="card">' +
         '<div class="card-header"><div><h2 class="card-title">Workflow Execution Details (' + esc(repUi.selectedClient + ' — ' + repUi.selectedWfId) + ')</h2><div style="font-size:11.5px; color:var(--text-muted);">Live client-facing production records with AHT &amp; External Fee Flags</div></div><span class="status-pill status-billable tabular">' + total + ' Total Records</span></div>' +
         '<div class="table-wrap"><table>' +
-          '<thead><tr><th>Job / Ref #</th><th>QB Inv #</th><th>Agent Name</th><th>Company / Account</th><th>Workflow</th><th>QA / Fee Flag</th><th>AHT (s)</th><th>Outcome</th><th>Inspect</th></tr></thead>' +
+          '<thead><tr><th>Job ID / Ref #</th><th>QB Inv #</th><th>Agent Name</th><th>Company / Account</th><th>Workflow</th><th>QA / Review Flag</th><th>AHT (s)</th><th>Outcome</th><th>Inspect</th></tr></thead>' +
           '<tbody>' + (detailRowsHtml || '<tr><td colspan="9" class="empty-state">No records match the current filters.</td></tr>') + '</tbody>' +
         '</table></div>' +
       '</div>';
@@ -484,7 +490,7 @@
       var st = r.status || 'Pending';
       if (!stSet[st]) { stSet[st] = true; statuses.push(st); }
     });
-    if (!statuses.length) statuses = ['Completed', 'Pending'];
+    if (!statuses.length) statuses = ['Invoiced', 'On Hold', 'Pending'];
 
     var agentAgg = {};
     sliced.forEach(function (r) {
@@ -673,9 +679,13 @@
 
     var filtered = rows.filter(function (r) {
       if (repUi.logStatus !== 'All' && r.status !== repUi.logStatus) return false;
-      if (repUi.logQuickTag !== 'All' && r.status !== repUi.logQuickTag) return false;
+      if (repUi.logQuickTag === '__REVIEW__') {
+        if (!r.needsReview) return false;
+      } else if (repUi.logQuickTag !== 'All' && r.status !== repUi.logQuickTag) {
+        return false;
+      }
       if (q) {
-        var hay = (r.refNumber + ' ' + r.secondaryRef + ' ' + r.company + ' ' + r.agentName + ' ' + r.agentEmail + ' ' + r.workflowName + ' ' + r.notes).toLowerCase();
+        var hay = (r.refNumber + ' ' + r.secondaryRef + ' ' + r.company + ' ' + r.agentName + ' ' + r.agentEmail + ' ' + r.workflowName + ' ' + r.notes + ' ' + (r.reviewNote || '')).toLowerCase();
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
@@ -688,15 +698,18 @@
     var startIdx = (repUi.logPage - 1) * pageSize;
     var pageRows = filtered.slice(startIdx, startIdx + pageSize);
 
-    var quickTagsHtml = ['All'].concat(Object.keys(stCounts).sort(function (a, b) { return stCounts[b] - stCounts[a]; })).map(function (tag) {
-      var cnt = tag === 'All' ? rows.length : stCounts[tag];
-      var act = repUi.logQuickTag === tag;
-      return '<button type="button" class="rep-preset-btn' + (act ? ' active' : '') + '" data-action="rep-log-tag" data-tag="' + esc(tag) + '">' + esc(tag) + ' (' + cnt + ')</button>';
-    }).join('');
+    var reviewCount = rows.filter(function (r) { return r.needsReview; }).length;
+    var quickTagsHtml = '<button type="button" class="rep-preset-btn' + (repUi.logQuickTag === 'All' ? ' active' : '') + '" data-action="rep-log-tag" data-tag="All">All (' + rows.length + ')</button>' +
+      '<button type="button" class="rep-preset-btn' + (repUi.logQuickTag === '__REVIEW__' ? ' active' : '') + '" data-action="rep-log-tag" data-tag="__REVIEW__" style="' + (repUi.logQuickTag === '__REVIEW__' ? '' : 'border-color:#f59e0b; color:#92400e;') + '">&#128681; Needs Review (' + reviewCount + ')</button>' +
+      Object.keys(stCounts).sort(function (a, b) { return stCounts[b] - stCounts[a]; }).map(function (tag) {
+        var cnt = stCounts[tag];
+        var act = repUi.logQuickTag === tag;
+        return '<button type="button" class="rep-preset-btn' + (act ? ' active' : '') + '" data-action="rep-log-tag" data-tag="' + esc(tag) + '">' + esc(tag) + ' (' + cnt + ')</button>';
+      }).join('');
 
     var rowsHtml = pageRows.map(function (tx) {
       var stCls = isCompletedDisposition(tx.status) ? 'status-in' : (tx.status.indexOf('Fees') !== -1 || tx.status === 'On Hold' ? 'status-late' : 'status-break');
-      return '<tr>' +
+      return '<tr' + (tx.needsReview ? ' style="background:rgba(245, 158, 11, 0.06);"' : '') + '>' +
         '<td><button type="button" class="rep-inspect-btn" data-action="rep-inspect-tx" data-tx-id="' + esc(tx.id) + '">Inspect</button></td>' +
         '<td class="tabular" style="font-size:11px; color:var(--text-muted); max-width:110px; overflow:hidden; text-overflow:ellipsis;">' + esc(tx.instanceId) + '</td>' +
         '<td class="tabular" style="white-space:nowrap; font-size:11.5px;">' + esc(formatStamp(tx.startedAt, tz)) + '</td>' +
@@ -707,9 +720,9 @@
         '<td>' + esc(tx.workflowName) + '</td>' +
         '<td class="tabular">' + esc(tx.dateUs) + '</td>' +
         '<td class="tabular"><strong>' + esc(tx.refNumber) + '</strong></td>' +
-        '<td><span class="status-pill ' + stCls + '">' + esc(tx.status) + '</span></td>' +
+        '<td><span class="status-pill ' + stCls + '">' + esc(tx.status) + '</span>' + (tx.needsReview ? ' <span class="status-pill status-late" style="font-size:10px; background:#fef3c7; color:#92400e; border-color:#f59e0b;">&#128681; Review</span>' : '') + '</td>' +
         '<td class="tabular">' + esc(tx.secondaryRef || '—') + '</td>' +
-        '<td style="max-width:200px;">' + esc(tx.company) + '</td>' +
+        '<td style="max-width:200px;">' + esc(tx.company) + (tx.reviewNote ? '<div style="font-size:10.5px; color:#92400e;">Review: ' + esc(tx.reviewNote) + '</div>' : '') + '</td>' +
       '</tr>';
     }).join('');
 
@@ -736,7 +749,7 @@
         '</div>' +
       '</div>' +
       '<div class="table-wrap"><table>' +
-        '<thead><tr><th>QA Review</th><th>Id</th><th>Start Time</th><th>Completion Time</th><th>AHT (s)</th><th>Agent Name</th><th>Agent Email</th><th>Workflow</th><th>Tracker Date</th><th>Job / Ref #</th><th>Status / Tagging</th><th>QB Invoice #</th><th>Company / Account</th></tr></thead>' +
+        '<thead><tr><th>QA Review</th><th>Id</th><th>Start Time</th><th>Completion Time</th><th>AHT (s)</th><th>Agent Name</th><th>Agent Email</th><th>Workflow</th><th>Tracker Date</th><th>Job ID / Ref #</th><th>Status / Review</th><th>QB Invoice #</th><th>Company / Account</th></tr></thead>' +
         '<tbody>' + (rowsHtml || '<tr><td colspan="13" class="empty-state">No records match filter.</td></tr>') + '</tbody>' +
       '</table></div>' +
     '</div>';
@@ -776,6 +789,10 @@
     else if (repUi.subTab === 'ledger') bodyHtml = renderLedgerTab(rows, state);
     else bodyHtml = renderOverviewTab(rows, state);
 
+    var eodPreview = buildEodReport(state);
+    var eodCfg = (state.integrations && state.integrations.eodReportConfig) || {};
+    var eodLastLog = (state.eodEmailLogs || [])[0] || null;
+
     return '' +
       '<div class="rep-header-bar">' +
         '<div>' +
@@ -783,11 +800,33 @@
           '<p class="page-subtitle">Universal daily rollups, status &amp; outcome pivots, hourly velocity matrix, and transaction response ledger &mdash; tailored to client workflows.</p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="agent-workspace">&larr; Agent Workspace</button>' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-copy-digest">✉️ Copy Client Digest</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="agent-workspace">&larr; Operations Hub</button>' +
+          '<button type="button" class="btn btn-primary btn-xs" data-action="rep-open-eod-modal">&#128231; EOD Report &amp; Auto-Email</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-copy-digest">&#9993; Copy Client Digest</button>' +
           '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-export-csv">📄 CSV</button>' +
           '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-print-pdf">🖨️ Print / PDF</button>' +
           '<button type="button" class="rep-export-xlsx" data-action="rep-export-xlsx">&darr; Export Workbook (.xlsx)</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="rep-eod-banner">' +
+        '<div style="display:flex; flex-direction:column; gap:3px;">' +
+          '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+            '<strong style="font-size:13px; color:#1e3a8a;">&#128231; Automated End-of-Day Report (' + esc(eodPreview.dateKey) + ')</strong>' +
+            '<span class="status-pill ' + (eodCfg.enabled !== false ? 'status-in' : 'status-break') + '" style="font-size:10.5px;">' + (eodCfg.enabled !== false ? 'Auto-Send Active (On Clock-Out + ' + (eodCfg.sendHour !== undefined ? eodCfg.sendHour : 17) + ':00)' : 'Auto-Send Paused') + '</span>' +
+            (eodLastLog ? '<span style="font-size:11px; color:var(--text-muted);">Last dispatch: ' + esc(eodLastLog.dateKey) + (eodLastLog.emailSent ? ' ✓' : ' (Queued)') + '</span>' : '') +
+          '</div>' +
+          '<div style="font-size:12px; color:var(--text);">' +
+            '<strong>To:</strong> ' + esc(eodPreview.recipients.join(', ')) + ' &bull; ' +
+            '<strong>' + esc(eodPreview.agentName) + ' Timeclock:</strong> <span class="tabular">' + esc(eodPreview.clockSummaryText) + '</span> &bull; ' +
+            '<strong>Today:</strong> <span style="color:#059669; font-weight:700;">' + eodPreview.invoicedCount + ' Invoiced</span>, ' +
+            '<span style="color:#dc2626; font-weight:700;">' + eodPreview.onHoldCount + ' On Hold</span>' +
+            (eodPreview.flaggedRows.length ? ', <span style="color:#d97706; font-weight:700;">&#128681; ' + eodPreview.flaggedRows.length + ' Job ID(s) Flagged for Review</span>' : '') +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+          '<button type="button" class="btn btn-primary btn-xs" data-action="rep-send-eod-now">&#128231; Send EOD Email Now</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-open-eod-modal">&#9881; Preview &amp; Settings</button>' +
         '</div>' +
       '</div>' +
 
@@ -830,14 +869,196 @@
       bodyHtml;
   }
 
+  function buildEodReport(state, opts) {
+    var cfg = (state && state.integrations && state.integrations.eodReportConfig) || {};
+    var o = opts || {};
+    var tz = o.timezone || cfg.timezone || state.selectedTimezone || 'America/New_York';
+    var nowMsVal = Solari.Time.now();
+    var dateKey = o.dateKey || Solari.Time.getDateKeyInZone(nowMsVal, tz);
+    var recipients = Array.isArray(o.recipients) && o.recipients.length
+      ? o.recipients.slice()
+      : (Array.isArray(cfg.recipients) && cfg.recipients.length ? cfg.recipients.slice() : ['jp@solaristaffing.com', 'jgallego@ipermitusa.com']);
+    var agentMatch = String(o.agentMatch || cfg.agentMatch || 'Jeneza').trim() || 'Jeneza';
+    var lowMatch = agentMatch.toLowerCase();
+
+    var empObj = (state.employees || []).find(function (e) {
+      return e && String(e.name || '').toLowerCase().indexOf(lowMatch) !== -1;
+    }) || null;
+    var agentName = (empObj && empObj.name) || 'Jeneza Gallego';
+
+    var allAgentShifts = empObj
+      ? (state.shifts || []).filter(function (sh) { return sh && sh.employeeId === empObj.id; })
+      : [];
+    allAgentShifts.sort(function (a, b) { return (a.clockInMs || 0) - (b.clockInMs || 0); });
+    var dayShifts = allAgentShifts.filter(function (sh) {
+      return sh && sh.clockInMs && Solari.Time.getDateKeyInZone(sh.clockInMs, tz) === dateKey;
+    });
+    var clockInTime = 'Not Clocked In';
+    var clockOutTime = '—';
+    var netWorkedLabel = '0h 00m';
+    var shiftNotes = '';
+    if (dayShifts.length) {
+      var firstInMs = Math.min.apply(null, dayShifts.map(function (s) { return s.clockInMs; }));
+      clockInTime = Solari.Time.formatTimeInZone(firstInMs, tz, false);
+      var anyOpen = dayShifts.some(function (s) { return !s.clockOutMs; });
+      if (anyOpen) {
+        clockOutTime = 'Active (Still Clocked In)';
+      } else {
+        var lastOutMs = Math.max.apply(null, dayShifts.map(function (s) { return s.clockOutMs || 0; }));
+        clockOutTime = Solari.Time.formatTimeInZone(lastOutMs, tz, false);
+      }
+      var sum = Solari.Time.summarizeShifts(dayShifts, nowMsVal);
+      netWorkedLabel = Solari.Time.formatDuration(sum.netWorkedMs, false);
+      shiftNotes = clockInTime + ' -> ' + clockOutTime + ' (' + netWorkedLabel + ' net, ' + dayShifts.length + ' shift' + (dayShifts.length > 1 ? 's' : '') + ')';
+    } else if (allAgentShifts.length) {
+      var prevSh = allAgentShifts[allAgentShifts.length - 1];
+      var prevDk = Solari.Time.getDateKeyInZone(prevSh.clockInMs, tz);
+      var prevIn = Solari.Time.formatTimeInZone(prevSh.clockInMs, tz, false);
+      var prevOut = prevSh.clockOutMs ? Solari.Time.formatTimeInZone(prevSh.clockOutMs, tz, false) : 'Open';
+      shiftNotes = 'No shift today (' + dateKey + ') · Last shift: ' + prevDk + ' ' + prevIn + ' -> ' + prevOut;
+    } else {
+      shiftNotes = 'No clock-in recorded for ' + dateKey;
+    }
+
+    var allTx = getUnifiedTransactions(state).filter(function (tx) { return tx.sourceType === 'invoicing'; });
+    var dayInvoices = allTx.filter(function (tx) {
+      return tx.isoCompletedDate === dateKey || tx.isoTrackerDate === dateKey;
+    });
+    var invoicedRows = dayInvoices.filter(function (r) { return r.status === 'Invoiced'; });
+    var onHoldRows = dayInvoices.filter(function (r) { return r.status === 'On Hold'; });
+    var otherRows = dayInvoices.filter(function (r) { return r.status !== 'Invoiced' && r.status !== 'On Hold'; });
+    var flaggedRows = allTx.filter(function (r) {
+      if (!r.needsReview) return false;
+      return r.isoCompletedDate === dateKey || r.isoTrackerDate === dateKey || r.status === 'On Hold' || r.status === 'Pending' || r.status.indexOf('Fees') !== -1;
+    });
+    var dayAvgAht = computeAhtAvg(dayInvoices);
+
+    var subject = 'iPermit Invoicing EOD Report (' + dateKey + ') — ' + agentName + ' | ' +
+      invoicedRows.length + ' Invoiced, ' + onHoldRows.length + ' On Hold' +
+      (flaggedRows.length ? (', ' + flaggedRows.length + ' Flagged for Review') : '');
+
+    var plainLines = [
+      'iPermit Invoicing — End of Day Report (' + dateKey + ' · ' + tz + ')',
+      '====================================================================',
+      'Recipients: ' + recipients.join(', '),
+      '',
+      '1. CLOCK IN / OUT TIME (' + agentName.toUpperCase() + ')',
+      '   - Clock In:  ' + clockInTime,
+      '   - Clock Out: ' + clockOutTime,
+      '   - Net Worked: ' + netWorkedLabel,
+      '',
+      '2. INVOICES DONE FOR THE DAY (' + dateKey + ')',
+      '   - Total Touched: ' + dayInvoices.length,
+      '   - Invoiced:      ' + invoicedRows.length,
+      '   - On Hold:       ' + onHoldRows.length,
+      '   - Other/Pending: ' + otherRows.length,
+      '   - Avg AHT:       ' + (dayAvgAht ? dayAvgAht + 's' : 'N/A'),
+      ''
+    ];
+    if (dayInvoices.length) {
+      plainLines.push('   Itemized Invoices (' + dayInvoices.length + '):');
+      dayInvoices.slice(0, 60).forEach(function (r) {
+        plainLines.push(
+          '   • Job ID #' + r.refNumber + ' | ' + r.company + ' | Status: ' + r.status +
+          (r.secondaryRef ? (' | QB #' + r.secondaryRef) : '') +
+          (r.needsReview ? ' | [FLAGGED FOR REVIEW]' : '') +
+          (r.reviewNote ? (' — Review Note: ' + r.reviewNote) : (r.notes ? (' — ' + r.notes) : ''))
+        );
+      });
+    } else {
+      plainLines.push('   No invoices logged for ' + dateKey + '.');
+    }
+    plainLines.push('');
+    plainLines.push('3. IMPORTANT JOB IDs FLAGGED FOR REVIEW (' + flaggedRows.length + ')');
+    if (flaggedRows.length) {
+      flaggedRows.slice(0, 40).forEach(function (f) {
+        plainLines.push(
+          '   • Job ID #' + f.refNumber + ' | ' + f.company + ' | Status: ' + f.status +
+          (f.secondaryRef ? (' | QB #' + f.secondaryRef) : '') +
+          ' — ' + (f.reviewNote || f.notes || 'Flagged in Operations Hub')
+        );
+      });
+    } else {
+      plainLines.push('   No Job IDs flagged for review.');
+    }
+
+    var dayInvHtmlRows = dayInvoices.slice(0, 60).map(function (r) {
+      return '<tr>' +
+        '<td style="padding:6px 8px;border:1px solid #cbd5e1;font-weight:700;">' + esc(r.refNumber) + '</td>' +
+        '<td style="padding:6px 8px;border:1px solid #cbd5e1;">' + esc(r.company) + '</td>' +
+        '<td style="padding:6px 8px;border:1px solid #cbd5e1;">' + esc(r.secondaryRef || '—') + '</td>' +
+        '<td style="padding:6px 8px;border:1px solid #cbd5e1;font-weight:700;color:' + (r.status === 'Invoiced' ? '#047857' : (r.status === 'On Hold' ? '#b91c1c' : '#92400e')) + ';">' + esc(r.status) + (r.needsReview ? ' (Flagged Review)' : '') + '</td>' +
+        '<td style="padding:6px 8px;border:1px solid #cbd5e1;">' + esc(r.reviewNote || r.notes || '—') + '</td>' +
+      '</tr>';
+    }).join('');
+
+    var flagHtmlRows = flaggedRows.slice(0, 40).map(function (f) {
+      return '<tr>' +
+        '<td style="padding:6px 8px;border:1px solid #fcd34d;font-weight:700;color:#92400e;">' + esc(f.refNumber) + '</td>' +
+        '<td style="padding:6px 8px;border:1px solid #fcd34d;">' + esc(f.company) + '</td>' +
+        '<td style="padding:6px 8px;border:1px solid #fcd34d;">' + esc(f.status) + '</td>' +
+        '<td style="padding:6px 8px;border:1px solid #fcd34d;">' + esc(f.reviewNote || f.notes || 'Flagged in Operations Hub') + '</td>' +
+      '</tr>';
+    }).join('');
+
+    var htmlBody =
+      '<div style="font-family:Inter,Arial,sans-serif;color:#0f172a;max-width:760px;line-height:1.45;">' +
+        '<div style="background:#0f4c81;color:#fff;padding:14px 18px;border-radius:8px 8px 0 0;">' +
+          '<h2 style="margin:0;font-size:17px;">iPermit Invoicing &mdash; End of Day Report</h2>' +
+          '<div style="font-size:12px;opacity:0.9;margin-top:3px;">Date: <strong>' + esc(dateKey) + '</strong> (' + esc(tz) + ') &bull; Agent: <strong>' + esc(agentName) + '</strong></div>' +
+        '</div>' +
+        '<div style="border:1px solid #cbd5e1;border-top:none;padding:16px;border-radius:0 0 8px 8px;background:#ffffff;">' +
+          '<h3 style="margin:0 0 8px;font-size:14px;color:#1e3a8a;">1. Timeclock Summary (' + esc(agentName) + ')</h3>' +
+          '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:10px 12px;margin-bottom:14px;font-size:13px;">' +
+            '<strong>Clock In:</strong> ' + esc(clockInTime) + ' &nbsp;|&nbsp; ' +
+            '<strong>Clock Out:</strong> ' + esc(clockOutTime) + ' &nbsp;|&nbsp; ' +
+            '<strong>Net Worked:</strong> ' + esc(netWorkedLabel) +
+          '</div>' +
+          '<h3 style="margin:0 0 8px;font-size:14px;color:#1e3a8a;">2. Invoices Done for the Day</h3>' +
+          '<div style="display:flex;gap:10px;margin-bottom:12px;font-size:13px;">' +
+            '<span style="background:#ecfdf5;border:1px solid #a7f3d0;color:#047857;padding:5px 10px;border-radius:6px;"><strong>Invoiced:</strong> ' + invoicedRows.length + '</span>' +
+            '<span style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:5px 10px;border-radius:6px;"><strong>On Hold:</strong> ' + onHoldRows.length + '</span>' +
+            '<span style="background:#f1f5f9;border:1px solid #cbd5e1;color:#334155;padding:5px 10px;border-radius:6px;"><strong>Total Today:</strong> ' + dayInvoices.length + '</span>' +
+          '</div>' +
+          (dayInvoices.length
+            ? '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:16px;"><thead><tr style="background:#f1f5f9;"><th style="padding:6px 8px;border:1px solid #cbd5e1;text-align:left;">Job ID</th><th style="padding:6px 8px;border:1px solid #cbd5e1;text-align:left;">Company</th><th style="padding:6px 8px;border:1px solid #cbd5e1;text-align:left;">QB #</th><th style="padding:6px 8px;border:1px solid #cbd5e1;text-align:left;">Status</th><th style="padding:6px 8px;border:1px solid #cbd5e1;text-align:left;">Notes</th></tr></thead><tbody>' + dayInvHtmlRows + '</tbody></table>'
+            : '<p style="font-size:12.5px;color:#64748b;margin:0 0 14px;">No invoices logged for ' + esc(dateKey) + '.</p>') +
+          '<h3 style="margin:0 0 8px;font-size:14px;color:#b45309;">3. Important Job IDs Flagged for Review (' + flaggedRows.length + ')</h3>' +
+          (flaggedRows.length
+            ? '<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="background:#fffbeb;"><th style="padding:6px 8px;border:1px solid #fcd34d;text-align:left;">Job ID</th><th style="padding:6px 8px;border:1px solid #fcd34d;text-align:left;">Company</th><th style="padding:6px 8px;border:1px solid #fcd34d;text-align:left;">Status</th><th style="padding:6px 8px;border:1px solid #fcd34d;text-align:left;">Review Note</th></tr></thead><tbody>' + flagHtmlRows + '</tbody></table>'
+            : '<p style="font-size:12.5px;color:#64748b;margin:0;">No Job IDs currently flagged for review.</p>') +
+        '</div>' +
+      '</div>';
+
+    return {
+      dateKey: dateKey,
+      timezone: tz,
+      recipients: recipients,
+      agentName: agentName,
+      clockInTime: clockInTime,
+      clockOutTime: clockOutTime,
+      netWorkedLabel: netWorkedLabel,
+      clockSummaryText: shiftNotes,
+      totalToday: dayInvoices.length,
+      invoicedCount: invoicedRows.length,
+      onHoldCount: onHoldRows.length,
+      otherCount: otherRows.length,
+      dayInvoices: dayInvoices,
+      flaggedRows: flaggedRows,
+      subject: subject,
+      plainText: plainLines.join('\n'),
+      htmlBody: htmlBody
+    };
+  }
+
   function buildEmailDigest(state) {
     var rows = getFilteredTransactions(state);
     var client = repUi.selectedClient === 'All' ? 'All Clients' : repUi.selectedClient;
     var wfObj = repUi.selectedWfId === 'All' ? null : getAllWorkflows('All').find(function (w) { return w.id === repUi.selectedWfId; });
     var wfLabel = wfObj ? wfObj.name : 'All Workflows';
     var completed = rows.filter(function (r) { return isCompletedDisposition(r.status); }).length;
-    var pending = rows.length - completed;
-    var feesRows = rows.filter(function (r) { return r.feeFlag !== 'Standard'; });
+    var onHold = rows.filter(function (r) { return r.status === 'On Hold'; }).length;
+    var flaggedRows = rows.filter(function (r) { return r.needsReview; });
     var breakdown = buildCompanyBreakdown(rows).slice(0, 12);
     var avgAht = computeAhtAvg(rows);
     var todayKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone || 'America/New_York');
@@ -847,21 +1068,21 @@
       '============================================================',
       'Summary KPIs:',
       '- Total Production Outputs: ' + rows.length,
-      '- Completed Workflow Items: ' + completed + ' (' + (rows.length ? Math.round((completed / rows.length) * 100) : 0) + '%)',
-      '- Pending / Follow-Up: ' + pending,
-      '- Fees in External Notes (Jen Review): ' + feesRows.length,
+      '- Invoiced / Completed Items: ' + completed + ' (' + (rows.length ? Math.round((completed / rows.length) * 100) : 0) + '%)',
+      '- On Hold: ' + onHold,
+      '- Important Job IDs Flagged for Review: ' + flaggedRows.length,
       '- Average Handle Time (AHT): ' + (avgAht ? avgAht + 's' : 'N/A'),
       '',
       'Top Companies Breakdown:'
     ];
     breakdown.forEach(function (b) {
-      lines.push('  • ' + b.company + ': ' + b.total + ' total (' + b.completed + ' completed, ' + b.pending + ' pending' + (b.feesExt ? ', ' + b.feesExt + ' fees in ext' : '') + ')');
+      lines.push('  • ' + b.company + ': ' + b.total + ' total (' + b.completed + ' invoiced/done, ' + b.pending + ' pending/on hold' + (b.feesExt ? ', ' + b.feesExt + ' flagged' : '') + ')');
     });
-    if (feesRows.length) {
+    if (flaggedRows.length) {
       lines.push('');
-      lines.push('Items Flagged "fees in ext" / Held for Review (' + feesRows.length + '):');
-      feesRows.slice(0, 15).forEach(function (f) {
-        lines.push('  • Job #' + f.refNumber + ' | ' + f.company + (f.secondaryRef ? ' | QB #' + f.secondaryRef : '') + (f.notes ? ' — ' + f.notes : ''));
+      lines.push('Important Job IDs Flagged for Review (' + flaggedRows.length + '):');
+      flaggedRows.slice(0, 20).forEach(function (f) {
+        lines.push('  • Job ID #' + f.refNumber + ' | ' + f.company + ' | ' + f.status + (f.secondaryRef ? ' | QB #' + f.secondaryRef : '') + (f.reviewNote || f.notes ? ' — ' + (f.reviewNote || f.notes) : ''));
       });
     }
     return lines.join('\n');
@@ -872,7 +1093,7 @@
     return {
       client: repUi.selectedClient === 'All' ? 'All-Clients' : repUi.selectedClient,
       workflow: repUi.selectedWfId === 'All' ? 'Analytics' : repUi.selectedWfId,
-      headers: ['Id', 'Client', 'Workflow', 'Agent', 'Tracker Date', 'Job / Ref #', 'QB Invoice #', 'Company / Account', 'Status', 'Fee Flag', 'AHT (s)', 'Notes'],
+      headers: ['Id', 'Client', 'Workflow', 'Agent', 'Tracker Date', 'Job ID / Ref #', 'QB Invoice #', 'Company / Account', 'Status', 'Needs Review', 'Review Note', 'Fee Flag', 'AHT (s)', 'Notes'],
       rows: rows.map(function (r) {
         return [
           r.instanceId || r.id,
@@ -884,6 +1105,8 @@
           r.secondaryRef || '',
           r.company,
           r.status,
+          r.needsReview ? 'Yes' : 'No',
+          r.reviewNote || '',
           r.feeFlag,
           r.handlingSec || 0,
           r.notes || ''
@@ -954,6 +1177,7 @@
       repUi.logPage = 1;
     },
     getTransactionById: getTransactionById,
+    buildEodReport: buildEodReport,
     buildEmailDigest: buildEmailDigest,
     getExportDataset: getExportDataset,
     openPdfPrint: openClientReportPdfWindow

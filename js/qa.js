@@ -1405,12 +1405,13 @@
       Solari.UI.renderAll();
       var wsFiHtml = document.getElementById('main-content').innerHTML;
       var wsPerWorkflowOk = Boolean(
-        wsQueueHtml.indexOf('Mission Control') !== -1 &&
+        wsQueueHtml.indexOf('Operations Hub') !== -1 &&
         wsQueueHtml.indexOf('Start Recording') !== -1 &&
         autoStartedOk &&
         wsInvHtml.indexOf('form-ws-inv') !== -1 &&
         wsInvHtml.indexOf('one.zoho.com') !== -1 &&
         wsInvHtml.indexOf('qbo.intuit.com') !== -1 &&
+        wsInvHtml.indexOf('ws-mc-flag-review') !== -1 &&
         addedInv && addedInv.ok && addedInv.record && addedInv.record.instanceId && addedInv.record.startedAt &&
         wsLedgerHtml.indexOf('TEST HVAC CORP') !== -1 &&
         wsFiHtml.indexOf('fi-simulator') !== -1
@@ -1428,7 +1429,7 @@
       var rHasJob = repHtml.indexOf('9998881') !== -1;
       var rHasDig = repDigest.indexOf('TEST HVAC CORP') !== -1;
       var repOk = Boolean(rHasBk && rHasCo && rHasJob && rHasDig);
-      check('Wave 13 QA (Migrated 236-row Invoicing Tracker, Mission Control Workspace & Per-Client Reporting) passes',
+      check('Wave 13 QA (Migrated 236-row Invoicing Tracker, Operations Hub Workspace & Per-Client Reporting) passes',
         Boolean(seedOk && wsPerWorkflowOk && repOk),
         'seedLen=' + (Solari.Store.getState().invoicingTracker || []).length + ',wsOk=' + wsPerWorkflowOk + ',autoStart=' + autoStartedOk + ',repOk=' + repOk);
 
@@ -1516,6 +1517,55 @@
           chatPhase1Html.indexOf('chat-search-d1') !== -1
         ),
         'api=' + rtApiOk + ',pres=' + presenceOk + ',typ=' + typingOk + ',edit=' + Boolean(editedRes && editedRes.editedAt) + ',older=' + olderCnt + ',delWs=' + deletedViaWs);
+
+      // Wave 16 checks (QA Only): Operations Hub Scrollable Fit Screen, Job ID Required, Invoiced + On Hold + Flag Review, Sync Protection & Automated EOD Report
+      Solari.Views.Workspace.selectWorkflow('ipermit-invoice');
+      Solari.Views.Workspace.setHeightMode('fit');
+      Solari.UI.setView('agent-workspace');
+      Solari.UI.renderAll();
+      var paneBodyEl = document.querySelector('.mc-pane-body');
+      var paneStyle = (paneBodyEl && global.getComputedStyle) ? global.getComputedStyle(paneBodyEl) : null;
+      var fitScrollOk = Boolean(paneStyle && (paneStyle.overflowY === 'scroll' || paneStyle.overflowY === 'auto') && paneStyle.minHeight === '0px');
+
+      var missingJobRes = Solari.Store.addInvoicingRecord({ company: 'No Job ID Co' });
+      var invCreated = Solari.Store.addInvoicingRecord({ jobId: '2288001', company: 'SOLARI TEST CO', qbInvoiceNumber: '740001' });
+      var holdFlagged = Solari.Store.addInvoicingRecord({
+        jobId: '2288002', company: 'HOLD REVIEW CO', status: 'On Hold',
+        needsReview: true, reviewNote: 'Check missing permit fee on Zoho'
+      });
+
+      // Verify dirtyInvoicingIds protects newly logged Job ID when remote poll arrives with stale empty invoicingTracker
+      var staleSnap = JSON.parse(JSON.stringify(Solari.Store.getState()));
+      staleSnap.invoicingTracker = [];
+      Solari.Store.applyRemoteState(staleSnap, { forceRender: true });
+      var survivedSync = (Solari.Store.getState().invoicingTracker || []).some(function (r) { return r && r.jobId === '2288001' && r.status === 'Invoiced'; });
+
+      // Add Jeneza employee + today shift in EOD timezone and test EOD Report builder
+      var jenEmp = Solari.Store.addEmployee({ firstName: 'Jeneza', lastName: 'Gallego', email: 'jgallego@ipermitusa.com', roles: ['Agent'] });
+      var eodShift = jenEmp ? Solari.Store.clockIn(jenEmp.id, { projectId: 'ipermit-invoice', billable: true }) : null;
+      if (eodShift) Solari.Store.clockOut(jenEmp.id);
+      Solari.UI.setView('client-reporting');
+      Solari.UI.renderAll();
+      var repBannerHtml = document.getElementById('main-content').innerHTML;
+      var eodObj = Solari.Views.Reporting.buildEodReport(Solari.Store.getState());
+      var eodOk = Boolean(
+        eodObj &&
+        eodObj.recipients.indexOf('jp@solaristaffing.com') !== -1 &&
+        eodObj.recipients.indexOf('jgallego@ipermitusa.com') !== -1 &&
+        eodObj.agentName.indexOf('Jeneza') !== -1 &&
+        eodObj.clockInTime !== 'Not Clocked In' &&
+        eodObj.invoicedCount >= 1 &&
+        eodObj.onHoldCount >= 1 &&
+        eodObj.flaggedRows.some(function (f) { return f.refNumber === '2288002'; }) &&
+        eodObj.plainText.indexOf('2288001') !== -1 &&
+        eodObj.plainText.indexOf('2288002') !== -1 &&
+        eodObj.plainText.indexOf('Check missing permit fee on Zoho') !== -1 &&
+        repBannerHtml.indexOf('rep-send-eod-now') !== -1
+      );
+      Solari.Views.Workspace.exitMission();
+      check('Wave 16 QA (Operations Hub Fit Scroll, Required Job ID, Invoiced/Hold/Flag Sync Guard & EOD Email Builder) passes',
+        Boolean(fitScrollOk && missingJobRes && !missingJobRes.ok && invCreated.ok && invCreated.record.status === 'Invoiced' && holdFlagged.ok && survivedSync && eodOk),
+        'scroll=' + fitScrollOk + ',reqJob=' + Boolean(missingJobRes && !missingJobRes.ok) + ',invSt=' + (invCreated.record && invCreated.record.status) + ',syncGuard=' + survivedSync + ',eodOk=' + eodOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

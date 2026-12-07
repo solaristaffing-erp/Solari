@@ -31,7 +31,9 @@
     invStatus: 'All',
     invDate: '',
     invFeesOnly: false,
-    invShowAll: false
+    invReviewOnly: false,
+    invShowAll: false,
+    lastRecordedBanner: null
   };
 
   function esc(str) {
@@ -175,13 +177,16 @@
     var stFilter = wsUi.invStatus || 'All';
     var dateFilter = String(wsUi.invDate || '').trim();
     var feesOnly = Boolean(wsUi.invFeesOnly);
+    var reviewOnly = Boolean(wsUi.invReviewOnly);
     return list.filter(function (r) {
       if (!r) return false;
-      if (stFilter !== 'All' && String(r.status || 'Pending') !== stFilter) return false;
+      var normSt = (!r.status || r.status === 'Completed') ? 'Invoiced' : String(r.status);
+      if (stFilter !== 'All' && normSt !== stFilter) return false;
       if (dateFilter && String(r.date || '').trim() !== dateFilter) return false;
       if (feesOnly && !r.feesInExt && !r.heldForJenReview) return false;
+      if (reviewOnly && !r.needsReview && !r.heldForJenReview) return false;
       if (q) {
-        var hay = (r.jobId + ' ' + r.company + ' ' + r.qbInvoiceNumber + ' ' + r.notes + ' ' + r.status).toLowerCase();
+        var hay = (r.jobId + ' ' + r.company + ' ' + r.qbInvoiceNumber + ' ' + r.notes + ' ' + (r.reviewNote || '') + ' ' + normSt).toLowerCase();
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
@@ -227,8 +232,8 @@
       '<div class="mc-queue-card">' +
         '<div class="mc-queue-top">' +
           '<div>' +
-            '<h1 class="mc-queue-title">Mission Control</h1>' +
-            '<p class="mc-queue-sub">Select an active campaign or client HITL workflow queue to begin your mission.</p>' +
+            '<h1 class="mc-queue-title">Operations Hub</h1>' +
+            '<p class="mc-queue-sub">Select an active campaign or client HITL workflow queue to begin working.</p>' +
           '</div>' +
           '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
             '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting">📊 Client Reporting &rarr;</button>' +
@@ -256,47 +261,53 @@
     var visibleRows = filtered.slice(0, limit);
 
     var tableRowsHtml = visibleRows.map(function (r) {
-      var st = r.status || 'Pending';
-      var stCls = st === 'Completed' ? 'status-in' : (st.indexOf('Fees') !== -1 || st === 'On Hold' ? 'status-late' : 'status-break');
+      var st = (!r.status || r.status === 'Completed') ? 'Invoiced' : r.status;
+      var stCls = st === 'Invoiced' ? 'status-in' : (st.indexOf('Fees') !== -1 || st === 'On Hold' ? 'status-late' : 'status-break');
+      var isRev = Boolean(r.needsReview || r.heldForJenReview);
       var flagsHtml = [];
+      if (isRev) flagsHtml.push('<span class="status-pill status-late" style="font-size:10px; background:#fef3c7; color:#92400e; border-color:#f59e0b;">&#128681; Review</span>');
       if (r.feesInExt) flagsHtml.push('<span class="status-pill status-late" style="font-size:10px;">fees in ext</span>');
-      if (r.heldForJenReview) flagsHtml.push('<span class="status-pill status-pto" style="font-size:10px;">Jen Review</span>');
+      if (r.heldForJenReview && !r.needsReview) flagsHtml.push('<span class="status-pill status-pto" style="font-size:10px;">Jen Review</span>');
       if (r.zohoPriceVerified) flagsHtml.push('<span class="status-pill status-in" style="font-size:10px;">Price ✓</span>');
       if (r.qboEmailsChecked) flagsHtml.push('<span class="status-pill status-billable" style="font-size:10px;">Email ✓</span>');
-      return '<tr>' +
+      return '<tr' + (isRev ? ' style="background:rgba(245, 158, 11, 0.06);"' : '') + '>' +
         '<td class="tabular"><strong>' + esc(r.jobId || '—') + '</strong></td>' +
         '<td class="tabular">' + esc(r.date || '—') + '</td>' +
         '<td style="max-width:190px;"><strong>' + esc(r.company || '—') + '</strong><div style="font-size:10.5px; color:var(--text-muted);">' + esc(r.agentName || 'Jeneza Gallego') + '</div></td>' +
         '<td class="tabular">' + (r.qbInvoiceNumber ? '<strong>' + esc(r.qbInvoiceNumber) + '</strong>' : '<span style="color:var(--text-muted);">Pending</span>') + '</td>' +
         '<td>' +
           '<select class="select ws-inv-row-status" data-inv-id="' + esc(r.id) + '" style="padding:3px 6px; font-size:11.5px; min-width:126px;">' +
-            '<option value="Completed"' + (st === 'Completed' ? ' selected' : '') + '>Completed</option>' +
-            '<option value="Pending"' + (st === 'Pending' ? ' selected' : '') + '>Pending</option>' +
-            '<option value="Fees in Ext — Needs Review"' + (st === 'Fees in Ext — Needs Review' ? ' selected' : '') + '>Fees in Ext — Needs Review</option>' +
+            '<option value="Invoiced"' + (st === 'Invoiced' ? ' selected' : '') + '>Invoiced</option>' +
             '<option value="On Hold"' + (st === 'On Hold' ? ' selected' : '') + '>On Hold</option>' +
+            '<option value="Fees in Ext — Needs Review"' + (st === 'Fees in Ext — Needs Review' ? ' selected' : '') + '>Fees in Ext — Needs Review</option>' +
+            '<option value="Pending"' + (st === 'Pending' ? ' selected' : '') + '>Pending</option>' +
           '</select>' +
           '<div style="margin-top:2px;"><span class="status-pill ' + stCls + '" style="font-size:10px;">' + esc(st) + '</span></div>' +
         '</td>' +
-        '<td><div style="display:flex; flex-wrap:wrap; gap:3px;">' + (flagsHtml.join('') || 'Standard') + '</div></td>' +
+        '<td><div style="display:flex; flex-wrap:wrap; gap:3px;">' + (flagsHtml.join('') || 'Standard') + '</div>' + (r.reviewNote ? '<div style="font-size:10.5px; color:#92400e; margin-top:2px;">Note: ' + esc(r.reviewNote) + '</div>' : '') + '</td>' +
         '<td class="tabular">' + (Number(r.handlingSec) > 0 ? formatMmSs(r.handlingSec) : '—') + '</td>' +
         '<td style="max-width:160px; font-size:11.5px;">' + esc(r.notes || '—') + '</td>' +
-        '<td><button type="button" class="btn-ghost btn-xs danger-text" data-action="ws-inv-delete" data-inv-id="' + esc(r.id) + '">Remove</button></td>' +
+        '<td><div style="display:flex; flex-direction:column; gap:4px; align-items:flex-end;">' +
+          '<button type="button" class="btn ' + (isRev ? 'btn-primary' : 'btn-secondary') + ' btn-xs" data-action="ws-inv-toggle-review" data-inv-id="' + esc(r.id) + '" title="Flag important Job ID for review in Operations Hub & EOD report">' + (isRev ? '&#128681; Flagged' : '&#128681; Review') + '</button>' +
+          '<button type="button" class="btn-ghost btn-xs danger-text" data-action="ws-inv-delete" data-inv-id="' + esc(r.id) + '">Remove</button>' +
+        '</div></td>' +
       '</tr>';
     }).join('');
 
-    return '<div style="padding:12px; display:flex; flex-direction:column; gap:10px; overflow-y:auto; flex:1 1 auto;">' +
+    return '<div style="padding:12px; display:flex; flex-direction:column; gap:10px; overflow-y:auto; flex:1 1 0; min-height:0;">' +
       '<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; justify-content:space-between;">' +
         '<strong style="font-size:13px;">Migrated Excel Invoicing Tracker (' + filtered.length + ' of ' + allInv.length + ')</strong>' +
         '<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">' +
           '<input id="ws-inv-search" class="input" type="search" value="' + esc(wsUi.invSearch) + '" placeholder="Search Job ID, QB #, Company..." style="width:170px; padding:4px 8px; font-size:12px;" />' +
           '<select id="ws-inv-filter-status" class="select" style="width:auto; padding:4px 7px; font-size:12px;">' +
             '<option value="All"' + (wsUi.invStatus === 'All' ? ' selected' : '') + '>All Statuses</option>' +
-            '<option value="Completed"' + (wsUi.invStatus === 'Completed' ? ' selected' : '') + '>Completed</option>' +
-            '<option value="Pending"' + (wsUi.invStatus === 'Pending' ? ' selected' : '') + '>Pending</option>' +
-            '<option value="Fees in Ext — Needs Review"' + (wsUi.invStatus === 'Fees in Ext — Needs Review' ? ' selected' : '') + '>Fees in Ext — Needs Review</option>' +
+            '<option value="Invoiced"' + (wsUi.invStatus === 'Invoiced' ? ' selected' : '') + '>Invoiced</option>' +
             '<option value="On Hold"' + (wsUi.invStatus === 'On Hold' ? ' selected' : '') + '>On Hold</option>' +
+            '<option value="Fees in Ext — Needs Review"' + (wsUi.invStatus === 'Fees in Ext — Needs Review' ? ' selected' : '') + '>Fees in Ext — Needs Review</option>' +
+            '<option value="Pending"' + (wsUi.invStatus === 'Pending' ? ' selected' : '') + '>Pending</option>' +
           '</select>' +
           '<select id="ws-inv-filter-date" class="select" style="width:auto; padding:4px 7px; font-size:12px;"><option value="">All Dates</option>' + dateOptions + '</select>' +
+          '<label class="checkbox-pill" style="font-size:11px;"><input id="ws-inv-filter-review" type="checkbox"' + (wsUi.invReviewOnly ? ' checked' : '') + ' /><span>&#128681; Review</span></label>' +
           '<label class="checkbox-pill" style="font-size:11px;"><input id="ws-inv-filter-fees" type="checkbox"' + (wsUi.invFeesOnly ? ' checked' : '') + ' /><span>Fees Ext</span></label>' +
           '<label class="btn btn-secondary btn-xs" style="cursor:pointer;">📥 Import CSV<input id="ws-inv-csv-file" type="file" accept=".csv,text/csv" style="display:none;" /></label>' +
           '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-inv-export-csv">📤 CSV</button>' +
@@ -347,7 +358,7 @@
     var workflows = getOperationalWorkflows();
     var currentProj = workflows.find(function (w) { return w.id === wsUi.selectedWfId; }) || workflows[0] || { id: 'ipermit-invoice', client: 'iPermit', name: 'Invoice' };
     var isInv = currentProj.id === 'ipermit-invoice';
-    var tz = (emp && emp.timezone) || state.selectedTimezone || 'America/New_York';
+    var tz = state.selectedTimezone || (emp && emp.timezone) || 'America/New_York';
     var todayUs = getUsTodayDate(tz);
     var elapsedSec = getAhtElapsedSec();
     var shortInst = String(wsUi.instanceId || '').slice(-8).toUpperCase();
@@ -365,7 +376,7 @@
           'Open client queue and verify intake completeness.',
           'Cross-check rates, permits, or municipal checklist.',
           'Validate quality standards & required attachments.',
-          'Submit disposition via Mission Control footer to record AHT.'
+          'Submit disposition via Operations Hub footer to record AHT.'
         ]));
 
     var portalLinksHtml = portals.map(function (p) {
@@ -413,20 +424,22 @@
           '<div class="grid-2">' +
             '<div class="form-group"><label class="form-label" for="ws-inv-status">Disposition Status</label>' +
               '<select id="ws-inv-status" class="select">' +
-                '<option value="Completed">Completed</option>' +
+                '<option value="Invoiced">Invoiced</option>' +
+                '<option value="On Hold">On Hold</option>' +
                 '<option value="Fees in Ext — Needs Review">Fees in Ext — Needs Review</option>' +
                 '<option value="Pending">Pending</option>' +
-                '<option value="On Hold">On Hold</option>' +
               '</select>' +
             '</div>' +
             '<div class="form-group"><label class="form-label" for="ws-inv-notes">External / Production Notes</label><input id="ws-inv-notes" class="input" type="text" placeholder="Permit/Proc fee details or Jen note..." /></div>' +
           '</div>' +
+          '<div class="form-group"><label class="form-label" for="ws-inv-review-note">Review Flag Note (Optional — Sent in EOD Report)</label><input id="ws-inv-review-note" class="input" type="text" placeholder="Why this Job ID needs review (e.g., missing fee approval, mismatch)..." /></div>' +
           '<div style="display:flex; flex-wrap:wrap; gap:6px; padding:8px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:11.5px;">' +
             '<label class="checkbox-pill"><input id="ws-inv-chk-price" type="checkbox" checked /><span>Zoho Price ✓</span></label>' +
             '<label class="checkbox-pill"><input id="ws-inv-chk-email" type="checkbox" checked /><span>QBO Multi-Email ✓</span></label>' +
             '<label class="checkbox-pill"><input id="ws-inv-chk-order" type="checkbox" checked /><span>Fees Above Service ✓</span></label>' +
             '<label class="checkbox-pill"><input id="ws-inv-chk-ext" type="checkbox" /><span>Tag: fees in ext</span></label>' +
             '<label class="checkbox-pill"><input id="ws-inv-chk-jen" type="checkbox" /><span>Held for Jen Review</span></label>' +
+            '<label class="checkbox-pill" style="border-color:#f59e0b; background:#fffbeb; color:#92400e;"><input id="ws-inv-chk-review" type="checkbox" /><span>&#128681; Flag Job ID for Review</span></label>' +
           '</div>' +
         '</form>'
       : '<form id="form-ws-log" style="display:flex; flex-direction:column; gap:9px;">' +
@@ -456,10 +469,11 @@
         '</form>';
 
     var dispFooterHtml = isInv
-      ? '<div class="mc-disp-grid">' +
-          '<button type="button" class="mc-disp-btn mc-disp-green" data-action="ws-mc-submit-disp" data-disp="Completed">&#10003; Completed</button>' +
-          '<button type="button" class="mc-disp-btn mc-disp-indigo" data-action="ws-mc-submit-disp" data-disp="Fees in Ext — Needs Review">&#9873; Fees in Ext (Jen Review)</button>' +
-          '<button type="button" class="mc-disp-btn mc-disp-red" data-action="ws-mc-submit-disp" data-disp="Pending">&#8855; Pending / On Hold</button>' +
+      ? '<div class="mc-disp-grid mc-disp-grid-4">' +
+          '<button type="button" class="mc-disp-btn mc-disp-green" data-action="ws-mc-submit-disp" data-disp="Invoiced">&#10003; Invoiced</button>' +
+          '<button type="button" class="mc-disp-btn mc-disp-red" data-action="ws-mc-submit-disp" data-disp="On Hold">&#9208; On Hold</button>' +
+          '<button type="button" class="mc-disp-btn mc-disp-amber" data-action="ws-mc-flag-review" title="Record & flag this important Job ID for review in Operations Hub and EOD email">&#128681; Flag for Review</button>' +
+          '<button type="button" class="mc-disp-btn mc-disp-indigo" data-action="ws-mc-submit-disp" data-disp="Fees in Ext — Needs Review">&#9873; Fees in Ext</button>' +
         '</div>'
       : '<div class="mc-disp-grid">' +
           '<button type="button" class="mc-disp-btn mc-disp-green" data-action="ws-mc-submit-disp" data-disp="Completed">&#10003; Completed</button>' +
@@ -519,7 +533,7 @@
           '<div style="display:flex; align-items:center; gap:10px; min-width:0;">' +
             '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-exit">&larr; Exit</button>' +
             '<div style="min-width:0;">' +
-              '<div style="font-size:10.5px; font-weight:700; letter-spacing:0.04em; color:var(--text-muted); text-transform:uppercase;">' + esc(currentProj.client) + ' &bull; COMPLETED TODAY: ' + todayDone + '</div>' +
+              '<div style="font-size:10.5px; font-weight:700; letter-spacing:0.04em; color:var(--text-muted); text-transform:uppercase;">' + esc(currentProj.client) + ' &bull; ' + (isInv ? 'INVOICED' : 'COMPLETED') + ' TODAY: ' + todayDone + '</div>' +
               '<div style="font-size:15px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + esc(currentProj.client + ' - ' + currentProj.name) + '</div>' +
             '</div>' +
           '</div>' +
@@ -553,12 +567,12 @@
 
         '<div class="mc-pane-body">' +
           '<div class="mc-ref-box">' +
-            '<label class="form-label" for="' + (isInv ? 'ws-inv-job' : 'ws-case-num') + '" style="margin:0;">' + (isInv ? 'Zoho Job ID / Invoice Reference *' : 'Case / Permit / Reference # *') + '</label>' +
+            '<label class="form-label" for="' + (isInv ? 'ws-inv-job' : 'ws-case-num') + '" style="margin:0;">' + (isInv ? 'Zoho Job ID * (Required &mdash; Recorded to Client Reporting)' : 'Case / Permit / Reference # *') + '</label>' +
             '<div class="mc-ref-row">' +
               (isInv
                 ? '<input id="ws-inv-job" class="input tabular" type="text" placeholder="Paste or type Zoho Job ID (e.g., 2278550)..." required />'
                 : '<input id="ws-case-num" class="input tabular" type="text" placeholder="Paste Case / Permit # (e.g., PERM-2026-4418)..." required />') +
-              '<button type="button" class="btn btn-secondary btn-xs" style="white-space:nowrap;" data-action="ws-mc-complete-next">Complete &amp; Next</button>' +
+              '<button type="button" class="btn btn-secondary btn-xs" style="white-space:nowrap;" data-action="ws-mc-complete-next">' + (isInv ? 'Invoiced &amp; Next' : 'Complete &amp; Next') + '</button>' +
             '</div>' +
             '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:11.5px;">' +
               '<button type="button" class="btn-ghost btn-xs" data-action="ws-mc-copy-instance">Quick Copy: <code class="tabular">instanceId: ' + esc(wsUi.instanceId) + '</code></button>' +
@@ -566,6 +580,12 @@
                 ? '<span class="status-pill status-in" style="font-size:10.5px;"><span class="dot"></span>Shift Segment Active</span>'
                 : '<button type="button" class="btn btn-emerald btn-xs" data-action="ws-clock-switch" data-wf-id="' + esc(currentProj.id) + '">' + (openShift ? 'Switch Segment Here' : 'Clock In Here') + '</button>') +
             '</div>' +
+            ((isInv && wsUi.lastRecordedBanner)
+              ? '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; padding:6px 9px; border-radius:7px; background:#ecfdf5; border:1px solid #a7f3d0; font-size:11.5px; color:#065f46;">' +
+                  '<span>&#10003; Recorded <strong>Job #' + esc(wsUi.lastRecordedBanner.jobId) + '</strong> (' + esc(wsUi.lastRecordedBanner.status) + (wsUi.lastRecordedBanner.needsReview ? ' · &#128681; Flagged Review' : '') + ')</span>' +
+                  '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting">&#128202; View in Reporting &rarr;</button>' +
+                '</div>'
+              : '') +
           '</div>' +
 
           '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:11.5px;">' +
@@ -662,6 +682,14 @@
     setInvStatus: function (st) { wsUi.invStatus = st || 'All'; },
     setInvDate: function (d) { wsUi.invDate = d || ''; },
     setInvFeesOnly: function (flag) { wsUi.invFeesOnly = Boolean(flag); },
+    setInvReviewOnly: function (flag) { wsUi.invReviewOnly = Boolean(flag); },
+    setLastRecorded: function (rec) {
+      wsUi.lastRecordedBanner = rec ? {
+        jobId: rec.jobId || '',
+        status: rec.status || 'Invoiced',
+        needsReview: Boolean(rec.needsReview)
+      } : null;
+    },
     toggleInvShowAll: function () { wsUi.invShowAll = !wsUi.invShowAll; },
     setLockCompany: function (locked, name) {
       wsUi.lockCompany = Boolean(locked);
