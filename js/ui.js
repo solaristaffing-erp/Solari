@@ -78,7 +78,10 @@
     var modalEl = backdrop.querySelector('.modal');
     isContextGateBlocking = !!opts.blocking;
     backdrop.classList.toggle('context-gate', !!opts.contextGate);
-    if (modalEl) modalEl.classList.toggle('context-modal', !!opts.contextGate);
+    if (modalEl) {
+      modalEl.classList.toggle('context-modal', !!opts.contextGate);
+      modalEl.classList.toggle('modal-wide', !!opts.wide);
+    }
 
     document.getElementById('modal-title').textContent = title;
     document.getElementById('modal-body').innerHTML = bodyHtml;
@@ -90,7 +93,10 @@
     var modalEl = backdrop.querySelector('.modal');
     isContextGateBlocking = false;
     backdrop.classList.remove('context-gate');
-    if (modalEl) modalEl.classList.remove('context-modal');
+    if (modalEl) {
+      modalEl.classList.remove('context-modal');
+      modalEl.classList.remove('modal-wide');
+    }
     backdrop.hidden = true;
     document.getElementById('modal-body').innerHTML = '';
   }
@@ -225,6 +231,10 @@
       : ('#' + (notif.chatChannel || 'general'));
     var isSentinel = notif.channel === 'Sentinel Bot Alert';
     var rcActiveFloat = Boolean(Solari.Store && typeof Solari.Store.isRocketChatActive === 'function' && Solari.Store.isRocketChatActive());
+    var isLegacyBuiltInChat = notif.channel === 'Team Chat Mention' || notif.channel === 'Team Chat DM';
+    if (rcActiveFloat && isLegacyBuiltInChat && !notif.fromRocketChat) {
+      return false;
+    }
     var isRc = !isSentinel && (notif.channel === 'Rocket.Chat Message' || notif.fromRocketChat || rcActiveFloat);
     var isDm = notif.channel === 'Team Chat DM';
     var tz = (Solari.Store && Solari.Store.getState) ? Solari.Store.getState().selectedTimezone : 'America/New_York';
@@ -895,19 +905,21 @@
       if (header) header.hidden = true;
       var rect = slot.getBoundingClientRect ? slot.getBoundingClientRect() : null;
       if (rect && rect.width > 50 && rect.height > 50) {
-        shell.style.top = Math.round(rect.top) + 'px';
+        shell.style.top = Math.round(Math.max(58, rect.top)) + 'px';
         shell.style.left = Math.round(rect.left) + 'px';
         shell.style.width = Math.round(rect.width) + 'px';
         shell.style.height = Math.round(rect.height) + 'px';
         shell.style.right = 'auto';
         shell.style.bottom = 'auto';
       } else {
-        shell.style.top = '';
-        shell.style.left = '';
+        var sb = document.getElementById('sidebar');
+        var sbW = (sb && sb.getBoundingClientRect) ? Math.round(sb.getBoundingClientRect().width || 0) : 0;
+        shell.style.top = '152px';
+        shell.style.left = (sbW > 0 ? (sbW + 18) : 266) + 'px';
         shell.style.width = '';
         shell.style.height = '';
-        shell.style.right = '';
-        shell.style.bottom = '';
+        shell.style.right = '18px';
+        shell.style.bottom = '52px';
       }
       return;
     }
@@ -941,6 +953,12 @@
       return;
     }
     document.body.classList.toggle('view-emp-chat-locked', currentView === 'emp-chat');
+    var stackEl = document.getElementById('mention-float-stack');
+    if (stackEl) {
+      Array.prototype.forEach.call(stackEl.querySelectorAll('.mention-float-card:not(.is-rc-float):not(.is-sentinel-float)'), function (card) {
+        if (card.parentNode) card.parentNode.removeChild(card);
+      });
+    }
 
     var cfg = Solari.Store.getRocketChatConfig();
     var embedUrl = Solari.Store.buildRocketChatEmbedUrl(cfg);

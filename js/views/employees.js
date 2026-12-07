@@ -836,7 +836,7 @@
         var examBadge = '<span class="status-pill ' + examCls + '" style="padding:1px 6px; font-size:10px;">Exam: ' + esc(examStatus) + '</span>';
         var showExamControls = canManage && (c.stage === 'Interview' || c.stage === 'Offer' || c.examAttachmentName || examStatus !== 'Not Requested');
         var hasContractorSigned = Boolean(c.contract && (c.contract.status === 'Signed' || c.contract.status === 'Pending CEO Signature' || c.contract.signedByCandidate || c.contract.contractAttachmentName));
-        var allReqMet = c.examApprovalStatus === 'Approved' && hasContractorSigned;
+        var allReqMet = hasContractorSigned;
         var appStatus = c.applicantStatus || 'Active';
         var appStatusCls = appStatus === 'Accepted' ? 'status-in' : (appStatus === 'Rejected' ? 'status-late' : (appStatus === 'No Show' ? 'status-break' : (appStatus === 'Reprofiled' ? 'status-billable' : 'status-out')));
         var appStatusOpts = ['Active', 'Accepted', 'Rejected', 'No Show', 'Reprofiled'].map(function (as) {
@@ -854,7 +854,7 @@
               '<span class="status-pill status-in" style="padding:1px 6px; font-size:10.5px; flex-shrink:0;">' + esc(c.examScore || c.score) + '</span>' +
             '</div>' +
             '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' +
-              examBadge + ctrBadge +
+              (examStatus !== 'Not Requested' ? examBadge : '') + ctrBadge +
               (appStatus !== 'Active'
                 ? '<span class="status-pill ' + appStatusCls + '" style="padding:1px 6px; font-size:10px;">Status: ' + esc(appStatus) + '</span>'
                 : '') +
