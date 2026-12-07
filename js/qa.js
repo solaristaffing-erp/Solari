@@ -1723,9 +1723,32 @@
       var peerNotFalselyClosed = !wdClosed.some(function (s) { return s.id === 'sh-w17-peeridle' || s.id === 'sh-w17-other-open'; });
       if (wdSched && wdSched.id) Solari.Store.deleteScheduleShift(wdSched.id);
 
+      // Recruitment sync regression: new candidate + contract survives stale remote sync with candidates:[], deleteCandidate records tombstone
+      var sgReqId = (stWd.requisitions && stWd.requisitions[0] && stWd.requisitions[0].id) || 'req-w17-guard';
+      var sgCand = Solari.Store.addCandidate({ reqId: sgReqId, name: 'Sync Guard Applicant', email: 'syncguard@example.com' });
+      var sgCtr = sgCand ? Solari.Store.saveCandidateContract(sgCand.id, { roleTitle: 'Permit Application', salaryOffered: 30000 }) : null;
+      var staleSnap = JSON.parse(JSON.stringify(Solari.Store.getState()));
+      staleSnap.candidates = [];
+      staleSnap.contracts = [];
+      Solari.Store.applyRemoteState(staleSnap, { forceRender: false });
+      var sgAfterRemote = (Solari.Store.getState().candidates || []).find(function (c) { return sgCand && c.id === sgCand.id; });
+      var candSurvivesStalePoll = Boolean(
+        sgAfterRemote &&
+        sgAfterRemote.contract &&
+        sgCtr &&
+        sgAfterRemote.contract.signingToken === sgCtr.signingToken
+      );
+      var sgDelOk = sgCand ? Solari.Store.deleteCandidate(sgCand.id) : false;
+      var candTombstoneRecorded = Boolean(
+        sgDelOk &&
+        sgCand &&
+        (Solari.Store.getState().deletedCandidateIds || []).indexOf(sgCand.id) !== -1 &&
+        !(Solari.Store.getState().candidates || []).some(function (c) { return c.id === sgCand.id; })
+      );
+
       check('Wave 17 QA (Ops Hub Scroll/Draft Guard, Drill-Down Layering, Decoupled EOD jp@solaristaffing.com & Month-Ahead Net 30 IP-0002 + Credit Carryover) passes',
-        Boolean(hasLedgerScrollHook && jobDraftAfterRender === '9988776' && jobDraftAfterPoll === '9988776' && modalInFrontOfDrilldown && eodIsolatedOk && decIp0002Ok && creditCarryoverOk && postSchedKeptOpen && peerNotFalselyClosed),
-        'scrollHook=' + hasLedgerScrollHook + ',draft=' + jobDraftAfterPoll + ',modalZ=' + mbZ + '>ddZ=' + ddZ + ',open=' + modalInFrontOfDrilldown + ',eodIsolated=' + eodIsolatedOk + ',ip0002=' + decIp0002Ok + ',carryover=' + creditCarryoverOk + ',postSched=' + postSchedKeptOpen + ',peerSafe=' + peerNotFalselyClosed);
+        Boolean(hasLedgerScrollHook && jobDraftAfterRender === '9988776' && jobDraftAfterPoll === '9988776' && modalInFrontOfDrilldown && eodIsolatedOk && decIp0002Ok && creditCarryoverOk && postSchedKeptOpen && peerNotFalselyClosed && candSurvivesStalePoll && candTombstoneRecorded),
+        'scrollHook=' + hasLedgerScrollHook + ',draft=' + jobDraftAfterPoll + ',modalZ=' + mbZ + '>ddZ=' + ddZ + ',open=' + modalInFrontOfDrilldown + ',eodIsolated=' + eodIsolatedOk + ',ip0002=' + decIp0002Ok + ',carryover=' + creditCarryoverOk + ',postSched=' + postSchedKeptOpen + ',peerSafe=' + peerNotFalselyClosed + ',candSurvives=' + candSurvivesStalePoll + ',candTombstone=' + candTombstoneRecorded);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
