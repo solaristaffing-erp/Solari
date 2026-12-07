@@ -44,6 +44,7 @@
   var BREAK_TYPES = [
     { id: 'break-10', name: 'Break (10m)', expectedMinutes: 10, paid: true, description: 'Paid rest break (10 mins)' },
     { id: 'lunch-60', name: 'Lunch Break (1h)', expectedMinutes: 60, paid: false, description: 'Unpaid meal period (1 hour)' },
+    { id: 'lunch-60-paid', name: 'Lunch Break (1h · Billable)', expectedMinutes: 60, paid: true, billable: true, description: 'Paid & billable meal period (1 hour)' },
     { id: 'bio-5', name: 'Bio Break (5m)', expectedMinutes: 5, paid: true, description: 'Quick paid bio break (5 mins)' }
   ];
 
@@ -1337,10 +1338,20 @@
       id: 'ann-rel-v5',
       releaseId: 'rel-v5-rc-sentinel-ats',
       dateKey: '2026-12-08',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v5 — Live Rocket.Chat Pop-Up & Video Calls, Sentinel Bot Alerts, Real-Time Releases & ATS Auto-Onboarding',
       body: 'Live now across Solari Staffing ERP:\n• Real-time Rocket.Chat Floating Pop-Up & Unread Counter across every ERP screen, plus 1-click Video Conferencing inside Team Chat.\n• Auto clock-out permanently removed & Timeclock Live Status protected with Sentinel Bot real-time Admin alerts (unexpected sign-out or status change).\n• Recruitment Hub redesigned with uncrowded phase cards & filters, plus automatic Employee Directory + Clerk user creation when an applicant is marked Hired.\n• ERP Releases announcement board now auto-publishes in real time whenever a new release goes live.',
+      author: 'Solari ERP Team · Release Notes'
+    },
+    {
+      id: 'ann-rel-v6',
+      releaseId: 'rel-v6-ops-wfm-ats-rc',
+      dateKey: '2026-12-08',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v6 — Invoicing SOP & EOD Running Weekly Link, Paid FI Lunch, WFM/Approval Filters, ATS Statuses & 40h/Wk Cap',
+      body: 'What is new in Solari Staffing ERP:\n• Operations Hub > Invoices: Updated Zoho/QB SOP, real-time locked Date Tracker, and Invoice # input beside Job ID.\n• Client Reporting EOD: Invoiced, On Hold, Flagged, and AHT summary + Attendance gap + Running Weekly Summary + live "See Total" daily itemized browser link.\n• Timeclock & Billables: Added 1h Billable Lunch; Final Inspection Training lunches auto-paid; weekly 40h per-employee cap (not monthly).\n• WFM & Approvals: Per Workflow + Custom Date Picker in Timesheets; Per User/Workflow filters in Billables; Agents can view Filed Time-Off status.\n• Recruitment & Team Chat: Added Rejected/No Show/Accepted/Reprofiled statuses; Hired allowed without CEO signature; steady full-screen Rocket.Chat & RC-styled notification floats.',
       author: 'Solari ERP Team · Release Notes'
     }
   ];

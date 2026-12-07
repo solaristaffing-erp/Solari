@@ -997,6 +997,12 @@
       'bio-10': 'bio-5'
     };
     var resolvedBreakId = legacyBreakMap[mode] || mode;
+    if (resolvedBreakId === 'lunch-60' && String(shift.loginStatus || '').toLowerCase() === 'training') {
+      var onFiSeg = (shift.segments || []).some(function (sg) {
+        return sg && (sg.projectId === 'ipermit-final-inspection' || String(sg.projectId || '').indexOf('final-inspection') !== -1);
+      });
+      if (onFiSeg) resolvedBreakId = 'lunch-60-paid';
+    }
     var def = Solari.Data.BREAK_TYPES.find(function (b) { return b.id === resolvedBreakId; }) || Solari.Data.BREAK_TYPES[0];
     var brk = {
       id: uid('brk'),
@@ -1766,17 +1772,18 @@
     return { ok: true, shift: sh };
   }
 
-  function approveMonthlyExcessHours(monthKey, employeeId, totalHours) {
+  function approveMonthlyExcessHours(monthKey, employeeId, totalHours, weekOf) {
     if (!isManagerOrUp()) {
-      return { ok: false, error: 'Only Managers and up can approve hours exceeding 40h/month.' };
+      return { ok: false, error: 'Only Managers and up can approve hours exceeding 40h/week.' };
     }
     var s = getState();
     s.excessHourApprovals = s.excessHourApprovals || {};
-    var key = monthKey + '::' + employeeId;
+    var key = weekOf ? (monthKey + '::' + employeeId + '::' + weekOf) : (monthKey + '::' + employeeId);
     var hrs = Number(totalHours) || 0;
     s.excessHourApprovals[key] = {
       status: 'Approved',
       monthKey: monthKey,
+      weekOf: weekOf || '',
       employeeId: employeeId,
       totalHours: Math.round(hrs * 100) / 100,
       excessHours: Math.max(0, Math.round((hrs - 40) * 100) / 100),
@@ -1784,20 +1791,28 @@
       approvedRole: getPrimaryEffectiveRole(),
       approvedAt: nowMs()
     };
-    emitAction('approveMonthlyExcessHours', employeeId + ' (' + monthKey + ')');
+    emitAction('approveMonthlyExcessHours', employeeId + ' (' + monthKey + (weekOf ? (' · ' + weekOf) : '') + ')');
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return { ok: true, record: s.excessHourApprovals[key] };
   }
 
-  function revokeMonthlyExcessHours(monthKey, employeeId) {
+  function revokeMonthlyExcessHours(monthKey, employeeId, weekOf) {
     if (!isManagerOrUp()) {
       return { ok: false, error: 'Only Managers and up can modify excess hour approvals.' };
     }
     var s = getState();
     s.excessHourApprovals = s.excessHourApprovals || {};
-    delete s.excessHourApprovals[monthKey + '::' + employeeId];
-    emitAction('revokeMonthlyExcessHours', employeeId + ' (' + monthKey + ')');
+    if (weekOf) {
+      delete s.excessHourApprovals[monthKey + '::' + employeeId + '::' + weekOf];
+    } else {
+      delete s.excessHourApprovals[monthKey + '::' + employeeId];
+      var prefix = monthKey + '::' + employeeId + '::';
+      Object.keys(s.excessHourApprovals).forEach(function (k) {
+        if (k.indexOf(prefix) === 0) delete s.excessHourApprovals[k];
+      });
+    }
+    emitAction('revokeMonthlyExcessHours', employeeId + ' (' + monthKey + (weekOf ? (' · ' + weekOf) : '') + ')');
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return { ok: true };
@@ -2635,8 +2650,16 @@
     if (stage === 'Hired' && !opts.force) {
       var missing = [];
       if (c.examApprovalStatus !== 'Approved') missing.push('Interview Exam Attachment & Approval');
-      if (!c.contract || c.contract.status !== 'Signed') {
-        missing.push((c.contract && c.contract.status === 'Pending CEO Signature') ? 'CEO Counter-Signature' : 'Signed Contractor & CEO Agreement');
+      var contractorSigned = Boolean(
+        c.contract && (
+          c.contract.status === 'Signed' ||
+          c.contract.status === 'Pending CEO Signature' ||
+          c.contract.signedByCandidate ||
+          c.contract.contractAttachmentName
+        )
+      );
+      if (!contractorSigned) {
+        missing.push('Signed Contractor Agreement');
       }
       if (missing.length) {
         return {
@@ -2849,6 +2872,7 @@
       email: (payload.email || '').trim(),
       address: (payload.address || '').trim(),
       stage: payload.stage || 'Applied',
+      applicantStatus: payload.applicantStatus || 'Active',
       interviewStatus: payload.interviewStatus || 'Application Received',
       score: payload.score || '—',
       resumeName: (payload.resumeName || '').trim(),
@@ -2873,6 +2897,30 @@
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return c;
+  }
+
+  function setCandidateApplicantStatus(candId, status) {
+    var s = getState();
+    var c = (s.candidates || []).find(function (item) { return item && item.id === candId; });
+    if (!c) return { ok: false, error: 'Candidate not found.' };
+    var allowed = ['Active', 'Accepted', 'Rejected', 'No Show', 'Reprofiled'];
+    var clean = allowed.indexOf(status) !== -1 ? status : 'Active';
+    c.applicantStatus = clean;
+    c.updatedAt = nowMs();
+    s.auditTrail = Array.isArray(s.auditTrail) ? s.auditTrail : [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: getActiveEmployee().id,
+      action: 'Applicant Status Updated',
+      detail: c.name + ' status set to ' + clean,
+      actor: getActiveEmployee().name,
+      at: nowMs()
+    });
+    emitAction('candidateApplicantStatus', c.name + ' -> ' + clean);
+    markCandidateDirty(c);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, candidate: c, applicantStatus: clean };
   }
 
   function deleteCandidate(candId) {
@@ -3012,7 +3060,9 @@
       cand.interviewStatus = 'Fully Executed (Contractor + CEO) & Exam Approved · Account Auto-Created';
       autoCreateEmployeeFromHiredCandidate(cand.id, { skipNotify: true });
     } else if (cand.contract.status === 'Pending CEO Signature') {
-      cand.interviewStatus = 'Contractor Signed · Awaiting CEO Counter-Signature';
+      cand.interviewStatus = cand.examApprovalStatus === 'Approved'
+        ? 'Contractor Signed & Exam Approved · Ready for Hired (CEO Counter-Signature Optional)'
+        : 'Contractor Signed · Awaiting Exam Approval (CEO Signature Optional)';
     } else if (cand.contract.status === 'Pending Contractor Signature') {
       cand.interviewStatus = 'CEO Pre-Signed · Awaiting Contractor E-Signature';
     } else if (cand.contract.status === 'Signed' && cand.stage === 'Offer') {
@@ -6142,6 +6192,7 @@
     submitPayrollDispute: submitPayrollDispute,
     resolvePayrollDispute: resolvePayrollDispute,
     moveCandidateStage: moveCandidateStage,
+    setCandidateApplicantStatus: setCandidateApplicantStatus,
     attachCandidateExam: attachCandidateExam,
     reviewCandidateExam: reviewCandidateExam,
     getHiredCandidateOnboardDraft: getHiredCandidateOnboardDraft,

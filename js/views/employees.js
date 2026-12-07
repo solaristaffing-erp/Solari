@@ -835,7 +835,13 @@
         var examCls = examStatus === 'Approved' ? 'status-in' : (examStatus === 'Rejected' ? 'status-late' : (examStatus === 'Pending Approval' || examStatus === 'Pending Exam' ? 'status-break' : 'status-out'));
         var examBadge = '<span class="status-pill ' + examCls + '" style="padding:1px 6px; font-size:10px;">Exam: ' + esc(examStatus) + '</span>';
         var showExamControls = canManage && (c.stage === 'Interview' || c.stage === 'Offer' || c.examAttachmentName || examStatus !== 'Not Requested');
-        var allReqMet = c.examApprovalStatus === 'Approved' && Boolean(c.contract && c.contract.status === 'Signed');
+        var hasContractorSigned = Boolean(c.contract && (c.contract.status === 'Signed' || c.contract.status === 'Pending CEO Signature' || c.contract.signedByCandidate || c.contract.contractAttachmentName));
+        var allReqMet = c.examApprovalStatus === 'Approved' && hasContractorSigned;
+        var appStatus = c.applicantStatus || 'Active';
+        var appStatusCls = appStatus === 'Accepted' ? 'status-in' : (appStatus === 'Rejected' ? 'status-late' : (appStatus === 'No Show' ? 'status-break' : (appStatus === 'Reprofiled' ? 'status-billable' : 'status-out')));
+        var appStatusOpts = ['Active', 'Accepted', 'Rejected', 'No Show', 'Reprofiled'].map(function (as) {
+          return '<option value="' + esc(as) + '"' + (as === appStatus ? ' selected' : '') + '>' + esc(as) + '</option>';
+        }).join('');
         var isExpanded = Boolean(atsUi.expandedCards[c.id]);
 
         return '<div class="kanban-card ats-card' + (isExpanded ? ' is-expanded' : '') + '">' +
@@ -849,13 +855,17 @@
             '</div>' +
             '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' +
               examBadge + ctrBadge +
+              (appStatus !== 'Active'
+                ? '<span class="status-pill ' + appStatusCls + '" style="padding:1px 6px; font-size:10px;">Status: ' + esc(appStatus) + '</span>'
+                : '') +
               (c.linkedEmployeeId
                 ? '<span class="status-pill status-in" style="padding:1px 6px; font-size:10px;">✓ Account Active</span>'
                 : '') +
             '</div>' +
             '<div class="ats-card-quick-row">' +
               (canManage
-                ? '<select class="select" style="padding:3px 6px; font-size:11.5px; flex:1; min-width:105px;" data-action="ats-move-stage" data-cand-id="' + esc(c.id) + '">' + stageOpts + '</select>'
+                ? '<select class="select" style="padding:3px 6px; font-size:11.5px; flex:1; min-width:95px;" data-action="ats-move-stage" data-cand-id="' + esc(c.id) + '" aria-label="Pipeline stage">' + stageOpts + '</select>' +
+                  '<select class="select" style="padding:3px 6px; font-size:11.5px; width:auto; min-width:95px;" data-action="ats-set-applicant-status" data-cand-id="' + esc(c.id) + '" aria-label="Applicant status">' + appStatusOpts + '</select>'
                 : '') +
               (c.linkedEmployeeId
                 ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ats-view-linked-emp" data-emp-id="' + esc(c.linkedEmployeeId) + '">Profile →</button>'

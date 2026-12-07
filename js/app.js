@@ -3672,8 +3672,8 @@
       }
       Solari.UI.setView('client-workorders');
     } else if (action === 'bill-approve-excess') {
-      var exRes = Solari.Store.approveMonthlyExcessHours(target.dataset.monthKey, target.dataset.empId, Number(target.dataset.hours || 0));
-      Solari.UI.showToast(exRes.ok ? 'Manager approved excess hours (>40h/month).' : exRes.error);
+      var exRes = Solari.Store.approveMonthlyExcessHours(target.dataset.monthKey, target.dataset.empId, Number(target.dataset.hours || 0), target.dataset.weekOf || '');
+      Solari.UI.showToast(exRes.ok ? 'Manager approved excess hours (>40h/week).' : exRes.error);
     } else if (action === 'bill-revoke-excess') {
       var rvRes = Solari.Store.revokeMonthlyExcessHours(target.dataset.monthKey, target.dataset.empId);
       Solari.UI.showToast(rvRes.ok ? 'Excess hours approval revoked.' : rvRes.error);
@@ -5069,6 +5069,22 @@
       } else if (t.id === 'wfm-ts-cadence') {
         Solari.Views.WFM.setCadenceFilter(t.value);
         Solari.UI.renderAll();
+      } else if (t.id === 'wfm-ts-workflow') {
+        if (Solari.Views.WFM && Solari.Views.WFM.setWorkflowFilter) Solari.Views.WFM.setWorkflowFilter(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'wfm-ts-custom-start' || t.id === 'wfm-ts-custom-end') {
+        var csEl = document.getElementById('wfm-ts-custom-start');
+        var ceEl = document.getElementById('wfm-ts-custom-end');
+        if (Solari.Views.WFM && Solari.Views.WFM.setCustomRange) {
+          Solari.Views.WFM.setCustomRange(csEl ? csEl.value : '', ceEl ? ceEl.value : '');
+        }
+        Solari.UI.renderAll();
+      } else if (t.id === 'app-billable-emp' && Solari.Views.Approvals) {
+        if (Solari.Views.Approvals.setBillableEmployee) Solari.Views.Approvals.setBillableEmployee(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'app-billable-workflow' && Solari.Views.Approvals) {
+        if (Solari.Views.Approvals.setBillableWorkflow) Solari.Views.Approvals.setBillableWorkflow(t.value);
+        Solari.UI.renderAll();
       } else if (t.id === 'app-billable-cadence' && Solari.Views.Approvals) {
         Solari.Views.Approvals.setBillableCadence(t.value);
         Solari.UI.renderAll();
@@ -5252,6 +5268,11 @@
         } else {
           Solari.UI.showToast('Candidate stage updated to ' + t.value);
         }
+      } else if (t.dataset && t.dataset.action === 'ats-set-applicant-status') {
+        var asRes = Solari.Store.setCandidateApplicantStatus
+          ? Solari.Store.setCandidateApplicantStatus(t.dataset.candId, t.value)
+          : { ok: false, error: 'Status update helper unavailable.' };
+        Solari.UI.showToast(asRes && asRes.ok ? ('Applicant status set to ' + asRes.applicantStatus + '.') : ((asRes && asRes.error) || 'Could not update status.'));
       } else if (t.dataset && t.dataset.action === 'crm-select-stage') {
         Solari.Store.moveCrmDealStage(t.dataset.dealId, t.value);
         Solari.UI.showToast('Deal moved to ' + t.value);
@@ -5761,10 +5782,15 @@
       var isFees = Boolean((document.getElementById('ws-inv-chk-ext') || {}).checked || chosenSt.indexOf('Fees') !== -1);
       var needsRev = Boolean(forceRev || (revChkEl && revChkEl.checked) || isFees);
       var isJen = Boolean((document.getElementById('ws-inv-chk-jen') || {}).checked || isFees || needsRev);
+      var invEmpNow = Solari.Store.getActiveEmployee ? Solari.Store.getActiveEmployee() : null;
+      var invTzNow = Solari.Store.getState().selectedTimezone || (invEmpNow && invEmpNow.timezone) || 'America/New_York';
+      var invDkNow = Solari.Time.getDateKeyInZone(Solari.Time.now(), invTzNow);
+      var invPtsNow = invDkNow.split('-');
+      var realTimeDateUs = invPtsNow.length === 3 ? (Number(invPtsNow[1]) + '/' + Number(invPtsNow[2]) + '/' + invPtsNow[0]) : invDkNow;
       var invRes = Solari.Store.addInvoicingRecord({
         instanceId: instId,
         jobId: jobVal,
-        date: dateEl ? dateEl.value : '',
+        date: realTimeDateUs,
         company: compVal || 'Unspecified Company',
         qbInvoiceNumber: qbVal,
         status: chosenSt,

@@ -9,8 +9,11 @@
     scheduleEmployeeId: '',
     copiedScheduleId: '',
     payPeriod: 'all',
+    tsCustomStart: '',
+    tsCustomEnd: '',
     tsStatus: 'All',
     tsCadence: 'All',
+    tsWorkflowId: 'All',
     tsEmployeeId: 'All',
     tsCategoryTab: 'billable'
   };
@@ -267,6 +270,7 @@
             '<option value="Huddle"' + (curLiveMode === 'Huddle' ? ' selected' : '') + '>Huddle</option>' +
             '<option value="break-10"' + (curLiveMode === 'break-10' || curLiveMode === 'short-15' ? ' selected' : '') + '>Break (10 mins · Paid)</option>' +
             '<option value="lunch-60"' + (curLiveMode === 'lunch-60' || curLiveMode === 'lunch-30' || curLiveMode === 'meal-60' ? ' selected' : '') + '>Lunch Break (1 hr · Unpaid)</option>' +
+            '<option value="lunch-60-paid"' + (curLiveMode === 'lunch-60-paid' ? ' selected' : '') + '>Lunch Break (1 hr · Billable)</option>' +
             '<option value="bio-5"' + (curLiveMode === 'bio-5' || curLiveMode === 'bio-10' ? ' selected' : '') + '>Bio Break (5 mins · Paid)</option>' +
             '<option value="ClockOut"' + (curLiveMode === 'ClockOut' ? ' selected' : '') + '>Off Shift (Clock Out)</option>' +
           '</select>'
@@ -613,9 +617,18 @@
       if (!showAll && sh.employeeId !== activeEmp.id) return false;
       if (showAll && wfmFilter.tsEmployeeId !== 'All' && sh.employeeId !== wfmFilter.tsEmployeeId) return false;
       var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
-      if (dk < minKey) return false;
+      if (wfmFilter.payPeriod === 'custom') {
+        if (wfmFilter.tsCustomStart && dk < wfmFilter.tsCustomStart) return false;
+        if (wfmFilter.tsCustomEnd && dk > wfmFilter.tsCustomEnd) return false;
+      } else {
+        if (dk < minKey) return false;
+      }
       var st = sh.approvalStatus || 'Pending';
       if (wfmFilter.tsStatus !== 'All' && st !== wfmFilter.tsStatus) return false;
+      if (wfmFilter.tsWorkflowId && wfmFilter.tsWorkflowId !== 'All') {
+        var hasWf = (sh.segments || []).some(function (sg) { return sg && sg.projectId === wfmFilter.tsWorkflowId; });
+        if (!hasWf) return false;
+      }
       if (wfmFilter.tsCadence && wfmFilter.tsCadence !== 'All') {
         var shEmp = getEmployee(state, sh.employeeId);
         var effCad = String(sh.approvalCadence || (shEmp && shEmp.approvalCadence) || 'Daily');
@@ -655,6 +668,10 @@
     var totals = Solari.Time.summarizeShifts(shifts, now);
     var empOpts = '<option value="All"' + (wfmFilter.tsEmployeeId === 'All' ? ' selected' : '') + '>All Users</option>' + state.employees.map(function (e) {
       return '<option value="' + esc(e.id) + '"' + (wfmFilter.tsEmployeeId === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';
+    }).join('');
+    var wfProjects = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : (Solari.Data.PROJECTS || []);
+    var wfOpts = '<option value="All"' + (wfmFilter.tsWorkflowId === 'All' ? ' selected' : '') + '>Per Workflow (All)</option>' + wfProjects.map(function (p) {
+      return '<option value="' + esc(p.id) + '"' + (wfmFilter.tsWorkflowId === p.id ? ' selected' : '') + '>' + esc(p.client + ' · ' + p.name) + '</option>';
     }).join('');
 
     var rowsHtml = shifts.map(function (sh) {
@@ -724,12 +741,7 @@
           '</div>' +
           '<div class="am-toolbar-right">' +
             (showAll ? '<select id="wfm-ts-emp" class="select" style="width:auto;">' + empOpts + '</select>' : '') +
-            '<select id="wfm-ts-cadence" class="select" style="width:auto;">' +
-              '<option value="All"' + (wfmFilter.tsCadence === 'All' ? ' selected' : '') + '>All Cadences</option>' +
-              '<option value="Daily"' + (wfmFilter.tsCadence === 'Daily' ? ' selected' : '') + '>Daily</option>' +
-              '<option value="Weekly"' + (wfmFilter.tsCadence === 'Weekly' ? ' selected' : '') + '>Weekly</option>' +
-              '<option value="Monthly"' + (wfmFilter.tsCadence === 'Monthly' ? ' selected' : '') + '>Monthly</option>' +
-            '</select>' +
+            '<select id="wfm-ts-workflow" class="select" style="width:auto;">' + wfOpts + '</select>' +
             '<select id="wfm-ts-status" class="select" style="width:auto;">' +
               '<option value="All"' + (wfmFilter.tsStatus === 'All' ? ' selected' : '') + '>All Statuses</option>' +
               '<option value="Pending"' + (wfmFilter.tsStatus === 'Pending' ? ' selected' : '') + '>Pending</option>' +
@@ -741,7 +753,15 @@
               '<option value="7d"' + (wfmFilter.payPeriod === '7d' ? ' selected' : '') + '>Last 7 Days</option>' +
               '<option value="14d"' + (wfmFilter.payPeriod === '14d' ? ' selected' : '') + '>Pay Period (14 Days)</option>' +
               '<option value="30d"' + (wfmFilter.payPeriod === '30d' ? ' selected' : '') + '>Last 30 Days</option>' +
+              '<option value="custom"' + (wfmFilter.payPeriod === 'custom' ? ' selected' : '') + '>Custom Date Range...</option>' +
             '</select>' +
+            (wfmFilter.payPeriod === 'custom'
+              ? '<div style="display:inline-flex; gap:6px; align-items:center;">' +
+                  '<input id="wfm-ts-custom-start" class="input tabular" type="date" style="width:auto; padding:5px 8px;" value="' + esc(wfmFilter.tsCustomStart || '') + '" aria-label="Custom start date" />' +
+                  '<span class="muted">to</span>' +
+                  '<input id="wfm-ts-custom-end" class="input tabular" type="date" style="width:auto; padding:5px 8px;" value="' + esc(wfmFilter.tsCustomEnd || '') + '" aria-label="Custom end date" />' +
+                '</div>'
+              : '') +
             '<button type="button" class="btn btn-primary btn-sm" data-action="export-xlsx-btn">Export to Excel (.xlsx)</button>' +
             '<button type="button" class="btn btn-secondary btn-sm" data-action="export-csv-btn">Export CSV</button>' +
           '</div>' +
@@ -768,8 +788,10 @@
     setCopiedScheduleId: function (id) { wfmFilter.copiedScheduleId = id || ''; },
     getCopiedScheduleId: function () { return wfmFilter.copiedScheduleId || ''; },
     setPayPeriod: function (p) { wfmFilter.payPeriod = p; },
+    setCustomRange: function (start, end) { wfmFilter.tsCustomStart = start || ''; wfmFilter.tsCustomEnd = end || ''; },
     setStatusFilter: function (s) { wfmFilter.tsStatus = s; },
     setCadenceFilter: function (c) { wfmFilter.tsCadence = c || 'All'; },
+    setWorkflowFilter: function (wfId) { wfmFilter.tsWorkflowId = wfId || 'All'; },
     setEmployeeFilter: function (id) { wfmFilter.tsEmployeeId = id; },
     setTimesheetTab: function (tab) { wfmFilter.tsCategoryTab = tab === 'non-billable' ? 'non-billable' : 'billable'; },
     getTimesheetTab: function () { return wfmFilter.tsCategoryTab || 'billable'; }
