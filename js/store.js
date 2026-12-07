@@ -1184,6 +1184,9 @@
     var maxWorkMs = Number(options.maxWorkMs) || (9 * 3600000);
     var idleWindowMs = options.idleWindowMs !== undefined ? Number(options.idleWindowMs) : (15 * 60000);
     var schedGraceMs = options.scheduleGraceMs !== undefined ? Number(options.scheduleGraceMs) : (5 * 60000);
+    var activeEmpObj = getActiveEmployee();
+    var activeEmpId = (activeEmpObj && activeEmpObj.id) || '';
+    var checkAllEmployees = Boolean(options.checkAllEmployees);
     var closed = [];
 
     (s.shifts || []).forEach(function (sh) {
@@ -1194,12 +1197,12 @@
       var closeReason = '';
       var auditAction = 'Auto Clock-Out (>9h Idle)';
 
-      if (schedInfo && schedInfo.endMs && now >= schedInfo.endMs + schedGraceMs) {
+      if (schedInfo && schedInfo.endMs && sh.clockInMs < schedInfo.endMs && now >= schedInfo.endMs + schedGraceMs) {
         shouldClose = true;
         closeAt = Math.max(sh.clockInMs + 60000, Math.min(now, schedInfo.endMs));
         closeReason = 'Auto Clock-Out per Uploaded Schedule (' + schedInfo.label + ')';
         auditAction = 'Auto Clock-Out (Uploaded Schedule End)';
-      } else {
+      } else if (checkAllEmployees || !activeEmpId || sh.employeeId === activeEmpId) {
         var lastAct = Number(sh.lastActivityMs) || sh.clockInMs;
         var workedMs = now - sh.clockInMs;
         var idleMs = now - lastAct;
