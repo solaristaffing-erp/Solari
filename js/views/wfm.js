@@ -132,7 +132,7 @@
           '</div>' +
         '</div>' +
         '<div class="clock-controls-row">' +
-          '<button type="button" class="btn btn-primary" data-action="end-break">End Break &amp; Resume Work</button>' +
+          '<button type="button" class="btn btn-primary" data-action="end-break">End Break &amp; Resume ' + esc(openShift.loginStatus || 'Work') + '</button>' +
           '<button type="button" class="btn btn-danger" data-action="clock-out">Clock Out</button>' +
         '</div>';
     } else {
@@ -283,7 +283,7 @@
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">WFM · Timeclock</h1>' +
-          '<p class="page-subtitle">Tracking for <strong>' + esc(emp.name) + '</strong> in <strong>' + esc(tz) + '</strong> (' + esc(Solari.Time.getZoneOffsetLabel(now, tz)) + ') · Auto clock-out active for &gt;9h working &amp; idle</p>' +
+          '<p class="page-subtitle">Tracking for <strong>' + esc(emp.name) + '</strong> in <strong>' + esc(tz) + '</strong> (' + esc(Solari.Time.getZoneOffsetLabel(now, tz)) + ') · Live shift &amp; break tracking</p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
           '<button type="button" class="btn btn-secondary btn-sm" data-action="open-timeclock-mod-modal">✎ Request Timeclock Mod</button>' +

@@ -1806,9 +1806,24 @@
       var rcResetRes = Solari.Store.setRocketChatConfig({ enabled: false, workspaceUrl: '', defaultPath: 'home', compactLayout: false });
       var rcResetOk = Boolean(rcResetRes && rcResetRes.ok && !Solari.Store.isRocketChatActive());
 
-      check('Wave 18 QA (Rocket.Chat Cloud URL validation, embed layout toggle, iframe preservation & popout routing) passes',
-        Boolean(rcRejectedBadUrl && rcNormOk && rcCompactUrlOk && rcIframeRendered && rcIframePreserved && rcPopoutDirectOk && rcNavBadgeHidden && rcResetOk),
-        'badBlocked=' + rcRejectedBadUrl + ',norm=' + rcNormOk + ',compact=' + rcCompactUrlOk + ',frame=' + rcIframeRendered + ',preserved=' + rcIframePreserved + ',popout=' + rcPopoutDirectOk + ',badgeHidden=' + rcNavBadgeHidden + ',reset=' + rcResetOk);
+      var stSrcEmp = Solari.Store.getActiveEmployee();
+      var stSrcShift = Solari.Store.clockIn(stSrcEmp.id, { projectId: 'ipermit-invoice', billable: true, loginStatus: 'Work' });
+      Solari.Store.setShiftAuxState(stSrcEmp.id, 'Training', 'topbar-menu');
+      var topbarSrcOk = Boolean(stSrcShift && stSrcShift.lastStatusChangeSource === 'topbar-menu');
+      Solari.Store.startBreak(stSrcEmp.id, 'lunch-60', 'break-button');
+      Solari.UI.setView('wfm-timeclock');
+      var wfmTimeclockHtml = document.getElementById('main-content').innerHTML;
+      var wfmCopyOk = Boolean(
+        wfmTimeclockHtml.indexOf('Auto clock-out active') === -1 &&
+        wfmTimeclockHtml.indexOf('End Break &amp; Resume Training') !== -1
+      );
+      Solari.Store.endBreak(stSrcEmp.id);
+      var endBreakSrcOk = Boolean(stSrcShift && stSrcShift.lastStatusChangeSource === 'end-break-btn');
+      Solari.Store.clockOut(stSrcEmp.id);
+
+      check('Wave 18 QA (Rocket.Chat Cloud URL validation, embed layout toggle, iframe preservation, popout routing & status-change audit source) passes',
+        Boolean(rcRejectedBadUrl && rcNormOk && rcCompactUrlOk && rcIframeRendered && rcIframePreserved && rcPopoutDirectOk && rcNavBadgeHidden && rcResetOk && topbarSrcOk && wfmCopyOk && endBreakSrcOk),
+        'badBlocked=' + rcRejectedBadUrl + ',norm=' + rcNormOk + ',compact=' + rcCompactUrlOk + ',frame=' + rcIframeRendered + ',preserved=' + rcIframePreserved + ',popout=' + rcPopoutDirectOk + ',badgeHidden=' + rcNavBadgeHidden + ',reset=' + rcResetOk + ',src=' + (topbarSrcOk && endBreakSrcOk) + ',wfm=' + wfmCopyOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

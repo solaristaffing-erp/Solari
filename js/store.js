@@ -963,7 +963,7 @@
     return nextSeg;
   }
 
-  function setShiftAuxState(employeeId, mode) {
+  function setShiftAuxState(employeeId, mode, source) {
     var shift = getOpenShift(employeeId);
     if (!shift) return null;
     var now = nowMs();
@@ -977,6 +977,7 @@
     }) || '');
     if (normalized) {
       shift.loginStatus = normalized;
+      shift.lastStatusChangeSource = String(source || 'aux-state');
       markShiftDirty(shift);
       emitAction('shiftState', employeeId + ' -> ' + normalized);
       notifyListeners();
@@ -1002,6 +1003,7 @@
       endMs: null
     };
     shift.breaks.push(brk);
+    shift.lastStatusChangeSource = String(source || 'aux-state');
     markShiftDirty(shift);
     emitAction('shiftState', employeeId + ' -> ' + def.name);
     notifyListeners();
@@ -1009,8 +1011,8 @@
     return brk;
   }
 
-  function startBreak(employeeId, breakTypeId) {
-    return setShiftAuxState(employeeId, breakTypeId);
+  function startBreak(employeeId, breakTypeId, source) {
+    return setShiftAuxState(employeeId, breakTypeId, source || 'break-button');
   }
 
   function endBreak(employeeId) {
@@ -1019,6 +1021,7 @@
     var activeBreak = (shift.breaks || []).find(function (b) { return !b.endMs; });
     if (!activeBreak) return null;
     activeBreak.endMs = nowMs();
+    shift.lastStatusChangeSource = 'end-break-btn';
     markShiftDirty(shift);
     emitAction('endBreak', employeeId + ' · ' + activeBreak.name);
     notifyListeners();
@@ -1088,12 +1091,15 @@
         loginStatus: isAuxLogin ? cleanMode : 'Work',
         note: 'Live status set by ' + getActiveEmployee().name
       });
+      if (open) {
+        open.lastStatusChangeSource = 'live-dropdown';
+      }
       if (!isAuxLogin && open) {
-        setShiftAuxState(employeeId, cleanMode);
+        setShiftAuxState(employeeId, cleanMode, 'live-dropdown');
       }
       return { ok: true, status: cleanMode, shift: open };
     }
-    var res = setShiftAuxState(employeeId, cleanMode);
+    var res = setShiftAuxState(employeeId, cleanMode, 'live-dropdown');
     return { ok: true, status: cleanMode, detail: res, shift: open };
   }
 

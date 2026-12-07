@@ -3315,7 +3315,7 @@
       });
       Solari.UI.showToast('Updated active workflow / billable segment.');
     } else if (action === 'start-break') {
-      var brk = Solari.Store.startBreak(emp.id, target.dataset.breakId);
+      var brk = Solari.Store.startBreak(emp.id, target.dataset.breakId, 'break-button');
       if (brk) Solari.UI.showToast('Started ' + brk.name + ' (' + (brk.paid ? 'Paid' : 'Unpaid') + ').');
     } else if (action === 'end-break') {
       Solari.Store.endBreak(emp.id);
@@ -3348,9 +3348,10 @@
       }
     } else if (action === 'tc-aux-state') {
       var mode = target.dataset.mode;
-      var auxRes = Solari.Store.setShiftAuxState(emp.id, mode);
+      var auxRes = Solari.Store.setShiftAuxState(emp.id, mode, 'topbar-menu');
       var tcMenuEl = document.getElementById('topbar-tc-menu');
       if (tcMenuEl) tcMenuEl.hidden = true;
+      try { if (target && typeof target.blur === 'function') target.blur(); } catch (e) {}
       if (auxRes) {
         Solari.UI.showToast(mode === 'active' ? 'Returned to Active Work.' : ('Switched shift state to ' + auxRes.name + '.'));
       }
@@ -5164,6 +5165,7 @@
         Solari.UI.renderAll();
       } else if (t.dataset && t.dataset.action === 'live-set-status') {
         var liveRes = Solari.Store.setEmployeeLiveStatus(t.dataset.empId, t.value);
+        try { t.blur(); } catch (e) {}
         Solari.UI.showToast(liveRes && liveRes.ok ? ('Live status updated: ' + liveRes.status) : ((liveRes && liveRes.error) || 'Could not update status.'));
         if (!liveRes || !liveRes.ok) Solari.UI.renderAll();
       } else if (t.dataset && t.dataset.action === 'ats-move-stage') {
@@ -5526,6 +5528,16 @@
     ['pointerdown', 'keydown', 'mousemove'].forEach(function (evName) {
       document.addEventListener(evName, markUserActive, { passive: true });
     });
+    document.addEventListener('wheel', function (e) {
+      var act = document.activeElement;
+      if (act && act.dataset && act.dataset.action === 'live-set-status') {
+        try { act.blur(); } catch (err) {}
+      }
+      var tgt = e && e.target && e.target.closest ? e.target.closest('select[data-action="live-set-status"]') : null;
+      if (tgt) {
+        try { tgt.blur(); } catch (err) {}
+      }
+    }, { passive: true });
 
     setInterval(Solari.UI.updateLiveTicks, 1000);
 
