@@ -815,16 +815,16 @@
       var hrPermToggle = Solari.Store.toggleRolePermission('Supervisor', 'post_announcements');
       var hrPermOk = Boolean(hrCanEditRoles && hrPermToggle && hrPermToggle.ok);
 
-      // Recruitment Offer contract gate, Interview exam attachment/approval & Hired auto-link draft
+      // Recruitment Offer contract gate, optional Interview exam, & Hired auto-link draft (without requiring exam or CEO signature)
       var atsCand = Solari.Store.addCandidate({ name: 'Wave Cand', email: 'wave@test.local', reqId: 'req-1', resumeName: 'wave_cv.pdf' });
       var offerBlocked = Solari.Store.moveCandidateStage(atsCand.id, 'Offer');
       var intMoved = Solari.Store.moveCandidateStage(atsCand.id, 'Interview');
-      Solari.Store.attachCandidateExam(atsCand.id, { name: 'fi_exam.pdf', score: '96%' });
-      Solari.Store.reviewCandidateExam(atsCand.id, 'Approved', '96%');
       var hireBlockedWithoutCtr = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
       Solari.Store.saveCandidateContract(atsCand.id, { salaryOffered: 38000, signedByCandidate: 'Wave Cand', targetStage: 'Offer' });
-      var hireAllowedWithoutCeo = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
+      var hireAllowedWithoutExamOrCeo = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
       Solari.Store.moveCandidateStage(atsCand.id, 'Offer', { force: true });
+      Solari.Store.attachCandidateExam(atsCand.id, { name: 'fi_exam.pdf', score: '96%' });
+      Solari.Store.reviewCandidateExam(atsCand.id, 'Approved', '96%');
       var hrBlockedCeoSign = Solari.Store.signContractByCeo(atsCand.id, { ceoSignedBy: 'Not CEO' });
       Solari.Store.setRolePreview('CEO');
       var ceoSignWave = Solari.Store.signContractByCeo(atsCand.id, { ceoSignedBy: 'JP Zapanta', ceoTitle: 'CEO / Founder' });
@@ -839,7 +839,7 @@
         offerBlocked && offerBlocked.reason === 'contract_required' &&
         intMoved && intMoved.ok &&
         hireBlockedWithoutCtr && hireBlockedWithoutCtr.reason === 'requirements_incomplete' &&
-        hireAllowedWithoutCeo && hireAllowedWithoutCeo.ok &&
+        hireAllowedWithoutExamOrCeo && hireAllowedWithoutExamOrCeo.ok &&
         hrBlockedCeoSign && hrBlockedCeoSign.ok === false &&
         ceoSignWave && ceoSignWave.ok &&
         hiredOk && hiredOk.ok &&
@@ -1886,7 +1886,8 @@
 
       // Wave 20 checks: Updated Invoice SOP/Locked Date/Invoice#, EOD Weekly + See Total, Billable Lunch & FI Training Paid Lunch,
       // WFM Per-Workflow + Custom Dates, Approvals User/Workflow + Agent Leave Access, ATS Applicant Statuses + No-CEO Hire, 40h/Wk Cap, & RC UI Fit
-      var relV6Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v6-ops-wfm-ats-rc' && a.pinned; }));
+      var relV6Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v6-ops-wfm-ats-rc'; }));
+      var relV7Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v7-eod-rc-favicon' && a.pinned; }));
       var sopV6Ok = Boolean(
         Array.isArray(Solari.Data.INVOICING_SOP) &&
         Solari.Data.INVOICING_SOP.some(function (s) { return s.indexOf('Company Price list') !== -1; }) &&
@@ -1907,11 +1908,13 @@
         eodV6 &&
         eodV6.seeTotalUrl && eodV6.seeTotalUrl.indexOf('/api/public/invoicing-daily') !== -1 &&
         Array.isArray(eodV6.weeklyDailyRows) && eodV6.weeklyDailyRows.length >= 1 &&
+        eodV6.weeklyDailyRows.every(function (wd) { return wd.seeTotalDayUrl && wd.seeTotalDayUrl.indexOf('?date=') !== -1; }) &&
         eodV6.htmlBody.indexOf('TOTAL INVOICED') !== -1 &&
         eodV6.htmlBody.indexOf('AHT') !== -1 &&
         eodV6.htmlBody.indexOf('Itemized Running Weekly Summary') !== -1 &&
-        eodV6.htmlBody.indexOf('See Total') !== -1
+        eodV6.htmlBody.indexOf('See Total Itemized') !== -1
       );
+      var topbarMenuPaidLunchOk = Boolean(document.querySelector('#topbar-tc-menu [data-mode="lunch-60-paid"]'));
 
       var fiEmp = Solari.Store.getActiveEmployee();
       var fiSh = Solari.Store.clockIn(fiEmp.id, { projectId: 'ipermit-final-inspection', billable: true, loginStatus: 'Training' });
@@ -1960,16 +1963,20 @@
       Solari.Store.setRocketChatConfig({ enabled: true, workspaceUrl: 'https://chat.solaristaffing.net', defaultPath: 'home', compactLayout: false });
       Solari.UI.setView('emp-chat');
       var rcSteadyOk = document.body.classList.contains('view-emp-chat-locked');
+      var legacySuppressedOk = Solari.UI.showMentionFloat({ id: 'legacy-slack-float-test', channel: 'Team Chat Mention', fromName: 'Slack Bot', message: 'Legacy ping' }) === false;
       Solari.UI.handleRocketChatPostMessage({ origin: 'https://chat.solaristaffing.net', data: { eventName: 'notification', data: { title: 'RC Float', text: 'Styled notice', payload: { _id: 'w20rc1', name: 'general' } } } });
       var rcFloatStyleOk = Boolean(document.querySelector('[data-float-notif-id="rc-live-w20rc1"].is-rc-float'));
       Solari.UI.dismissMentionFloat('rc-live-w20rc1');
       Solari.Store.setRocketChatConfig({ enabled: false, workspaceUrl: '', defaultPath: 'home', compactLayout: false });
+      Solari.UI.openModal('Wide EOD Test', '<div>Body</div>', { wide: true });
+      var modalWideOk = Boolean(document.querySelector('.modal.modal-wide'));
+      Solari.UI.closeModal();
       Solari.UI.setView('home');
       var brandImgOnlyOk = Boolean(document.querySelector('.brand-logo-full') && !document.querySelector('.brand .brand-text'));
 
-      check('Wave 20 QA (Updated SOP/Locked Date/Inv#, EOD Weekly + See Total, Billable Lunch & FI Training Paid, WFM Workflow/Custom Date, Approvals Filters + Agent Leave, ATS Statuses + No-CEO Hired, 40h/Wk Cap, Steady RC & Logo) passes',
-        Boolean(relV6Ok && sopV6Ok && invFormLayoutOk && eodWeeklyOk && fiPaidLunchOk && tsWfSelOk && tsCustomDateOk && agentLeaveAllowedOk && appBillFiltersOk && atsStatusesOk && weekly40CapOk && rcSteadyOk && rcFloatStyleOk && brandImgOnlyOk),
-        'relV6=' + relV6Ok + ',sop=' + sopV6Ok + ',invForm=' + invFormLayoutOk + ',eodWk=' + eodWeeklyOk + ',fiLunch=' + fiPaidLunchOk + ',tsWf=' + tsWfSelOk + ',tsDate=' + tsCustomDateOk + ',agLeave=' + agentLeaveAllowedOk + ',appFilt=' + appBillFiltersOk + ',atsSt=' + atsStatusesOk + ',wkCap=' + weekly40CapOk + ',rcLock=' + rcSteadyOk + ',rcFloat=' + rcFloatStyleOk + ',logoOnly=' + brandImgOnlyOk);
+      check('Wave 20 QA (Updated SOP/Locked Date/Inv#, EOD Wide/Weekly Per-Day See Total, Billable Lunch & Topbar, Optional Exam, WFM/Approval Filters, ATS Statuses, 40h/Wk Cap, Docked RC & Suppression of Legacy Floats) passes',
+        Boolean(relV6Ok && relV7Ok && sopV6Ok && invFormLayoutOk && eodWeeklyOk && topbarMenuPaidLunchOk && fiPaidLunchOk && tsWfSelOk && tsCustomDateOk && agentLeaveAllowedOk && appBillFiltersOk && atsStatusesOk && weekly40CapOk && rcSteadyOk && legacySuppressedOk && rcFloatStyleOk && modalWideOk && brandImgOnlyOk),
+        'relV7=' + relV7Ok + ',sop=' + sopV6Ok + ',invForm=' + invFormLayoutOk + ',eodWk=' + eodWeeklyOk + ',tbLunch=' + topbarMenuPaidLunchOk + ',fiLunch=' + fiPaidLunchOk + ',tsWf=' + tsWfSelOk + ',tsDate=' + tsCustomDateOk + ',agLeave=' + agentLeaveAllowedOk + ',appFilt=' + appBillFiltersOk + ',atsSt=' + atsStatusesOk + ',wkCap=' + weekly40CapOk + ',rcLock=' + rcSteadyOk + ',noLegacy=' + legacySuppressedOk + ',rcFloat=' + rcFloatStyleOk + ',wide=' + modalWideOk + ',logoOnly=' + brandImgOnlyOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

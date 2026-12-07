@@ -5261,8 +5261,7 @@
             Solari.UI.showToast(mvRes.error);
           }
         } else if (t.value === 'Interview') {
-          Solari.UI.showToast('Moved to Interview · Please attach & approve candidate exam.');
-          openExamModal(t.dataset.candId);
+          Solari.UI.showToast('Moved to Interview (Exam attachment is optional).');
         } else if (t.value === 'Hired') {
           handleAutoOnboardHiredCandidate(t.dataset.candId, mvRes && mvRes.autoCreatedEmployee);
         } else {
@@ -5900,11 +5899,12 @@
         '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
           '<div style="font-size:12px;"><strong>Sender:</strong> ' + escE(cfg.senderEmail || 'jp@solaristaffing.com') + ' &nbsp;·&nbsp; <strong>Recipients:</strong> ' + escE(eod.recipients.join(', ')) + '</div>' +
           '<div style="display:flex; gap:6px; align-items:center;">' +
+            '<button type="button" class="btn btn-secondary btn-xs" id="eod-expand-preview">⤢ Expand Details</button>' +
             '<button type="button" class="btn btn-secondary btn-xs" id="eod-toggle-preview-mode">View Plain Text</button>' +
             '<button type="button" class="btn btn-secondary btn-xs" id="eod-print-pdf">&#128424; Print Client PDF</button>' +
           '</div>' +
         '</div>' +
-        '<div id="eod-preview-visual" class="eod-visual-preview-frame">' + eod.htmlBody + '</div>' +
+        '<div id="eod-preview-visual" class="eod-visual-preview-frame is-expanded">' + eod.htmlBody + '</div>' +
         '<textarea id="eod-preview-text" class="input tabular" rows="9" readonly hidden style="font-size:11.5px; font-family:monospace;">' + escE(eod.plainText) + '</textarea>' +
         '<form id="form-eod-cfg" style="display:flex; flex-direction:column; gap:9px; padding-top:6px; border-top:1px solid var(--border);">' +
           '<div style="display:flex; gap:12px; flex-wrap:wrap;">' +
@@ -5926,9 +5926,21 @@
           '</div>' +
         '</form>' +
         (logsHtml ? '<div style="padding-top:6px; border-top:1px solid var(--border);"><strong style="font-size:12px;">Recent EOD Dispatches</strong>' + logsHtml + '</div>' : '') +
-      '</div>'
+      '</div>',
+      { wide: true }
     );
     document.getElementById('eod-close-btn').addEventListener('click', Solari.UI.closeModal);
+    var expBtn = document.getElementById('eod-expand-preview');
+    if (expBtn) {
+      expBtn.textContent = '⊟ Compact View';
+      expBtn.addEventListener('click', function () {
+        var box = document.getElementById('eod-preview-visual');
+        if (!box) return;
+        var nextExpanded = !box.classList.contains('is-expanded');
+        box.classList.toggle('is-expanded', nextExpanded);
+        expBtn.textContent = nextExpanded ? '⊟ Compact View' : '⤢ Expand Details';
+      });
+    }
     document.getElementById('eod-print-pdf').addEventListener('click', function () {
       if (Solari.Views.Reporting && Solari.Views.Reporting.openEodPrintWindow) {
         if (!Solari.Views.Reporting.openEodPrintWindow(eod)) {

@@ -126,10 +126,10 @@ html, body {
 .brand {
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 4px 10px 20px;
+  gap: 8px;
+  padding: 2px 6px 14px;
   border-bottom: 1px solid var(--border);
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 
 .brand-mark {
@@ -963,7 +963,11 @@ html, body {
   padding: 28px 28px 24px;
 }
 
-.modal.context-modal .modal-header {
+.modal.context-modal .modal.modal-wide {
+  max-width: min(1020px, 95vw);
+}
+
+.modal-header {
   display: none;
 }
 
@@ -1438,6 +1442,10 @@ tr:last-child td {
   box-shadow: var(--shadow-md);
   border: 1px solid var(--border);
   overflow: hidden;
+}
+
+.modal.modal-wide {
+  max-width: min(1020px, 95vw);
 }
 
 .modal-header {
@@ -4839,6 +4847,10 @@ body.chat-popout-mode .chat-layout {
   overflow-y: auto;
 }
 
+.eod-visual-preview-frame.is-expanded {
+  max-height: none;
+}
+
 /* =========================================================
    REPORTING ANALYTICS SUITE (QA)
    ========================================================= */
@@ -5316,8 +5328,12 @@ body.chat-popout-mode .rc-embed-frame {
 }
 
 .rc-persistent-shell.rc-mode-docked {
-  z-index: 25;
-  border-radius: 12px 12px 0 0;
+  top: 152px;
+  left: 268px;
+  right: 22px;
+  bottom: 54px;
+  z-index: 15;
+  border-radius: 10px 10px 0 0;
   box-shadow: none;
 }
 
@@ -5570,17 +5586,17 @@ body.chat-popout-mode .rc-embed-frame {
 }
 
 .brand-logo-full {
-  height: 44px;
+  height: 68px;
   width: auto;
-  max-width: 175px;
+  max-width: 196px;
   object-fit: contain;
   display: block;
 }
 
 .brand-logo-compact {
   display: none;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   object-fit: contain;
 }
 
@@ -5608,7 +5624,8 @@ body.view-emp-chat-locked .main-wrap {
   overflow: hidden;
 }
 
-body.view-emp-chat-locked .main-content {
+body.view-emp-chat-locked .content,
+body.view-emp-chat-locked #main-content {
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
@@ -5624,14 +5641,14 @@ body.view-emp-chat-locked .rc-embed-header {
 
 body.view-emp-chat-locked .rc-embed-shell {
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 460px;
   margin-bottom: 0;
 }
 
 body.view-emp-chat-locked .rc-embed-slot {
   flex: 1 1 auto;
-  height: auto;
-  min-height: 0;
+  height: 100%;
+  min-height: 460px;
 }
 
 body.view-emp-chat-locked .rc-embed-foot {

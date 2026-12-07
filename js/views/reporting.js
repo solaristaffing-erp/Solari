@@ -938,24 +938,35 @@
       : (global.SOLARI_ENV === 'qa' ? 'https://qa.solaristaffing.net' : 'https://erp.solaristaffing.net');
     var seeTotalUrl = hostOriginEod + '/api/public/invoicing-daily';
 
-    // Compute Running Weekly Summary (Mon -> dateKey)
+    // Compute Running Weekly Summary for every day from Monday -> dateKey
     var dkParts = String(dateKey || '').split('-').map(Number);
     var wkStartKey = dateKey;
+    var allWeekDates = [dateKey];
     if (dkParts.length === 3 && dkParts[0] && dkParts[1] && dkParts[2]) {
       var refUtc = new Date(Date.UTC(dkParts[0], dkParts[1] - 1, dkParts[2], 12, 0, 0));
       var dow = refUtc.getUTCDay();
       var diffToMon = dow === 0 ? 6 : (dow - 1);
-      refUtc.setUTCDate(refUtc.getUTCDate() - diffToMon);
-      wkStartKey = refUtc.toISOString().slice(0, 10);
+      var curUtc = new Date(refUtc.getTime());
+      curUtc.setUTCDate(curUtc.getUTCDate() - diffToMon);
+      wkStartKey = curUtc.toISOString().slice(0, 10);
+      allWeekDates = [];
+      for (var dIdx = 0; dIdx < 7; dIdx++) {
+        var stepKey = curUtc.toISOString().slice(0, 10);
+        if (stepKey > dateKey) break;
+        allWeekDates.push(stepKey);
+        curUtc.setUTCDate(curUtc.getUTCDate() + 1);
+      }
     }
     var weeklyDateMap = {};
+    allWeekDates.forEach(function (dk) {
+      weeklyDateMap[dk] = { dateKey: dk, rows: [] };
+    });
     allTx.forEach(function (tx) {
       var txDk = tx.isoCompletedDate || tx.isoTrackerDate || '';
       if (!txDk || txDk < wkStartKey || txDk > dateKey) return;
       if (!weeklyDateMap[txDk]) weeklyDateMap[txDk] = { dateKey: txDk, rows: [] };
       weeklyDateMap[txDk].rows.push(tx);
     });
-    if (!weeklyDateMap[dateKey]) weeklyDateMap[dateKey] = { dateKey: dateKey, rows: dayInvoices };
     var weeklyDailyRows = Object.keys(weeklyDateMap).sort().map(function (dk) {
       var list = weeklyDateMap[dk].rows;
       var invC = list.filter(function (r) { return r.status === 'Invoiced'; }).length;
@@ -964,6 +975,7 @@
       var avgSec = computeAhtAvg(list);
       return {
         dateKey: dk,
+        seeTotalDayUrl: seeTotalUrl + '?date=' + encodeURIComponent(dk),
         total: list.length,
         invoiced: invC,
         onHold: holdC,
@@ -1012,7 +1024,8 @@
     weeklyDailyRows.forEach(function (wd) {
       plainLines.push(
         '   • ' + wd.dateKey + ' | Processed: ' + wd.total + ' | Invoiced: ' + wd.invoiced +
-        ' | On Hold: ' + wd.onHold + ' | Flagged: ' + wd.flagged + ' | Avg AHT: ' + (wd.avgAhtSec ? (wd.avgAhtSec + 's') : '—')
+        ' | On Hold: ' + wd.onHold + ' | Flagged: ' + wd.flagged + ' | Avg AHT: ' + (wd.avgAhtSec ? (wd.avgAhtSec + 's') : '—') +
+        ' | Itemized: ' + wd.seeTotalDayUrl
       );
     });
     plainLines.push(
@@ -1054,6 +1067,9 @@
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#b91c1c;">' + wd.onHold + '</td>' +
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#b45309;">' + wd.flagged + '</td>' +
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;color:#475569;">' + (wd.avgAhtSec ? (wd.avgAhtSec + 's') : '—') + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;white-space:nowrap;">' +
+          '<a href="' + esc(wd.seeTotalDayUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:4px 9px;border-radius:6px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-weight:700;font-size:11px;text-decoration:none;">See Total Itemized ↗</a>' +
+        '</td>' +
       '</tr>';
     }).join('');
     var weeklySummaryFooter = '<tr style="background:#eef2ff;font-weight:800;color:#1e3a8a;border-top:2px solid #c7d2fe;">' +
@@ -1063,6 +1079,7 @@
       '<td style="padding:8px 10px;">' + weekTotals.onHold + '</td>' +
       '<td style="padding:8px 10px;">' + weekTotals.flagged + '</td>' +
       '<td style="padding:8px 10px;">' + (weekAvgAht ? (weekAvgAht + 's') : '—') + '</td>' +
+      '<td style="padding:8px 10px;white-space:nowrap;"><a href="' + esc(seeTotalUrl) + '" target="_blank" rel="noopener noreferrer" style="color:#1e3a8a;text-decoration:underline;font-size:11px;">All Days ↗</a></td>' +
     '</tr>';
 
     var flagHtmlRows = flaggedRows.slice(0, 40).map(function (f) {
@@ -1141,7 +1158,7 @@
             '<a href="' + esc(seeTotalUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:7px 14px;border-radius:7px;background:#1e3a8a;color:#ffffff;font-weight:700;font-size:11.5px;text-decoration:none;">See Total &mdash; Daily Itemized Invoices ↗</a>' +
           '</div>' +
           '<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">' +
-            '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Date</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Processed</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Invoiced</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">On Hold</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Flagged</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Avg AHT</th></tr></thead>' +
+            '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Date</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Processed</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Invoiced</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">On Hold</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Flagged</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Avg AHT</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Itemized</th></tr></thead>' +
             '<tbody>' + weeklyHtmlRows + weeklySummaryFooter + '</tbody>' +
           '</table>' +
         '</div>' +

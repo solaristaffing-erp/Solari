@@ -1348,10 +1348,20 @@
       id: 'ann-rel-v6',
       releaseId: 'rel-v6-ops-wfm-ats-rc',
       dateKey: '2026-12-08',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v6 — Invoicing SOP & EOD Running Weekly Link, Paid FI Lunch, WFM/Approval Filters, ATS Statuses & 40h/Wk Cap',
       body: 'What is new in Solari Staffing ERP:\n• Operations Hub > Invoices: Updated Zoho/QB SOP, real-time locked Date Tracker, and Invoice # input beside Job ID.\n• Client Reporting EOD: Invoiced, On Hold, Flagged, and AHT summary + Attendance gap + Running Weekly Summary + live "See Total" daily itemized browser link.\n• Timeclock & Billables: Added 1h Billable Lunch; Final Inspection Training lunches auto-paid; weekly 40h per-employee cap (not monthly).\n• WFM & Approvals: Per Workflow + Custom Date Picker in Timesheets; Per User/Workflow filters in Billables; Agents can view Filed Time-Off status.\n• Recruitment & Team Chat: Added Rejected/No Show/Accepted/Reprofiled statuses; Hired allowed without CEO signature; steady full-screen Rocket.Chat & RC-styled notification floats.',
+      author: 'Solari ERP Team · Release Notes'
+    },
+    {
+      id: 'ann-rel-v7',
+      releaseId: 'rel-v7-eod-rc-favicon',
+      dateKey: '2026-12-08',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v7 — Expanded EOD Details + Per-Day See Total, Topbar Billable Lunch, Optional Exam, Docked Rocket.Chat & New Favicon',
+      body: 'Refinements live in Solari Staffing ERP:\n• Executive Client EOD Modal: Wide preview + Expand Details toggle; Running Weekly Summary now shows every weekday with a per-day "See Total Itemized ↗" button.\n• Topbar Status Menu: Added Lunch Break (1 hr · Billable) option directly in the header dropdown.\n• Recruitment Hub: Interview Exam attachment is now optional before moving applicants to Hired.\n• Team Chat & Branding: Fixed docked Rocket.Chat full-screen visibility inside the page, suppressed legacy Slack chat floats, enlarged the Home sidebar logo, and updated the Solari browser favicon.',
       author: 'Solari ERP Team · Release Notes'
     }
   ];

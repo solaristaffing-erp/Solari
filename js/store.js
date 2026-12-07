@@ -2649,7 +2649,6 @@
 
     if (stage === 'Hired' && !opts.force) {
       var missing = [];
-      if (c.examApprovalStatus !== 'Approved') missing.push('Interview Exam Attachment & Approval');
       var contractorSigned = Boolean(
         c.contract && (
           c.contract.status === 'Signed' ||
@@ -3055,18 +3054,14 @@
 
   function applyContractExecutionState(s, cand, signerActor, actionLabel, detailMsg) {
     cand.contract.status = computeContractStatus(cand.contract);
-    if (cand.contract.status === 'Signed' && cand.stage === 'Offer' && cand.examApprovalStatus === 'Approved') {
+    if (cand.contract.status === 'Signed' && cand.stage === 'Offer') {
       cand.stage = 'Hired';
-      cand.interviewStatus = 'Fully Executed (Contractor + CEO) & Exam Approved · Account Auto-Created';
+      cand.interviewStatus = 'Fully Executed Contract · Account Auto-Created';
       autoCreateEmployeeFromHiredCandidate(cand.id, { skipNotify: true });
     } else if (cand.contract.status === 'Pending CEO Signature') {
-      cand.interviewStatus = cand.examApprovalStatus === 'Approved'
-        ? 'Contractor Signed & Exam Approved · Ready for Hired (CEO Counter-Signature Optional)'
-        : 'Contractor Signed · Awaiting Exam Approval (CEO Signature Optional)';
+      cand.interviewStatus = 'Contractor Signed · Ready for Hired (CEO Counter-Signature Optional)';
     } else if (cand.contract.status === 'Pending Contractor Signature') {
       cand.interviewStatus = 'CEO Pre-Signed · Awaiting Contractor E-Signature';
-    } else if (cand.contract.status === 'Signed' && cand.stage === 'Offer') {
-      cand.interviewStatus = 'Contract Fully Executed (Awaiting Exam Approval)';
     }
     var listIdx = (s.contracts || []).findIndex(function (x) { return x.candidateId === cand.id; });
     if (listIdx >= 0) s.contracts[listIdx] = cand.contract;
@@ -5638,9 +5633,14 @@
     }
 
     if (incomingNotifs.length && Solari.UI) {
+      var rcActiveRemote = isRocketChatActive();
       incomingNotifs.slice(0, 3).forEach(function (n) {
+        var isBuiltInChatNotif = n.channel === 'Team Chat Mention' || n.channel === 'Team Chat DM';
+        if (rcActiveRemote && isBuiltInChatNotif && !n.fromRocketChat) {
+          return;
+        }
         if (
-          (n.channel === 'Team Chat Mention' || n.channel === 'Team Chat DM' || n.channel === 'Announcement Mention' || n.channel === 'Sentinel Bot Alert') &&
+          (n.channel === 'Team Chat Mention' || n.channel === 'Team Chat DM' || n.channel === 'Announcement Mention' || n.channel === 'Sentinel Bot Alert' || n.channel === 'Rocket.Chat Message') &&
           typeof Solari.UI.showMentionFloat === 'function'
         ) {
           Solari.UI.showMentionFloat(n);
