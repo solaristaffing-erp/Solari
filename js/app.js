@@ -349,6 +349,9 @@
     }
     var openShift = Solari.Store.getOpenShift(emp.id);
     if (!openShift) {
+      if (typeof document !== 'undefined' && document.getElementById('form-clockin')) {
+        return true;
+      }
       openClockInModal({ blocking: true });
       return true;
     }
@@ -5477,7 +5480,7 @@
       Solari.Auth.init();
     }
 
-    // Track user activity to distinguish active work vs idle for >9h auto clock-out
+    // Track user activity to keep live shift activity timestamp current
     var markUserActive = function () {
       if (Solari.Store && typeof Solari.Store.recordShiftActivity === 'function') {
         Solari.Store.recordShiftActivity();
@@ -5488,15 +5491,6 @@
     });
 
     setInterval(Solari.UI.updateLiveTicks, 1000);
-    setInterval(function () {
-      if (Solari.Store && typeof Solari.Store.enforceIdleClockOuts === 'function') {
-        var closedShifts = Solari.Store.enforceIdleClockOuts();
-        if (closedShifts && closedShifts.length) {
-          maybeShowBrowserNotification('Solari WFM Watchdog', 'Automatically clocked out after >9 hours working while idle.');
-          Solari.UI.showToast('Auto clock-out executed for shift (>9h working & idle).');
-        }
-      }
-    }, 15000);
 
     var mainContentEl = document.getElementById('main-content');
     var draggingSchedId = '';
