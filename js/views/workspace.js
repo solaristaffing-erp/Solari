@@ -294,7 +294,7 @@
       '</tr>';
     }).join('');
 
-    return '<div style="padding:12px; display:flex; flex-direction:column; gap:10px; overflow-y:auto; flex:1 1 0; min-height:0;">' +
+    return '<div data-ws-ledger-scroll="1" style="padding:12px; display:flex; flex-direction:column; gap:10px; overflow-y:auto; flex:1 1 0; min-height:0;">' +
       '<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; justify-content:space-between;">' +
         '<strong style="font-size:13px;">Migrated Excel Invoicing Tracker (' + filtered.length + ' of ' + allInv.length + ')</strong>' +
         '<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">' +
@@ -346,7 +346,7 @@
         '<td><button type="button" class="btn-ghost btn-xs danger-text" data-action="ws-delete-log" data-log-id="' + esc(l.id) + '">Remove</button></td>' +
       '</tr>';
     }).join('');
-    return '<div style="padding:12px; display:flex; flex-direction:column; gap:10px; overflow-y:auto; flex:1 1 auto;">' +
+    return '<div data-ws-ledger-scroll="1" style="padding:12px; display:flex; flex-direction:column; gap:10px; overflow-y:auto; flex:1 1 auto;">' +
       '<strong style="font-size:13px;">' + esc(currentProj.client + ' · ' + currentProj.name) + ' Queue Ledger (' + logs.length + ')</strong>' +
       '<div class="table-wrap"><table><thead><tr><th>Reference #</th><th>Account / Muni</th><th>AHT</th><th>Status</th><th>Logged</th><th>Notes</th><th></th></tr></thead><tbody>' +
         (rows || '<tr><td colspan="7" class="empty-state">No items logged yet in this workflow queue.</td></tr>') +

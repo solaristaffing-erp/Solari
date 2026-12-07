@@ -1427,7 +1427,7 @@ tr:last-child td {
   display: grid;
   place-items: center;
   padding: 20px;
-  z-index: 50;
+  z-index: 1200;
 }
 
 .modal {
@@ -5158,4 +5158,75 @@ body.chat-popout-mode .chat-layout {
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.78);
   border: 1px solid #e0f2fe;
+}
+
+/* Interactive Schedule & Timeclock Drill-Down overlay (layered BEHIND .modal-backdrop) */
+.drilldown-backdrop[hidden] {
+  display: none;
+}
+
+.drilldown-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.56);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  z-index: 900;
+}
+
+.drilldown-modal {
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 14px;
+  width: min(1240px, 96vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+  overflow: hidden;
+}
+
+.drilldown-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border, #e2e8f0);
+  background: var(--surface, #ffffff);
+  flex-wrap: wrap;
+}
+
+.drilldown-body {
+  padding: 16px 20px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  background: var(--surface-subtle, #f8fafc);
+}
+
+.drilldown-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.drilldown-box {
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 10px;
+  padding: 14px;
+  overflow: auto;
+  max-height: 62vh;
+}
+
+.drilldown-box h3 {
+  margin: 0 0 10px;
+  font-size: 14.5px;
+}
+
+@media (max-width: 960px) {
+  .drilldown-grid {
+    grid-template-columns: 1fr;
+  }
 }

@@ -1580,6 +1580,88 @@
       check('Wave 16 QA (Operations Hub Fit Scroll, Zoho Right Launch, Required Job ID, Sync Guard & Executive EOD Report) passes',
         Boolean(fitScrollOk && portalRightOk && missingJobRes && !missingJobRes.ok && invCreated.ok && invCreated.record.status === 'Invoiced' && holdFlagged.ok && survivedSync && eodOk),
         'scroll=' + fitScrollOk + ',zohoRight=' + portalRightOk + ',reqJob=' + Boolean(missingJobRes && !missingJobRes.ok) + ',invSt=' + (invCreated.record && invCreated.record.status) + ',syncGuard=' + survivedSync + ',eodOk=' + eodOk);
+
+      // Wave 17 checks (QA Only): Operations Hub Scroll/Draft Preservation, Drill-Down Behind Modals, Auto EOD Bridge Default & Advance Month-Ahead Net 30 + IP-0002 + Credit Carryover
+      Solari.Views.Workspace.selectWorkflow('ipermit-invoice');
+      Solari.UI.setView('agent-workspace');
+      var jobDraftEl = document.getElementById('ws-inv-job');
+      if (jobDraftEl) jobDraftEl.value = '9988776';
+      Solari.UI.renderAll();
+      var jobDraftAfterRender = (document.getElementById('ws-inv-job') || {}).value || '';
+      var hasPaneScrollBody = Boolean(document.querySelector('.mc-pane-body'));
+      Solari.Views.Workspace.setRightMode('ledger');
+      Solari.UI.renderAll();
+      var hasLedgerScrollHook = Boolean(hasPaneScrollBody && document.querySelector('[data-ws-ledger-scroll="1"]'));
+      Solari.Views.Workspace.setRightMode('docked');
+      Solari.UI.renderAll();
+      Solari.Store.applyRemoteState(JSON.parse(JSON.stringify(Solari.Store.getState())));
+      var jobDraftAfterPoll = (document.getElementById('ws-inv-job') || {}).value || '';
+      Solari.Views.Workspace.exitMission();
+
+      var ddTargetEmp = (Solari.Store.getState().employees || [])[0];
+      var ddOpened = ddTargetEmp ? Solari.App.openScheduleDrillDownPopup(ddTargetEmp.id) : false;
+      var ddEl = document.getElementById('drilldown-backdrop');
+      var mbEl = document.getElementById('modal-backdrop');
+      var ddZ = ddEl ? Number(global.getComputedStyle(ddEl).zIndex || 0) : 0;
+      var mbZ = mbEl ? Number(global.getComputedStyle(mbEl).zIndex || 0) : 0;
+      if (Solari.PopupBridge && ddTargetEmp) Solari.PopupBridge.addSchedule(ddTargetEmp.id);
+      var modalInFrontOfDrilldown = Boolean(ddOpened && ddEl && !ddEl.hidden && mbEl && !mbEl.hidden && mbZ > ddZ);
+      Solari.UI.closeModal();
+      if (Solari.PopupBridge && Solari.PopupBridge.close) Solari.PopupBridge.close();
+
+      var eodBridgeDefaultOk = Boolean(Solari.Store.getEodReportConfig().useContractBridge === true);
+
+      var decInv = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), '2026-12', 'iPermit');
+      var decHtml = Solari.App.buildBillablesInvoiceHtml ? Solari.App.buildBillablesInvoiceHtml('2026-12', 'iPermit') : '';
+      var decIp0002Ok = Boolean(
+        decInv &&
+        decInv.invoiceMeta.invoiceNumber === 'IP-0002' &&
+        decInv.totalActivePlacements === 11 &&
+        decInv.invoicedProjectedHours === 1824 &&
+        decInv.appliedCreditHours === -75.5 &&
+        Math.abs(decInv.netBilledHours - 1748.5) < 0.01 &&
+        Math.abs(decInv.totalAdvanceInvoiceUsd - 12239.50) < 0.01 &&
+        decInv.invoiceMeta.terms.indexOf('Net 30') !== -1 &&
+        decHtml.indexOf('IP-0002') !== -1 &&
+        decHtml.indexOf('1,749') !== -1 &&
+        decHtml.indexOf('12,239.50') !== -1 &&
+        decHtml.indexOf('(528.50)') !== -1 &&
+        decHtml.indexOf('iPermit USA') !== -1 &&
+        decHtml.indexOf('Wise US Inc') !== -1 &&
+        decHtml.indexOf('696207549721961') !== -1
+      );
+
+      // Test automatic Next-Billing Credit when actual logged hours are less than month-ahead projected hours (holiday/absence)
+      Solari.Store.setRolePreview('Manager');
+      var advJanRes = Solari.Store.saveAdvanceInvoiceConfig('2027-01', 'iPermit', {
+        invoiceNumber: 'IP-0003',
+        invoiceDate: '2026-12-25',
+        paymentDueDate: '2027-01-24',
+        terms: 'Net 30 (Month-Ahead 40h/agent/wk)',
+        staffLines: [{ name: 'Final Inspections', ftes: 1, regularHours: 168, otHours: 0, rate: 7.00 }]
+      });
+      var janT0 = Solari.Time.zonedDateTimeToMs('2027-01-04', '08:00', 'America/New_York');
+      var janSh = ddTargetEmp ? Solari.Store.addManualShift(ddTargetEmp.id, {
+        clockInMs: janT0,
+        clockOutMs: janT0 + 160 * 3600000,
+        unpaidBreakMinutes: 0,
+        projectId: 'ipermit-final-inspection',
+        billable: true
+      }) : null;
+      var janInv = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), '2027-01', 'iPermit');
+      var febInv = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), '2027-02', 'iPermit');
+      var creditCarryoverOk = Boolean(
+        advJanRes && advJanRes.ok && janSh &&
+        Math.abs(janInv.invoicedProjectedHours - 168) < 0.01 &&
+        Math.abs(janInv.totalActualHours - 160) < 0.01 &&
+        Math.abs(janInv.creditForNextBillingHours - 8) < 0.01 &&
+        Math.abs(febInv.appliedCreditHours - (-8)) < 0.01
+      );
+      Solari.Store.setRolePreview(null);
+
+      check('Wave 17 QA (Ops Hub Scroll/Draft Guard, Drill-Down Layering, Auto EOD Bridge & Month-Ahead Net 30 IP-0002 + Credit Carryover) passes',
+        Boolean(hasLedgerScrollHook && jobDraftAfterRender === '9988776' && jobDraftAfterPoll === '9988776' && modalInFrontOfDrilldown && eodBridgeDefaultOk && decIp0002Ok && creditCarryoverOk),
+        'scrollHook=' + hasLedgerScrollHook + ',draft=' + jobDraftAfterPoll + ',modalZ=' + mbZ + '>ddZ=' + ddZ + ',open=' + modalInFrontOfDrilldown + ',eodBridge=' + eodBridgeDefaultOk + ',ip0002=' + decIp0002Ok + ',carryover=' + creditCarryoverOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

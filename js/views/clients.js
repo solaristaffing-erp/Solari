@@ -116,7 +116,43 @@
     return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
   }
 
-  function computeMonthlyInvoiceData(state, monthKey, targetClient) {
+  function shiftMonthKey(monthKey, delta) {
+    var parts = String(monthKey || '2026-12').split('-').map(Number);
+    var d = new Date(Date.UTC(parts[0] || 2026, (parts[1] || 1) - 1 + Number(delta || 0), 15, 12, 0, 0));
+    return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0');
+  }
+
+  function addDaysToDateKey(dateKey, days) {
+    var parts = String(dateKey || '2026-12-01').split('-').map(Number);
+    if (parts.length !== 3 || !parts[0]) return dateKey;
+    var d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + Number(days || 0), 12, 0, 0));
+    return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+  }
+
+  function countWeekdaysInMonth(monthKey) {
+    var parts = String(monthKey || '').split('-').map(Number);
+    var y = parts[0] || 2026;
+    var m = parts[1] || 1;
+    var lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    var count = 0;
+    for (var day = 1; day <= lastDay; day++) {
+      var wd = new Date(Date.UTC(y, m - 1, day, 12, 0, 0)).getUTCDay();
+      if (wd >= 1 && wd <= 5) count++;
+    }
+    return count;
+  }
+
+  function getHolidaysInMonthList(state, monthKey) {
+    var yr = Number(String(monthKey || '').slice(0, 4)) || 2026;
+    var hMap = Solari.Store.getAllHolidaysMap ? Solari.Store.getAllHolidaysMap(yr) : {};
+    return Object.keys(hMap).filter(function (k) {
+      return k.indexOf(monthKey + '-') === 0;
+    }).sort().map(function (k) {
+      return { dateKey: k, name: hMap[k] };
+    });
+  }
+
+  function computeMonthActualCore(state, monthKey, targetClient) {
     var tz = state.selectedTimezone;
     var now = Solari.Time.now();
     var monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -281,9 +317,7 @@
     var workflows = Object.keys(workflowMap).sort().map(function (k) { return workflowMap[k]; });
     var totalActualHours = workflows.reduce(function (s, w) { return s + w.totalActualHours; }, 0);
     var totalAuthorizedHours = workflows.reduce(function (s, w) { return s + w.totalAuthorizedHours; }, 0);
-    var contractedBilledHours = empCaps.reduce(function (s) { return s + 40; }, 0);
-    var totalInvoiceUsd = workflows.reduce(function (s, w) { return s + w.amountUsd; }, 0);
-    var projectCreditHours = Math.max(0, contractedBilledHours - totalAuthorizedHours);
+    var actualInvoiceUsd = workflows.reduce(function (s, w) { return s + w.amountUsd; }, 0);
 
     return {
       monthKey: monthKey,
@@ -291,17 +325,211 @@
       coverageStart: coverageStart,
       coverageEnd: coverageEnd,
       coverageRangeLabel: coverageRangeLabel,
-      clientName: targetClient || 'All',
       weeks: weeks,
       workflows: workflows,
       empCaps: empCaps,
       detailRows: detailRows,
       pendingExcessCount: pendingExcessCount,
-      contractedBilledHours: contractedBilledHours,
       totalActualHours: totalActualHours,
       totalAuthorizedHours: totalAuthorizedHours,
-      projectCreditHours: projectCreditHours,
-      totalInvoiceUsd: totalInvoiceUsd
+      actualInvoiceUsd: actualInvoiceUsd
+    };
+  }
+
+  function buildDynamicAdvanceLines(state, monthKey, targetClient, actualCore) {
+    var weekdays = countWeekdaysInMonth(monthKey);
+    var hoursPerFte = weekdays * 8; // 40h/agent/wk
+    var allProjs = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : [];
+    var cliProjs = allProjs.filter(function (p) {
+      return p && (!targetClient || targetClient === 'All' || p.client === targetClient) &&
+        !(Solari.Store.isSolariManagementWorkflow && Solari.Store.isSolariManagementWorkflow(p));
+    });
+    var clientWos = (state.workorders || []).filter(function (w) {
+      return w && (!targetClient || targetClient === 'All' || w.client === targetClient);
+    });
+    var woFteByRole = {};
+    clientWos.forEach(function (w) {
+      (w.staffRows || []).forEach(function (sr) {
+        var nm = String(sr.role || sr.workflow || '').trim();
+        if (nm) woFteByRole[nm.toLowerCase()] = (woFteByRole[nm.toLowerCase()] || 0) + (Number(sr.ftes) || 0);
+      });
+    });
+
+    var lines = [];
+    var seenNames = {};
+    cliProjs.forEach(function (p) {
+      var assignedCount = (state.employees || []).filter(function (e) {
+        return e && e.status === 'Active' && (e.assignedClient === p.client) &&
+          (e.assignedWorkflowId === p.id || e.assignedWorkflow === p.name || e.role === p.name);
+      }).length;
+      var woFtes = Number(p.contractedFtes) || Number(woFteByRole[String(p.name || '').toLowerCase()]) || 0;
+      var ftes = Math.max(woFtes, assignedCount);
+      if (ftes <= 0 && actualCore && actualCore.workflows) {
+        var matchWf = actualCore.workflows.find(function (w) { return w.name === p.name; });
+        if (matchWf && matchWf.shiftEntries) {
+          var empSet = {};
+          matchWf.shiftEntries.forEach(function (en) { if (en.employeeId) empSet[en.employeeId] = true; });
+          ftes = Object.keys(empSet).length;
+        }
+      }
+      if (ftes <= 0) return;
+      var rate = Solari.Store.getEffectiveWorkflowRate ? Solari.Store.getEffectiveWorkflowRate(p.id, Number(p.rate) || 7.00) : (Number(p.rate) || 7.00);
+      var regHrs = ftes * hoursPerFte;
+      seenNames[p.name] = true;
+      lines.push({
+        name: p.name,
+        ftes: ftes,
+        regularHours: regHrs,
+        otHours: 0,
+        rate: rate,
+        amountUsd: regHrs * rate
+      });
+    });
+
+    if (!lines.length && actualCore && actualCore.workflows.length) {
+      actualCore.workflows.forEach(function (wf) {
+        if (seenNames[wf.name]) return;
+        var empSet = {};
+        (wf.shiftEntries || []).forEach(function (en) { if (en.employeeId) empSet[en.employeeId] = true; });
+        var ftes = Math.max(1, Object.keys(empSet).length);
+        var rate = Number(wf.rate) || 7.00;
+        var regHrs = ftes * hoursPerFte;
+        lines.push({
+          name: wf.name,
+          ftes: ftes,
+          regularHours: regHrs,
+          otHours: 0,
+          rate: rate,
+          amountUsd: regHrs * rate
+        });
+      });
+    }
+    return lines;
+  }
+
+  function computeMonthlyInvoiceData(state, monthKey, targetClient) {
+    var actualCore = computeMonthActualCore(state, monthKey, targetClient);
+    var clientKey = targetClient || 'All';
+    var advMap = state.advanceInvoices || {};
+    var advCfg = advMap[monthKey + '::' + clientKey] || null;
+    var rawLines = (advCfg && Array.isArray(advCfg.staffLines) && advCfg.staffLines.length)
+      ? advCfg.staffLines
+      : buildDynamicAdvanceLines(state, monthKey, clientKey, actualCore);
+
+    var advanceLines = rawLines.map(function (ln) {
+      var ftes = Math.max(0, Number(ln.ftes) || 0);
+      var reg = Number(ln.regularHours) || 0;
+      var ot = Math.max(0, Number(ln.otHours) || 0);
+      var rate = Number(ln.rate) || 0;
+      return {
+        name: ln.name,
+        ftes: ftes,
+        regularHours: reg,
+        otHours: ot,
+        rate: rate,
+        amountUsd: (reg + ot) * rate
+      };
+    });
+
+    var invoicedProjectedHours = advanceLines.reduce(function (s, l) { return s + l.regularHours + l.otHours; }, 0);
+    var grossProjectedUsd = advanceLines.reduce(function (s, l) { return s + l.amountUsd; }, 0);
+    var totalActivePlacements = advanceLines.reduce(function (s, l) { return s + l.ftes; }, 0);
+    var blendedAdvanceRate = invoicedProjectedHours > 0 ? (grossProjectedUsd / invoicedProjectedHours) : 7.00;
+
+    // Auto-calculate prior-month credit (when not explicitly overridden on this month's advance invoice)
+    var prevMonthKey = shiftMonthKey(monthKey, -1);
+    var prevActualCore = computeMonthActualCore(state, prevMonthKey, clientKey);
+    var prevAdvCfg = advMap[prevMonthKey + '::' + clientKey] || null;
+    var prevLines = (prevAdvCfg && Array.isArray(prevAdvCfg.staffLines) && prevAdvCfg.staffLines.length)
+      ? prevAdvCfg.staffLines
+      : buildDynamicAdvanceLines(state, prevMonthKey, clientKey, prevActualCore);
+    var prevProjectedHours = prevLines.reduce(function (s, l) { return s + Number(l.regularHours || 0) + Number(l.otHours || 0); }, 0);
+    var prevProjectedUsd = prevLines.reduce(function (s, l) { return s + (Number(l.regularHours || 0) + Number(l.otHours || 0)) * Number(l.rate || 0); }, 0);
+    var prevBlendedRate = prevProjectedHours > 0 ? (prevProjectedUsd / prevProjectedHours) : blendedAdvanceRate;
+    var autoPriorCreditHrs = (prevActualCore.totalActualHours > 0 && prevProjectedHours > prevActualCore.totalActualHours)
+      ? -(prevProjectedHours - prevActualCore.totalActualHours)
+      : 0;
+
+    var hasExplicitCredit = Boolean(advCfg && typeof advCfg.projectCreditHours === 'number' && isFinite(advCfg.projectCreditHours));
+    var appliedCreditHours = hasExplicitCredit ? Number(advCfg.projectCreditHours) : autoPriorCreditHrs;
+    var appliedCreditRate = (advCfg && typeof advCfg.projectCreditRate === 'number' && advCfg.projectCreditRate > 0)
+      ? Number(advCfg.projectCreditRate)
+      : prevBlendedRate;
+    var appliedCreditUsd = appliedCreditHours * appliedCreditRate;
+
+    var netBilledHours = Math.max(0, invoicedProjectedHours + appliedCreditHours);
+    var totalAdvanceInvoiceUsd = Math.max(0, grossProjectedUsd + appliedCreditUsd);
+
+    // Reconciliation once actual hours are in for THIS month -> Credit to be reflected on NEXT billing
+    var holidaysInMonth = getHolidaysInMonthList(state, monthKey);
+    var varianceHours = invoicedProjectedHours - actualCore.totalActualHours;
+    var creditForNextBillingHours = (actualCore.totalActualHours > 0 && varianceHours > 0.005) ? varianceHours : 0;
+    var creditForNextBillingUsd = creditForNextBillingHours * blendedAdvanceRate;
+    var nextMonthKey = shiftMonthKey(monthKey, 1);
+
+    var clientObj = (Solari.Store.getClients ? Solari.Store.getClients() : []).find(function (c) { return c.name === clientKey; }) || {};
+    var appRec = (state.monthlyBillableApprovals || {})[monthKey + '::' + clientKey] || {};
+    var defaultInvDate = shiftMonthKey(monthKey, -1) + '-25';
+    var invoiceDate = (advCfg && advCfg.invoiceDate) || defaultInvDate;
+    var paymentDueDate = (advCfg && advCfg.paymentDueDate) || addDaysToDateKey(invoiceDate, 30);
+
+    var invoiceMeta = {
+      invoiceNumber: (advCfg && advCfg.invoiceNumber) || appRec.invoiceNumber || ('IP-' + String(monthKey || '').replace(/-/g, '')),
+      invoiceDate: invoiceDate,
+      paymentDueDate: paymentDueDate,
+      terms: (advCfg && advCfg.terms) || 'Net 30 (Month-Ahead 40h/agent/wk)',
+      billToCompany: (advCfg && advCfg.billToCompany) || (clientKey === 'iPermit' ? 'iPermit USA' : (clientObj.name || clientKey)),
+      attention: (advCfg && advCfg.attention) || (clientKey === 'iPermit' ? 'Senior VP of Operations / Kim Jacoby' : (clientObj.billingContact || clientObj.accountOwner || 'Accounts Payable')),
+      address: (advCfg && advCfg.address) || (clientKey === 'iPermit' ? '31225 La Baya Drive, Suite 213, Westlake Village, CA 91362' : 'United States'),
+      billingEmail: (advCfg && advCfg.billingEmail) || (clientKey === 'iPermit' ? 'meisenberg@ipermitusa.com' : (clientObj.billingContact || '')),
+      projectCreditNote: (advCfg && advCfg.projectCreditNote) || ('US Holidays (' + holidaysInMonth.length + ') & Prior-Month Actual Variance Credit'),
+      remittance: (advCfg && advCfg.remittance) || {
+        beneficiary: 'SOLARI CALL CENTER MANAGEMENT SERVICES',
+        bank: 'Wise US Inc, 108 W 13th St, Wilmington, DE, 19801, United States',
+        account: '696207549721961',
+        routing: '84009519',
+        swift: 'TRWIUS35XXX',
+        confirmEmail: 'daryl@solaristaffing.com'
+      }
+    };
+
+    var contractedBilledHours = actualCore.empCaps.reduce(function (s) { return s + 40; }, 0);
+
+    return {
+      monthKey: monthKey,
+      monthLabel: actualCore.monthLabel,
+      nextMonthKey: nextMonthKey,
+      prevMonthKey: prevMonthKey,
+      coverageStart: actualCore.coverageStart,
+      coverageEnd: actualCore.coverageEnd,
+      coverageRangeLabel: actualCore.coverageRangeLabel,
+      clientName: clientKey,
+      weekdaysInMonth: countWeekdaysInMonth(monthKey),
+      holidaysInMonth: holidaysInMonth,
+      weeks: actualCore.weeks,
+      workflows: actualCore.workflows,
+      empCaps: actualCore.empCaps,
+      detailRows: actualCore.detailRows,
+      pendingExcessCount: actualCore.pendingExcessCount,
+      contractedBilledHours: contractedBilledHours,
+      advanceLines: advanceLines,
+      totalActivePlacements: totalActivePlacements,
+      invoicedProjectedHours: invoicedProjectedHours,
+      grossProjectedUsd: grossProjectedUsd,
+      appliedCreditHours: appliedCreditHours,
+      appliedCreditRate: appliedCreditRate,
+      appliedCreditUsd: appliedCreditUsd,
+      netBilledHours: netBilledHours,
+      totalAdvanceInvoiceUsd: totalAdvanceInvoiceUsd,
+      totalActualHours: actualCore.totalActualHours,
+      totalAuthorizedHours: actualCore.totalAuthorizedHours,
+      actualInvoiceUsd: actualCore.actualInvoiceUsd,
+      varianceHours: varianceHours,
+      creditForNextBillingHours: creditForNextBillingHours,
+      creditForNextBillingUsd: creditForNextBillingUsd,
+      projectCreditHours: Math.abs(appliedCreditHours),
+      totalInvoiceUsd: totalAdvanceInvoiceUsd > 0 ? totalAdvanceInvoiceUsd : actualCore.actualInvoiceUsd,
+      invoiceMeta: invoiceMeta
     };
   }
 
@@ -331,6 +559,12 @@
     var totalRevenue = 0;
     var availMonthsMap = {};
     availMonthsMap[todayKey.slice(0, 7)] = true;
+    availMonthsMap[shiftMonthKey(todayKey.slice(0, 7), 1)] = true;
+    availMonthsMap['2026-12'] = true;
+    Object.keys(state.advanceInvoices || {}).forEach(function (k) {
+      var mk = String(k || '').split('::')[0];
+      if (/^\d{4}-\d{2}$/.test(mk)) availMonthsMap[mk] = true;
+    });
 
     state.shifts.forEach(function (sh) {
       var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
@@ -376,7 +610,7 @@
 
     var sortedMonths = Object.keys(availMonthsMap).sort().reverse();
     if (!clientUi.billMonth || !availMonthsMap[clientUi.billMonth]) {
-      clientUi.billMonth = sortedMonths[0] || todayKey.slice(0, 7);
+      clientUi.billMonth = todayKey.slice(0, 7) || sortedMonths[0];
     }
     var externalClients = clientList.filter(function (c) { return c.defaultBillable !== false && c.name !== 'Solari Management'; });
     var invoiceClient = clientUi.billInvoiceClient || (clientUi.billClient !== 'All' ? clientUi.billClient : ((externalClients[0] && externalClients[0].name) || 'iPermit'));
@@ -468,13 +702,38 @@
     var allWfsReviewed = invData.workflows.length > 0 && approvedWfCount === invData.workflows.length;
     var invBadgeText = allWfsReviewed ? ('All ' + approvedWfCount + ' Workflows Approved') : (approvedWfCount + ' / ' + invData.workflows.length + ' Workflows Reviewed');
     var invBadgeCls = allWfsReviewed ? 'status-in' : (approvedWfCount > 0 ? 'status-break' : 'status-out');
-    var invActionsHtml = '<button type="button" class="btn btn-primary btn-sm" data-action="generate-billables-invoice" data-month-key="' + esc(invData.monthKey) + '" data-client-name="' + esc(invoiceClient) + '">📄 Generate Invoice</button>';
+    var invActionsHtml =
+      (isManager
+        ? '<button type="button" class="btn btn-secondary btn-sm" data-action="bill-edit-advance-invoice" data-month-key="' + esc(invData.monthKey) + '" data-client-name="' + esc(invoiceClient) + '">Configure Advance Invoice</button>'
+        : '') +
+      '<button type="button" class="btn btn-primary btn-sm" data-action="generate-billables-invoice" data-month-key="' + esc(invData.monthKey) + '" data-client-name="' + esc(invoiceClient) + '">📄 Generate Invoice</button>';
+
+    var advanceLinesRowsHtml = (invData.advanceLines || []).map(function (ln) {
+      return '<tr>' +
+        '<td><strong>' + esc(ln.name) + '</strong></td>' +
+        '<td class="tabular">' + ln.ftes + '</td>' +
+        '<td class="tabular">' + ln.regularHours.toLocaleString('en-US', { maximumFractionDigits: 1 }) + 'h</td>' +
+        '<td class="tabular">' + ln.otHours + 'h</td>' +
+        '<td class="tabular">$' + ln.rate.toFixed(2) + '</td>' +
+        '<td class="tabular"><strong>' + esc(formatUsd(ln.amountUsd)) + '</strong></td>' +
+      '</tr>';
+    }).join('');
+    var appliedCreditRowHtml = Math.abs(invData.appliedCreditHours) > 0.001
+      ? '<tr style="background:#fef2f2;">' +
+          '<td><strong>Project Credit</strong> <span style="font-size:11px; color:var(--text-muted);">(' + esc(invData.invoiceMeta.projectCreditNote) + ')</span></td>' +
+          '<td class="tabular">—</td>' +
+          '<td class="tabular" style="color:#b91c1c;">' + Math.round(invData.appliedCreditHours) + 'h <span style="font-size:10.5px;">(' + invData.appliedCreditHours.toFixed(1) + 'h)</span></td>' +
+          '<td class="tabular">0h</td>' +
+          '<td class="tabular">$' + invData.appliedCreditRate.toFixed(2) + '</td>' +
+          '<td class="tabular" style="color:#b91c1c; font-weight:700;">' + (invData.appliedCreditUsd < 0 ? ('$ (' + Math.abs(invData.appliedCreditUsd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ')') : esc(formatUsd(invData.appliedCreditUsd))) + '</td>' +
+        '</tr>'
+      : '';
 
     return '' +
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">Client Management · Billables</h1>' +
-          '<p class="page-subtitle">Linked to Hourly Timesheets, monthly 40h contractor billing cap, per-workflow hours review &amp; Invoice PDF export</p>' +
+          '<p class="page-subtitle">Month-ahead Net 30 Advance Invoicing (40h/agent/wk), Actual Logged Hours reconciliation &amp; Holiday/Absence Carry-Forward Credits</p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
           '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="wfm-timesheets">Hourly Timesheets →</button>' +
@@ -484,17 +743,17 @@
       '</div>' +
 
       '<div class="grid-3">' +
-        '<div class="card kpi-card"><div class="kpi-label">Total Billable Hours</div><div class="kpi-value tabular">' + totalHours.toFixed(2) + 'h</div><div class="kpi-meta">' + rows.length + ' billable segments</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Actual Billable Hours</div><div class="kpi-value tabular">' + totalHours.toFixed(2) + 'h</div><div class="kpi-meta">' + rows.length + ' billable segments</div></div>' +
         '<div class="card kpi-card"><div class="kpi-label">Effective Blended Rate</div><div class="kpi-value tabular">$' + effectiveRate.toFixed(2) + '/hr</div><div class="kpi-meta">Revenue ÷ Billable Hours</div></div>' +
-        '<div class="card kpi-card"><div class="kpi-label">Total Billable Revenue</div><div class="kpi-value tabular">' + esc(formatUsd(totalRevenue)) + '</div><div class="kpi-meta">Filtered range (' + esc(clientUi.billRange) + ')</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Logged Billable Revenue</div><div class="kpi-value tabular">' + esc(formatUsd(totalRevenue)) + '</div><div class="kpi-meta">Filtered range (' + esc(clientUi.billRange) + ')</div></div>' +
       '</div>' +
 
       '<div class="card" style="display:flex; flex-direction:column; gap:14px;">' +
         '<div class="am-toolbar">' +
           '<div class="am-toolbar-left">' +
-            '<h2 class="card-title" style="margin:0;">Monthly Invoice &amp; Workflow Billables · ' + esc(invData.monthLabel) + ' (' + esc(invoiceClient) + ')</h2>' +
-            '<span class="status-pill ' + invBadgeCls + '" style="margin-left:8px;">' + esc(invBadgeText) + '</span>' +
-            '<span class="status-pill status-out tabular" style="margin-left:6px;">Coverage: ' + esc(invData.coverageRangeLabel) + '</span>' +
+            '<h2 class="card-title" style="margin:0;">Advance Invoice &amp; Credit Reconciliation · ' + esc(invData.monthLabel) + ' (' + esc(invoiceClient) + ')</h2>' +
+            '<span class="status-pill ' + invBadgeCls + '" style="margin-left:8px;">' + esc(invData.invoiceMeta.invoiceNumber) + ' · Net 30</span>' +
+            '<span class="status-pill status-out tabular" style="margin-left:6px;">Period: ' + esc(invData.coverageRangeLabel) + '</span>' +
           '</div>' +
           '<div class="am-toolbar-right">' +
             '<select id="bill-invoice-client" class="select" style="width:auto;">' + invClientOpts + '</select>' +
@@ -508,10 +767,32 @@
             '</div>'
           : '') +
         '<div class="grid-4" style="gap:10px;">' +
-          '<div style="padding:10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px;"><div class="info-cell-label">Contracted Cap</div><div class="tabular" style="font-size:16px; font-weight:700;">' + invData.contractedBilledHours.toFixed(2) + 'h</div><div style="font-size:11px; color:var(--text-muted);">40h/mo × ' + invData.empCaps.length + ' active staff</div></div>' +
-          '<div style="padding:10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px;"><div class="info-cell-label">Actual Logged</div><div class="tabular" style="font-size:16px; font-weight:700;">' + invData.totalActualHours.toFixed(2) + 'h</div><div style="font-size:11px; color:var(--text-muted);">Monthly timesheet hours</div></div>' +
-          '<div style="padding:10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px;"><div class="info-cell-label">Authorized Billable</div><div class="tabular" style="font-size:16px; font-weight:700; color:var(--primary);">' + invData.totalAuthorizedHours.toFixed(2) + 'h</div><div style="font-size:11px; color:var(--text-muted);">Project Credit: ' + invData.projectCreditHours.toFixed(2) + 'h</div></div>' +
-          '<div style="padding:10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px;"><div class="info-cell-label">Authorized Invoice Total</div><div class="tabular" style="font-size:16px; font-weight:700;">' + esc(formatUsd(invData.totalInvoiceUsd)) + '</div><div style="font-size:11px; color:var(--text-muted);">Workflow-rate subtotal</div></div>' +
+          '<div style="padding:10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px;">' +
+            '<div class="info-cell-label">Invoiced Projected Hours (Advance)</div>' +
+            '<div class="tabular" style="font-size:16px; font-weight:700;">' + invData.invoicedProjectedHours.toLocaleString('en-US', { maximumFractionDigits: 1 }) + 'h</div>' +
+            '<div style="font-size:11px; color:var(--text-muted);">40h/agent/wk × ' + invData.totalActivePlacements + ' FTE (' + invData.weekdaysInMonth + ' weekdays) · Net 30 Due ' + esc(invData.invoiceMeta.paymentDueDate) + '</div>' +
+          '</div>' +
+          '<div style="padding:10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px;">' +
+            '<div class="info-cell-label">Actual Hours Logged</div>' +
+            '<div class="tabular" style="font-size:16px; font-weight:700;">' + invData.totalActualHours.toFixed(2) + 'h</div>' +
+            '<div style="font-size:11px; color:var(--text-muted);">US/Company Holidays in ' + esc(invData.monthKey) + ': ' + invData.holidaysInMonth.length + ' (' + esc(invData.holidaysInMonth.map(function (h) { return h.name; }).slice(0, 2).join(', ') || 'None') + ')</div>' +
+          '</div>' +
+          '<div style="padding:10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px;">' +
+            '<div class="info-cell-label">Credit Applied / Next Billing Credit</div>' +
+            '<div class="tabular" style="font-size:16px; font-weight:700; color:#b91c1c;">' + invData.appliedCreditHours.toFixed(1) + 'h / ' + invData.creditForNextBillingHours.toFixed(1) + 'h</div>' +
+            '<div style="font-size:11px; color:var(--text-muted);">Deducted here: ' + esc(formatUsd(invData.appliedCreditUsd)) + ' · Next (' + esc(invData.nextMonthKey) + '): ' + esc(formatUsd(invData.creditForNextBillingUsd)) + '</div>' +
+          '</div>' +
+          '<div style="padding:10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px;">' +
+            '<div class="info-cell-label">Advance Net Invoice Total</div>' +
+            '<div class="tabular" style="font-size:16px; font-weight:700; color:var(--primary);">' + esc(formatUsd(invData.totalAdvanceInvoiceUsd)) + '</div>' +
+            '<div style="font-size:11px; color:var(--text-muted);">Net Billable: ' + invData.netBilledHours.toFixed(1) + 'h (' + esc(invBadgeText) + ')</div>' +
+          '</div>' +
+        '</div>' +
+        '<div>' +
+          '<div class="form-label" style="margin-bottom:6px;">Advance Month-Ahead Staffing Breakdown (40h/agent/wk · Deducting Prior Project Credit)</div>' +
+          '<div class="table-wrap"><table><thead><tr><th>Service Description</th><th class="tabular">Assigned (FTE)</th><th class="tabular">Regular Hours</th><th class="tabular">OT Hours</th><th class="tabular">Hourly Rate</th><th class="tabular">Total Amount</th></tr></thead>' +
+            '<tbody>' + (advanceLinesRowsHtml || '<tr><td colspan="6" class="empty-state">No advance staffing lines configured for this client/month.</td></tr>') + appliedCreditRowHtml + '</tbody>' +
+          '</table></div>' +
         '</div>' +
         '<div>' +
           '<div class="form-label" style="margin-bottom:6px;">Monthly Breakdown per Workflow (' + invData.workflows.length + ')</div>' +

@@ -207,6 +207,38 @@
     if (!parsed.excessHourApprovals || typeof parsed.excessHourApprovals !== 'object' || Array.isArray(parsed.excessHourApprovals)) {
       parsed.excessHourApprovals = {};
     }
+    if (!parsed.advanceInvoices || typeof parsed.advanceInvoices !== 'object' || Array.isArray(parsed.advanceInvoices)) {
+      parsed.advanceInvoices = {};
+    }
+    if (!parsed.advanceInvoices['2026-12::iPermit']) {
+      parsed.advanceInvoices['2026-12::iPermit'] = {
+        invoiceNumber: 'IP-0002',
+        invoiceDate: '2026-11-25',
+        paymentDueDate: '2026-12-01',
+        terms: 'Net 30 (Month-Ahead 40h/agent/wk)',
+        billToCompany: 'iPermit USA',
+        attention: 'Senior VP of Operations / Kim Jacoby',
+        address: '31225 La Baya Drive, Suite 213, Westlake Village, CA 91362',
+        billingEmail: 'meisenberg@ipermitusa.com',
+        projectCreditHours: -75.5,
+        projectCreditRate: 7.00,
+        projectCreditNote: 'Prior-Month US Holidays & Absence Credit',
+        staffLines: [
+          { name: 'Final Inspections', ftes: 5, regularHours: 840, otHours: 0, rate: 7.00 },
+          { name: 'Auditing', ftes: 1, regularHours: 168, otHours: 0, rate: 7.00 },
+          { name: 'Permitting - Permits', ftes: 4, regularHours: 640, otHours: 0, rate: 7.00 },
+          { name: 'Permitting - Mailing', ftes: 1, regularHours: 176, otHours: 0, rate: 7.00 }
+        ],
+        remittance: {
+          beneficiary: 'SOLARI CALL CENTER MANAGEMENT SERVICES',
+          bank: 'Wise US Inc, 108 W 13th St, Wilmington, DE, 19801, United States',
+          account: '696207549721961',
+          routing: '84009519',
+          swift: 'TRWIUS35XXX',
+          confirmEmail: 'daryl@solaristaffing.com'
+        }
+      };
+    }
     if (!parsed.integrations || typeof parsed.integrations !== 'object' || Array.isArray(parsed.integrations)) {
       parsed.integrations = {};
     }
@@ -223,7 +255,7 @@
       timezone: String(rawEod.timezone || 'America/New_York').trim() || 'America/New_York',
       sendOnClockOut: rawEod.sendOnClockOut !== false,
       eodEmailWebhookUrl: String(rawEod.eodEmailWebhookUrl || '').trim(),
-      useContractBridge: Boolean(rawEod.useContractBridge),
+      useContractBridge: rawEod.useContractBridge !== false,
       lastSentDateKey: String(rawEod.lastSentDateKey || '')
     };
     parsed.customClients = (parsed.customClients || []).filter(function (c) {
@@ -1937,6 +1969,54 @@
     return { ok: true, record: s.monthlyBillableApprovals[key] };
   }
 
+  function saveAdvanceInvoiceConfig(monthKey, clientName, payload) {
+    if (!isManagerOrUp() && !hasPermission('manage_billables')) {
+      return { ok: false, error: 'Manager+ role required to configure advance invoices.' };
+    }
+    var mKey = String(monthKey || '').trim();
+    var cName = String(clientName || '').trim();
+    if (!mKey || !cName) {
+      return { ok: false, error: 'Month key and client name are required.' };
+    }
+    var s = getState();
+    s.advanceInvoices = s.advanceInvoices || {};
+    var key = mKey + '::' + cName;
+    var prev = s.advanceInvoices[key] || {};
+    var p = payload || {};
+    var nextStaff = Array.isArray(p.staffLines)
+      ? p.staffLines.map(function (ln) {
+          return {
+            name: String((ln && ln.name) || 'Staffing Service').trim(),
+            ftes: Math.max(0, Number(ln && ln.ftes) || 0),
+            regularHours: Number(ln && ln.regularHours) || 0,
+            otHours: Math.max(0, Number(ln && ln.otHours) || 0),
+            rate: Math.max(0, Number(ln && ln.rate) || 0)
+          };
+        }).filter(function (ln) { return ln.name; })
+      : (prev.staffLines || []);
+    s.advanceInvoices[key] = Object.assign({}, prev, {
+      invoiceNumber: p.invoiceNumber !== undefined ? String(p.invoiceNumber || '').trim() : (prev.invoiceNumber || ''),
+      invoiceDate: p.invoiceDate !== undefined ? String(p.invoiceDate || '').trim() : (prev.invoiceDate || ''),
+      paymentDueDate: p.paymentDueDate !== undefined ? String(p.paymentDueDate || '').trim() : (prev.paymentDueDate || ''),
+      terms: p.terms !== undefined ? String(p.terms || '').trim() : (prev.terms || 'Net 30 (Month-Ahead 40h/agent/wk)'),
+      billToCompany: p.billToCompany !== undefined ? String(p.billToCompany || '').trim() : (prev.billToCompany || ''),
+      attention: p.attention !== undefined ? String(p.attention || '').trim() : (prev.attention || ''),
+      address: p.address !== undefined ? String(p.address || '').trim() : (prev.address || ''),
+      billingEmail: p.billingEmail !== undefined ? String(p.billingEmail || '').trim() : (prev.billingEmail || ''),
+      projectCreditHours: p.projectCreditHours !== undefined ? (Number(p.projectCreditHours) || 0) : (prev.projectCreditHours !== undefined ? Number(prev.projectCreditHours) : 0),
+      projectCreditRate: p.projectCreditRate !== undefined ? (Math.max(0, Number(p.projectCreditRate) || 0)) : (prev.projectCreditRate !== undefined ? Number(prev.projectCreditRate) : 7.00),
+      projectCreditNote: p.projectCreditNote !== undefined ? String(p.projectCreditNote || '').trim() : (prev.projectCreditNote || ''),
+      staffLines: nextStaff,
+      remittance: p.remittance ? Object.assign({}, prev.remittance || {}, p.remittance) : (prev.remittance || null),
+      updatedAt: nowMs(),
+      updatedBy: getActiveEmployee().name
+    });
+    emitAction('saveAdvanceInvoiceConfig', key + ' · ' + (s.advanceInvoices[key].invoiceNumber || 'Advance'));
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, config: s.advanceInvoices[key] };
+  }
+
   function getAllHolidaysMap(year) {
     var y = Number(year) || new Date(nowMs()).getUTCFullYear();
     var map = Solari.Time.getUsHolidaysMap
@@ -3415,7 +3495,7 @@
       timezone: 'America/New_York',
       sendOnClockOut: true,
       eodEmailWebhookUrl: '',
-      useContractBridge: false,
+      useContractBridge: true,
       lastSentDateKey: ''
     };
   }
@@ -4881,6 +4961,7 @@
       rolePermissionOverrides: s.rolePermissionOverrides || {},
       monthlyBillableApprovals: s.monthlyBillableApprovals || {},
       excessHourApprovals: s.excessHourApprovals || {},
+      advanceInvoices: s.advanceInvoices || {},
       integrations: s.integrations || {},
       deletedWorkflowIds: s.deletedWorkflowIds || []
     });
@@ -5069,7 +5150,8 @@
       });
     }
 
-    if (opts.forceRender || !hasFocusedFormControl()) {
+    var isWorkspaceActive = Boolean(Solari.UI && typeof Solari.UI.getView === 'function' && Solari.UI.getView() === 'agent-workspace');
+    if (opts.forceRender || (!hasFocusedFormControl() && !isWorkspaceActive)) {
       suppressCloudPush = true;
       try {
         listeners.forEach(function (fn) {
@@ -5526,6 +5608,7 @@
     signOffBillableShift: signOffBillableShift,
     approveMonthlyExcessHours: approveMonthlyExcessHours,
     revokeMonthlyExcessHours: revokeMonthlyExcessHours,
+    saveAdvanceInvoiceConfig: saveAdvanceInvoiceConfig,
     requestMonthlyBillableSignOff: requestMonthlyBillableSignOff,
     signOffMonthlyBillable: signOffMonthlyBillable,
     overrideShiftWorkflowHours: overrideShiftWorkflowHours,

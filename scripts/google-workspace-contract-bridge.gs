@@ -38,6 +38,7 @@ function doGet() {
   return ContentService.createTextOutput(JSON.stringify({
     ok: true,
     service: 'Solari Contractor Agreement Bridge',
+    supportsEodEmail: true,
     folder: DEFAULT_FOLDER_NAME
   })).setMimeType(ContentService.MimeType.JSON);
 }
