@@ -2742,36 +2742,33 @@
       var pts = String(dk || '').split('-');
       return pts.length === 3 ? (pts[1] + '/' + pts[2] + '/' + pts[0]) : dk;
     };
-    var fmtMoney = function (n) {
+    var fmtAcctAmt = function (n) {
       var val = Number(n || 0);
       if (val < -0.004) {
-        return '$ (' + Math.abs(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ')';
+        return '(' + Math.abs(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ')';
       }
-      return '$ ' + val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      return val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     };
-    var logoUrl = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
-      ? (global.location.origin + '/assets/solari-logo.png')
-      : 'assets/solari-logo.png';
 
     var staffRowsHtml = (invData.advanceLines || []).map(function (ln) {
       return '<tr>' +
         '<td>' + esc(ln.name) + '</td>' +
         '<td class="cen tabular">' + esc(ln.ftes) + '</td>' +
-        '<td class="num tabular">' + Number(ln.regularHours || 0).toLocaleString('en-US', { maximumFractionDigits: 1 }) + '</td>' +
-        '<td class="num tabular">' + Number(ln.otHours || 0) + '</td>' +
-        '<td class="num tabular">$' + Number(ln.rate || 0).toFixed(2) + '</td>' +
-        '<td class="num tabular">' + esc(fmtMoney(ln.amountUsd)) + '</td>' +
+        '<td class="cen tabular">' + Number(ln.regularHours || 0).toLocaleString('en-US', { maximumFractionDigits: 1 }) + '</td>' +
+        '<td class="cen tabular">' + Number(ln.otHours || 0) + '</td>' +
+        '<td class="cen tabular">$' + Number(ln.rate || 0).toFixed(2) + '</td>' +
+        '<td class="amt-cell tabular"><div class="acct"><span>$</span><strong>' + esc(fmtAcctAmt(ln.amountUsd)) + '</strong></div></td>' +
       '</tr>';
     }).join('');
 
     var creditRowHtml = Math.abs(invData.appliedCreditHours) > 0.001
-      ? '<tr class="credit-row">' +
-          '<td><strong>Project Credit</strong></td>' +
+      ? '<tr>' +
+          '<td>Project Credit</td>' +
           '<td class="cen"></td>' +
-          '<td class="num tabular">' + Math.round(invData.appliedCreditHours) + '</td>' +
-          '<td class="num tabular">0</td>' +
-          '<td class="num tabular">$' + Number(invData.appliedCreditRate || 0).toFixed(2) + '</td>' +
-          '<td class="num tabular credit-val">' + esc(fmtMoney(invData.appliedCreditUsd)) + '</td>' +
+          '<td class="cen tabular">' + Math.round(invData.appliedCreditHours) + '</td>' +
+          '<td class="cen tabular">0</td>' +
+          '<td class="cen tabular">$' + Number(invData.appliedCreditRate || 0).toFixed(2) + '</td>' +
+          '<td class="amt-cell tabular"><div class="acct"><span>$</span><strong>' + esc(fmtAcctAmt(invData.appliedCreditUsd)) + '</strong></div></td>' +
         '</tr>'
       : '';
 
@@ -2793,133 +2790,137 @@
     var billingPeriodStr = toUsSlash(invData.coverageStart) + ' - ' + toUsSlash(invData.coverageEnd);
     var invDateSlash = toUsSlash(meta.invoiceDate);
     var dueDateSlash = toUsSlash(meta.paymentDueDate);
+    var totalAmtStr = fmtAcctAmt(invData.totalAdvanceInvoiceUsd);
 
     return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
-      '<title>Invoice ' + esc(meta.invoiceNumber) + ' — ' + esc(meta.billToCompany || clientName) + '</title>' +
+      '<title>Solari Staffing - INV ' + esc(meta.invoiceNumber) + '</title>' +
       '<style>' +
-        '@page { size: letter portrait; margin: 0.45in; }' +
+        '@page { size: letter landscape; margin: 0.45in; }' +
         '* { box-sizing: border-box; }' +
-        'body { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; color:#111827; margin:0; padding:20px; background:#f1f5f9; font-size:11.5px; line-height:1.45; }' +
-        '.toolbar { max-width:810px; margin:0 auto 14px; display:flex; justify-content:space-between; align-items:center; background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:10px 14px; gap:10px; flex-wrap:wrap; }' +
+        'body { font-family: Arial, "Helvetica Neue", Helvetica, sans-serif; color:#111827; margin:0; padding:18px; background:#f1f5f9; font-size:10.5px; line-height:1.38; -webkit-print-color-adjust: exact; print-color-adjust: exact; }' +
+        '.toolbar { max-width:980px; margin:0 auto 12px; display:flex; justify-content:space-between; align-items:center; background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:10px 14px; gap:10px; flex-wrap:wrap; }' +
         '.btn { padding:7px 14px; border-radius:6px; border:1px solid #cbd5e1; background:#fff; cursor:pointer; font-weight:600; font-size:12px; }' +
-        '.btn-primary { background:#b91c1c; color:#fff; border-color:#b91c1c; }' +
-        '.page-sheet { max-width:810px; margin:0 auto 18px; background:#fff; padding:32px 36px; border-radius:6px; box-shadow:0 4px 18px rgba(15,23,42,0.08); }' +
+        '.btn-primary { background:#1b365d; color:#fff; border-color:#1b365d; }' +
+        '.page-sheet { max-width:980px; margin:0 auto 18px; background:#fff; padding:26px 34px 28px; box-shadow:0 4px 18px rgba(15,23,42,0.08); }' +
         '.page-break { page-break-before: always; }' +
-        '.top-header { display:flex; justify-content:space-between; align-items:flex-start; padding-bottom:16px; border-bottom:3px solid #b91c1c; margin-bottom:20px; gap:20px; }' +
-        '.brand-title { font-size:21px; font-weight:800; color:#b91c1c; letter-spacing:0.03em; margin:0 0 4px; }' +
-        '.brand-sub { color:#475569; font-size:11px; line-height:1.5; }' +
-        '.inv-right { text-align:right; min-width:250px; }' +
-        '.inv-badge { font-size:24px; font-weight:800; color:#111827; letter-spacing:0.06em; margin:0 0 8px; }' +
-        '.meta-grid { display:grid; grid-template-columns:auto auto; gap:3px 14px; justify-content:end; font-size:11px; text-align:right; }' +
-        '.meta-lbl { color:#64748b; font-weight:600; }' +
-        '.meta-val { color:#0f172a; font-weight:700; font-variant-numeric:tabular-nums; }' +
-        '.kpi-strip { display:grid; grid-template-columns:repeat(3, 1fr); gap:12px; margin-bottom:18px; }' +
-        '.kpi-box { border:1px solid #e2e8f0; border-radius:8px; padding:12px 14px; background:#f8fafc; }' +
-        '.kpi-box.due-box { background:#fef2f2; border-color:#fecaca; }' +
-        '.kpi-lbl { font-size:9.5px; text-transform:uppercase; letter-spacing:0.06em; color:#64748b; font-weight:700; margin-bottom:4px; }' +
-        '.kpi-val { font-size:20px; font-weight:800; color:#0f172a; font-variant-numeric:tabular-nums; }' +
-        '.kpi-sub { font-size:10.5px; color:#64748b; margin-top:2px; }' +
-        '.bill-card { border:1px solid #e2e8f0; border-radius:8px; padding:12px 16px; margin-bottom:18px; background:#fff; }' +
-        '.sec-head { font-size:10px; text-transform:uppercase; letter-spacing:0.08em; color:#b91c1c; font-weight:800; margin:0 0 8px; }' +
-        '.bill-lines { display:grid; grid-template-columns:125px 1fr; gap:4px 12px; font-size:11.5px; }' +
-        '.bill-k { color:#64748b; font-weight:600; }' +
-        '.bill-v { color:#0f172a; font-weight:600; }' +
-        'table.inv-tbl { width:100%; border-collapse:collapse; margin-bottom:12px; font-size:11.5px; }' +
-        'table.inv-tbl th { background:#1e293b; color:#fff; padding:8px 10px; font-size:10px; text-transform:uppercase; letter-spacing:0.04em; text-align:left; }' +
-        'table.inv-tbl th.num, table.inv-tbl td.num { text-align:right; }' +
-        'table.inv-tbl th.cen, table.inv-tbl td.cen { text-align:center; }' +
-        'table.inv-tbl td { padding:9px 10px; border-bottom:1px solid #e2e8f0; }' +
-        'tr.credit-row td { background:#fff7ed; color:#9a3412; }' +
-        'td.credit-val { color:#b91c1c; font-weight:700; }' +
-        '.totals-box { width:310px; margin-left:auto; margin-bottom:22px; border:1px solid #e2e8f0; border-radius:8px; overflow:hidden; }' +
-        '.tot-row { display:flex; justify-content:space-between; padding:8px 14px; font-size:12px; border-bottom:1px solid #e2e8f0; }' +
-        '.tot-row.grand { background:#b91c1c; color:#fff; font-weight:800; font-size:14px; border-bottom:none; }' +
-        '.remit-card { border:1px solid #cbd5e1; border-radius:8px; padding:14px 16px; background:#f8fafc; font-size:11px; }' +
-        '.remit-grid { display:grid; grid-template-columns:130px 1fr; gap:4px 12px; }' +
-        '.remit-note { margin-top:10px; padding-top:8px; border-top:1px dashed #cbd5e1; color:#475569; font-weight:600; }' +
+        '.sender-block { margin-bottom:14px; }' +
+        '.sender-name { font-size:12px; font-weight:700; color:#1b365d; letter-spacing:0.02em; margin:0 0 2px; }' +
+        '.sender-line { font-size:10.5px; color:#64748b; line-height:1.35; }' +
+        '.sec-title { font-size:11px; font-weight:700; color:#1b365d; letter-spacing:0.02em; text-transform:uppercase; margin:0 0 4px; }' +
+        '.inv-top-row { display:grid; grid-template-columns:1.1fr 0.9fr 1.55fr; gap:16px; align-items:start; margin-bottom:14px; }' +
+        '.kv-grid { display:grid; grid-template-columns:138px 1fr; gap:2px 10px; align-items:baseline; }' +
+        '.kv-mid { display:grid; grid-template-columns:138px 1fr; gap:2px 10px; align-items:baseline; }' +
+        '.kv-bill { display:grid; grid-template-columns:138px 1fr; gap:2px 10px; align-items:baseline; margin-bottom:16px; }' +
+        '.kv-remit { display:grid; grid-template-columns:195px 1fr; gap:2px 12px; align-items:baseline; margin-bottom:18px; }' +
+        '.kv-lbl { text-align:right; font-weight:700; color:#1f2937; font-size:10.5px; }' +
+        '.kv-val { text-align:left; color:#111827; font-size:10.5px; }' +
+        '.kpi-panel { border:1px solid #cbd5e1; background:#f4f7fb; display:grid; grid-template-columns:1.1fr 0.95fr 1fr; }' +
+        '.kpi-cell { padding:4px 8px; text-align:center; }' +
+        '.kpi-head { font-size:10px; font-weight:700; color:#1b365d; margin-bottom:2px; }' +
+        '.kpi-num { font-size:12px; font-weight:700; color:#111827; margin-bottom:2px; font-variant-numeric:tabular-nums; }' +
+        '.kpi-sub { font-size:9.5px; font-style:italic; color:#64748b; }' +
+        'table.staff-tbl { width:100%; border-collapse:collapse; margin-bottom:12px; font-size:10.5px; border-bottom:1.5px solid #1b365d; }' +
+        'table.staff-tbl th { background:#1b365d; color:#fff; padding:4px 8px; font-size:10px; font-weight:700; text-align:center; }' +
+        'table.staff-tbl th:first-child { text-align:left; width:34%; }' +
+        'table.staff-tbl td { padding:4px 8px; border-bottom:1px solid #cbd5e1; color:#111827; }' +
+        '.cen { text-align:center; }' +
+        '.num { text-align:right; }' +
+        '.amt-cell { width:17%; }' +
+        '.acct { display:flex; justify-content:space-between; align-items:center; width:100%; font-variant-numeric:tabular-nums; }' +
+        '.totals-row-wrap { display:grid; grid-template-columns:1fr 30%; align-items:start; margin-bottom:16px; }' +
+        'table.totals-tbl { width:100%; border-collapse:collapse; font-size:10.5px; border:1px solid #cbd5e1; }' +
+        'table.totals-tbl td { padding:4px 8px; border-bottom:1px solid #e2e8f0; }' +
+        'table.totals-tbl td.t-lbl { text-align:right; width:44%; font-weight:700; color:#334155; }' +
+        'table.totals-tbl tr.tax-row td.t-lbl { font-weight:400; color:#475569; }' +
+        'table.totals-tbl tr.grand-row td { background:#1b365d; color:#fff; font-weight:700; border-bottom:none; }' +
+        'table.totals-tbl tr.grand-row td.t-lbl { color:#fff; }' +
+        '.notes-bar { border-top:1px solid #cbd5e1; border-bottom:1px solid #cbd5e1; border-left:2px solid #64748b; background:#f8fafc; padding:4px 8px; font-size:10px; font-style:italic; color:#475569; }' +
+        '.notes-bar strong { font-style:normal; color:#334155; }' +
         '.tabular { font-variant-numeric:tabular-nums; }' +
-        '.recon-hidden { display:block; }' +
+        'body.hide-recon .page-break { display:none; }' +
         '@media print { body{background:#fff;padding:0;} .toolbar{display:none!important;} .page-sheet{box-shadow:none;padding:0;margin:0;max-width:none;} body.hide-recon .page-break{display:none!important;} }' +
-      '</style></head><body>' +
+      '</style></head><body class="hide-recon">' +
       '<div class="toolbar">' +
-        '<div><strong>SOLARI STAFFING ERP · Client Invoice (' + esc(meta.invoiceNumber) + ')</strong></div>' +
-        '<div style="display:flex;gap:8px;align-items:center;">' +
-          '<label style="font-size:12px;display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" checked onchange="document.body.classList.toggle(\'hide-recon\', !this.checked)" /> Include Actual &amp; Credit Reconciliation Page</label>' +
+        '<div><strong>SOLARI STAFFING ERP · Invoice ' + esc(meta.invoiceNumber) + ' (' + esc(invData.monthLabel) + ')</strong></div>' +
+        '<div style="display:flex;gap:10px;align-items:center;">' +
+          '<label style="font-size:12px;display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" onchange="document.body.classList.toggle(\'hide-recon\', !this.checked)" /> Include Reconciliation Appendix (Page 2)</label>' +
           '<button class="btn btn-primary" onclick="window.print()">Print / Save Formal PDF</button>' +
           '<button class="btn" onclick="window.close()">Close</button>' +
         '</div>' +
       '</div>' +
 
       '<div class="page-sheet">' +
-        '<div class="top-header">' +
-          '<div>' +
-            '<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;"><img src="' + esc(logoUrl) + '" alt="Solari" style="height:36px;width:auto;object-fit:contain;" /><div class="brand-title">SOLARI STAFFING</div></div>' +
-            '<div class="brand-sub">Philippines<br/>5000<br/>daryl@solaristaffing.com</div>' +
-          '</div>' +
-          '<div class="inv-right">' +
-            '<div class="inv-badge">INVOICE</div>' +
-            '<div class="meta-grid">' +
-              '<span class="meta-lbl">Invoice Number</span><span class="meta-val">' + esc(meta.invoiceNumber) + '</span>' +
-              '<span class="meta-lbl">Invoice Date</span><span class="meta-val">' + esc(invDateSlash) + '</span>' +
-              '<span class="meta-lbl">Billing Period</span><span class="meta-val">' + esc(billingPeriodStr) + '</span>' +
-              '<span class="meta-lbl">Payment Due Date</span><span class="meta-val">' + esc(dueDateSlash) + '</span>' +
-              '<span class="meta-lbl">Terms</span><span class="meta-val">' + esc(meta.terms || 'Net 30') + '</span>' +
-            '</div>' +
-          '</div>' +
+        '<div class="sender-block">' +
+          '<div class="sender-name">SOLARI STAFFING</div>' +
+          '<div class="sender-line">Philippines<br/>5000<br/>daryl@solaristaffing.com</div>' +
         '</div>' +
 
-        '<div class="kpi-strip">' +
-          '<div class="kpi-box"><div class="kpi-lbl">Total Billable Hours</div><div class="kpi-val tabular">' + esc(netHrsRounded) + '</div><div class="kpi-sub tabular">Reg: ' + esc(netRegStr) + 'h | OT: 0h</div></div>' +
-          '<div class="kpi-box"><div class="kpi-lbl">Active Placements</div><div class="kpi-val tabular">' + esc(invData.totalActivePlacements) + '</div><div class="kpi-sub">Assigned Personnel</div></div>' +
-          '<div class="kpi-box due-box"><div class="kpi-lbl">Total Amount Due</div><div class="kpi-val tabular" style="color:#b91c1c;">' + esc(fmtMoney(invData.totalAdvanceInvoiceUsd)) + '</div><div class="kpi-sub tabular">Due ' + esc(meta.paymentDueDate) + '</div></div>' +
-        '</div>' +
-
-        '<div class="bill-card">' +
-          '<div class="sec-head">Bill To</div>' +
-          '<div class="bill-lines">' +
-            '<span class="bill-k">Client Company</span><span class="bill-v">' + esc(meta.billToCompany || clientName) + '</span>' +
-            '<span class="bill-k">Attention</span><span class="bill-v">' + esc(meta.attention) + '</span>' +
-            '<span class="bill-k">Address</span><span class="bill-v">' + esc(meta.address) + '</span>' +
-            '<span class="bill-k">Email</span><span class="bill-v">' + esc(meta.billingEmail || '—') + '</span>' +
+        '<div class="sec-title">INVOICE</div>' +
+        '<div class="inv-top-row">' +
+          '<div class="kv-grid">' +
+            '<span class="kv-lbl">Invoice Number:</span><span class="kv-val tabular">' + esc(meta.invoiceNumber) + '</span>' +
+            '<span class="kv-lbl">Invoice Date:</span><span class="kv-val tabular">' + esc(invDateSlash) + '</span>' +
+            '<span class="kv-lbl">Billing Period:</span><span class="kv-val tabular">' + esc(billingPeriodStr) + '</span>' +
+          '</div>' +
+          '<div class="kv-mid">' +
+            '<span class="kv-lbl">Payment Due Date:</span><span class="kv-val tabular">' + esc(dueDateSlash) + '</span>' +
+          '</div>' +
+          '<div class="kpi-panel">' +
+            '<div class="kpi-cell"><div class="kpi-head">Total Billable Hours</div><div class="kpi-num">' + esc(netHrsRounded) + '</div><div class="kpi-sub">Reg: ' + esc(netRegStr) + 'h | OT: 0h</div></div>' +
+            '<div class="kpi-cell"><div class="kpi-head">Active Placements</div><div class="kpi-num">' + esc(invData.totalActivePlacements) + '</div><div class="kpi-sub">Assigned Personnel</div></div>' +
+            '<div class="kpi-cell"><div class="kpi-head">Total Amount Due</div><div class="kpi-num"><div class="acct"><span>$</span><strong>' + esc(totalAmtStr) + '</strong></div></div><div class="kpi-sub">Due ' + esc(meta.paymentDueDate) + '</div></div>' +
           '</div>' +
         '</div>' +
 
-        '<div class="sec-head">Staffing Breakdown</div>' +
-        '<table class="inv-tbl">' +
-          '<thead><tr><th>Service Description</th><th class="cen">Assigned (FTE)</th><th class="num">Regular Hours</th><th class="num">OT Hours</th><th class="num">Hourly Rate</th><th class="num">Total Amount</th></tr></thead>' +
+        '<div class="sec-title">BILL TO:</div>' +
+        '<div class="kv-bill">' +
+          '<span class="kv-lbl">Client Company:</span><span class="kv-val">' + esc(meta.billToCompany || clientName) + '</span>' +
+          '<span class="kv-lbl">Attention:</span><span class="kv-val">' + esc(meta.attention) + '</span>' +
+          '<span class="kv-lbl">Address:</span><span class="kv-val">' + esc(meta.address) + '</span>' +
+          '<span class="kv-lbl">Email:</span><span class="kv-val">' + esc(meta.billingEmail || '—') + '</span>' +
+        '</div>' +
+
+        '<div class="sec-title">STAFFING BREAKDOWN</div>' +
+        '<table class="staff-tbl">' +
+          '<thead><tr><th>Project/Dept</th><th>FTE</th><th>Regular Hours</th><th>Overtime Hours</th><th>Rate</th><th>Total</th></tr></thead>' +
           '<tbody>' + (staffRowsHtml || '<tr><td colspan="6">No staffing lines configured.</td></tr>') + creditRowHtml + '</tbody>' +
         '</table>' +
 
-        '<div class="totals-box">' +
-          '<div class="tot-row"><span>Subtotal</span><strong class="tabular">' + esc(fmtMoney(invData.totalAdvanceInvoiceUsd)) + '</strong></div>' +
-          '<div class="tot-row grand"><span>Total Amount Due (USD)</span><span class="tabular">' + esc(fmtMoney(invData.totalAdvanceInvoiceUsd)) + '</span></div>' +
+        '<div class="totals-row-wrap">' +
+          '<div class="sec-title" style="padding-top:2px;">TOTALS &amp; SUMMARY</div>' +
+          '<table class="totals-tbl">' +
+            '<tbody>' +
+              '<tr><td class="t-lbl">Subtotal:</td><td><div class="acct"><span>$</span><strong>' + esc(totalAmtStr) + '</strong></div></td></tr>' +
+              '<tr class="tax-row"><td class="t-lbl">Tax / Surcharge:</td><td><div class="acct"><span>$</span><span>-</span></div></td></tr>' +
+              '<tr class="grand-row"><td class="t-lbl">Total Due:</td><td><div class="acct"><span>$</span><strong>' + esc(totalAmtStr) + '</strong></div></td></tr>' +
+            '</tbody>' +
+          '</table>' +
         '</div>' +
 
-        '<div class="remit-card">' +
-          '<div class="sec-head">Remittance &amp; Bank Details</div>' +
-          '<div class="remit-grid">' +
-            '<span class="bill-k">Beneficiary</span><span class="bill-v">' + esc(rem.beneficiary || 'SOLARI CALL CENTER MANAGEMENT SERVICES') + '</span>' +
-            '<span class="bill-k">Bank</span><span class="bill-v">' + esc(rem.bank || 'Wise US Inc, 108 W 13th St, Wilmington, DE, 19801, United States') + '</span>' +
-            '<span class="bill-k">Account</span><span class="bill-v tabular">' + esc(rem.account || '696207549721961') + '</span>' +
-            '<span class="bill-k">Routing / ACH</span><span class="bill-v tabular">' + esc(rem.routing || '84009519') + '</span>' +
-            '<span class="bill-k">SWIFT / BIC</span><span class="bill-v tabular">' + esc(rem.swift || 'TRWIUS35XXX') + '</span>' +
-            '<span class="bill-k">Payment Memo</span><span class="bill-v tabular">' + esc(meta.invoiceNumber) + '</span>' +
-          '</div>' +
-          '<div class="remit-note">Please send payment confirmations to ' + esc(rem.confirmEmail || 'daryl@solaristaffing.com') + '</div>' +
+        '<div class="sec-title">REMITTANCE &amp; BANK DETAILS</div>' +
+        '<div class="kv-remit">' +
+          '<span class="kv-lbl">Beneficiary Name:</span><span class="kv-val">' + esc(rem.beneficiary || 'SOLARI CALL CENTER MANAGEMENT SERVICES') + '</span>' +
+          '<span class="kv-lbl">Bank Address:</span><span class="kv-val">' + esc(rem.bank || 'Wise US Inc, 108 W 13th St, Wilmington, DE, 19801, United States') + '</span>' +
+          '<span class="kv-lbl">Account Number:</span><span class="kv-val tabular">' + esc(rem.account || '696207549721961') + '</span>' +
+          '<span class="kv-lbl">Routing / ABA (ACH):</span><span class="kv-val tabular">' + esc(rem.routingAch || rem.routing || '84009519') + '</span>' +
+          '<span class="kv-lbl">Routing / ABA (Wire):</span><span class="kv-val tabular">' + esc(rem.routingWire || rem.routing || '84009519') + '</span>' +
+          '<span class="kv-lbl">SWIFT / BIC:</span><span class="kv-val tabular">' + esc(rem.swift || 'TRWIUS35XXX') + '</span>' +
+          '<span class="kv-lbl">Payment Memo / Reference:</span><span class="kv-val tabular">' + esc(meta.invoiceNumber) + '</span>' +
         '</div>' +
+
+        '<div class="notes-bar"><strong>Notes / Remittance Instructions:</strong> Please send payment confirmations to ' + esc(rem.confirmEmail || 'daryl@solaristaffing.com') + '</div>' +
       '</div>' +
 
       '<div class="page-sheet page-break">' +
-        '<div class="sec-head" style="font-size:12px;">Advance Projection vs. Actual Hours &amp; Credit Reconciliation (' + esc(invData.monthLabel) + ')</div>' +
-        '<div class="kpi-strip">' +
-          '<div class="kpi-box"><div class="kpi-lbl">Invoiced Projected Hours</div><div class="kpi-val tabular">' + invData.invoicedProjectedHours.toFixed(1) + 'h</div><div class="kpi-sub">Month-ahead @ 40h/agent/wk</div></div>' +
-          '<div class="kpi-box"><div class="kpi-lbl">Actual Hours Logged</div><div class="kpi-val tabular">' + invData.totalActualHours.toFixed(2) + 'h</div><div class="kpi-sub">Holidays in Period: ' + invData.holidaysInMonth.length + '</div></div>' +
-          '<div class="kpi-box due-box"><div class="kpi-lbl">Credit Reflected for Next Billing (' + esc(invData.nextMonthKey) + ')</div><div class="kpi-val tabular" style="color:#b91c1c;">' + invData.creditForNextBillingHours.toFixed(2) + 'h</div><div class="kpi-sub">Credit Value: ' + esc(fmtMoney(invData.creditForNextBillingUsd)) + '</div></div>' +
+        '<div class="sec-title" style="margin-bottom:10px;">Advance Projection vs. Actual Hours &amp; Credit Reconciliation (' + esc(invData.monthLabel) + ' · ' + esc(meta.terms || 'Net 30') + ')</div>' +
+        '<div class="kpi-panel" style="margin-bottom:14px;">' +
+          '<div class="kpi-cell"><div class="kpi-head">Invoiced Projected Hours</div><div class="kpi-num">' + invData.invoicedProjectedHours.toFixed(1) + 'h</div><div class="kpi-sub">Month-ahead @ 40h/agent/wk</div></div>' +
+          '<div class="kpi-cell"><div class="kpi-head">Actual Hours Logged</div><div class="kpi-num">' + invData.totalActualHours.toFixed(2) + 'h</div><div class="kpi-sub">Holidays in Period: ' + invData.holidaysInMonth.length + '</div></div>' +
+          '<div class="kpi-cell"><div class="kpi-head">Credit Reflected for Next Billing (' + esc(invData.nextMonthKey) + ')</div><div class="kpi-num">' + invData.creditForNextBillingHours.toFixed(2) + 'h</div><div class="kpi-sub">Credit Value: $' + esc(fmtAcctAmt(invData.creditForNextBillingUsd)) + '</div></div>' +
         '</div>' +
         (pivotRows
-          ? '<div class="sec-head">Actual Timesheet Hours per Workflow</div>' +
-            '<table class="inv-tbl"><thead><tr><th>Workflow</th>' + invData.weeks.map(function (w) { return '<th class="num">' + esc(w) + '</th>'; }).join('') + '<th class="num">Authorized Hrs</th><th class="num">Actual USD</th></tr></thead><tbody>' + pivotRows + '</tbody></table>'
-          : '<div style="padding:12px;border:1px solid #e2e8f0;border-radius:8px;color:#64748b;">Actual timesheet hours for ' + esc(invData.monthLabel) + ' will auto-reconcile here once timesheets close; any US holiday / absence variance automatically deducts from the ' + esc(invData.nextMonthKey) + ' advance invoice.</div>') +
+          ? '<table class="staff-tbl"><thead><tr><th>Workflow</th>' + invData.weeks.map(function (w) { return '<th class="num">' + esc(w) + '</th>'; }).join('') + '<th class="num">Authorized Hrs</th><th class="num">Actual USD</th></tr></thead><tbody>' + pivotRows + '</tbody></table>'
+          : '<div style="padding:10px;border:1px solid #cbd5e1;color:#475569;">Actual timesheet hours for ' + esc(invData.monthLabel) + ' will auto-reconcile here once timesheets close; any US holiday / absence variance automatically deducts from the ' + esc(invData.nextMonthKey) + ' advance invoice.</div>') +
       '</div>' +
       '</body></html>';
   }
@@ -5723,8 +5724,13 @@
         statusBanner = '<div style="padding:10px 12px; border-radius:8px; background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; font-size:12.5px;"><strong>Email Sent Automatically!</strong> Delivered directly via <strong>' + escE(dispatchRes.provider || 'Google Workspace / Email Bridge') + '</strong> to ' + escE(sentTo.join(', ')) + ' (no recipient verification required).</div>';
       } else {
         statusBanner = '<div style="padding:10px 12px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:12.5px;">' +
-          '<strong>Automatic EOD Mailer Needs Upgrade:</strong> ' + escE((dispatchRes && dispatchRes.error) || 'Automatic zero-verification email transport is not active yet.') +
-          '<div style="margin-top:4px; font-size:11.5px;">Recipients are NEVER asked to verify. Redeploy the updated Apps Script (.gs) on your Google Workspace Bridge (or configure an API key on the Worker) for automatic background sending, or click <strong>Open in Mail App</strong> / <strong>Print Client PDF</strong> now.</div>' +
+          '<strong>Dedicated EOD Mailer Project Required:</strong> ' + escE((dispatchRes && dispatchRes.error) || 'Configure a separate Google Apps Script EOD Mailer project signed in as jp@solaristaffing.com.') +
+          '<div style="margin-top:6px; font-size:11.5px; line-height:1.45;">' +
+            '<strong>Separate Project Setup (2 mins):</strong> ' +
+            '1) Sign into <strong>jp@solaristaffing.com</strong> and open <code>https://script.new</code> &nbsp;·&nbsp; ' +
+            '2) Click <strong>Copy Dedicated Reporting Mailer (.gs)</strong>, paste, and deploy as Web App (Anyone) &nbsp;·&nbsp; ' +
+            '3) Paste the new <code>/exec</code> URL below (must be separate from the Contractor Agreement Bridge).' +
+          '</div>' +
         '</div>';
       }
     }
@@ -5733,7 +5739,7 @@
       '<div style="display:flex; flex-direction:column; gap:12px;">' +
         statusBanner +
         '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
-          '<div style="font-size:12px;"><strong>Recipients:</strong> ' + escE(eod.recipients.join(', ')) + '</div>' +
+          '<div style="font-size:12px;"><strong>Sender:</strong> ' + escE(cfg.senderEmail || 'jp@solaristaffing.com') + ' &nbsp;·&nbsp; <strong>Recipients:</strong> ' + escE(eod.recipients.join(', ')) + '</div>' +
           '<div style="display:flex; gap:6px; align-items:center;">' +
             '<button type="button" class="btn btn-secondary btn-xs" id="eod-toggle-preview-mode">View Plain Text</button>' +
             '<button type="button" class="btn btn-secondary btn-xs" id="eod-print-pdf">&#128424; Print Client PDF</button>' +
@@ -5745,15 +5751,15 @@
           '<div style="display:flex; gap:12px; flex-wrap:wrap;">' +
             '<label class="checkbox-pill"><input id="eod-cfg-enabled" type="checkbox"' + (cfg.enabled ? ' checked' : '') + ' /><span>Enable Auto-EOD Report</span></label>' +
             '<label class="checkbox-pill"><input id="eod-cfg-clockout" type="checkbox"' + (cfg.sendOnClockOut ? ' checked' : '') + ' /><span>Auto-Send when Jeneza Clocks Out</span></label>' +
-            '<label class="checkbox-pill"><input id="eod-cfg-use-contract-hook" type="checkbox"' + (cfg.useContractBridge ? ' checked' : '') + ' /><span>Reuse Contract Google Bridge URL</span></label>' +
           '</div>' +
-          '<div class="grid-2">' +
+          '<div class="grid-3">' +
+            '<div class="form-group"><label class="form-label" for="eod-cfg-sender">Dedicated Sender Email</label><input id="eod-cfg-sender" class="input" type="email" value="' + escE(cfg.senderEmail || 'jp@solaristaffing.com') + '" required /></div>' +
             '<div class="form-group"><label class="form-label" for="eod-cfg-recipients">Recipients (comma-separated)</label><input id="eod-cfg-recipients" class="input" type="text" value="' + escE((cfg.recipients || []).join(', ')) + '" required /></div>' +
             '<div class="form-group"><label class="form-label" for="eod-cfg-hour">Daily Auto-Send Hour (0-23 · ' + escE(cfg.timezone || 'America/New_York') + ')</label><input id="eod-cfg-hour" class="input tabular" type="number" min="0" max="23" value="' + escE(cfg.sendHour !== undefined ? cfg.sendHour : 17) + '" /></div>' +
           '</div>' +
-          '<div class="form-group"><label class="form-label" for="eod-cfg-webhook">Google Apps Script EOD Mailer URL (optional override)</label><input id="eod-cfg-webhook" class="input" type="url" placeholder="https://script.google.com/macros/s/.../exec" value="' + escE(cfg.eodEmailWebhookUrl || '') + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="eod-cfg-webhook">Dedicated Google Apps Script Reporting Mailer URL (Separate Project — Not Contract Bridge)</label><input id="eod-cfg-webhook" class="input" type="url" placeholder="https://script.google.com/macros/s/.../exec (from jp@solaristaffing.com script.new)" value="' + escE(cfg.eodEmailWebhookUrl || '') + '" /></div>' +
           '<div class="modal-actions">' +
-            '<button type="button" class="btn btn-secondary btn-xs" id="eod-copy-gs">Copy Updated Apps Script (.gs)</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" id="eod-copy-gs">Copy Dedicated Reporting Mailer (.gs)</button>' +
             '<a class="btn btn-secondary btn-xs" href="' + escE(mailtoHref) + '">&#9993; Open in Mail App</a>' +
             '<button type="submit" class="btn btn-secondary btn-xs">Save EOD Settings</button>' +
             '<button type="button" class="btn btn-primary btn-xs" id="eod-send-modal-btn">&#128231; Send EOD Email Now</button>' +
@@ -5783,37 +5789,43 @@
       });
     }
     document.getElementById('eod-copy-gs').addEventListener('click', function () {
-      fetch('scripts/google-workspace-contract-bridge.gs').then(function (r) { return r.text(); }).then(function (txt) {
+      fetch('scripts/google-workspace-eod-mailer.gs').then(function (r) { return r.text(); }).then(function (txt) {
         if (navigator.clipboard && navigator.clipboard.writeText) {
-          return navigator.clipboard.writeText(txt).then(function () { Solari.UI.showToast('Copied updated Apps Script (.gs) with EOD mailer support!'); });
+          return navigator.clipboard.writeText(txt).then(function () { Solari.UI.showToast('Copied Dedicated Reporting EOD Mailer (.gs) — deploy as a separate project under jp@solaristaffing.com!'); });
         }
-        global.open('scripts/google-workspace-contract-bridge.gs', '_blank');
-      }).catch(function () { global.open('scripts/google-workspace-contract-bridge.gs', '_blank'); });
+        global.open('scripts/google-workspace-eod-mailer.gs', '_blank');
+      }).catch(function () { global.open('scripts/google-workspace-eod-mailer.gs', '_blank'); });
     });
-    document.getElementById('form-eod-cfg').addEventListener('submit', function (ev) {
-      ev.preventDefault();
-      Solari.Store.setEodReportConfig({
+    var saveEodFormFromInputs = function () {
+      var enteredHook = document.getElementById('eod-cfg-webhook').value.trim();
+      var contractHook = String((Solari.Store.getState().integrations && Solari.Store.getState().integrations.googleContractWebhookUrl) || '').trim();
+      if (contractHook && enteredHook && enteredHook === contractHook) {
+        Solari.UI.showToast('Blocked: paste the NEW separate Reporting Mailer URL, not the Contractor Agreement Bridge URL.');
+        return { ok: false, blocked: true };
+      }
+      var resCfg = Solari.Store.setEodReportConfig({
         enabled: Boolean(document.getElementById('eod-cfg-enabled').checked),
         sendOnClockOut: Boolean(document.getElementById('eod-cfg-clockout').checked),
-        useContractBridge: Boolean(document.getElementById('eod-cfg-use-contract-hook').checked),
+        useContractBridge: false,
+        senderEmail: document.getElementById('eod-cfg-sender').value.trim() || 'jp@solaristaffing.com',
         recipients: document.getElementById('eod-cfg-recipients').value,
         sendHour: Number(document.getElementById('eod-cfg-hour').value),
-        eodEmailWebhookUrl: document.getElementById('eod-cfg-webhook').value.trim()
+        eodEmailWebhookUrl: enteredHook
       });
-      Solari.UI.showToast('Saved EOD auto-email configuration.');
+      return { ok: !(resCfg && resCfg.rejectedContractBridgeUrl), cfg: resCfg };
+    };
+    document.getElementById('form-eod-cfg').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var sv = saveEodFormFromInputs();
+      if (!sv.ok) return;
+      Solari.UI.showToast('Saved dedicated EOD auto-email configuration (' + (sv.cfg.senderEmail || 'jp@solaristaffing.com') + ').');
       openEodEmailModal(null);
     });
     document.getElementById('eod-send-modal-btn').addEventListener('click', function () {
-      Solari.Store.setEodReportConfig({
-        enabled: Boolean(document.getElementById('eod-cfg-enabled').checked),
-        sendOnClockOut: Boolean(document.getElementById('eod-cfg-clockout').checked),
-        useContractBridge: Boolean(document.getElementById('eod-cfg-use-contract-hook').checked),
-        recipients: document.getElementById('eod-cfg-recipients').value,
-        sendHour: Number(document.getElementById('eod-cfg-hour').value),
-        eodEmailWebhookUrl: document.getElementById('eod-cfg-webhook').value.trim()
-      });
+      var sv = saveEodFormFromInputs();
+      if (!sv.ok) return;
       var latestEod = Solari.Views.Reporting.buildEodReport(Solari.Store.getState());
-      Solari.UI.showToast('Sending EOD Report...');
+      Solari.UI.showToast('Sending EOD Report from ' + (sv.cfg.senderEmail || 'jp@solaristaffing.com') + '...');
       Solari.Store.sendEodReportEmail(Object.assign({}, latestEod, { trigger: 'manual' })).then(function (resSend) {
         openEodEmailModal(resSend);
       });

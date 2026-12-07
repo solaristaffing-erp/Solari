@@ -1609,7 +1609,15 @@
       Solari.UI.closeModal();
       if (Solari.PopupBridge && Solari.PopupBridge.close) Solari.PopupBridge.close();
 
-      var eodBridgeDefaultOk = Boolean(Solari.Store.getEodReportConfig().useContractBridge === true);
+      Solari.Store.setIntegrationConfig('googleContractWebhookUrl', 'https://script.google.com/macros/s/CONTRACT-ONLY-TEST/exec');
+      var blockedReuseRes = Solari.Store.setEodReportConfig({ eodEmailWebhookUrl: 'https://script.google.com/macros/s/CONTRACT-ONLY-TEST/exec' });
+      var eodCfgNow = Solari.Store.getEodReportConfig();
+      var eodIsolatedOk = Boolean(
+        eodCfgNow.senderEmail === 'jp@solaristaffing.com' &&
+        eodCfgNow.useContractBridge === false &&
+        blockedReuseRes && blockedReuseRes.rejectedContractBridgeUrl === true &&
+        eodCfgNow.eodEmailWebhookUrl === ''
+      );
 
       var decInv = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), '2026-12', 'iPermit');
       var decHtml = Solari.App.buildBillablesInvoiceHtml ? Solari.App.buildBillablesInvoiceHtml('2026-12', 'iPermit') : '';
@@ -1622,8 +1630,23 @@
         Math.abs(decInv.netBilledHours - 1748.5) < 0.01 &&
         Math.abs(decInv.totalAdvanceInvoiceUsd - 12239.50) < 0.01 &&
         decInv.invoiceMeta.terms.indexOf('Net 30') !== -1 &&
+        decHtml.indexOf('size: letter landscape') !== -1 &&
+        decHtml.indexOf('Project/Dept') !== -1 &&
+        decHtml.indexOf('Overtime Hours') !== -1 &&
+        decHtml.indexOf('TOTALS &amp; SUMMARY') !== -1 &&
+        decHtml.indexOf('Tax / Surcharge:') !== -1 &&
+        decHtml.indexOf('Total Due:') !== -1 &&
+        decHtml.indexOf('Beneficiary Name:') !== -1 &&
+        decHtml.indexOf('Bank Address:') !== -1 &&
+        decHtml.indexOf('Account Number:') !== -1 &&
+        decHtml.indexOf('Routing / ABA (ACH):') !== -1 &&
+        decHtml.indexOf('Routing / ABA (Wire):') !== -1 &&
+        decHtml.indexOf('SWIFT / BIC:') !== -1 &&
+        decHtml.indexOf('Payment Memo / Reference:') !== -1 &&
+        decHtml.indexOf('Notes / Remittance Instructions:') !== -1 &&
         decHtml.indexOf('IP-0002') !== -1 &&
         decHtml.indexOf('1,749') !== -1 &&
+        decHtml.indexOf('Reg: 1748.5h | OT: 0h') !== -1 &&
         decHtml.indexOf('12,239.50') !== -1 &&
         decHtml.indexOf('(528.50)') !== -1 &&
         decHtml.indexOf('iPermit USA') !== -1 &&
@@ -1659,9 +1682,9 @@
       );
       Solari.Store.setRolePreview(null);
 
-      check('Wave 17 QA (Ops Hub Scroll/Draft Guard, Drill-Down Layering, Auto EOD Bridge & Month-Ahead Net 30 IP-0002 + Credit Carryover) passes',
-        Boolean(hasLedgerScrollHook && jobDraftAfterRender === '9988776' && jobDraftAfterPoll === '9988776' && modalInFrontOfDrilldown && eodBridgeDefaultOk && decIp0002Ok && creditCarryoverOk),
-        'scrollHook=' + hasLedgerScrollHook + ',draft=' + jobDraftAfterPoll + ',modalZ=' + mbZ + '>ddZ=' + ddZ + ',open=' + modalInFrontOfDrilldown + ',eodBridge=' + eodBridgeDefaultOk + ',ip0002=' + decIp0002Ok + ',carryover=' + creditCarryoverOk);
+      check('Wave 17 QA (Ops Hub Scroll/Draft Guard, Drill-Down Layering, Decoupled EOD jp@solaristaffing.com & Month-Ahead Net 30 IP-0002 + Credit Carryover) passes',
+        Boolean(hasLedgerScrollHook && jobDraftAfterRender === '9988776' && jobDraftAfterPoll === '9988776' && modalInFrontOfDrilldown && eodIsolatedOk && decIp0002Ok && creditCarryoverOk),
+        'scrollHook=' + hasLedgerScrollHook + ',draft=' + jobDraftAfterPoll + ',modalZ=' + mbZ + '>ddZ=' + ddZ + ',open=' + modalInFrontOfDrilldown + ',eodIsolated=' + eodIsolatedOk + ',ip0002=' + decIp0002Ok + ',carryover=' + creditCarryoverOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

@@ -234,6 +234,8 @@
           bank: 'Wise US Inc, 108 W 13th St, Wilmington, DE, 19801, United States',
           account: '696207549721961',
           routing: '84009519',
+          routingAch: '84009519',
+          routingWire: '84009519',
           swift: 'TRWIUS35XXX',
           confirmEmail: 'daryl@solaristaffing.com'
         }
@@ -245,8 +247,14 @@
     var rawEod = (parsed.integrations.eodReportConfig && typeof parsed.integrations.eodReportConfig === 'object')
       ? parsed.integrations.eodReportConfig
       : {};
+    var contractBridgeUrlNorm = String(parsed.integrations.googleContractWebhookUrl || '').trim();
+    var rawEodHookNorm = String(rawEod.eodEmailWebhookUrl || '').trim();
+    if (contractBridgeUrlNorm && rawEodHookNorm === contractBridgeUrlNorm) {
+      rawEodHookNorm = '';
+    }
     parsed.integrations.eodReportConfig = {
       enabled: rawEod.enabled !== false,
+      senderEmail: String(rawEod.senderEmail || 'jp@solaristaffing.com').trim() || 'jp@solaristaffing.com',
       recipients: Array.isArray(rawEod.recipients) && rawEod.recipients.length
         ? rawEod.recipients.slice()
         : ['jp@solaristaffing.com', 'jgallego@ipermitusa.com'],
@@ -254,8 +262,8 @@
       sendHour: rawEod.sendHour !== undefined ? Number(rawEod.sendHour) : 17,
       timezone: String(rawEod.timezone || 'America/New_York').trim() || 'America/New_York',
       sendOnClockOut: rawEod.sendOnClockOut !== false,
-      eodEmailWebhookUrl: String(rawEod.eodEmailWebhookUrl || '').trim(),
-      useContractBridge: rawEod.useContractBridge !== false,
+      eodEmailWebhookUrl: rawEodHookNorm,
+      useContractBridge: false,
       lastSentDateKey: String(rawEod.lastSentDateKey || '')
     };
     parsed.customClients = (parsed.customClients || []).filter(function (c) {
@@ -3489,13 +3497,14 @@
     var s = getState();
     return (s.integrations && s.integrations.eodReportConfig) || {
       enabled: true,
+      senderEmail: 'jp@solaristaffing.com',
       recipients: ['jp@solaristaffing.com', 'jgallego@ipermitusa.com'],
       agentMatch: 'Jeneza',
       sendHour: 17,
       timezone: 'America/New_York',
       sendOnClockOut: true,
       eodEmailWebhookUrl: '',
-      useContractBridge: true,
+      useContractBridge: false,
       lastSentDateKey: ''
     };
   }
@@ -3512,30 +3521,42 @@
       nextRecips = p.recipients.split(/[,;\n]+/).map(function (e) { return e.trim(); }).filter(function (e) { return e.indexOf('@') !== -1; });
     }
     if (!nextRecips.length) nextRecips = ['jp@solaristaffing.com', 'jgallego@ipermitusa.com'];
+    var contractHook = String((s.integrations && s.integrations.googleContractWebhookUrl) || '').trim();
+    var requestedHook = p.eodEmailWebhookUrl !== undefined ? String(p.eodEmailWebhookUrl || '').trim() : prev.eodEmailWebhookUrl;
+    var blockedContractHook = Boolean(contractHook && requestedHook && requestedHook === contractHook);
+    if (blockedContractHook) {
+      requestedHook = (prev.eodEmailWebhookUrl && prev.eodEmailWebhookUrl !== contractHook) ? prev.eodEmailWebhookUrl : '';
+    }
+    var nextSender = p.senderEmail !== undefined ? (String(p.senderEmail || 'jp@solaristaffing.com').trim() || 'jp@solaristaffing.com') : (prev.senderEmail || 'jp@solaristaffing.com');
     s.integrations.eodReportConfig = {
       enabled: p.enabled !== undefined ? Boolean(p.enabled) : prev.enabled,
+      senderEmail: nextSender,
       recipients: nextRecips,
       agentMatch: p.agentMatch !== undefined ? (String(p.agentMatch || 'Jeneza').trim() || 'Jeneza') : prev.agentMatch,
       sendHour: p.sendHour !== undefined ? Math.max(0, Math.min(23, Number(p.sendHour) || 0)) : prev.sendHour,
       timezone: p.timezone !== undefined ? (String(p.timezone || 'America/New_York').trim() || 'America/New_York') : prev.timezone,
       sendOnClockOut: p.sendOnClockOut !== undefined ? Boolean(p.sendOnClockOut) : prev.sendOnClockOut,
-      eodEmailWebhookUrl: p.eodEmailWebhookUrl !== undefined ? String(p.eodEmailWebhookUrl || '').trim() : prev.eodEmailWebhookUrl,
-      useContractBridge: p.useContractBridge !== undefined ? Boolean(p.useContractBridge) : prev.useContractBridge,
+      eodEmailWebhookUrl: requestedHook,
+      useContractBridge: false,
       lastSentDateKey: p.lastSentDateKey !== undefined ? String(p.lastSentDateKey || '') : prev.lastSentDateKey
     };
     emitAction('setEodReportConfig', nextRecips.join(', '));
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
-    return s.integrations.eodReportConfig;
+    return Object.assign({}, s.integrations.eodReportConfig, blockedContractHook ? { rejectedContractBridgeUrl: true } : {});
   }
 
   function sendEodReportEmail(payload) {
     var s = getState();
     var cfg = getEodReportConfig();
+    var contractHook = String((s.integrations && s.integrations.googleContractWebhookUrl) || '').trim();
+    var dedicatedHook = String(cfg.eodEmailWebhookUrl || '').trim();
+    if (contractHook && dedicatedHook === contractHook) dedicatedHook = '';
     var body = Object.assign({
+      senderEmail: cfg.senderEmail || 'jp@solaristaffing.com',
       recipients: cfg.recipients,
-      webhookUrl: cfg.eodEmailWebhookUrl || (cfg.useContractBridge ? (s.integrations && s.integrations.googleContractWebhookUrl) : '') || '',
-      useContractBridge: Boolean(cfg.useContractBridge),
+      webhookUrl: dedicatedHook,
+      useContractBridge: false,
       dateKey: (payload && payload.dateKey) || Solari.Time.getDateKeyInZone(nowMs(), cfg.timezone || 'America/New_York')
     }, payload || {});
     if (!isCloudSyncEnabled() && !global.SOLARI_API_BASE_URL) {
