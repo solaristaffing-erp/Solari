@@ -15,6 +15,8 @@
   var syncPollTimer = null;
   var cfCurrentUser = null;
   var signedOutConfirmTimer = null;
+  var userInitiatedSignOut = false;
+  var lastSignedInProfile = null;
 
   function getAuthProvider() {
     var raw = (global.SOLARI_AUTH_PROVIDER || 'clerk').toString().trim().toLowerCase();
@@ -201,6 +203,8 @@
   function handleSignedInUser(user) {
     var profile = extractClerkProfile(user);
     if (!profile) return;
+    lastSignedInProfile = profile;
+    userInitiatedSignOut = false;
 
     if (!isEmailDomainAllowed(profile.email)) {
       lockAppShell();
@@ -278,6 +282,20 @@
   }
 
   function handleSignedOutState(keySource) {
+    if (lastSignedInProfile && !userInitiatedSignOut && Solari.Store && typeof Solari.Store.reportSentinelAlert === 'function') {
+      var dropped = lastSignedInProfile;
+      lastSignedInProfile = null;
+      Solari.Store.reportSentinelAlert({
+        type: 'auto_sign_out',
+        employeeName: dropped.name || dropped.email || 'Unknown User',
+        employeeEmail: dropped.email || '',
+        clerkUserId: dropped.clerkUserId || '',
+        detail: 'User session was automatically signed out without clicking Sign Out.'
+      });
+    } else {
+      lastSignedInProfile = null;
+    }
+    userInitiatedSignOut = false;
     lastSyncedClerkUserId = null;
     stopCloudSyncPolling();
     if (Solari.UI && typeof Solari.UI.closeModal === 'function') {
@@ -442,6 +460,7 @@
   }
 
   function signOut() {
+    userInitiatedSignOut = true;
     if (getAuthProvider() === 'cloudflare') {
       stopCloudSyncPolling();
       cfCurrentUser = null;

@@ -756,11 +756,42 @@
       '</form>';
   }
 
+  var atsUi = {
+    stageFilter: 'All',
+    search: '',
+    expandedCards: {}
+  };
+
   function renderRecruitment(state) {
     var reqs = state.requisitions || [];
     var cands = state.candidates || [];
     var stages = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired'];
     var canManage = Solari.Store.hasPermission('manage_recruitment') || Solari.Store.hasPermission('add_users') || (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp());
+    var searchQuery = String(atsUi.search || '').trim().toLowerCase();
+    var filteredCands = searchQuery
+      ? cands.filter(function (c) {
+          var req = reqs.find(function (r) { return r.id === c.reqId; });
+          var hay = [c.name, c.email, c.interviewStatus, req ? req.title : '', req ? req.client : ''].join(' ').toLowerCase();
+          return hay.indexOf(searchQuery) !== -1;
+        })
+      : cands;
+    var stageCounts = { All: filteredCands.length };
+    stages.forEach(function (st) {
+      stageCounts[st] = filteredCands.filter(function (c) { return c.stage === st; }).length;
+    });
+    var visibleStages = (atsUi.stageFilter && atsUi.stageFilter !== 'All' && stages.indexOf(atsUi.stageFilter) !== -1)
+      ? [atsUi.stageFilter]
+      : stages;
+    var isSingleStage = visibleStages.length === 1;
+
+    var stageFilterPills = ['All'].concat(stages).map(function (st) {
+      var activePill = (atsUi.stageFilter || 'All') === st;
+      var label = st === 'All' ? 'All Stages' : st;
+      return '<button type="button" class="ats-stage-pill' + (activePill ? ' is-active' : '') + '" data-action="ats-stage-filter" data-stage="' + esc(st) + '">' +
+        '<span>' + esc(label) + '</span>' +
+        '<span class="ats-stage-count tabular">' + (stageCounts[st] || 0) + '</span>' +
+      '</button>';
+    }).join('');
 
     var reqCards = reqs.map(function (r) {
       var count = cands.filter(function (c) { return c.reqId === r.id; }).length;
@@ -790,8 +821,8 @@
       '</div>';
     }).join('');
 
-    var candCols = stages.map(function (stage) {
-      var list = cands.filter(function (c) { return c.stage === stage; });
+    var candCols = visibleStages.map(function (stage) {
+      var list = filteredCands.filter(function (c) { return c.stage === stage; });
       var cardsHtml = list.map(function (c) {
         var req = reqs.find(function (r) { return r.id === c.reqId; });
         var stageOpts = stages.map(function (st) {
@@ -805,68 +836,90 @@
         var examBadge = '<span class="status-pill ' + examCls + '" style="padding:1px 6px; font-size:10px;">Exam: ' + esc(examStatus) + '</span>';
         var showExamControls = canManage && (c.stage === 'Interview' || c.stage === 'Offer' || c.examAttachmentName || examStatus !== 'Not Requested');
         var allReqMet = c.examApprovalStatus === 'Approved' && Boolean(c.contract && c.contract.status === 'Signed');
+        var isExpanded = Boolean(atsUi.expandedCards[c.id]);
 
-        return '<div class="kanban-card">' +
-          '<div style="display:flex; justify-content:space-between; gap:6px;">' +
-            '<strong style="font-size:13px;">' + esc(c.name) + '</strong>' +
-            '<span class="status-pill status-in" style="padding:1px 6px; font-size:10.5px;">' + esc(c.examScore || c.score) + '</span>' +
+        return '<div class="kanban-card ats-card' + (isExpanded ? ' is-expanded' : '') + '">' +
+          '<div class="ats-card-compact">' +
+            '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">' +
+              '<div style="min-width:0;">' +
+                '<strong style="font-size:13px; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + esc(c.name) + '</strong>' +
+                '<div style="font-size:11.5px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + esc(req ? req.title : 'General Pool') + (c.email ? (' · ' + esc(c.email)) : '') + '</div>' +
+              '</div>' +
+              '<span class="status-pill status-in" style="padding:1px 6px; font-size:10.5px; flex-shrink:0;">' + esc(c.examScore || c.score) + '</span>' +
+            '</div>' +
+            '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' +
+              examBadge + ctrBadge +
+              (c.linkedEmployeeId
+                ? '<span class="status-pill status-in" style="padding:1px 6px; font-size:10px;">✓ Account Active</span>'
+                : '') +
+            '</div>' +
+            '<div class="ats-card-quick-row">' +
+              (canManage
+                ? '<select class="select" style="padding:3px 6px; font-size:11.5px; flex:1; min-width:105px;" data-action="ats-move-stage" data-cand-id="' + esc(c.id) + '">' + stageOpts + '</select>'
+                : '') +
+              (c.linkedEmployeeId
+                ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ats-view-linked-emp" data-emp-id="' + esc(c.linkedEmployeeId) + '">Profile →</button>'
+                : '') +
+              '<button type="button" class="btn btn-ghost btn-xs ats-expand-btn" data-action="ats-toggle-card" data-cand-id="' + esc(c.id) + '">' +
+                (isExpanded ? 'Less ▴' : 'Details ▾') +
+              '</button>' +
+            '</div>' +
           '</div>' +
-          '<div style="font-size:11.5px; color:var(--text-muted);">' + esc(req ? req.title : 'General Pool') + '</div>' +
-          '<div style="font-size:11.5px; color:var(--text-secondary);">' + esc(c.interviewStatus) + '</div>' +
-          (c.resumeName ? '<div style="font-size:11px; color:var(--primary); margin-top:2px;">📎 Resume: ' + esc(c.resumeName) + '</div>' : '') +
-          (c.examAttachmentName ? '<div style="font-size:11px; color:var(--emerald); margin-top:2px;">📝 Exam: ' + esc(c.examAttachmentName) + '</div>' : '') +
-          (c.contract && c.contract.googleDocUrl
-            ? '<div style="font-size:11px; margin-top:3px;"><a href="' + esc(c.contract.googleDocUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:var(--primary); text-decoration:underline;">📄 Google Doc ↗</a></div>'
-            : '') +
-          (c.contract && c.contract.signingUrl
-            ? '<div style="font-size:11px; margin-top:2px;"><a href="' + esc(c.contract.signingUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:#991b1b; text-decoration:underline;">✍️ Contractor Sign (' + (c.contract.signedByCandidate ? 'Signed ✓' : 'Pending') + ') ↗</a></div>'
-            : '') +
-          (c.contract && c.contract.requireCeoSignature !== false && c.contract.ceoSigningUrl && Solari.Store.isAdminOrCeo()
-            ? '<div style="font-size:11px; margin-top:2px;"><a href="' + esc(c.contract.ceoSigningUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:#1e40af; text-decoration:underline;">👑 CEO Sign Link (' + (c.contract.ceoSignedBy ? 'Signed ✓' : 'Pending') + ') ↗</a></div>'
-            : '') +
-          '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">' + examBadge + ctrBadge +
-            (c.contract && c.contract.requireCeoSignature !== false
-              ? '<span class="status-pill ' + (c.contract.signedByCandidate ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10px;">Cand ' + (c.contract.signedByCandidate ? '✓' : 'Pending') + '</span>' +
-                '<span class="status-pill ' + (c.contract.ceoSignedBy ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10px;">CEO ' + (c.contract.ceoSignedBy ? '✓' : 'Pending') + '</span>'
+          '<div class="ats-card-details"' + (isExpanded ? '' : ' hidden') + '>' +
+            '<div style="font-size:11.5px; color:var(--text-secondary);">' + esc(c.interviewStatus) + '</div>' +
+            (c.resumeName ? '<div style="font-size:11px; color:var(--primary); margin-top:2px;">📎 Resume: ' + esc(c.resumeName) + '</div>' : '') +
+            (c.examAttachmentName ? '<div style="font-size:11px; color:var(--emerald); margin-top:2px;">📝 Exam: ' + esc(c.examAttachmentName) + '</div>' : '') +
+            (c.contract && c.contract.googleDocUrl
+              ? '<div style="font-size:11px; margin-top:3px;"><a href="' + esc(c.contract.googleDocUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:var(--primary); text-decoration:underline;">📄 Google Doc ↗</a></div>'
               : '') +
-            (c.contract && c.contract.emailStatus
-              ? '<span class="status-pill ' + (String(c.contract.emailStatus).indexOf('Sent') === 0 ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10px;">Email: ' + esc(c.contract.emailStatus) + '</span>'
+            (c.contract && c.contract.signingUrl
+              ? '<div style="font-size:11px; margin-top:2px;"><a href="' + esc(c.contract.signingUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:#991b1b; text-decoration:underline;">✍️ Contractor Sign (' + (c.contract.signedByCandidate ? 'Signed ✓' : 'Pending') + ') ↗</a></div>'
+              : '') +
+            (c.contract && c.contract.requireCeoSignature !== false && c.contract.ceoSigningUrl && Solari.Store.isAdminOrCeo()
+              ? '<div style="font-size:11px; margin-top:2px;"><a href="' + esc(c.contract.ceoSigningUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:#1e40af; text-decoration:underline;">👑 CEO Sign Link (' + (c.contract.ceoSignedBy ? 'Signed ✓' : 'Pending') + ') ↗</a></div>'
+              : '') +
+            (c.contract && (c.contract.requireCeoSignature !== false || c.contract.emailStatus)
+              ? '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">' +
+                  (c.contract.requireCeoSignature !== false
+                    ? '<span class="status-pill ' + (c.contract.signedByCandidate ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10px;">Cand ' + (c.contract.signedByCandidate ? '✓' : 'Pending') + '</span>' +
+                      '<span class="status-pill ' + (c.contract.ceoSignedBy ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10px;">CEO ' + (c.contract.ceoSignedBy ? '✓' : 'Pending') + '</span>'
+                    : '') +
+                  (c.contract.emailStatus
+                    ? '<span class="status-pill ' + (String(c.contract.emailStatus).indexOf('Sent') === 0 ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10px;">Email: ' + esc(c.contract.emailStatus) + '</span>'
+                    : '') +
+                '</div>'
+              : '') +
+            (canManage
+              ? '<div style="display:flex; gap:5px; margin-top:6px; flex-wrap:wrap;">' +
+                  (showExamControls
+                    ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-exam-modal" data-cand-id="' + esc(c.id) + '">' + (c.examAttachmentName ? 'Exam File' : 'Attach Exam') + '</button>'
+                    : '') +
+                  (showExamControls && c.examAttachmentName && c.examApprovalStatus !== 'Approved'
+                    ? '<button type="button" class="btn btn-emerald btn-xs" data-action="cand-approve-exam" data-cand-id="' + esc(c.id) + '">Approve Exam</button>'
+                    : '') +
+                  '<button type="button" class="btn btn-secondary btn-xs" data-action="open-contract-modal" data-cand-id="' + esc(c.id) + '">' + (c.contract && c.contract.status === 'Signed' ? 'View Contract' : 'Contract Form') + '</button>' +
+                  (c.contract && !c.contract.ceoSignedBy && c.contract.requireCeoSignature !== false && Solari.Store.isAdminOrCeo()
+                    ? '<button type="button" class="btn btn-primary btn-xs" data-action="open-ceo-sign-modal" data-cand-id="' + esc(c.id) + '" title="Counter-Sign Contract as CEO">✍️ CEO Sign</button>'
+                    : '') +
+                  (c.contract
+                    ? '<button type="button" class="btn btn-secondary btn-xs" data-action="send-contract-google" data-cand-id="' + esc(c.id) + '" title="Create Google Doc & send E-Sign Email">' + (c.contract.emailStatus && String(c.contract.emailStatus).indexOf('Sent') === 0 ? 'Resend E-Sign Email' : 'Send E-Sign Email') + '</button>'
+                    : '') +
+                  (c.contract && c.contract.signingUrl
+                    ? '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-signing-link" data-cand-id="' + esc(c.id) + '" title="Copy Contractor E-Sign Link">Copy E-Sign Link</button>'
+                    : '') +
+                  (c.stage === 'Hired' && !c.linkedEmployeeId && allReqMet
+                    ? '<button type="button" class="btn btn-emerald btn-xs" data-action="onboard-hired-cand" data-cand-id="' + esc(c.id) + '">Add Employee →</button>'
+                    : '') +
+                  '<button type="button" class="btn btn-danger btn-xs" data-action="delete-cand" data-cand-id="' + esc(c.id) + '">Delete</button>' +
+                '</div>'
               : '') +
           '</div>' +
-          (c.linkedEmployeeId
-            ? '<div style="margin-top:4px;"><span class="status-pill status-in" style="font-size:10.5px;">✓ Linked in Employee Directory</span></div>'
-            : '') +
-          (canManage
-            ? '<select class="select" style="padding:4px 6px; font-size:11.5px; margin-top:6px;" data-action="ats-move-stage" data-cand-id="' + esc(c.id) + '">' + stageOpts + '</select>' +
-              '<div style="display:flex; gap:5px; margin-top:6px; flex-wrap:wrap;">' +
-                (showExamControls
-                  ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-exam-modal" data-cand-id="' + esc(c.id) + '">' + (c.examAttachmentName ? 'Exam File' : 'Attach Exam') + '</button>'
-                  : '') +
-                (showExamControls && c.examAttachmentName && c.examApprovalStatus !== 'Approved'
-                  ? '<button type="button" class="btn btn-emerald btn-xs" data-action="cand-approve-exam" data-cand-id="' + esc(c.id) + '">Approve Exam</button>'
-                  : '') +
-                '<button type="button" class="btn btn-secondary btn-xs" data-action="open-contract-modal" data-cand-id="' + esc(c.id) + '">' + (c.contract && c.contract.status === 'Signed' ? 'View Contract' : 'Contract Form') + '</button>' +
-                (c.contract && !c.contract.ceoSignedBy && c.contract.requireCeoSignature !== false && Solari.Store.isAdminOrCeo()
-                  ? '<button type="button" class="btn btn-primary btn-xs" data-action="open-ceo-sign-modal" data-cand-id="' + esc(c.id) + '" title="Counter-Sign Contract as CEO">✍️ CEO Sign</button>'
-                  : '') +
-                (c.contract
-                  ? '<button type="button" class="btn btn-secondary btn-xs" data-action="send-contract-google" data-cand-id="' + esc(c.id) + '" title="Create Google Doc & send E-Sign Email">' + (c.contract.emailStatus && String(c.contract.emailStatus).indexOf('Sent') === 0 ? 'Resend E-Sign Email' : 'Send E-Sign Email') + '</button>'
-                  : '') +
-                (c.contract && c.contract.signingUrl
-                  ? '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-signing-link" data-cand-id="' + esc(c.id) + '" title="Copy Contractor E-Sign Link">Copy E-Sign Link</button>'
-                  : '') +
-                (c.stage === 'Hired' && !c.linkedEmployeeId && allReqMet
-                  ? '<button type="button" class="btn btn-emerald btn-xs" data-action="onboard-hired-cand" data-cand-id="' + esc(c.id) + '">Add Employee →</button>'
-                  : '') +
-                '<button type="button" class="btn btn-danger btn-xs" data-action="delete-cand" data-cand-id="' + esc(c.id) + '">Delete</button>' +
-              '</div>'
-            : '') +
         '</div>';
       }).join('');
 
-      return '<div class="kanban-col">' +
-        '<div class="kanban-col-head"><strong>' + esc(stage) + '</strong><span class="status-pill status-out tabular">' + list.length + '</span></div>' +
-        (cardsHtml || '<div style="font-size:12px; color:var(--text-muted); padding:10px 4px;">No candidates</div>') +
+      return '<div class="kanban-col ats-col">' +
+        '<div class="kanban-col-head ats-col-head"><strong>' + esc(stage) + '</strong><span class="status-pill status-out tabular">' + list.length + '</span></div>' +
+        '<div class="ats-col-body">' + (cardsHtml || '<div style="font-size:12px; color:var(--text-muted); padding:10px 4px;">No candidates</div>') + '</div>' +
       '</div>';
     }).join('');
 
@@ -886,7 +939,19 @@
       '</div>' +
 
       '<div class="grid-3">' + (reqCards || '<div class="card" style="grid-column:1 / -1;"><div class="empty-state">No requisitions created yet. Click "+ New Requisition" to post one.</div></div>') + '</div>' +
-      '<div class="card"><div class="card-header"><h2 class="card-title">Candidate Pipeline Stages</h2></div><div class="kanban-board">' + candCols + '</div></div>';
+      '<div class="card">' +
+        '<div class="card-header" style="flex-wrap:wrap; gap:10px;">' +
+          '<div>' +
+            '<h2 class="card-title">Candidate Pipeline Stages</h2>' +
+            '<div class="muted" style="font-size:12px;">Click a phase tab to focus or click <strong>Details ▾</strong> on any card · Moving to <strong>Hired</strong> auto-creates the user account</div>' +
+          '</div>' +
+          '<div class="ats-toolbar">' +
+            '<div class="ats-stage-pills">' + stageFilterPills + '</div>' +
+            '<input id="ats-search-input" class="input ats-search-input" type="search" placeholder="Filter candidates..." value="' + esc(atsUi.search || '') + '" autocomplete="off" />' +
+          '</div>' +
+        '</div>' +
+        '<div class="kanban-board ats-board' + (isSingleStage ? ' is-single-stage' : '') + '">' + candCols + '</div>' +
+      '</div>';
   }
 
   var chatUi = {
@@ -1046,9 +1111,9 @@
         '<span>Enable Rocket.Chat as Solari Team Chat</span>' +
       '</label>' +
       '<div class="form-group">' +
-        '<label class="form-label" for="rc-workspace-url">Rocket.Chat Workspace URL</label>' +
-        '<input id="rc-workspace-url" class="input" type="url" placeholder="https://chat.solaristaffing.net" value="' + esc(rc.workspaceUrl || '') + '" />' +
-        '<div class="muted" style="font-size:11.5px; margin-top:4px;">Your Rocket.Chat domain (e.g. <code>https://chat.solaristaffing.net</code> or <code>https://solari.rocket.chat</code>).</div>' +
+        '<label class="form-label" for="rc-workspace-url">Rocket.Chat Cloud Workspace URL</label>' +
+        '<input id="rc-workspace-url" class="input" type="url" placeholder="https://solari.rocket.chat" value="' + esc(rc.workspaceUrl || '') + '" />' +
+        '<div class="muted" style="font-size:11.5px; margin-top:4px;">Your Rocket.Chat Cloud URL or custom domain (e.g. <code>https://chat.solaristaffing.net</code>).</div>' +
       '</div>' +
       '<div class="form-group">' +
         '<label class="form-label" for="rc-default-path">Default Channel / Landing Path</label>' +
@@ -1059,12 +1124,17 @@
         '<input type="checkbox" id="rc-compact-layout"' + (rc.compactLayout ? ' checked' : '') + ' />' +
         '<span>Compact single-channel embed (<code>?layout=embedded</code>, hides Rocket.Chat left channel sidebar)</span>' +
       '</label>' +
+      '<div class="form-group">' +
+        '<label class="form-label" for="rc-sentinel-webhook">Sentinel Bot Alert Webhook URL (Optional)</label>' +
+        '<input id="rc-sentinel-webhook" class="input" type="url" placeholder="https://chat.solaristaffing.net/hooks/..." value="' + esc(rc.sentinelWebhookUrl || '') + '" />' +
+        '<div class="muted" style="font-size:11.5px; margin-top:4px;">Incoming Rocket.Chat webhook where <strong>Solari Sentinel Bot</strong> posts automatic sign-out / unauthorized status-change alerts.</div>' +
+      '</div>' +
       '<div class="rc-setup-checklist">' +
-        '<div style="font-weight:700; margin-bottom:6px;">Rocket.Chat Setup Checklist</div>' +
+        '<div style="font-weight:700; margin-bottom:6px;">Rocket.Chat Cloud Setup Checklist</div>' +
         '<ol style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:4px; font-size:12px;">' +
-          '<li>Ensure your Rocket.Chat server is running (e.g. <code>https://chat.solaristaffing.net</code>).</li>' +
+          '<li>Create your workspace at <strong>cloud.rocket.chat</strong>.</li>' +
           '<li><strong>Google OAuth:</strong> In Rocket.Chat <em>Admin → Workspace → Settings → OAuth → Google</em>, paste your Google Client ID/Secret. Callback URL: <code>' + esc(cbHint) + '</code></li>' +
-          '<li><strong>Allow ERP Iframe:</strong> In Rocket.Chat <em>Admin → Workspace → Settings → General → Iframe Integration</em>, turn <strong>OFF</strong> “Restrict access inside any Iframe” (or allow <code>' + esc(hostOrigin) + '</code>).</li>' +
+          '<li><strong>Allow ERP Iframe:</strong> In Rocket.Chat <em>Admin → Workspace → Settings → General → Iframe Integration</em>, turn <strong>OFF</strong> “Restrict access inside any Iframe” (or allow <code>' + esc(hostOrigin) + '</code> &amp; <code>https://erp.solaristaffing.net</code>).</li>' +
           '<li>Save here — changes sync to Cloudflare so all logged-in team members see Rocket.Chat automatically.</li>' +
         '</ol>' +
       '</div>' +
@@ -1087,6 +1157,7 @@
     var isPopout = Boolean(global.SOLARI_CHAT_POPOUT) || isInstalledPwa;
     var notifPerm = (Solari.UI && Solari.UI.getDesktopNotificationPermission) ? Solari.UI.getDesktopNotificationPermission() : 'default';
     var canInstallApp = Boolean(Solari.UI && Solari.UI.canInstallDesktopChat && Solari.UI.canInstallDesktopChat());
+    var alertsOn = (Solari.UI && typeof Solari.UI.isNotificationsEnabled === 'function') ? Solari.UI.isNotificationsEnabled() : true;
     var rc = (Solari.Store && Solari.Store.getRocketChatConfig)
       ? Solari.Store.getRocketChatConfig()
       : { enabled: false, workspaceUrl: '', defaultPath: 'home', compactLayout: false };
@@ -1108,6 +1179,7 @@
               '<div><strong>Solari · Rocket.Chat</strong> <span class="chat-ws-badge is-live">● ' + esc(rcHost) + '</span></div>' +
             '</div>' +
             '<div class="chat-popout-actions">' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="rc-start-video">📹 Video Call</button>' +
               '<button type="button" class="btn btn-secondary btn-xs" data-action="rc-reload-iframe">↻ Reload</button>' +
               '<a class="btn btn-secondary btn-xs" href="' + esc(directUrl) + '" target="_blank" rel="noopener noreferrer">↗ New Tab</a>' +
               '<button type="button" class="btn btn-ghost btn-xs" data-action="chat-open-full-erp">Full ERP ↗</button>' +
@@ -1115,10 +1187,11 @@
           '</div>'
         : '<div class="page-header rc-embed-header">' +
             '<div>' +
-              '<h1 class="page-title">Team Chat · Rocket.Chat <span class="chat-ws-badge is-live">● Rocket.Chat</span></h1>' +
-              '<p class="page-subtitle">Workspace: <strong>' + esc(rcHost) + '</strong> · Sign in with Google OAuth</p>' +
+              '<h1 class="page-title">Team Chat · Rocket.Chat <span class="chat-ws-badge is-live">● Rocket.Chat Live</span></h1>' +
+              '<p class="page-subtitle">Workspace: <strong>' + esc(rcHost) + '</strong> · Real-time persistent chat &amp; floating pop-up across ERP tabs</p>' +
             '</div>' +
             '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="rc-start-video" title="Launch live Jitsi Video Conference for this room">📹 Start Video Call</button>' +
               '<button type="button" class="btn btn-secondary btn-sm" data-action="rc-reload-iframe" title="Reload embedded Rocket.Chat view">↻ Reload</button>' +
               '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-popout-window" title="Open Rocket.Chat in a standalone window">↗ Pop Out Window</button>' +
               '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-float-pip" title="Float Rocket.Chat always-on-top outside the browser">📌 Float Outside Browser</button>' +
@@ -1132,9 +1205,11 @@
       return '' +
         rcHeaderHtml +
         '<div class="card rc-embed-shell">' +
-          '<iframe id="rc-iframe-frame" class="rc-embed-frame" src="' + esc(embedUrl) + '" data-rc-key="' + esc(rcRenderKey) + '" title="Solari Rocket.Chat Workspace" allow="camera; microphone; fullscreen; display-capture; clipboard-read; clipboard-write; autoplay" referrerpolicy="strict-origin-when-cross-origin"></iframe>' +
+          (isPopout
+            ? '<iframe id="rc-iframe-frame" class="rc-embed-frame" src="' + esc(embedUrl) + '" data-rc-key="' + esc(rcRenderKey) + '" title="Solari Rocket.Chat Workspace" allow="camera; microphone; fullscreen; display-capture; clipboard-read; clipboard-write; autoplay" referrerpolicy="strict-origin-when-cross-origin"></iframe>'
+            : '<div id="rc-embed-slot" class="rc-embed-slot"></div>') +
           '<div class="rc-embed-foot">' +
-            '<span>Signing in with Google for the first time or seeing a blank box? Click <strong>Open in New Tab</strong> once to sign in, and confirm Rocket.Chat <em>Admin → General → Iframe Integration</em> allows this ERP domain.</span>' +
+            '<span>Real-time pop-up active on all tabs via the bottom-right <strong>💬 Team Chat</strong> button · First time signing in? Click <strong>Open in New Tab</strong> once or use Google OAuth.</span>' +
             '<a class="btn btn-secondary btn-xs" href="' + esc(directUrl) + '" target="_blank" rel="noopener noreferrer">Open Rocket.Chat ↗</a>' +
           '</div>' +
         '</div>';
@@ -1145,11 +1220,11 @@
         '<div class="page-header">' +
           '<div>' +
             '<h1 class="page-title">Team Chat · Rocket.Chat Setup Required</h1>' +
-            '<p class="page-subtitle">Rocket.Chat is enabled, awaiting your Rocket.Chat workspace URL.</p>' +
+            '<p class="page-subtitle">Rocket.Chat is enabled, awaiting your Rocket.Chat Cloud workspace URL.</p>' +
           '</div>' +
         '</div>' +
         '<div class="card rc-setup-card" style="padding:24px; max-width:680px;">' +
-          '<h3 style="margin:0 0 8px;">Connect Your Rocket.Chat Workspace</h3>' +
+          '<h3 style="margin:0 0 8px;">Connect Your Rocket.Chat Cloud Workspace</h3>' +
           '<p class="muted" style="margin:0 0 14px;">Rocket.Chat replacement mode is enabled, but no workspace URL has been configured yet.</p>' +
           (canConfigureRc
             ? '<button type="button" class="btn btn-primary" data-action="rc-open-config">⚙ Configure Rocket.Chat URL</button>'
@@ -1255,7 +1330,6 @@
       '</button>';
     }).join('');
 
-    var alertsOn = (Solari.UI && typeof Solari.UI.isNotificationsEnabled === 'function') ? Solari.UI.isNotificationsEnabled() : true;
     var recentChatNotifs = (unreadSummary.chatNotifications || []).slice(0, 5);
     var leftNotifsHtml = '' +
       '<div class="chat-left-notifs" id="chat-left-notifs-panel">' +
@@ -1407,7 +1481,7 @@
               : '') +
             '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-open-new-channel">+ New Channel</button>' +
             (canConfigureRc
-              ? '<button type="button" class="btn btn-secondary btn-sm" data-action="rc-open-config" title="Connect &amp; switch Team Chat to Rocket.Chat">🚀 Rocket.Chat Setup</button>'
+              ? '<button type="button" class="btn btn-secondary btn-sm" data-action="rc-open-config" title="Connect &amp; switch Team Chat to Rocket.Chat Cloud">🚀 Rocket.Chat Setup</button>'
               : '') +
             (canImportSlack
               ? '<button type="button" class="btn btn-primary btn-sm" data-action="slack-open-modal">⚡ Import from Slack API</button>'
@@ -1419,7 +1493,7 @@
       ? '<div class="rc-setup-banner">' +
           '<div>' +
             '<strong>🚀 Ready to switch to Rocket.Chat?</strong> ' +
-            '<span class="muted">Connect your Rocket.Chat workspace URL (Google OAuth + iframe) to replace this legacy chat for all users.</span>' +
+            '<span class="muted">Connect your Rocket.Chat Cloud workspace URL (Google OAuth + iframe) to replace this legacy chat for all users.</span>' +
           '</div>' +
           '<button type="button" class="btn btn-primary btn-xs" data-action="rc-open-config">⚙ Configure Rocket.Chat</button>' +
         '</div>'
@@ -1607,6 +1681,13 @@
     closeChatThread: function () { chatUi.threadParentId = ''; },
     setChatSearch: function (q) { chatUi.search = q || ''; },
     toggleChatPinsOnly: function () { chatUi.pinsOnly = !chatUi.pinsOnly; },
+    setAtsStageFilter: function (st) { atsUi.stageFilter = st || 'All'; },
+    setAtsSearch: function (q) { atsUi.search = q || ''; },
+    toggleAtsCard: function (candId) {
+      if (!candId) return;
+      atsUi.expandedCards[candId] = !atsUi.expandedCards[candId];
+    },
+    getAtsUiState: function () { return Object.assign({}, atsUi); },
     setSubTab: function (t) { dirState.subTab = t; dirState.selectedEmpId = null; },
     openProfile: function (id) { dirState.selectedEmpId = id; dirState.profileTab = 'overview'; },
     closeProfile: function () { dirState.selectedEmpId = null; },

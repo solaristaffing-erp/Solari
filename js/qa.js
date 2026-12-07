@@ -1824,6 +1824,63 @@
       check('Wave 18 QA (Rocket.Chat Cloud URL validation, embed layout toggle, iframe preservation, popout routing & status-change audit source) passes',
         Boolean(rcRejectedBadUrl && rcNormOk && rcCompactUrlOk && rcIframeRendered && rcIframePreserved && rcPopoutDirectOk && rcNavBadgeHidden && rcResetOk && topbarSrcOk && wfmCopyOk && endBreakSrcOk),
         'badBlocked=' + rcRejectedBadUrl + ',norm=' + rcNormOk + ',compact=' + rcCompactUrlOk + ',frame=' + rcIframeRendered + ',preserved=' + rcIframePreserved + ',popout=' + rcPopoutDirectOk + ',badgeHidden=' + rcNavBadgeHidden + ',reset=' + rcResetOk + ',src=' + (topbarSrcOk && endBreakSrcOk) + ',wfm=' + wfmCopyOk);
+
+      // Wave 19 checks: Real-Time Rocket.Chat Pop-Up, ERP Release Auto-Board, Sentinel Bot Alert, Hired Auto-Account & Uncrowded ATS
+      var relV5Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v5-rc-sentinel-ats' && a.pinned; }));
+      Solari.Store.setRocketChatConfig({ enabled: true, workspaceUrl: 'https://chat.solaristaffing.net', defaultPath: 'home', compactLayout: false });
+      Solari.UI.setView('wfm-overview');
+      var fabRenderedOk = Boolean(document.getElementById('rc-popup-fab') && document.getElementById('rc-persistent-shell'));
+      Solari.UI.openRocketChatPopup();
+      var popupModeOk = Boolean(document.getElementById('rc-persistent-shell') && document.getElementById('rc-persistent-shell').classList.contains('rc-mode-popup'));
+      Solari.UI.handleRocketChatPostMessage({ origin: 'https://chat.solaristaffing.net', data: { eventName: 'unread-changed', data: 4 } });
+      var fabBadgeEl = document.getElementById('rc-popup-fab-badge');
+      var navBadgeEl = document.getElementById('nav-chat-unread');
+      var liveUnreadOk = Boolean(Solari.UI.getRocketChatLiveUnread() === 4 && fabBadgeEl && !fabBadgeEl.hidden && fabBadgeEl.textContent === '4' && navBadgeEl && !navBadgeEl.hidden && navBadgeEl.textContent === '4');
+      Solari.UI.handleRocketChatPostMessage({ origin: 'https://chat.solaristaffing.net', data: { eventName: 'notification', data: { title: 'Sentinel Test', text: 'Real-time RC message', payload: { _id: 'w19msg1', name: 'general' } } } });
+      var liveFloatOk = Boolean(document.querySelector('[data-float-notif-id="rc-live-w19msg1"]'));
+      Solari.UI.dismissMentionFloat('rc-live-w19msg1');
+      Solari.UI.closeRocketChatPopup();
+      Solari.Store.setRocketChatConfig({ enabled: false, workspaceUrl: '', defaultPath: 'home', compactLayout: false });
+
+      Solari.Store.setRolePreview('Admin');
+      Solari.Store.reportSentinelAlert({
+        type: 'auto_sign_out',
+        employeeName: 'Ronalyn Brol',
+        message: 'Unexpected automatic sign-out detected for Ronalyn Brol.',
+        detail: 'Test QA automated sign-out watchdog event'
+      });
+      Solari.UI.refreshTopAndAlerts();
+      var sentinelAlertOk = Boolean(
+        (Solari.Store.getState().notifications || []).find(function (n) { return n && n.channel === 'Sentinel Bot Alert' && !n.read; }) &&
+        document.getElementById('sentinel-top-banner')
+      );
+
+      var w19Cand = Solari.Store.addCandidate({ name: 'Wave19 Hired User', email: 'wave19.hired@solaristaffing.net', stage: 'Applied', score: '95%' });
+      Solari.Store.moveCandidateStage(w19Cand.id, 'Interview');
+      Solari.Store.attachCandidateExam(w19Cand.id, { name: 'w19_exam.pdf', score: '98%' });
+      Solari.Store.reviewCandidateExam(w19Cand.id, 'Approved', '98%');
+      Solari.Store.saveCandidateContract(w19Cand.id, { salaryOffered: 36000, signedByCandidate: 'Wave19 Hired User', targetStage: 'Offer' });
+      Solari.Store.setRolePreview('CEO');
+      Solari.Store.signContractByCeo(w19Cand.id, { ceoSignedBy: 'JP Zapanta', ceoTitle: 'CEO' });
+      var w19UpdatedCand = (Solari.Store.getState().candidates || []).find(function (c) { return c.id === w19Cand.id; });
+      var w19LinkedEmp = w19UpdatedCand && w19UpdatedCand.linkedEmployeeId
+        ? (Solari.Store.getState().employees || []).find(function (e) { return e.id === w19UpdatedCand.linkedEmployeeId; })
+        : null;
+      var empCountAfterAuto = (Solari.Store.getState().employees || []).length;
+      var idemAutoRes = Solari.Store.autoCreateEmployeeFromHiredCandidate(w19Cand.id);
+      var hiredAutoOk = Boolean(w19LinkedEmp && w19LinkedEmp.email === 'wave19.hired@solaristaffing.net' && idemAutoRes && idemAutoRes.ok && idemAutoRes.created === false && (Solari.Store.getState().employees || []).length === empCountAfterAuto);
+
+      Solari.UI.setView('emp-recruitment');
+      var atsBoardOk = Boolean(document.querySelector('.ats-board') && document.querySelector('.ats-stage-pills') && document.querySelector('.ats-card-details[hidden]'));
+      Solari.Views.Employees.toggleAtsCard(w19Cand.id);
+      Solari.UI.renderAll();
+      var atsExpandOk = Boolean(Solari.Views.Employees.getAtsUiState().expandedCards[w19Cand.id] === true);
+      Solari.Store.deleteCandidate(w19Cand.id);
+      Solari.Store.setRolePreview(null);
+
+      check('Wave 19 QA (Real-time Rocket.Chat pop-up/badges, release auto-publish, Sentinel Bot alert banner, Hired auto-user provisioning & uncrowded ATS) passes',
+        Boolean(relV5Ok && fabRenderedOk && popupModeOk && liveUnreadOk && liveFloatOk && sentinelAlertOk && hiredAutoOk && atsBoardOk && atsExpandOk),
+        'relV5=' + relV5Ok + ',fab=' + fabRenderedOk + ',popup=' + popupModeOk + ',unread=' + liveUnreadOk + ',float=' + liveFloatOk + ',sentinel=' + sentinelAlertOk + ',hiredAuto=' + hiredAutoOk + ',atsBoard=' + atsBoardOk + ',atsExpand=' + atsExpandOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

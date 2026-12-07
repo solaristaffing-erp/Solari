@@ -1553,6 +1553,31 @@
     });
   }
 
+  function handleAutoOnboardHiredCandidate(candId, preCreatedEmp) {
+    var st = Solari.Store.getState();
+    var cand = (st.candidates || []).find(function (c) { return c && c.id === candId; });
+    var emp = preCreatedEmp || (cand && cand.linkedEmployeeId
+      ? (st.employees || []).find(function (e) { return e && e.id === cand.linkedEmployeeId; })
+      : null);
+    if (!emp && cand && cand.stage === 'Hired' && Solari.Store.autoCreateEmployeeFromHiredCandidate) {
+      var autoRes = Solari.Store.autoCreateEmployeeFromHiredCandidate(cand.id);
+      if (autoRes && autoRes.ok && autoRes.employee) emp = autoRes.employee;
+    }
+    if (emp) {
+      Solari.UI.showToast('🎉 Hired! Auto-created user account: ' + emp.name + ' (' + (emp.employeeId || emp.id) + ')');
+      if (emp.email && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled() && Solari.Store.provisionClerkUser) {
+        Solari.Store.provisionClerkUser(emp).then(function (pRes) {
+          if (pRes && pRes.ok) {
+            Solari.UI.showToast('Clerk login provisioned for ' + emp.email);
+          }
+        }).catch(function () {});
+      }
+      Solari.UI.renderAll();
+      return true;
+    }
+    return linkAndRedirectHiredCandidate(candId);
+  }
+
   function linkAndRedirectHiredCandidate(candId) {
     var draft = Solari.Store.getHiredCandidateOnboardDraft ? Solari.Store.getHiredCandidateOnboardDraft(candId) : null;
     if (!draft) return false;
@@ -2023,8 +2048,8 @@
         });
         Solari.UI.closeModal();
         var updatedCand = (Solari.Store.getState().candidates || []).find(function (c) { return c.id === cand.id; });
-        if (updatedCand && updatedCand.stage === 'Hired' && !updatedCand.linkedEmployeeId) {
-          linkAndRedirectHiredCandidate(cand.id);
+        if (updatedCand && updatedCand.stage === 'Hired') {
+          handleAutoOnboardHiredCandidate(cand.id);
         } else {
           Solari.UI.showToast('Contract saved (' + (ctr ? ctr.status : 'Recorded') + ').');
         }
@@ -2138,8 +2163,8 @@
       }
       Solari.UI.closeModal();
       var updated = (Solari.Store.getState().candidates || []).find(function (c) { return c.id === cand.id; });
-      if (updated && updated.stage === 'Hired' && !updated.linkedEmployeeId) {
-        linkAndRedirectHiredCandidate(cand.id);
+      if (updated && updated.stage === 'Hired') {
+        handleAutoOnboardHiredCandidate(cand.id);
       } else {
         Solari.UI.showToast('CEO signature recorded (' + res.contract.status + ').');
       }
@@ -4042,6 +4067,45 @@
         rcFrame.src = rcFrame.src;
         Solari.UI.showToast('Reloading Rocket.Chat workspace…');
       }
+    } else if (action === 'rc-popup-toggle') {
+      if (Solari.UI && Solari.UI.toggleRocketChatPopup) Solari.UI.toggleRocketChatPopup();
+    } else if (action === 'rc-popup-close') {
+      if (Solari.UI && Solari.UI.closeRocketChatPopup) Solari.UI.closeRocketChatPopup();
+    } else if (action === 'rc-open-popup') {
+      if (target.dataset.notifId && Solari.UI && Solari.UI.dismissMentionFloat) {
+        Solari.UI.dismissMentionFloat(target.dataset.notifId);
+      }
+      if (Solari.UI && Solari.UI.openRocketChatPopup) Solari.UI.openRocketChatPopup();
+    } else if (action === 'rc-start-video') {
+      var rcCfgVid = (Solari.Store && Solari.Store.getRocketChatConfig) ? Solari.Store.getRocketChatConfig() : {};
+      var vidPrefix = String((rcCfgVid && rcCfgVid.videoRoomPrefix) || 'SolariStaffing').replace(/[^a-zA-Z0-9_-]/g, '') || 'SolariStaffing';
+      var daySlug = Solari.Time ? Solari.Time.getDateKeyInZone(Date.now(), Solari.Store.getState().selectedTimezone).replace(/[^0-9]/g, '') : String(Date.now()).slice(-6);
+      var jitsiUrl = 'https://meet.jit.si/' + encodeURIComponent(vidPrefix + '-TeamCall-' + daySlug);
+      global.open(jitsiUrl, '_blank', 'noopener,noreferrer');
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(jitsiUrl);
+      } catch (e) {}
+      Solari.UI.showToast('📹 Video conference launched — link copied to clipboard!');
+    } else if (action === 'sentinel-dismiss-banner') {
+      if (target.dataset.notifId && Solari.Store && Solari.Store.markNotificationRead) {
+        Solari.Store.markNotificationRead(target.dataset.notifId);
+      }
+      if (Solari.UI && Solari.UI.refreshTopAndAlerts) Solari.UI.refreshTopAndAlerts();
+    } else if (action === 'ats-stage-filter') {
+      if (Solari.Views.Employees && Solari.Views.Employees.setAtsStageFilter) {
+        Solari.Views.Employees.setAtsStageFilter(target.dataset.stage || 'All');
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'ats-toggle-card') {
+      if (Solari.Views.Employees && Solari.Views.Employees.toggleAtsCard) {
+        Solari.Views.Employees.toggleAtsCard(target.dataset.candId);
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'ats-view-linked-emp') {
+      if (target.dataset.empId && Solari.Views.Employees && Solari.Views.Employees.openProfile) {
+        Solari.Views.Employees.openProfile(target.dataset.empId);
+        Solari.UI.setView('emp-directory');
+      }
     } else if (action === 'chat-open-thread') {
       Solari.Views.Employees.openChatThread(target.dataset.msgId);
       Solari.UI.renderAll();
@@ -4923,12 +4987,14 @@
         var rcUrlEl = document.getElementById('rc-workspace-url');
         var rcPathEl = document.getElementById('rc-default-path');
         var rcCompactEl = document.getElementById('rc-compact-layout');
+        var rcHookEl = document.getElementById('rc-sentinel-webhook');
         var rcRes = Solari.Store.setRocketChatConfig
           ? Solari.Store.setRocketChatConfig({
               enabled: Boolean(rcEnEl && rcEnEl.checked),
               workspaceUrl: rcUrlEl ? rcUrlEl.value : '',
               defaultPath: rcPathEl ? rcPathEl.value : 'home',
-              compactLayout: Boolean(rcCompactEl && rcCompactEl.checked)
+              compactLayout: Boolean(rcCompactEl && rcCompactEl.checked),
+              sentinelWebhookUrl: rcHookEl ? rcHookEl.value : undefined
             })
           : { ok: false, error: 'Rocket.Chat store helper unavailable.' };
         if (!rcRes || !rcRes.ok) {
@@ -5182,7 +5248,7 @@
           Solari.UI.showToast('Moved to Interview · Please attach & approve candidate exam.');
           openExamModal(t.dataset.candId);
         } else if (t.value === 'Hired') {
-          linkAndRedirectHiredCandidate(t.dataset.candId);
+          handleAutoOnboardHiredCandidate(t.dataset.candId, mvRes && mvRes.autoCreatedEmployee);
         } else {
           Solari.UI.showToast('Candidate stage updated to ' + t.value);
         }
@@ -5368,6 +5434,11 @@
       } else if (t.id === 'chat-search-input') {
         preserveInputFocus('chat-search-input', function (v) {
           Solari.Views.Employees.setChatSearch(v);
+          Solari.UI.renderAll();
+        });
+      } else if (t.id === 'ats-search-input') {
+        preserveInputFocus('ats-search-input', function (v) {
+          Solari.Views.Employees.setAtsSearch(v);
           Solari.UI.renderAll();
         });
       } else if (t.id === 'ch-member-search') {
