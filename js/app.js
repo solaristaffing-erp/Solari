@@ -3,6 +3,32 @@
 
   var Solari = (global.Solari = global.Solari || {});
   var draggedDealId = null;
+  var dockedClientWin = null;
+
+  function launchDockedPortal(portalUrl) {
+    if (!portalUrl) return null;
+    var sLeft = (global.screen && typeof global.screen.availLeft === 'number') ? global.screen.availLeft : 0;
+    var sTop = (global.screen && typeof global.screen.availTop === 'number') ? global.screen.availTop : 0;
+    var sw = (global.screen && global.screen.availWidth) || 1440;
+    var sh = (global.screen && global.screen.availHeight) || 900;
+    var halfW = Math.max(480, Math.floor(sw / 2));
+    var rightLeft = sLeft + halfW;
+    var rightW = sw - halfW;
+    var features = 'popup=yes,left=' + rightLeft + ',top=' + sTop + ',width=' + rightW + ',height=' + sh + ',resizable=yes,scrollbars=yes';
+    try {
+      dockedClientWin = global.open(portalUrl, 'solari_docked_client', features);
+      if (dockedClientWin) {
+        try {
+          if (typeof dockedClientWin.moveTo === 'function') dockedClientWin.moveTo(rightLeft, sTop);
+          if (typeof dockedClientWin.resizeTo === 'function') dockedClientWin.resizeTo(rightW, sh);
+          if (typeof dockedClientWin.focus === 'function') dockedClientWin.focus();
+        } catch (winErr) {}
+      } else {
+        Solari.UI.showToast('Popup blocked — allow popups for this site so Zoho snaps to the right half.');
+      }
+    } catch (e) {}
+    return dockedClientWin;
+  }
 
   function maybeShowBrowserNotification(title, body) {
     if (!('Notification' in global)) return;
@@ -3390,7 +3416,12 @@
     } else if (action === 'ws-mc-start') {
       Solari.Views.Workspace.startMission(target.dataset.wfId);
       Solari.UI.renderAll();
-      Solari.UI.showToast('Operations Hub started — recording handle time.');
+      var startPortalUrl = Solari.Views.Workspace.getActivePortalUrl ? Solari.Views.Workspace.getActivePortalUrl() : '';
+      var curRightMode = Solari.Views.Workspace.getRightMode ? Solari.Views.Workspace.getRightMode() : 'docked';
+      if (startPortalUrl && curRightMode === 'docked') {
+        launchDockedPortal(startPortalUrl);
+      }
+      Solari.UI.showToast('Operations Hub started — Zoho opened on right side & handle time running.');
     } else if (action === 'ws-mc-exit') {
       Solari.Views.Workspace.exitMission();
       Solari.UI.renderAll();
@@ -3458,12 +3489,13 @@
         Solari.Views.Workspace.setActivePortalUrl(portalUrl);
         Solari.UI.renderAll();
       }
-      if (portalUrl) {
-        var sw = (global.screen && global.screen.availWidth) || 1440;
-        var sh = (global.screen && global.screen.availHeight) || 900;
-        var halfW = Math.max(480, Math.round(sw / 2));
-        global.open(portalUrl, 'solari_docked_client', 'left=' + halfW + ',top=0,width=' + halfW + ',height=' + sh + ',resizable=yes,scrollbars=yes');
+      var rmNow = Solari.Views.Workspace.getRightMode ? Solari.Views.Workspace.getRightMode() : 'docked';
+      if (portalUrl && (action === 'ws-mc-launch-docked' || rmNow !== 'embed')) {
+        launchDockedPortal(portalUrl);
       }
+    } else if (action === 'ws-mc-view-embed') {
+      Solari.Views.Workspace.setRightMode('embed');
+      Solari.UI.renderAll();
     } else if (action === 'ws-mc-view-ledger') {
       Solari.Views.Workspace.setRightMode('ledger');
       Solari.UI.renderAll();
@@ -3486,10 +3518,14 @@
       Solari.UI.showToast('Removed workspace entry.');
     } else if (action === 'ws-inv-open-all') {
       var tools = (Solari.Data && Solari.Data.INVOICING_TOOLS) ? Solari.Data.INVOICING_TOOLS : [];
-      tools.forEach(function (tool) {
+      if (tools[0] && tools[0].url) {
+        if (Solari.Views.Workspace.setActivePortalUrl) Solari.Views.Workspace.setActivePortalUrl(tools[0].url);
+        launchDockedPortal(tools[0].url);
+      }
+      tools.slice(1).forEach(function (tool) {
         if (tool && tool.url) global.open(tool.url, '_blank', 'noopener,noreferrer');
       });
-      Solari.UI.showToast('Launched ' + tools.length + ' Invoicing tool tabs (allow popups if blocked).');
+      Solari.UI.showToast('Snapped Zoho Invoices to right half & opened remaining Zoho/QBO tabs.');
     } else if (action === 'ws-aht-toggle') {
       if (Solari.Views.Workspace.isAhtRunning()) Solari.Views.Workspace.pauseAht();
       else Solari.Views.Workspace.startAht(false);
@@ -3593,9 +3629,15 @@
       Solari.UI.showToast('Dispatching End-of-Day report to ' + builtNow.recipients.join(', ') + '...');
       Solari.Store.sendEodReportEmail(Object.assign({}, builtNow, { trigger: 'manual' })).then(function (eodRes) {
         if (eodRes && eodRes.ok && eodRes.emailSent) {
-          Solari.UI.showToast('EOD Report emailed to ' + (eodRes.recipients || builtNow.recipients).join(', ') + '!');
+          var partialUnv = Array.isArray(eodRes.unverifiedRecipients) && eodRes.unverifiedRecipients.length;
+          if (partialUnv) {
+            Solari.UI.showToast('EOD sent to ' + (eodRes.sentTo || eodRes.recipients).join(', ') + ' — ' + eodRes.unverifiedRecipients.join(', ') + ' needs 1-click verification.');
+            openEodEmailModal(eodRes);
+          } else {
+            Solari.UI.showToast('EOD Report emailed to ' + (eodRes.sentTo || eodRes.recipients || builtNow.recipients).join(', ') + '!');
+          }
         } else {
-          openEodEmailModal(eodRes || { ok: false, configured: false, error: 'Automatic mailer bridge not yet configured.' });
+          openEodEmailModal(eodRes || { ok: false, configured: false, error: 'Automatic mailer requires recipient verification or Gmail Bridge URL.' });
         }
       });
     } else if (action === 'chat-select-channel') {
@@ -5374,30 +5416,39 @@
     var logsHtml = (state.eodEmailLogs || []).slice(0, 6).map(function (lg) {
       return '<div style="display:flex; justify-content:space-between; font-size:11.5px; padding:4px 0; border-bottom:1px solid var(--border);">' +
         '<span><strong>' + escE(lg.dateKey) + '</strong> -> ' + escE((lg.recipients || []).join(', ')) + ' (' + escE(lg.trigger || 'manual') + ')</span>' +
-        '<span class="status-pill ' + (lg.emailSent ? 'status-in' : 'status-break') + '" style="font-size:10px;">' + (lg.emailSent ? 'Sent (' + escE(lg.provider || 'mailer') + ')' : 'Queued / Fallback') + '</span>' +
+        '<span class="status-pill ' + (lg.emailSent ? 'status-in' : 'status-break') + '" style="font-size:10px;">' + (lg.emailSent ? 'Sent (' + escE(lg.provider || 'mailer') + ')' : 'Queued / Pending Verification') + '</span>' +
       '</div>';
     }).join('');
     var statusBanner = '';
     if (dispatchRes) {
-      if (dispatchRes.ok && dispatchRes.emailSent) {
-        statusBanner = '<div style="padding:10px 12px; border-radius:8px; background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; font-size:12.5px;"><strong>Email Sent!</strong> Delivered via <strong>' + escE(dispatchRes.provider || 'Email Bridge') + '</strong> to ' + escE((dispatchRes.recipients || eod.recipients).join(', ')) + '.</div>';
+      var unv = Array.isArray(dispatchRes.unverifiedRecipients) ? dispatchRes.unverifiedRecipients : [];
+      var sentTo = Array.isArray(dispatchRes.sentTo) && dispatchRes.sentTo.length ? dispatchRes.sentTo : (dispatchRes.recipients || eod.recipients);
+      if (dispatchRes.ok && dispatchRes.emailSent && !unv.length) {
+        statusBanner = '<div style="padding:10px 12px; border-radius:8px; background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; font-size:12.5px;"><strong>Email Sent!</strong> Delivered via <strong>' + escE(dispatchRes.provider || 'Cloudflare Email Service') + '</strong> to ' + escE(sentTo.join(', ')) + '.</div>';
+      } else if (dispatchRes.ok && dispatchRes.emailSent && unv.length) {
+        statusBanner = '<div style="padding:10px 12px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:12.5px;">' +
+          '<strong>Delivered to ' + escE(sentTo.join(', ')) + '!</strong> Waiting 1-click Cloudflare destination verification from: <strong>' + escE(unv.join(', ')) + '</strong> (check inbox for the verification email, or paste an Apps Script URL below).' +
+        '</div>';
       } else {
         statusBanner = '<div style="padding:10px 12px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:12.5px;">' +
-          '<strong>Automatic Sender Needs 1-Step Mail Bridge Activation:</strong> ' + escE((dispatchRes && dispatchRes.error) || 'No EOD email webhook or mail key configured.') +
-          '<div style="margin-top:4px; font-size:11.5px;">Paste your updated <strong>Google Apps Script Web App URL</strong> (with <code>actionMode: eod_report_email</code>) below, or click <strong>Open in Mail App</strong> right now.</div>' +
+          '<strong>Email Delivery Action Needed:</strong> ' + escE((dispatchRes && dispatchRes.error) || 'Recipients need 1-click verification in their inbox or Gmail Bridge URL.') +
+          '<div style="margin-top:4px; font-size:11.5px;">Have recipients click their Cloudflare Email Verification link in <strong>jp@solaristaffing.com</strong> / <strong>jgallego@ipermitusa.com</strong>, OR click <strong>Open in Mail App</strong> / print as <strong>Client PDF</strong> now.</div>' +
         '</div>';
       }
     }
     Solari.UI.openModal(
-      'Automated End-of-Day Report · ' + escE(eod.dateKey),
+      'Executive Client EOD Report · ' + escE(eod.dateKey),
       '<div style="display:flex; flex-direction:column; gap:12px;">' +
         statusBanner +
-        '<div style="padding:10px 12px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:12px; display:flex; flex-direction:column; gap:5px;">' +
-          '<div><strong>Recipients:</strong> ' + escE(eod.recipients.join(', ')) + '</div>' +
-          '<div><strong>' + escE(eod.agentName) + ' Clock In/Out:</strong> <span class="tabular">' + escE(eod.clockSummaryText) + '</span></div>' +
-          '<div><strong>Today Summary:</strong> <strong>' + eod.invoicedCount + '</strong> Invoiced &bull; <strong>' + eod.onHoldCount + '</strong> On Hold &bull; <strong>' + eod.totalToday + '</strong> Total &bull; <strong style="color:#b45309;">' + eod.flaggedRows.length + ' Job ID(s) Flagged for Review</strong></div>' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
+          '<div style="font-size:12px;"><strong>Recipients:</strong> ' + escE(eod.recipients.join(', ')) + '</div>' +
+          '<div style="display:flex; gap:6px; align-items:center;">' +
+            '<button type="button" class="btn btn-secondary btn-xs" id="eod-toggle-preview-mode">View Plain Text</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" id="eod-print-pdf">&#128424; Print Client PDF</button>' +
+          '</div>' +
         '</div>' +
-        '<div class="form-group"><label class="form-label">Live EOD Email Preview</label><textarea class="input tabular" rows="9" readonly style="font-size:11.5px; font-family:monospace;">' + escE(eod.plainText) + '</textarea></div>' +
+        '<div id="eod-preview-visual" class="eod-visual-preview-frame">' + eod.htmlBody + '</div>' +
+        '<textarea id="eod-preview-text" class="input tabular" rows="9" readonly hidden style="font-size:11.5px; font-family:monospace;">' + escE(eod.plainText) + '</textarea>' +
         '<form id="form-eod-cfg" style="display:flex; flex-direction:column; gap:9px; padding-top:6px; border-top:1px solid var(--border);">' +
           '<div style="display:flex; gap:12px; flex-wrap:wrap;">' +
             '<label class="checkbox-pill"><input id="eod-cfg-enabled" type="checkbox"' + (cfg.enabled ? ' checked' : '') + ' /><span>Enable Auto-EOD Report</span></label>' +
@@ -5421,6 +5472,24 @@
       '</div>'
     );
     document.getElementById('eod-close-btn').addEventListener('click', Solari.UI.closeModal);
+    document.getElementById('eod-print-pdf').addEventListener('click', function () {
+      if (Solari.Views.Reporting && Solari.Views.Reporting.openEodPrintWindow) {
+        if (!Solari.Views.Reporting.openEodPrintWindow(eod)) {
+          Solari.UI.showToast('Popup blocked — please allow popups to print PDF.');
+        }
+      }
+    });
+    var togBtn = document.getElementById('eod-toggle-preview-mode');
+    var visBox = document.getElementById('eod-preview-visual');
+    var txtBox = document.getElementById('eod-preview-text');
+    if (togBtn && visBox && txtBox) {
+      togBtn.addEventListener('click', function () {
+        var showingVisual = !visBox.hidden;
+        visBox.hidden = showingVisual;
+        txtBox.hidden = !showingVisual;
+        togBtn.textContent = showingVisual ? 'View Visual Client Report' : 'View Plain Text';
+      });
+    }
     document.getElementById('eod-copy-gs').addEventListener('click', function () {
       fetch('scripts/google-workspace-contract-bridge.gs').then(function (r) { return r.text(); }).then(function (txt) {
         if (navigator.clipboard && navigator.clipboard.writeText) {

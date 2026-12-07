@@ -1518,14 +1518,25 @@
         ),
         'api=' + rtApiOk + ',pres=' + presenceOk + ',typ=' + typingOk + ',edit=' + Boolean(editedRes && editedRes.editedAt) + ',older=' + olderCnt + ',delWs=' + deletedViaWs);
 
-      // Wave 16 checks (QA Only): Operations Hub Scrollable Fit Screen, Job ID Required, Invoiced + On Hold + Flag Review, Sync Protection & Automated EOD Report
+      // Wave 16 checks (QA Only): Operations Hub Scrollable Fit Screen, Zoho Right-Side Docked + Embed Frame, Job ID Required, Invoiced/On Hold/Flag Sync Guard & Executive EOD Report
       Solari.Views.Workspace.selectWorkflow('ipermit-invoice');
       Solari.Views.Workspace.setHeightMode('fit');
+      Solari.Views.Workspace.setRightMode('docked');
       Solari.UI.setView('agent-workspace');
       Solari.UI.renderAll();
+      var wsDockHtml = document.getElementById('main-content').innerHTML;
       var paneBodyEl = document.querySelector('.mc-pane-body');
       var paneStyle = (paneBodyEl && global.getComputedStyle) ? global.getComputedStyle(paneBodyEl) : null;
       var fitScrollOk = Boolean(paneStyle && (paneStyle.overflowY === 'scroll' || paneStyle.overflowY === 'auto') && paneStyle.minHeight === '0px');
+      Solari.Views.Workspace.setRightMode('embed');
+      Solari.UI.renderAll();
+      var wsEmbedHtml = document.getElementById('main-content').innerHTML;
+      Solari.Views.Workspace.setRightMode('docked');
+      var portalRightOk = Boolean(
+        wsDockHtml.indexOf('data-action="ws-mc-switch-portal"') !== -1 &&
+        wsDockHtml.indexOf('target="_blank"') === -1 &&
+        wsEmbedHtml.indexOf('mc-portal-iframe') !== -1
+      );
 
       var missingJobRes = Solari.Store.addInvoicingRecord({ company: 'No Job ID Co' });
       var invCreated = Solari.Store.addInvoicingRecord({ jobId: '2288001', company: 'SOLARI TEST CO', qbInvoiceNumber: '740001' });
@@ -1560,12 +1571,15 @@
         eodObj.plainText.indexOf('2288001') !== -1 &&
         eodObj.plainText.indexOf('2288002') !== -1 &&
         eodObj.plainText.indexOf('Check missing permit fee on Zoho') !== -1 &&
+        eodObj.htmlBody.indexOf('SOLARI STAFFING') !== -1 &&
+        eodObj.htmlBody.indexOf('TOTAL PROCESSED') !== -1 &&
+        typeof Solari.Views.Reporting.openEodPrintWindow === 'function' &&
         repBannerHtml.indexOf('rep-send-eod-now') !== -1
       );
       Solari.Views.Workspace.exitMission();
-      check('Wave 16 QA (Operations Hub Fit Scroll, Required Job ID, Invoiced/Hold/Flag Sync Guard & EOD Email Builder) passes',
-        Boolean(fitScrollOk && missingJobRes && !missingJobRes.ok && invCreated.ok && invCreated.record.status === 'Invoiced' && holdFlagged.ok && survivedSync && eodOk),
-        'scroll=' + fitScrollOk + ',reqJob=' + Boolean(missingJobRes && !missingJobRes.ok) + ',invSt=' + (invCreated.record && invCreated.record.status) + ',syncGuard=' + survivedSync + ',eodOk=' + eodOk);
+      check('Wave 16 QA (Operations Hub Fit Scroll, Zoho Right Launch, Required Job ID, Sync Guard & Executive EOD Report) passes',
+        Boolean(fitScrollOk && portalRightOk && missingJobRes && !missingJobRes.ok && invCreated.ok && invCreated.record.status === 'Invoiced' && holdFlagged.ok && survivedSync && eodOk),
+        'scroll=' + fitScrollOk + ',zohoRight=' + portalRightOk + ',reqJob=' + Boolean(missingJobRes && !missingJobRes.ok) + ',invSt=' + (invCreated.record && invCreated.record.status) + ',syncGuard=' + survivedSync + ',eodOk=' + eodOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

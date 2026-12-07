@@ -4822,6 +4822,23 @@ body.chat-popout-mode .chat-layout {
   width: 100%;
 }
 
+.mc-portal-iframe {
+  width: 100%;
+  flex: 1 1 0;
+  min-height: 460px;
+  border: none;
+  background: #ffffff;
+}
+
+.eod-visual-preview-frame {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #f1f5f9;
+  padding: 12px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
 /* =========================================================
    REPORTING ANALYTICS SUITE (QA)
    ========================================================= */

@@ -380,7 +380,8 @@
         ]));
 
     var portalLinksHtml = portals.map(function (p) {
-      return '<a href="' + esc(p.url) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs" title="' + esc(p.note) + '">↗ ' + esc(p.shortLabel || p.label) + '</a>';
+      var activeP = wsUi.activePortalUrl === p.url;
+      return '<button type="button" class="btn ' + (activeP ? 'btn-emerald' : 'btn-secondary') + ' btn-xs" data-action="ws-mc-switch-portal" data-url="' + esc(p.url) + '" title="' + esc(p.note) + '">↗ ' + esc(p.shortLabel || p.label) + '</button>';
     }).join('');
 
     var rightPortalBtns = portals.map(function (p) {
@@ -487,39 +488,52 @@
 
     var rightPaneHtml = '';
     if (wsUi.widthMode !== 'full') {
-      var dockedBodyHtml = wsUi.rightMode === 'ledger'
-        ? (isInv ? renderInvoicingLedger(state) : renderStandardLedger(state, emp, currentProj))
-        : '<div class="mc-docked-wrap">' +
-            '<div class="mc-docked-center">' +
-              '<div class="mc-docked-icon">↗</div>' +
-              '<div style="font-size:17px; font-weight:800; color:var(--text);">Docked Side-by-Side Client Browser Active</div>' +
-              '<div style="font-size:12.5px; color:var(--text-muted); max-width:440px;">Use this mode for client portals with SSO cookies or iframe restrictions (Zoho CRM &amp; QuickBooks Online). Clicking below snaps the portal to the right half of your screen.</div>' +
-              '<div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center;">' +
-                '<button type="button" class="btn btn-primary btn-sm" data-action="ws-mc-launch-docked">↗ Launch / Focus Right-Half Client Window</button>' +
-                (isInv ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-inv-open-all">🚀 Open All 4 Zoho/QBO Tools</button>' : '') +
-              '</div>' +
-              '<div class="mc-portal-switcher">' +
-                '<div style="font-size:10.5px; font-weight:800; letter-spacing:0.05em; color:var(--text-muted); margin-bottom:8px;">1-CLICK RIGHT-SIDE PORTAL SWITCHER</div>' +
-                '<div style="display:flex; flex-wrap:wrap; gap:6px; justify-content:center;">' + rightPortalBtns + '</div>' +
-              '</div>' +
+      var activePortalObj = portals.find(function (p) { return p.url === wsUi.activePortalUrl; }) || portals[0] || {};
+      var dockedBodyHtml = '';
+      if (wsUi.rightMode === 'ledger') {
+        dockedBodyHtml = isInv ? renderInvoicingLedger(state) : renderStandardLedger(state, emp, currentProj);
+      } else if (wsUi.rightMode === 'embed') {
+        dockedBodyHtml =
+          '<div style="padding:7px 12px; background:#fffbeb; border-bottom:1px solid #fde68a; font-size:11.5px; color:#92400e; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; flex-shrink:0;">' +
+            '<span>Showing <strong>' + esc(activePortalObj.shortLabel || activePortalObj.label || 'Client Portal') + '</strong> in-page. If blank due to Zoho/QBO <code>X-Frame-Options</code> SSO policy, snap it to the right half window:</span>' +
+            '<button type="button" class="btn btn-primary btn-xs" data-action="ws-mc-launch-docked">&#8599; Snap to Right Half</button>' +
+          '</div>' +
+          '<iframe class="mc-portal-iframe" src="' + esc(wsUi.activePortalUrl) + '" referrerpolicy="no-referrer-when-downgrade" title="Client Portal"></iframe>';
+      } else {
+        dockedBodyHtml = '<div class="mc-docked-wrap">' +
+          '<div class="mc-docked-center">' +
+            '<div class="mc-docked-icon">↗</div>' +
+            '<div style="font-size:17px; font-weight:800; color:var(--text);">Docked Side-by-Side Client Browser Active</div>' +
+            '<div style="font-size:12.5px; color:var(--text-muted); max-width:440px;">Zoho CRM &amp; QuickBooks Online open snapped to the <strong>right half of your screen</strong> automatically when launched, keeping SSO logins intact.</div>' +
+            '<div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center;">' +
+              '<button type="button" class="btn btn-primary btn-sm" data-action="ws-mc-launch-docked">↗ Snap / Focus Right-Half Window</button>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-view-embed">&#128421; Try Embedded Right Frame</button>' +
+              (isInv ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-inv-open-all">🚀 Launch All 4 Zoho/QBO Tools</button>' : '') +
             '</div>' +
-            '<div style="background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:10px 12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
-              '<span style="font-size:12px;"><strong>' + totalLedgerCount + '</strong> records in ' + esc(currentProj.client + ' · ' + currentProj.name) + ' tracker (' + todayDone + ' today)</span>' +
-              '<div style="display:flex; gap:6px;">' +
-                '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-view-ledger">📋 View Tracker Ledger (' + totalLedgerCount + ')</button>' +
-                '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting">📊 Client Reporting →</button>' +
-              '</div>' +
+            '<div class="mc-portal-switcher">' +
+              '<div style="font-size:10.5px; font-weight:800; letter-spacing:0.05em; color:var(--text-muted); margin-bottom:8px;">1-CLICK RIGHT-SIDE PORTAL SWITCHER</div>' +
+              '<div style="display:flex; flex-wrap:wrap; gap:6px; justify-content:center;">' + rightPortalBtns + '</div>' +
             '</div>' +
-          '</div>';
+          '</div>' +
+          '<div style="background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:10px 12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
+            '<span style="font-size:12px;"><strong>' + totalLedgerCount + '</strong> records in ' + esc(currentProj.client + ' · ' + currentProj.name) + ' tracker (' + todayDone + ' today)</span>' +
+            '<div style="display:flex; gap:6px;">' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-view-ledger">📋 View Tracker Ledger (' + totalLedgerCount + ')</button>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting">📊 Client Reporting →</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+      }
 
       rightPaneHtml = '<section class="mc-pane">' +
         '<div class="mc-browser-bar">' +
           '<div class="mc-url-box tabular" title="' + esc(wsUi.activePortalUrl) + '">' + esc(wsUi.activePortalUrl || 'https://one.zoho.com/...') + '</div>' +
           '<select id="ws-mc-right-mode" class="select" style="width:auto; padding:4px 8px; font-size:12px;">' +
-            '<option value="docked"' + (wsUi.rightMode === 'docked' ? ' selected' : '') + '>Docked Side-by-Side Window (SSO / Login Recommended)</option>' +
+            '<option value="docked"' + (wsUi.rightMode === 'docked' ? ' selected' : '') + '>Docked Right-Half Window (Zoho/QBO Recommended)</option>' +
+            '<option value="embed"' + (wsUi.rightMode === 'embed' ? ' selected' : '') + '>Embedded Right Pane Frame</option>' +
             '<option value="ledger"' + (wsUi.rightMode === 'ledger' ? ' selected' : '') + '>Tracker Ledger (' + totalLedgerCount + ' Records)</option>' +
           '</select>' +
-          '<button type="button" class="btn btn-primary btn-xs" data-action="ws-mc-launch-docked">🔄 Sync Docked Window</button>' +
+          '<button type="button" class="btn btn-primary btn-xs" data-action="ws-mc-launch-docked">↗ Snap Right Half</button>' +
         '</div>' +
         dockedBodyHtml +
       '</section>';
@@ -669,6 +683,7 @@
     setWidthMode: function (m) { wsUi.widthMode = m || '5050'; },
     setHeightMode: function (m) { wsUi.heightMode = m || 'fit'; },
     setRightMode: function (m) { wsUi.rightMode = m || 'docked'; },
+    getRightMode: function () { return wsUi.rightMode; },
     setActivePortalUrl: function (url) { wsUi.activePortalUrl = url || ''; },
     getActivePortalUrl: function () { return wsUi.activePortalUrl; },
     toggleSop: function () { wsUi.sopVisible = !wsUi.sopVisible; },

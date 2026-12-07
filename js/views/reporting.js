@@ -982,51 +982,106 @@
       plainLines.push('   No Job IDs flagged for review.');
     }
 
-    var dayInvHtmlRows = dayInvoices.slice(0, 60).map(function (r) {
-      return '<tr>' +
-        '<td style="padding:6px 8px;border:1px solid #cbd5e1;font-weight:700;">' + esc(r.refNumber) + '</td>' +
-        '<td style="padding:6px 8px;border:1px solid #cbd5e1;">' + esc(r.company) + '</td>' +
-        '<td style="padding:6px 8px;border:1px solid #cbd5e1;">' + esc(r.secondaryRef || '—') + '</td>' +
-        '<td style="padding:6px 8px;border:1px solid #cbd5e1;font-weight:700;color:' + (r.status === 'Invoiced' ? '#047857' : (r.status === 'On Hold' ? '#b91c1c' : '#92400e')) + ';">' + esc(r.status) + (r.needsReview ? ' (Flagged Review)' : '') + '</td>' +
-        '<td style="padding:6px 8px;border:1px solid #cbd5e1;">' + esc(r.reviewNote || r.notes || '—') + '</td>' +
+    var dayInvHtmlRows = dayInvoices.slice(0, 60).map(function (r, idx) {
+      var rowBg = idx % 2 === 1 ? '#f8fafc' : '#ffffff';
+      var stBadge = r.status === 'Invoiced'
+        ? '<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-size:11px;font-weight:700;">Invoiced</span>'
+        : (r.status === 'On Hold'
+          ? '<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;font-size:11px;font-weight:700;">On Hold</span>'
+          : '<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#fffbeb;color:#92400e;border:1px solid #fde68a;font-size:11px;font-weight:700;">' + esc(r.status) + '</span>');
+      var revBadge = r.needsReview
+        ? ' <span style="display:inline-block;padding:2px 7px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #f59e0b;font-size:10px;font-weight:700;">FLAG REVIEW</span>'
+        : '';
+      return '<tr style="background:' + rowBg + ';">' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-family:Consolas,monospace;font-weight:700;color:#0f172a;white-space:nowrap;">#' + esc(r.refNumber) + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;color:#1e293b;font-weight:600;">' + esc(r.company) + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-family:Consolas,monospace;color:#475569;white-space:nowrap;">' + esc(r.secondaryRef || '—') + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;white-space:nowrap;">' + stBadge + revBadge + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;color:#475569;white-space:nowrap;">' + (r.handlingSec ? (r.handlingSec + 's') : '—') + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;color:#475569;">' + esc(r.reviewNote || r.notes || '—') + '</td>' +
       '</tr>';
     }).join('');
 
     var flagHtmlRows = flaggedRows.slice(0, 40).map(function (f) {
-      return '<tr>' +
-        '<td style="padding:6px 8px;border:1px solid #fcd34d;font-weight:700;color:#92400e;">' + esc(f.refNumber) + '</td>' +
-        '<td style="padding:6px 8px;border:1px solid #fcd34d;">' + esc(f.company) + '</td>' +
-        '<td style="padding:6px 8px;border:1px solid #fcd34d;">' + esc(f.status) + '</td>' +
-        '<td style="padding:6px 8px;border:1px solid #fcd34d;">' + esc(f.reviewNote || f.notes || 'Flagged in Operations Hub') + '</td>' +
+      return '<tr style="background:#fffdf5;">' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #fde68a;font-family:Consolas,monospace;font-weight:700;color:#92400e;white-space:nowrap;">#' + esc(f.refNumber) + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #fde68a;color:#1e293b;font-weight:600;">' + esc(f.company) + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #fde68a;font-weight:700;color:#b45309;white-space:nowrap;">' + esc(f.status) + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #fde68a;color:#78350f;">' + esc(f.reviewNote || f.notes || 'Flagged in Operations Hub for client/supervisor review') + '</td>' +
       '</tr>';
     }).join('');
 
+    var compRate = dayInvoices.length ? Math.round((invoicedRows.length / dayInvoices.length) * 100) : 0;
     var htmlBody =
-      '<div style="font-family:Inter,Arial,sans-serif;color:#0f172a;max-width:760px;line-height:1.45;">' +
-        '<div style="background:#0f4c81;color:#fff;padding:14px 18px;border-radius:8px 8px 0 0;">' +
-          '<h2 style="margin:0;font-size:17px;">iPermit Invoicing &mdash; End of Day Report</h2>' +
-          '<div style="font-size:12px;opacity:0.9;margin-top:3px;">Date: <strong>' + esc(dateKey) + '</strong> (' + esc(tz) + ') &bull; Agent: <strong>' + esc(agentName) + '</strong></div>' +
+      '<div style="font-family:\'Segoe UI\',Inter,Arial,sans-serif;color:#0f172a;max-width:780px;margin:0 auto;background:#ffffff;border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;box-shadow:0 4px 18px rgba(15,23,42,0.06);">' +
+        '<div style="background:linear-gradient(135deg,#0f172a 0%,#1e3a8a 100%);color:#ffffff;padding:20px 24px;">' +
+          '<table style="width:100%;border-collapse:collapse;"><tr>' +
+            '<td style="vertical-align:top;">' +
+              '<div style="font-size:10px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#93c5fd;margin-bottom:4px;">SOLARI STAFFING &bull; CLIENT OPERATIONS REPORT</div>' +
+              '<div style="font-size:20px;font-weight:800;letter-spacing:-0.01em;color:#ffffff;">iPermit Invoicing &mdash; End of Day Summary</div>' +
+              '<div style="font-size:12.5px;color:#cbd5e1;margin-top:4px;">Prepared for <strong style="color:#ffffff;">iPermit Billing &amp; Operations</strong> &bull; Specialist: <strong style="color:#ffffff;">' + esc(agentName) + '</strong></div>' +
+            '</td>' +
+            '<td style="vertical-align:top;text-align:right;white-space:nowrap;">' +
+              '<div style="display:inline-block;padding:6px 12px;border-radius:8px;background:rgba(255,255,255,0.14);border:1px solid rgba(255,255,255,0.22);font-size:12px;font-weight:700;color:#ffffff;">' + esc(dateKey) + '</div>' +
+              '<div style="font-size:11px;color:#93c5fd;margin-top:4px;">Timezone: ' + esc(tz) + '</div>' +
+            '</td>' +
+          '</tr></table>' +
         '</div>' +
-        '<div style="border:1px solid #cbd5e1;border-top:none;padding:16px;border-radius:0 0 8px 8px;background:#ffffff;">' +
-          '<h3 style="margin:0 0 8px;font-size:14px;color:#1e3a8a;">1. Timeclock Summary (' + esc(agentName) + ')</h3>' +
-          '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:10px 12px;margin-bottom:14px;font-size:13px;">' +
-            '<strong>Clock In:</strong> ' + esc(clockInTime) + ' &nbsp;|&nbsp; ' +
-            '<strong>Clock Out:</strong> ' + esc(clockOutTime) + ' &nbsp;|&nbsp; ' +
-            '<strong>Net Worked:</strong> ' + esc(netWorkedLabel) +
+
+        '<div style="padding:20px 24px;background:#ffffff;">' +
+          '<table style="width:100%;border-collapse:separate;border-spacing:10px 0;margin:0 -10px 18px;"><tr>' +
+            '<td style="width:25%;background:#f8fafc;border:1px solid #e2e8f0;border-top:3px solid #1e3a8a;border-radius:8px;padding:12px 14px;">' +
+              '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#64748b;">TOTAL PROCESSED</div>' +
+              '<div style="font-size:24px;font-weight:800;color:#0f172a;margin:3px 0 2px;">' + dayInvoices.length + '</div>' +
+              '<div style="font-size:11px;color:#64748b;">Avg AHT: ' + (dayAvgAht ? (dayAvgAht + 's') : 'N/A') + '</div>' +
+            '</td>' +
+            '<td style="width:25%;background:#ecfdf5;border:1px solid #a7f3d0;border-top:3px solid #059669;border-radius:8px;padding:12px 14px;">' +
+              '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#065f46;">INVOICED</div>' +
+              '<div style="font-size:24px;font-weight:800;color:#047857;margin:3px 0 2px;">' + invoicedRows.length + '</div>' +
+              '<div style="font-size:11px;color:#065f46;">' + compRate + '% completion rate</div>' +
+            '</td>' +
+            '<td style="width:25%;background:#fef2f2;border:1px solid #fecaca;border-top:3px solid #dc2626;border-radius:8px;padding:12px 14px;">' +
+              '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#991b1b;">ON HOLD</div>' +
+              '<div style="font-size:24px;font-weight:800;color:#b91c1c;margin:3px 0 2px;">' + onHoldRows.length + '</div>' +
+              '<div style="font-size:11px;color:#991b1b;">' + (otherRows.length ? ('+ ' + otherRows.length + ' Pending / Ext') : 'Pending follow-up') + '</div>' +
+            '</td>' +
+            '<td style="width:25%;background:#fffbeb;border:1px solid #fde68a;border-top:3px solid #d97706;border-radius:8px;padding:12px 14px;">' +
+              '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#92400e;">FLAGGED FOR REVIEW</div>' +
+              '<div style="font-size:24px;font-weight:800;color:#b45309;margin:3px 0 2px;">' + flaggedRows.length + '</div>' +
+              '<div style="font-size:11px;color:#92400e;">Priority Job IDs</div>' +
+            '</td>' +
+          '</tr></table>' +
+
+          '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #2563eb;border-radius:8px;padding:12px 16px;margin-bottom:18px;">' +
+            '<div style="font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#1e3a8a;margin-bottom:6px;">Attendance &amp; Shift Coverage &mdash; ' + esc(agentName) + '</div>' +
+            '<table style="width:100%;border-collapse:collapse;font-size:13px;"><tr>' +
+              '<td style="padding:2px 12px 2px 0;"><span style="color:#64748b;">Clock In:</span> <strong style="color:#0f172a;">' + esc(clockInTime) + '</strong></td>' +
+              '<td style="padding:2px 12px 2px 0;"><span style="color:#64748b;">Clock Out:</span> <strong style="color:#0f172a;">' + esc(clockOutTime) + '</strong></td>' +
+              '<td style="padding:2px 0;"><span style="color:#64748b;">Net Worked:</span> <strong style="color:#1e3a8a;">' + esc(netWorkedLabel) + '</strong></td>' +
+            '</tr></table>' +
           '</div>' +
-          '<h3 style="margin:0 0 8px;font-size:14px;color:#1e3a8a;">2. Invoices Done for the Day</h3>' +
-          '<div style="display:flex;gap:10px;margin-bottom:12px;font-size:13px;">' +
-            '<span style="background:#ecfdf5;border:1px solid #a7f3d0;color:#047857;padding:5px 10px;border-radius:6px;"><strong>Invoiced:</strong> ' + invoicedRows.length + '</span>' +
-            '<span style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:5px 10px;border-radius:6px;"><strong>On Hold:</strong> ' + onHoldRows.length + '</span>' +
-            '<span style="background:#f1f5f9;border:1px solid #cbd5e1;color:#334155;padding:5px 10px;border-radius:6px;"><strong>Total Today:</strong> ' + dayInvoices.length + '</span>' +
-          '</div>' +
-          (dayInvoices.length
-            ? '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:16px;"><thead><tr style="background:#f1f5f9;"><th style="padding:6px 8px;border:1px solid #cbd5e1;text-align:left;">Job ID</th><th style="padding:6px 8px;border:1px solid #cbd5e1;text-align:left;">Company</th><th style="padding:6px 8px;border:1px solid #cbd5e1;text-align:left;">QB #</th><th style="padding:6px 8px;border:1px solid #cbd5e1;text-align:left;">Status</th><th style="padding:6px 8px;border:1px solid #cbd5e1;text-align:left;">Notes</th></tr></thead><tbody>' + dayInvHtmlRows + '</tbody></table>'
-            : '<p style="font-size:12.5px;color:#64748b;margin:0 0 14px;">No invoices logged for ' + esc(dateKey) + '.</p>') +
-          '<h3 style="margin:0 0 8px;font-size:14px;color:#b45309;">3. Important Job IDs Flagged for Review (' + flaggedRows.length + ')</h3>' +
+
           (flaggedRows.length
-            ? '<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="background:#fffbeb;"><th style="padding:6px 8px;border:1px solid #fcd34d;text-align:left;">Job ID</th><th style="padding:6px 8px;border:1px solid #fcd34d;text-align:left;">Company</th><th style="padding:6px 8px;border:1px solid #fcd34d;text-align:left;">Status</th><th style="padding:6px 8px;border:1px solid #fcd34d;text-align:left;">Review Note</th></tr></thead><tbody>' + flagHtmlRows + '</tbody></table>'
-            : '<p style="font-size:12.5px;color:#64748b;margin:0;">No Job IDs currently flagged for review.</p>') +
+            ? '<div style="background:#fffbeb;border:1px solid #fcd34d;border-left:4px solid #f59e0b;border-radius:8px;padding:12px 14px;margin-bottom:18px;">' +
+                '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#92400e;margin-bottom:8px;">Priority Attention: Important Job IDs Flagged for Review (' + flaggedRows.length + ')</div>' +
+                '<table style="width:100%;border-collapse:collapse;font-size:12px;background:#ffffff;border:1px solid #fde68a;border-radius:6px;overflow:hidden;">' +
+                  '<thead><tr style="background:#fef3c7;color:#78350f;"><th style="padding:7px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Job ID</th><th style="padding:7px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Company</th><th style="padding:7px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Status</th><th style="padding:7px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Review Note</th></tr></thead>' +
+                  '<tbody>' + flagHtmlRows + '</tbody>' +
+                '</table>' +
+              '</div>'
+            : '') +
+
+          '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#1e3a8a;margin-bottom:8px;">Itemized Daily Invoicing Ledger (' + dayInvoices.length + ')</div>' +
+          (dayInvoices.length
+            ? '<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">' +
+                '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Job ID</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Company</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">QB #</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Status</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">AHT</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Notes</th></tr></thead>' +
+                '<tbody>' + dayInvHtmlRows + '</tbody>' +
+              '</table>'
+            : '<div style="padding:14px;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px;font-size:12.5px;color:#64748b;text-align:center;">No invoicing transactions recorded for ' + esc(dateKey) + '.</div>') +
+        '</div>' +
+
+        '<div style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:12px 24px;font-size:11px;color:#64748b;text-align:center;">' +
+          'Prepared automatically by <strong>Solari Staffing ERP &bull; Client Operations Reporting</strong> &bull; Recipients: ' + esc(recipients.join(', ')) +
         '</div>' +
       '</div>';
 
@@ -1115,23 +1170,76 @@
     };
   }
 
+  function openEodPrintWindow(eod) {
+    if (!eod || !eod.htmlBody) return false;
+    var w = global.open('', '_blank', 'width=980,height=780');
+    if (!w) return false;
+    w.document.open();
+    w.document.write(
+      '<!DOCTYPE html><html><head><title>Solari Client EOD Report · ' + esc(eod.dateKey) + '</title>' +
+      '<style>@page{margin:16mm;}body{font-family:Inter,Arial,sans-serif;margin:0;padding:24px;background:#f8fafc;color:#0f172a;-webkit-print-color-adjust:exact;print-color-adjust:exact;}@media print{body{background:#fff;padding:0;}}</style>' +
+      '</head><body>' + eod.htmlBody + '<script>window.onload=function(){window.print();};</script></body></html>'
+    );
+    w.document.close();
+    return true;
+  }
+
   function openClientReportPdfWindow(state) {
-    var ds = getExportDataset(state);
-    var tableHead = ds.headers.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('');
-    var tableRows = ds.rows.slice(0, 250).map(function (row) {
-      return '<tr>' + row.map(function (c) { return '<td>' + esc(c) + '</td>'; }).join('') + '</tr>';
+    var rows = getFilteredTransactions(state);
+    var client = repUi.selectedClient === 'All' ? 'All Clients' : repUi.selectedClient;
+    var wfObj = repUi.selectedWfId === 'All' ? null : getAllWorkflows('All').find(function (w) { return w.id === repUi.selectedWfId; });
+    var wfName = wfObj ? wfObj.name : 'All Workflows';
+    var invoicedCnt = rows.filter(function (r) { return isCompletedDisposition(r.status); }).length;
+    var onHoldCnt = rows.filter(function (r) { return r.status === 'On Hold'; }).length;
+    var flagged = rows.filter(function (r) { return r.needsReview; });
+    var avgAht = computeAhtAvg(rows);
+    var eod = buildEodReport(state);
+    var pct = rows.length ? Math.round((invoicedCnt / rows.length) * 100) : 0;
+
+    var tableRows = rows.slice(0, 250).map(function (r, idx) {
+      var bg = idx % 2 === 1 ? '#f8fafc' : '#ffffff';
+      var stColor = isCompletedDisposition(r.status) ? '#047857' : (r.status === 'On Hold' ? '#b91c1c' : '#92400e');
+      var stBg = isCompletedDisposition(r.status) ? '#ecfdf5' : (r.status === 'On Hold' ? '#fef2f2' : '#fffbeb');
+      return '<tr style="background:' + bg + ';">' +
+        '<td style="font-family:Consolas,monospace;font-weight:700;">#' + esc(r.refNumber) + '</td>' +
+        '<td><strong>' + esc(r.company) + '</strong></td>' +
+        '<td style="font-family:Consolas,monospace;">' + esc(r.secondaryRef || '—') + '</td>' +
+        '<td>' + esc(r.dateUs) + '</td>' +
+        '<td>' + esc(r.agentName) + '</td>' +
+        '<td><span style="display:inline-block;padding:2px 7px;border-radius:999px;background:' + stBg + ';color:' + stColor + ';font-weight:700;font-size:10.5px;">' + esc(r.status) + '</span>' + (r.needsReview ? ' <span style="display:inline-block;padding:2px 6px;border-radius:999px;background:#fef3c7;color:#92400e;font-weight:700;font-size:10px;">FLAG</span>' : '') + '</td>' +
+        '<td>' + (r.handlingSec ? (r.handlingSec + 's') : '—') + '</td>' +
+        '<td>' + esc(r.reviewNote || r.notes || '—') + '</td>' +
+      '</tr>';
     }).join('');
+
     var w = global.open('', '_blank', 'width=1080,height=780');
     if (!w) return false;
     w.document.open();
     w.document.write(
-      '<!DOCTYPE html><html><head><title>Solari Client Analytics Report</title>' +
-      '<style>body{font-family:Inter,Arial,sans-serif;padding:24px;color:#0f172a;}h1{margin:0 0 4px;font-size:20px;}p{margin:0 0 16px;color:#475569;font-size:13px;}' +
-      'table{width:100%;border-collapse:collapse;font-size:11.5px;}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;}th{background:#f1f5f9;font-weight:700;}</style></head><body>' +
-      '<h1>Solari Staffing — Agent Production &amp; Workflow Analytics</h1>' +
-      '<p>Client: <strong>' + esc(ds.client) + '</strong> &bull; Workflow: <strong>' + esc(ds.workflow) + '</strong> &bull; Records: <strong>' + ds.rows.length + '</strong></p>' +
-      '<table><thead><tr>' + tableHead + '</tr></thead><tbody>' + (tableRows || '<tr><td colspan="' + ds.headers.length + '">No matching records.</td></tr>') + '</tbody></table>' +
-      '<script>window.onload=function(){window.print();};</script></body></html>'
+      '<!DOCTYPE html><html><head><title>Solari Client Report · ' + esc(client) + '</title>' +
+      '<style>@page{margin:14mm;}body{font-family:Inter,Arial,sans-serif;padding:24px;color:#0f172a;background:#f8fafc;-webkit-print-color-adjust:exact;print-color-adjust:exact;}' +
+      '.sheet{max-width:980px;margin:0 auto;background:#fff;border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;}' +
+      '.hero{background:linear-gradient(135deg,#0f172a 0%,#1e3a8a 100%);color:#fff;padding:20px 24px;display:flex;justify-content:space-between;align-items:flex-start;}' +
+      '.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px;}' +
+      '.kpi{background:#f8fafc;border:1px solid #e2e8f0;border-top:3px solid #1e3a8a;border-radius:8px;padding:10px 12px;}' +
+      '.shift{background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #2563eb;border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:12.5px;}' +
+      'table{width:100%;border-collapse:collapse;font-size:11.5px;}th,td{border-bottom:1px solid #e2e8f0;padding:7px 9px;text-align:left;}th{background:#f1f5f9;font-weight:700;text-transform:uppercase;font-size:10.5px;color:#334155;}' +
+      '@media print{body{background:#fff;padding:0;}.sheet{border:none;}}</style></head><body>' +
+      '<div class="sheet">' +
+        '<div class="hero"><div><div style="font-size:10px;letter-spacing:0.12em;text-transform:uppercase;color:#93c5fd;font-weight:700;">SOLARI STAFFING &bull; CLIENT ANALYTICS REPORT</div><h1 style="margin:4px 0;font-size:20px;">' + esc(client) + ' &mdash; ' + esc(wfName) + '</h1><div style="font-size:12px;color:#cbd5e1;">Generated ' + esc(eod.dateKey) + ' (' + esc(eod.timezone) + ')</div></div><div style="text-align:right;font-size:12px;color:#cbd5e1;"><strong>' + rows.length + '</strong> Total Records<br/>Avg AHT: <strong>' + (avgAht ? avgAht + 's' : 'N/A') + '</strong></div></div>' +
+        '<div style="padding:20px 24px;">' +
+          '<div class="kpis">' +
+            '<div class="kpi"><div style="font-size:10px;font-weight:800;color:#64748b;">TOTAL OUTPUTS</div><div style="font-size:22px;font-weight:800;">' + rows.length + '</div></div>' +
+            '<div class="kpi" style="border-top-color:#059669;background:#ecfdf5;"><div style="font-size:10px;font-weight:800;color:#065f46;">INVOICED / DONE</div><div style="font-size:22px;font-weight:800;color:#047857;">' + invoicedCnt + ' <span style="font-size:12px;">(' + pct + '%)</span></div></div>' +
+            '<div class="kpi" style="border-top-color:#dc2626;background:#fef2f2;"><div style="font-size:10px;font-weight:800;color:#991b1b;">ON HOLD</div><div style="font-size:22px;font-weight:800;color:#b91c1c;">' + onHoldCnt + '</div></div>' +
+            '<div class="kpi" style="border-top-color:#d97706;background:#fffbeb;"><div style="font-size:10px;font-weight:800;color:#92400e;">FLAGGED REVIEW</div><div style="font-size:22px;font-weight:800;color:#b45309;">' + flagged.length + '</div></div>' +
+          '</div>' +
+          '<div class="shift"><strong>Attendance (' + esc(eod.agentName) + ' &mdash; ' + esc(eod.dateKey) + '):</strong> Clock In: <strong>' + esc(eod.clockInTime) + '</strong> &nbsp;|&nbsp; Clock Out: <strong>' + esc(eod.clockOutTime) + '</strong> &nbsp;|&nbsp; Net Worked: <strong>' + esc(eod.netWorkedLabel) + '</strong></div>' +
+          '<table><thead><tr><th>Job ID</th><th>Company / Account</th><th>QB #</th><th>Date</th><th>Specialist</th><th>Status</th><th>AHT</th><th>Notes / Review</th></tr></thead><tbody>' +
+            (tableRows || '<tr><td colspan="8">No matching records.</td></tr>') +
+          '</tbody></table>' +
+        '</div>' +
+      '</div><script>window.onload=function(){window.print();};</script></body></html>'
     );
     w.document.close();
     return true;
@@ -1180,6 +1288,7 @@
     buildEodReport: buildEodReport,
     buildEmailDigest: buildEmailDigest,
     getExportDataset: getExportDataset,
-    openPdfPrint: openClientReportPdfWindow
+    openPdfPrint: openClientReportPdfWindow,
+    openEodPrintWindow: openEodPrintWindow
   };
 })(window);
