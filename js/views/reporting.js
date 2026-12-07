@@ -936,34 +936,47 @@
     var hostOriginEod = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
       ? global.location.origin
       : (global.SOLARI_ENV === 'qa' ? 'https://qa.solaristaffing.net' : 'https://erp.solaristaffing.net');
-    var seeTotalUrl = hostOriginEod + '/api/public/invoicing-daily';
+    var seeTotalBaseUrl = hostOriginEod + '/api/public/invoicing-daily';
+    var seeTotalUrl = seeTotalBaseUrl + '?tz=' + encodeURIComponent(tz);
 
-    // Compute Running Weekly Summary for every day from Monday -> dateKey
+    // Compute Running Weekly Summary from Monday to Friday (plus weekend day if EOD runs Sat/Sun)
     var dkParts = String(dateKey || '').split('-').map(Number);
     var wkStartKey = dateKey;
+    var wkEndKey = dateKey;
     var allWeekDates = [dateKey];
     if (dkParts.length === 3 && dkParts[0] && dkParts[1] && dkParts[2]) {
       var refUtc = new Date(Date.UTC(dkParts[0], dkParts[1] - 1, dkParts[2], 12, 0, 0));
       var dow = refUtc.getUTCDay();
       var diffToMon = dow === 0 ? 6 : (dow - 1);
-      var curUtc = new Date(refUtc.getTime());
-      curUtc.setUTCDate(curUtc.getUTCDate() - diffToMon);
-      wkStartKey = curUtc.toISOString().slice(0, 10);
+      var monUtc = new Date(refUtc.getTime());
+      monUtc.setUTCDate(monUtc.getUTCDate() - diffToMon);
+      wkStartKey = monUtc.toISOString().slice(0, 10);
+      var friUtc = new Date(monUtc.getTime());
+      friUtc.setUTCDate(friUtc.getUTCDate() + 4);
+      wkEndKey = friUtc.toISOString().slice(0, 10);
+      var weekRangeEnd = dateKey > wkEndKey ? dateKey : wkEndKey;
+      var curUtc = new Date(monUtc.getTime());
       allWeekDates = [];
       for (var dIdx = 0; dIdx < 7; dIdx++) {
         var stepKey = curUtc.toISOString().slice(0, 10);
-        if (stepKey > dateKey) break;
+        if (stepKey > weekRangeEnd) break;
         allWeekDates.push(stepKey);
         curUtc.setUTCDate(curUtc.getUTCDate() + 1);
       }
+    } else {
+      var weekRangeEnd = dateKey;
     }
+    var dayNamesShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     var weeklyDateMap = {};
     allWeekDates.forEach(function (dk) {
       weeklyDateMap[dk] = { dateKey: dk, rows: [] };
     });
     allTx.forEach(function (tx) {
       var txDk = tx.isoCompletedDate || tx.isoTrackerDate || '';
-      if (!txDk || txDk < wkStartKey || txDk > dateKey) return;
+      if ((!txDk || txDk < wkStartKey || txDk > weekRangeEnd) && tx.isoTrackerDate && tx.isoTrackerDate >= wkStartKey && tx.isoTrackerDate <= weekRangeEnd) {
+        txDk = tx.isoTrackerDate;
+      }
+      if (!txDk || txDk < wkStartKey || txDk > weekRangeEnd) return;
       if (!weeklyDateMap[txDk]) weeklyDateMap[txDk] = { dateKey: txDk, rows: [] };
       weeklyDateMap[txDk].rows.push(tx);
     });
@@ -973,9 +986,11 @@
       var holdC = list.filter(function (r) { return r.status === 'On Hold'; }).length;
       var flagC = list.filter(function (r) { return r.needsReview; }).length;
       var avgSec = computeAhtAvg(list);
+      var dayIdx = new Date(dk + 'T12:00:00Z').getUTCDay();
       return {
         dateKey: dk,
-        seeTotalDayUrl: seeTotalUrl + '?date=' + encodeURIComponent(dk),
+        dayLabel: dayNamesShort[dayIdx] || '',
+        seeTotalDayUrl: seeTotalBaseUrl + '?date=' + encodeURIComponent(dk) + '&tz=' + encodeURIComponent(tz),
         total: list.length,
         invoiced: invC,
         onHold: holdC,
@@ -992,7 +1007,10 @@
     }, { total: 0, invoiced: 0, onHold: 0, flagged: 0 });
     var weekAllRows = allTx.filter(function (tx) {
       var txDk = tx.isoCompletedDate || tx.isoTrackerDate || '';
-      return txDk && txDk >= wkStartKey && txDk <= dateKey;
+      if ((!txDk || txDk < wkStartKey || txDk > weekRangeEnd) && tx.isoTrackerDate && tx.isoTrackerDate >= wkStartKey && tx.isoTrackerDate <= weekRangeEnd) {
+        txDk = tx.isoTrackerDate;
+      }
+      return txDk && txDk >= wkStartKey && txDk <= weekRangeEnd;
     });
     var weekAvgAht = computeAhtAvg(weekAllRows);
 
@@ -1018,18 +1036,18 @@
       '   - Clock Out:  ' + clockOutTime,
       '   - Net Worked: ' + netWorkedLabel,
       '',
-      '3. ITEMIZED RUNNING WEEKLY SUMMARY (' + wkStartKey + ' to ' + dateKey + ')',
-      '   See Total (Daily Itemized Invoices): ' + seeTotalUrl
+      '3. ITEMIZED RUNNING WEEKLY SUMMARY (Week of ' + wkStartKey + ' – ' + wkEndKey + ')',
+      '   See Total Daily Itemized Invoices: ' + seeTotalUrl
     ];
     weeklyDailyRows.forEach(function (wd) {
       plainLines.push(
-        '   • ' + wd.dateKey + ' | Processed: ' + wd.total + ' | Invoiced: ' + wd.invoiced +
+        '   • ' + wd.dayLabel + ' ' + wd.dateKey + ' | Processed: ' + wd.total + ' | Invoiced: ' + wd.invoiced +
         ' | On Hold: ' + wd.onHold + ' | Flagged: ' + wd.flagged + ' | Avg AHT: ' + (wd.avgAhtSec ? (wd.avgAhtSec + 's') : '—') +
         ' | Itemized: ' + wd.seeTotalDayUrl
       );
     });
     plainLines.push(
-      '   TOTAL (' + wkStartKey + '..' + dateKey + '): ' + weekTotals.total + ' processed | ' +
+      '   TOTAL (Week of ' + wkStartKey + ' – ' + wkEndKey + '): ' + weekTotals.total + ' processed | ' +
       weekTotals.invoiced + ' invoiced | ' + weekTotals.onHold + ' on hold | ' + weekTotals.flagged + ' flagged'
     );
     if (dayInvoices.length) {
@@ -1061,7 +1079,7 @@
     var weeklyHtmlRows = weeklyDailyRows.map(function (wd, idx) {
       var rowBg = idx % 2 === 1 ? '#f8fafc' : '#ffffff';
       return '<tr style="background:' + rowBg + ';">' +
-        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-family:Consolas,monospace;font-weight:700;color:#0f172a;white-space:nowrap;">' + esc(wd.dateKey) + (wd.dateKey === dateKey ? ' <span style="font-size:10px;color:#1d4ed8;font-weight:700;">(Today)</span>' : '') + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-family:Consolas,monospace;font-weight:700;color:#0f172a;white-space:nowrap;">' + esc((wd.dayLabel ? wd.dayLabel + ' ' : '') + wd.dateKey) + (wd.dateKey === dateKey ? ' <span style="font-size:10px;color:#1d4ed8;font-weight:700;">(Today)</span>' : '') + '</td>' +
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#0f172a;">' + wd.total + '</td>' +
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#047857;">' + wd.invoiced + '</td>' +
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#b91c1c;">' + wd.onHold + '</td>' +
@@ -1073,13 +1091,13 @@
       '</tr>';
     }).join('');
     var weeklySummaryFooter = '<tr style="background:#eef2ff;font-weight:800;color:#1e3a8a;border-top:2px solid #c7d2fe;">' +
-      '<td style="padding:8px 10px;">Weekly Total (' + esc(wkStartKey) + ' – ' + esc(dateKey) + ')</td>' +
+      '<td style="padding:8px 10px;">Weekly Total (Week of ' + esc(wkStartKey) + ' – ' + esc(wkEndKey) + ')</td>' +
       '<td style="padding:8px 10px;">' + weekTotals.total + '</td>' +
       '<td style="padding:8px 10px;">' + weekTotals.invoiced + '</td>' +
       '<td style="padding:8px 10px;">' + weekTotals.onHold + '</td>' +
       '<td style="padding:8px 10px;">' + weekTotals.flagged + '</td>' +
       '<td style="padding:8px 10px;">' + (weekAvgAht ? (weekAvgAht + 's') : '—') + '</td>' +
-      '<td style="padding:8px 10px;white-space:nowrap;"><a href="' + esc(seeTotalUrl) + '" target="_blank" rel="noopener noreferrer" style="color:#1e3a8a;text-decoration:underline;font-size:11px;">All Days ↗</a></td>' +
+      '<td style="padding:8px 10px;white-space:nowrap;"><a href="' + esc(seeTotalUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:5px 10px;border-radius:6px;background:#1e3a8a;color:#ffffff;font-weight:700;font-size:11px;text-decoration:none;white-space:nowrap;">See Total Daily Itemized Invoices ↗</a></td>' +
     '</tr>';
 
     var flagHtmlRows = flaggedRows.slice(0, 40).map(function (f) {
@@ -1154,8 +1172,7 @@
             : '') +
 
           '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">' +
-            '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#1e3a8a;">Itemized Running Weekly Summary (' + esc(wkStartKey) + ' &ndash; ' + esc(dateKey) + ')</div>' +
-            '<a href="' + esc(seeTotalUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:7px 14px;border-radius:7px;background:#1e3a8a;color:#ffffff;font-weight:700;font-size:11.5px;text-decoration:none;">See Total &mdash; Daily Itemized Invoices ↗</a>' +
+            '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#1e3a8a;">Itemized Running Weekly Summary (Week of ' + esc(wkStartKey) + ' &ndash; ' + esc(wkEndKey) + ')</div>' +
           '</div>' +
           '<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">' +
             '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Date</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Processed</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Invoiced</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">On Hold</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Flagged</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Avg AHT</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Itemized</th></tr></thead>' +
@@ -1171,6 +1188,7 @@
     return {
       dateKey: dateKey,
       weekStartKey: wkStartKey,
+      weekEndKey: wkEndKey,
       seeTotalUrl: seeTotalUrl,
       timezone: tz,
       recipients: recipients,

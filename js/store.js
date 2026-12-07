@@ -372,6 +372,17 @@
       } else if (emp.monthlyCompensation < 5000 && emp.usdToPhpRate) {
         emp.monthlyCompensation = Math.round(emp.monthlyCompensation * Number(emp.usdToPhpRate) * 100) / 100;
       }
+      if (emp.internetStipendAmount === undefined || emp.internetStipendAmount === null || isNaN(Number(emp.internetStipendAmount))) {
+        var linkedCandForEmp = (parsed.candidates || []).find(function (c) {
+          return c && (c.linkedEmployeeId === emp.id || (emp.email && c.email && String(c.email).trim().toLowerCase() === String(emp.email).trim().toLowerCase()));
+        });
+        var linkedCtr = linkedCandForEmp && linkedCandForEmp.contract ? linkedCandForEmp.contract : null;
+        emp.internetStipendAmount = (linkedCtr && linkedCtr.includeInternetStipend !== false && Number(linkedCtr.internetStipendAmount || 0) > 0)
+          ? Number(linkedCtr.internetStipendAmount)
+          : 0;
+      } else {
+        emp.internetStipendAmount = Math.max(0, Number(emp.internetStipendAmount) || 0);
+      }
       if (!emp.hireDate) emp.hireDate = '2024-01-15';
       if (!emp.activeStartDate) emp.activeStartDate = emp.hireDate;
       if (!emp.suspensionStart) emp.suspensionStart = '';
@@ -1411,6 +1422,9 @@
     var billRate = 0;
     var compHrRate = 0;
     var monthlyComp = payload.monthlyCompensation !== undefined ? Number(payload.monthlyCompensation) : 32000;
+    var stipendAmt = (payload.internetStipendAmount !== undefined && payload.internetStipendAmount !== '')
+      ? Math.max(0, Number(payload.internetStipendAmount) || 0)
+      : 0;
     var resolvedActiveStart = payload.activeStartDate || payload.hireDate || todayDk;
     var hasExplicitCycles = payload.billingCyclesWorked !== undefined && payload.billingCyclesWorked !== '';
     var autoCycles = (Solari.Time && typeof Solari.Time.computeCompletedBillingCycles === 'function')
@@ -1460,6 +1474,7 @@
       hourlyRate: billRate,
       compHourlyRate: compHrRate,
       monthlyCompensation: monthlyComp,
+      internetStipendAmount: stipendAmt,
       billingCyclesWorked: cyclesWorked,
       billingCyclesManual: hasExplicitCycles && isManagerOrUp(),
       ptoAllowance: { vacation: 0, sick: 0, personal: 0 },
@@ -2295,6 +2310,9 @@
     if (payload.monthlyCompensation !== undefined) {
       emp.monthlyCompensation = Math.max(0, Number(payload.monthlyCompensation) || 0);
     }
+    if (payload.internetStipendAmount !== undefined && payload.internetStipendAmount !== '' && !isNaN(Number(payload.internetStipendAmount))) {
+      emp.internetStipendAmount = Math.max(0, Number(payload.internetStipendAmount) || 0);
+    }
     if (payload.billingCyclesWorked !== undefined && !isNaN(Number(payload.billingCyclesWorked)) && isManagerOrUp()) {
       emp.billingCyclesWorked = Math.max(0, Number(payload.billingCyclesWorked));
       emp.billingCyclesManual = true;
@@ -2305,7 +2323,7 @@
       id: uid('aud'),
       employeeId: emp.id,
       action: 'Salary & Time-Off Accrual Updated',
-      detail: 'Pay Type: Salary · Monthly Salary: ₱' + Number(emp.monthlyCompensation || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+      detail: 'Pay Type: Salary · Monthly Salary: ₱' + Number(emp.monthlyCompensation || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' · Internet Stipend: ₱' + Number(emp.internetStipendAmount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
       actor: getActiveEmployee().name,
       at: nowMs()
     });
@@ -2747,11 +2765,14 @@
     var first = nameParts[0] || '';
     var last = nameParts.slice(1).join(' ') || '';
     var clientName = ctr.client || req.client || 'iPermit';
+    var stipendAmt = ctr.includeInternetStipend === false
+      ? 0
+      : Math.max(0, Number(ctr.internetStipendAmount !== undefined ? ctr.internetStipendAmount : (req.internetStipendAmount || 0)) || 0);
     var attachments = [];
     if (cand.resumeName) attachments.push({ id: uid('att'), name: cand.resumeName, category: 'Resume', data: cand.resumeData || '' });
     if (cand.examAttachmentName) attachments.push({ id: uid('att'), name: cand.examAttachmentName, category: 'Interview Exam', data: cand.examAttachmentData || '' });
-    if (ctr.contractAttachmentName) attachments.push({ id: uid('att'), name: ctr.contractAttachmentName, category: 'Signed Contract', data: ctr.contractAttachmentData || '' });
-    else if (ctr.id) attachments.push({ id: uid('att'), name: 'Independent_Contractor_Agreement_' + cand.name.replace(/\s+/g, '_') + '.html', category: 'Signed Contract', data: '' });
+    if (ctr.contractAttachmentName) attachments.push({ id: uid('att'), name: ctr.contractAttachmentName, category: 'Signed Contract', data: ctr.contractAttachmentData || '', candidateId: cand.id, contractId: ctr.id || '', signingUrl: ctr.signingUrl || '', googleDocUrl: ctr.googleDocUrl || '' });
+    else if (ctr.id) attachments.push({ id: uid('att'), name: 'Independent_Contractor_Agreement_' + cand.name.replace(/\s+/g, '_') + '.html', category: 'Signed Contract', data: '', candidateId: cand.id, contractId: ctr.id || '', signingUrl: ctr.signingUrl || '', googleDocUrl: ctr.googleDocUrl || '' });
     return {
       candidateId: cand.id,
       firstName: first,
@@ -2763,6 +2784,7 @@
       location: req.location || 'Iloilo',
       assignedClient: clientName === 'Solari Staffing' ? 'Solari Staffing' : clientName,
       monthlyCompensation: Number(ctr.salaryOffered || req.salaryOffered || 32000),
+      internetStipendAmount: stipendAmt,
       activeStartDate: ctr.startDate || Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
       roles: ['Agent'],
       requirementAttachments: attachments
@@ -2837,7 +2859,7 @@
       assignedClient: draft.assignedClient,
       assignedWorkflows: matchedProjs,
       monthlyCompensation: draft.monthlyCompensation,
-      internetStipendAmount: ctr.includeInternetStipend === false ? 0 : (Number(ctr.internetStipendAmount || req.internetStipendAmount || 2000)),
+      internetStipendAmount: draft.internetStipendAmount !== undefined ? draft.internetStipendAmount : (ctr.includeInternetStipend === false ? 0 : (Number(ctr.internetStipendAmount || req.internetStipendAmount || 0))),
       roles: ['Agent'],
       requirementAttachments: draft.requirementAttachments || [],
       selectAfterAdd: false

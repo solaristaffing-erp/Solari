@@ -5586,9 +5586,10 @@ body.chat-popout-mode .rc-embed-frame {
 }
 
 .brand-logo-full {
-  height: 68px;
+  height: 76px;
   width: auto;
   max-width: 196px;
+  border-radius: 6px;
   object-fit: contain;
   display: block;
 }
