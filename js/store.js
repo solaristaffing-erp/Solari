@@ -18,16 +18,32 @@
   var pendingDeletedShiftIds = [];
   var pendingDeletedScheduleIds = [];
   var pendingDeletedInvoicingIds = [];
+  var pendingDeletedCandidateIds = [];
+  var pendingDeletedRequisitionIds = [];
   var seenNotificationIds = {};
   var dirtyShiftIds = {};
   var dirtyInvoicingIds = {};
   var dirtyWorkspaceLogIds = {};
+  var dirtyCandidateIds = {};
+  var dirtyRequisitionIds = {};
   var lastRemoteSignature = '';
   function markShiftDirty(sh) {
     if (!sh || !sh.id) return sh;
     sh.updatedAt = nowMs();
     dirtyShiftIds[sh.id] = sh.updatedAt;
     return sh;
+  }
+  function markCandidateDirty(c) {
+    if (!c || !c.id) return c;
+    c.updatedAt = nowMs();
+    dirtyCandidateIds[c.id] = c.updatedAt;
+    return c;
+  }
+  function markRequisitionDirty(r) {
+    if (!r || !r.id) return r;
+    r.updatedAt = nowMs();
+    dirtyRequisitionIds[r.id] = r.updatedAt;
+    return r;
   }
   var cloudSyncStatus = { state: 'idle', lastSyncedAt: null, error: null };
   var crossWindowChannel = null;
@@ -123,6 +139,7 @@
       'auditTrail', 'requisitions', 'candidates', 'contracts', 'workspaceLogs', 'chatChannels', 'chatMessages', 'slackImportHistory',
       'crmStages', 'crmDeals', 'workorders', 'customWorkflows', 'customClients',
       'deletedWorkflowIds', 'deletedShiftIds', 'deletedScheduleIds', 'deletedAnnouncementIds', 'deletedInvoicingIds',
+      'deletedCandidateIds', 'deletedRequisitionIds',
       'customHolidays', 'deletedHolidayIds', 'executiveActivityLogs', 'invoicingTracker', 'eodEmailLogs',
       'timeclockModifications', 'payrollDisputes', 'notifications'
     ];
@@ -157,6 +174,21 @@
       var delAnMap = {};
       parsed.deletedAnnouncementIds.forEach(function (id) { delAnMap[id] = true; });
       parsed.announcements = parsed.announcements.filter(function (an) { return an && !delAnMap[an.id]; });
+    }
+    if (parsed.deletedCandidateIds.length) {
+      var delCandMap = {};
+      parsed.deletedCandidateIds.forEach(function (id) { delCandMap[id] = true; });
+      if (Array.isArray(parsed.candidates)) {
+        parsed.candidates = parsed.candidates.filter(function (c) { return c && !delCandMap[c.id]; });
+      }
+      if (Array.isArray(parsed.contracts)) {
+        parsed.contracts = parsed.contracts.filter(function (ctr) { return ctr && !delCandMap[ctr.candidateId]; });
+      }
+    }
+    if (parsed.deletedRequisitionIds.length && Array.isArray(parsed.requisitions)) {
+      var delReqMap = {};
+      parsed.deletedRequisitionIds.forEach(function (id) { delReqMap[id] = true; });
+      parsed.requisitions = parsed.requisitions.filter(function (r) { return r && !delReqMap[r.id]; });
     }
     if (Array.isArray(parsed.announcements)) {
       parsed.announcements.forEach(function (an) {
@@ -2712,6 +2744,7 @@
     }
 
     emitAction('atsMove', c.name + ' -> ' + stage);
+    markCandidateDirty(c);
     notifyListeners();
     return { ok: true, candidate: c };
   }
@@ -2726,6 +2759,7 @@
     c.examApprovalStatus = 'Pending Approval';
     c.interviewStatus = 'Exam Attached (' + c.examAttachmentName + ') · Pending Approval';
     emitAction('attachCandidateExam', c.name + ' (' + c.examAttachmentName + ')');
+    markCandidateDirty(c);
     notifyListeners();
     return c;
   }
@@ -2746,6 +2780,7 @@
       ? ('Exam Approved (' + (c.examScore || 'Passed') + ')')
       : 'Exam Rejected — Resubmission Needed';
     emitAction('reviewCandidateExam', c.name + ' -> ' + c.examApprovalStatus);
+    markCandidateDirty(c);
     notifyListeners();
     return c;
   }
@@ -2789,6 +2824,7 @@
     cand.linkedEmployeeId = empId;
     cand.interviewStatus = 'Hired · Linked to Employee Directory';
     emitAction('linkCandidateEmployee', cand.name + ' -> ' + empId);
+    markCandidateDirty(cand);
     notifyListeners();
     return cand;
   }
@@ -2814,12 +2850,18 @@
       examReviewedBy: '',
       linkedEmployeeId: '',
       contract: null,
-      appliedDate: Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone)
+      appliedDate: Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
+      updatedAt: nowMs()
     };
     if (!c.name) return null;
+    if (Array.isArray(s.deletedCandidateIds)) {
+      s.deletedCandidateIds = s.deletedCandidateIds.filter(function (id) { return id !== c.id; });
+    }
+    markCandidateDirty(c);
     s.candidates.unshift(c);
     emitAction('addCandidate', c.name);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return c;
   }
 
@@ -2828,8 +2870,14 @@
     var before = (s.candidates || []).length;
     s.candidates = (s.candidates || []).filter(function (c) { return c.id !== candId; });
     if (s.candidates.length === before) return false;
+    s.contracts = (s.contracts || []).filter(function (x) { return x && x.candidateId !== candId; });
+    s.deletedCandidateIds = Array.isArray(s.deletedCandidateIds) ? s.deletedCandidateIds : [];
+    if (s.deletedCandidateIds.indexOf(candId) === -1) s.deletedCandidateIds.push(candId);
+    if (pendingDeletedCandidateIds.indexOf(candId) === -1) pendingDeletedCandidateIds.push(candId);
+    delete dirtyCandidateIds[candId];
     emitAction('deleteCandidate', candId);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return true;
   }
 
@@ -2922,8 +2970,10 @@
       cand.interviewStatus = 'Contractor Signed · Awaiting CEO Counter-Signature';
     }
     s.contracts = [contract].concat((s.contracts || []).filter(function (x) { return x.candidateId !== cand.id; }));
+    markCandidateDirty(cand);
     emitAction('saveContract', cand.name + ' (' + contract.status + ')');
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return contract;
   }
 
@@ -2938,6 +2988,7 @@
     if (patch.emailDispatchedAt !== undefined) cand.contract.emailDispatchedAt = patch.emailDispatchedAt;
     var listIdx = (s.contracts || []).findIndex(function (x) { return x.candidateId === cand.id; });
     if (listIdx >= 0) s.contracts[listIdx] = cand.contract;
+    markCandidateDirty(cand);
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return cand.contract;
@@ -2967,6 +3018,7 @@
       at: nowMs()
     });
     emitAction('signContract', cand.name + ' -> ' + cand.contract.status);
+    markCandidateDirty(cand);
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
   }
@@ -3054,7 +3106,23 @@
       candidateEmail: ctr.candidateEmail || cand.email || '',
       senderEmail: senderEmail,
       ccEmails: ['daryl@solaristaffing.com', 'jp@solaristaffing.com'],
-      webhookUrl: contractHook
+      webhookUrl: contractHook,
+      candidate: {
+        id: cand.id,
+        reqId: cand.reqId || '',
+        name: cand.name || '',
+        email: cand.email || '',
+        address: cand.address || '',
+        stage: cand.stage || 'Offer',
+        interviewStatus: cand.interviewStatus || '',
+        score: cand.score || '—',
+        resumeName: cand.resumeName || '',
+        examAttachmentName: cand.examAttachmentName || '',
+        examApprovalStatus: cand.examApprovalStatus || 'Not Requested',
+        examScore: cand.examScore || '',
+        appliedDate: cand.appliedDate || '',
+        updatedAt: cand.updatedAt || nowMs()
+      }
     });
     if (!isCloudSyncEnabled() && !global.SOLARI_API_BASE_URL) {
       return Promise.resolve({ ok: false, configured: false, reason: 'missing_webhook_or_email_secret' });
@@ -3095,9 +3163,14 @@
       resumeAttachmentName: (payload.resumeAttachmentName || '').trim(),
       resumeAttachmentData: payload.resumeAttachmentData || '',
       status: payload.status || 'Open',
-      hiringManager: payload.hiringManager || getActiveEmployee().name
+      hiringManager: payload.hiringManager || getActiveEmployee().name,
+      updatedAt: nowMs()
     };
     if (!r.title) return null;
+    if (Array.isArray(s.deletedRequisitionIds)) {
+      s.deletedRequisitionIds = s.deletedRequisitionIds.filter(function (id) { return id !== r.id; });
+    }
+    markRequisitionDirty(r);
     s.requisitions.unshift(r);
     emitAction('addRequisition', r.title);
     notifyListeners();
@@ -3122,6 +3195,7 @@
     if (patch.resumeAttachmentData !== undefined) r.resumeAttachmentData = patch.resumeAttachmentData || '';
     if (patch.status !== undefined) r.status = patch.status;
     emitAction('updateRequisition', r.title);
+    markRequisitionDirty(r);
     notifyListeners();
     return r;
   }
@@ -3131,8 +3205,13 @@
     var before = (s.requisitions || []).length;
     s.requisitions = (s.requisitions || []).filter(function (r) { return r.id !== reqId; });
     if (s.requisitions.length === before) return false;
+    s.deletedRequisitionIds = Array.isArray(s.deletedRequisitionIds) ? s.deletedRequisitionIds : [];
+    if (s.deletedRequisitionIds.indexOf(reqId) === -1) s.deletedRequisitionIds.push(reqId);
+    if (pendingDeletedRequisitionIds.indexOf(reqId) === -1) pendingDeletedRequisitionIds.push(reqId);
+    delete dirtyRequisitionIds[reqId];
     emitAction('deleteRequisition', reqId);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return true;
   }
 
@@ -4982,7 +5061,9 @@
       timeclockModifications: s.timeclockModifications || [],
       payrollDisputes: s.payrollDisputes || [],
       requisitions: s.requisitions || [],
+      deletedRequisitionIds: s.deletedRequisitionIds || [],
       candidates: s.candidates || [],
+      deletedCandidateIds: s.deletedCandidateIds || [],
       contracts: s.contracts || [],
       workspaceLogs: s.workspaceLogs || [],
       invoicingTracker: s.invoicingTracker || [],
@@ -5114,6 +5195,66 @@
       if (!lWs || !lWs.id) return;
       if (dirtyWorkspaceLogIds[lWs.id] && !normalized.workspaceLogs.some(function (r) { return r && r.id === lWs.id; })) {
         normalized.workspaceLogs.unshift(lWs);
+      }
+    });
+    if (pendingDeletedCandidateIds.length) {
+      normalized.candidates = (normalized.candidates || []).filter(function (c) {
+        return c && pendingDeletedCandidateIds.indexOf(c.id) === -1;
+      });
+      normalized.contracts = (normalized.contracts || []).filter(function (ctr) {
+        return ctr && pendingDeletedCandidateIds.indexOf(ctr.candidateId) === -1;
+      });
+    }
+    var localCandById = {};
+    (current.candidates || []).forEach(function (c) {
+      if (c && c.id) localCandById[c.id] = c;
+    });
+    normalized.candidates = (normalized.candidates || []).map(function (rC) {
+      var lC = rC && localCandById[rC.id];
+      if (!lC) return rC;
+      if (dirtyCandidateIds[lC.id] || ((Number(lC.updatedAt) || 0) > (Number(rC.updatedAt) || 0))) {
+        return lC;
+      }
+      return rC;
+    });
+    (current.candidates || []).forEach(function (lC) {
+      if (!lC || !lC.id) return;
+      if (dirtyCandidateIds[lC.id] && !normalized.candidates.some(function (r) { return r && r.id === lC.id; })) {
+        normalized.candidates.unshift(lC);
+      }
+    });
+    (normalized.candidates || []).forEach(function (c) {
+      if (!c || !c.contract) return;
+      if (dirtyCandidateIds[c.id] || ((Number(c.updatedAt) || 0) > 0)) {
+        var existingCtrIdx = (normalized.contracts || []).findIndex(function (ctr) { return ctr && ctr.candidateId === c.id; });
+        if (existingCtrIdx >= 0) {
+          if (dirtyCandidateIds[c.id]) normalized.contracts[existingCtrIdx] = c.contract;
+        } else {
+          normalized.contracts.unshift(c.contract);
+        }
+      }
+    });
+    if (pendingDeletedRequisitionIds.length) {
+      normalized.requisitions = (normalized.requisitions || []).filter(function (r) {
+        return r && pendingDeletedRequisitionIds.indexOf(r.id) === -1;
+      });
+    }
+    var localReqById = {};
+    (current.requisitions || []).forEach(function (r) {
+      if (r && r.id) localReqById[r.id] = r;
+    });
+    normalized.requisitions = (normalized.requisitions || []).map(function (rR) {
+      var lR = rR && localReqById[rR.id];
+      if (!lR) return rR;
+      if (dirtyRequisitionIds[lR.id] || ((Number(lR.updatedAt) || 0) > (Number(rR.updatedAt) || 0))) {
+        return lR;
+      }
+      return rR;
+    });
+    (current.requisitions || []).forEach(function (lR) {
+      if (!lR || !lR.id) return;
+      if (dirtyRequisitionIds[lR.id] && !normalized.requisitions.some(function (r) { return r && r.id === lR.id; })) {
+        normalized.requisitions.unshift(lR);
       }
     });
     var sig = buildRemoteSignature(normalized);
@@ -5270,9 +5411,13 @@
     var deletedShiftCopy = pendingDeletedShiftIds.slice();
     var deletedScheduleCopy = pendingDeletedScheduleIds.slice();
     var deletedInvCopy = pendingDeletedInvoicingIds.slice();
+    var deletedCandCopy = pendingDeletedCandidateIds.slice();
+    var deletedReqCopy = pendingDeletedRequisitionIds.slice();
     var dirtyStampSnapshot = Object.assign({}, dirtyShiftIds);
     var dirtyInvSnapshot = Object.assign({}, dirtyInvoicingIds);
     var dirtyWsSnapshot = Object.assign({}, dirtyWorkspaceLogIds);
+    var dirtyCandSnapshot = Object.assign({}, dirtyCandidateIds);
+    var dirtyReqSnapshot = Object.assign({}, dirtyRequisitionIds);
     var currentState = getState();
     var activeEmp = getActiveEmployee();
     return cloudFetchJson('/api/state', 'PUT', {
@@ -5281,7 +5426,11 @@
       deletedShiftIds: deletedShiftCopy,
       deletedScheduleIds: deletedScheduleCopy,
       deletedInvoicingIds: deletedInvCopy,
+      deletedCandidateIds: deletedCandCopy,
+      deletedRequisitionIds: deletedReqCopy,
       dirtyShiftIds: Object.keys(dirtyStampSnapshot),
+      dirtyCandidateIds: Object.keys(dirtyCandSnapshot),
+      dirtyRequisitionIds: Object.keys(dirtyReqSnapshot),
       state: currentState
     }).then(function (res) {
       Object.keys(dirtyStampSnapshot).forEach(function (sid) {
@@ -5297,6 +5446,16 @@
       Object.keys(dirtyWsSnapshot).forEach(function (wid) {
         if (dirtyWorkspaceLogIds[wid] === dirtyWsSnapshot[wid]) {
           delete dirtyWorkspaceLogIds[wid];
+        }
+      });
+      Object.keys(dirtyCandSnapshot).forEach(function (cid) {
+        if (dirtyCandidateIds[cid] === dirtyCandSnapshot[cid]) {
+          delete dirtyCandidateIds[cid];
+        }
+      });
+      Object.keys(dirtyReqSnapshot).forEach(function (rid) {
+        if (dirtyRequisitionIds[rid] === dirtyReqSnapshot[rid]) {
+          delete dirtyRequisitionIds[rid];
         }
       });
       if (deletedCopy.length) {
@@ -5317,6 +5476,16 @@
       if (deletedInvCopy.length) {
         pendingDeletedInvoicingIds = pendingDeletedInvoicingIds.filter(function (id) {
           return deletedInvCopy.indexOf(id) === -1;
+        });
+      }
+      if (deletedCandCopy.length) {
+        pendingDeletedCandidateIds = pendingDeletedCandidateIds.filter(function (id) {
+          return deletedCandCopy.indexOf(id) === -1;
+        });
+      }
+      if (deletedReqCopy.length) {
+        pendingDeletedRequisitionIds = pendingDeletedRequisitionIds.filter(function (id) {
+          return deletedReqCopy.indexOf(id) === -1;
         });
       }
       cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
