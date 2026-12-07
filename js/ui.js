@@ -10,6 +10,10 @@
   var NOTIF_PREF_KEY = 'solari_notifications_enabled';
   var floatedNotifIds = {};
   var prevRenderedView = null;
+  var rcPopupOpen = false;
+  var rcLiveUnread = 0;
+  var rcPostMsgBound = false;
+  var rcResizeBound = false;
 
   function isNotificationsEnabled() {
     try {
@@ -219,30 +223,39 @@
     var chLabel = String(notif.chatChannel || 'general').indexOf('dm:') === 0
       ? 'Direct Message'
       : ('#' + (notif.chatChannel || 'general'));
+    var isSentinel = notif.channel === 'Sentinel Bot Alert';
+    var isRc = notif.channel === 'Rocket.Chat Message' || notif.fromRocketChat;
     var isDm = notif.channel === 'Team Chat DM';
     var tz = (Solari.Store && Solari.Store.getState) ? Solari.Store.getState().selectedTimezone : 'America/New_York';
     var timeStr = (Solari.Time && Solari.Time.formatTimeInZone) ? Solari.Time.formatTimeInZone(notif.at || Date.now(), tz, false) : '';
 
     var card = document.createElement('div');
-    card.className = 'mention-float-card';
+    card.className = 'mention-float-card' + (isSentinel ? ' is-sentinel-float' : '');
     card.setAttribute('data-float-notif-id', notif.id);
     card.setAttribute('role', 'status');
+    var avatarIcon = isSentinel ? '🤖' : (isRc ? '🚀' : (isDm ? '💬' : '@'));
+    var badgeText = isSentinel ? 'Sentinel Bot' : (isRc ? 'Rocket.Chat' : (isDm ? 'Direct Message' : 'Mention'));
+    var actionBtnHtml = isSentinel
+      ? '<button type="button" class="btn btn-primary btn-xs" data-view-jump="notifications">Inspect Alerts →</button>'
+      : (isRc
+          ? '<button type="button" class="btn btn-primary btn-xs" data-action="rc-open-popup" data-notif-id="' + esc(notif.id) + '">Open Chat Pop-Up →</button>'
+          : '<button type="button" class="btn btn-primary btn-xs" data-action="chat-jump-mention" data-notif-id="' + esc(notif.id) + '" data-channel="' + esc(notif.chatChannel || 'general') + '" data-from-id="' + esc(notif.fromId || '') + '">Open Chat →</button>');
     card.innerHTML = '' +
       '<div class="mention-float-top">' +
-        '<div class="mention-float-avatar">' + (isDm ? '💬' : '@') + '</div>' +
+        '<div class="mention-float-avatar">' + avatarIcon + '</div>' +
         '<div class="mention-float-meta">' +
           '<div class="mention-float-title">' +
-            '<span class="mention-float-badge">' + (isDm ? 'Direct Message' : 'Mention') + '</span>' +
-            '<span>' + esc(notif.fromName || 'Teammate') + '</span>' +
+            '<span class="mention-float-badge">' + badgeText + '</span>' +
+            '<span>' + esc(notif.fromName || (isSentinel ? 'Solari Sentinel' : 'Teammate')) + '</span>' +
           '</div>' +
-          '<div class="mention-float-sub">in <strong>' + esc(chLabel) + '</strong>' + (timeStr ? (' · ' + esc(timeStr)) : '') + '</div>' +
+          '<div class="mention-float-sub">' + (isSentinel ? 'Admin Security Watchdog' : ('in <strong>' + esc(chLabel) + '</strong>')) + (timeStr ? (' · ' + esc(timeStr)) : '') + '</div>' +
         '</div>' +
         '<button type="button" class="mention-float-close" data-action="chat-dismiss-float" data-notif-id="' + esc(notif.id) + '" title="Dismiss notification">✕</button>' +
       '</div>' +
       '<div class="mention-float-body">' + esc(notif.message || notif.title || '') + '</div>' +
       '<div class="mention-float-actions">' +
         '<button type="button" class="btn btn-secondary btn-xs" data-action="chat-dismiss-float" data-notif-id="' + esc(notif.id) + '">Dismiss</button>' +
-        '<button type="button" class="btn btn-primary btn-xs" data-action="chat-jump-mention" data-notif-id="' + esc(notif.id) + '" data-channel="' + esc(notif.chatChannel || 'general') + '" data-from-id="' + esc(notif.fromId || '') + '">Open Chat →</button>' +
+        actionBtnHtml +
       '</div>';
 
     while (stack.children.length >= 3) {
@@ -619,9 +632,7 @@
     var chatNavBadge = document.getElementById('nav-chat-unread');
     if (chatNavBadge) {
       if (rcActiveNav) {
-        chatNavBadge.textContent = '0';
-        chatNavBadge.classList.remove('nav-pill-mention');
-        chatNavBadge.hidden = true;
+        updateRocketChatBadges();
       } else if (chatSummary.totalMentions > 0) {
         chatNavBadge.textContent = '@' + chatSummary.totalMentions;
         chatNavBadge.classList.add('nav-pill-mention');
@@ -655,6 +666,34 @@
     var emp = Solari.Store.getActiveEmployee();
     var tz = state.selectedTimezone;
     var blocks = [];
+
+    // 0. High-priority Sentinel Bot Alert Banner (for Admins / Managers / CEOs)
+    var canSeeSentinel = Solari.Store && (Solari.Store.hasPermission('dispatch_alerts') || (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp()));
+    var sentinelAlerts = canSeeSentinel
+      ? (state.notifications || []).filter(function (n) { return n && !n.read && n.channel === 'Sentinel Bot Alert'; })
+      : [];
+    if (sentinelAlerts.length > 0) {
+      var latestSent = sentinelAlerts[0];
+      blocks.push(
+        '<div class="sentinel-alert-banner" id="sentinel-top-banner" role="alert">' +
+          '<div class="prev-day-banner-left">' +
+            '<div class="chat-mention-banner-icon" style="background:#dc2626;color:#fff;">🤖</div>' +
+            '<div>' +
+              '<div class="banner-title">' +
+                '<span class="chat-mention-tag" style="background:#dc2626;">SENTINEL BOT ALERT</span> ' +
+                esc(latestSent.title || ('Unconsented Event · ' + (latestSent.employeeName || 'User'))) +
+                (sentinelAlerts.length > 1 ? ' <span class="muted">(+' + (sentinelAlerts.length - 1) + ' more)</span>' : '') +
+              '</div>' +
+              '<div class="banner-sub">' + esc(latestSent.message || '') + ' · <span class="tabular">' + esc(Solari.Time.formatTimeInZone(latestSent.dispatchedAt || Date.now(), tz, false)) + '</span></div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="prev-day-banner-actions">' +
+            '<button type="button" class="btn btn-primary btn-xs" data-view-jump="notifications">Inspect Alerts →</button>' +
+            '<button type="button" class="btn-ghost btn-xs" data-action="sentinel-dismiss-banner" data-notif-id="' + esc(latestSent.id) + '">Acknowledge</button>' +
+          '</div>' +
+        '</div>'
+      );
+    }
 
     // 1. High-priority Top Alert Banner for unread Team Chat @Mentions (suppressed when Rocket.Chat replaces built-in chat)
     var rcActiveBanner = Boolean(Solari.Store && typeof Solari.Store.isRocketChatActive === 'function' && Solari.Store.isRocketChatActive());
@@ -749,10 +788,230 @@
     }
   }
 
+  function updateRocketChatBadges() {
+    var rcActive = Boolean(Solari.Store && typeof Solari.Store.isRocketChatActive === 'function' && Solari.Store.isRocketChatActive());
+    var badgeText = '';
+    var hasUnread = false;
+    if (rcActive) {
+      if (typeof rcLiveUnread === 'number' && rcLiveUnread > 0) {
+        badgeText = String(rcLiveUnread > 99 ? '99+' : rcLiveUnread);
+        hasUnread = true;
+      } else if (typeof rcLiveUnread === 'string' && rcLiveUnread && rcLiveUnread !== '0') {
+        badgeText = rcLiveUnread === '•' ? '•' : String(rcLiveUnread);
+        hasUnread = true;
+      }
+    }
+    var chatNavBadge = document.getElementById('nav-chat-unread');
+    if (chatNavBadge && rcActive) {
+      chatNavBadge.textContent = badgeText || '0';
+      if (hasUnread) {
+        chatNavBadge.classList.add('nav-pill-mention');
+      } else {
+        chatNavBadge.classList.remove('nav-pill-mention');
+      }
+      chatNavBadge.hidden = !hasUnread;
+    }
+    var fabBadge = document.getElementById('rc-popup-fab-badge');
+    if (fabBadge) {
+      fabBadge.textContent = badgeText;
+      fabBadge.hidden = !hasUnread;
+    }
+  }
+
+  function handleRocketChatPostMessage(event) {
+    if (!Solari.Store || typeof Solari.Store.isRocketChatActive !== 'function' || !Solari.Store.isRocketChatActive()) return;
+    var cfg = Solari.Store.getRocketChatConfig();
+    if (!cfg || !cfg.workspaceUrl) return;
+    try {
+      var expectedOrigin = new URL(cfg.workspaceUrl).origin;
+      if (event && event.origin && event.origin !== expectedOrigin) return;
+    } catch (e) {
+      return;
+    }
+    var data = event && event.data;
+    if (!data || typeof data !== 'object') return;
+    var evName = String(data.eventName || data.event || '').trim();
+    if (evName === 'unread-changed' || evName === 'unread-changed-by-subscription') {
+      if (typeof data.data === 'number' || typeof data.data === 'string') {
+        rcLiveUnread = data.data;
+      } else if (data.data && typeof data.data.unread === 'number') {
+        rcLiveUnread = data.data.unread;
+      } else if (data.unread !== undefined) {
+        rcLiveUnread = data.unread;
+      }
+      updateRocketChatBadges();
+    } else if (evName === 'notification') {
+      var payload = (data.data && (data.data.notification || data.data)) || data.notification || {};
+      var payloadInner = payload.payload || {};
+      var senderObj = payloadInner.sender || payload.sender || {};
+      var senderName = senderObj.name || senderObj.username || payload.title || 'Rocket.Chat';
+      var roomName = payloadInner.name || payloadInner.roomName || (payloadInner.type === 'd' ? 'Direct Message' : 'channel');
+      var textMsg = payload.text || (payloadInner.message && payloadInner.message.msg) || payload.message || 'New message in Rocket.Chat';
+      var notifId = 'rc-live-' + (payloadInner._id || Date.now());
+      showMentionFloat({
+        id: notifId,
+        fromRocketChat: true,
+        channel: 'Rocket.Chat Message',
+        fromName: senderName,
+        chatChannel: roomName,
+        message: textMsg,
+        at: Date.now()
+      });
+      notifyDesktop('Rocket.Chat · ' + senderName, textMsg, { tag: notifId });
+      updateRocketChatBadges();
+    }
+  }
+
+  function ensureRocketChatListeners() {
+    if (!rcPostMsgBound && global.addEventListener) {
+      rcPostMsgBound = true;
+      global.addEventListener('message', handleRocketChatPostMessage);
+    }
+    if (!rcResizeBound && global.addEventListener) {
+      rcResizeBound = true;
+      global.addEventListener('resize', function () {
+        if (Solari.Store && Solari.Store.isRocketChatActive && Solari.Store.isRocketChatActive()) {
+          positionPersistentRocketChat();
+        }
+      });
+    }
+  }
+
+  function positionPersistentRocketChat() {
+    var shell = document.getElementById('rc-persistent-shell');
+    if (!shell) return;
+    var header = shell.querySelector('.rc-popup-header');
+    var slot = currentView === 'emp-chat' ? document.getElementById('rc-embed-slot') : null;
+    if (currentView === 'emp-chat' && slot) {
+      shell.className = 'rc-persistent-shell rc-mode-docked';
+      if (header) header.hidden = true;
+      var rect = slot.getBoundingClientRect ? slot.getBoundingClientRect() : null;
+      if (rect && rect.width > 50 && rect.height > 50) {
+        shell.style.top = Math.round(rect.top) + 'px';
+        shell.style.left = Math.round(rect.left) + 'px';
+        shell.style.width = Math.round(rect.width) + 'px';
+        shell.style.height = Math.round(rect.height) + 'px';
+        shell.style.right = 'auto';
+        shell.style.bottom = 'auto';
+      } else {
+        shell.style.top = '';
+        shell.style.left = '';
+        shell.style.width = '';
+        shell.style.height = '';
+        shell.style.right = '';
+        shell.style.bottom = '';
+      }
+      return;
+    }
+    shell.style.top = '';
+    shell.style.left = '';
+    shell.style.width = '';
+    shell.style.height = '';
+    shell.style.right = '';
+    shell.style.bottom = '';
+    if (rcPopupOpen) {
+      shell.className = 'rc-persistent-shell rc-mode-popup';
+      if (header) header.hidden = false;
+    } else {
+      shell.className = 'rc-persistent-shell rc-mode-hidden';
+      if (header) header.hidden = true;
+    }
+  }
+
+  function syncPersistentRocketChat(state) {
+    ensureRocketChatListeners();
+    var rcActive = Boolean(Solari.Store && typeof Solari.Store.isRocketChatActive === 'function' && Solari.Store.isRocketChatActive());
+    var isStandalone = Boolean(global.SOLARI_CHAT_POPOUT) || isStandalonePwa();
+    var shell = document.getElementById('rc-persistent-shell');
+    var fab = document.getElementById('rc-popup-fab');
+
+    if (!rcActive || isStandalone || !document.body) {
+      if (shell && shell.parentNode) shell.parentNode.removeChild(shell);
+      if (fab && fab.parentNode) fab.parentNode.removeChild(fab);
+      rcLiveUnread = 0;
+      return;
+    }
+
+    var cfg = Solari.Store.getRocketChatConfig();
+    var embedUrl = Solari.Store.buildRocketChatEmbedUrl(cfg);
+    var directUrl = Solari.Store.buildRocketChatEmbedUrl(cfg, { fullWorkspace: true });
+    var renderKey = (Solari.Views.Employees && Solari.Views.Employees.getRocketChatRenderKey)
+      ? Solari.Views.Employees.getRocketChatRenderKey(state)
+      : embedUrl;
+
+    if (!shell) {
+      shell = document.createElement('div');
+      shell.id = 'rc-persistent-shell';
+      shell.className = 'rc-persistent-shell rc-mode-hidden';
+      shell.innerHTML = '' +
+        '<div class="rc-popup-header" hidden>' +
+          '<div class="rc-popup-title"><span class="dot" style="background:#10b981;width:8px;height:8px;border-radius:999px;display:inline-block;"></span> <strong>Rocket.Chat</strong> <span class="muted" style="font-size:11px;">Live</span></div>' +
+          '<div class="rc-popup-actions">' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="rc-start-video" title="Start Video Call (Jitsi)">📹 Call</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="rc-reload-iframe" title="Reload chat">↻</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="emp-chat" title="Open full Team Chat tab">↗</button>' +
+            '<button type="button" class="btn-ghost btn-xs" data-action="rc-popup-close" title="Minimize pop-up">✕</button>' +
+          '</div>' +
+        '</div>' +
+        '<iframe id="rc-iframe-frame" class="rc-embed-frame rc-persistent-iframe" title="Solari Rocket.Chat Workspace" allow="camera; microphone; fullscreen; display-capture; clipboard-read; clipboard-write; autoplay" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
+      document.body.appendChild(shell);
+    }
+
+    var iframe = document.getElementById('rc-iframe-frame');
+    if (iframe) {
+      if (iframe.getAttribute('data-rc-key') !== renderKey) {
+        iframe.setAttribute('data-rc-key', renderKey);
+        if (iframe.getAttribute('src') !== embedUrl) {
+          iframe.setAttribute('src', embedUrl);
+        }
+      }
+    }
+
+    if (!fab) {
+      fab = document.createElement('button');
+      fab.id = 'rc-popup-fab';
+      fab.type = 'button';
+      fab.className = 'rc-popup-fab';
+      fab.setAttribute('data-action', 'rc-popup-toggle');
+      fab.setAttribute('title', 'Open / Minimize Real-Time Rocket.Chat Pop-Up');
+      fab.innerHTML = '<span>💬 Team Chat</span><span id="rc-popup-fab-badge" class="rc-popup-fab-badge" hidden></span>';
+      document.body.appendChild(fab);
+    }
+    fab.hidden = currentView === 'emp-chat';
+    fab.classList.toggle('is-open', rcPopupOpen);
+
+    positionPersistentRocketChat();
+    if (typeof global.requestAnimationFrame === 'function') {
+      global.requestAnimationFrame(positionPersistentRocketChat);
+    }
+    updateRocketChatBadges();
+  }
+
+  function openRocketChatPopup() {
+    rcPopupOpen = true;
+    positionPersistentRocketChat();
+    var fab = document.getElementById('rc-popup-fab');
+    if (fab) fab.classList.add('is-open');
+    return true;
+  }
+
+  function closeRocketChatPopup() {
+    rcPopupOpen = false;
+    positionPersistentRocketChat();
+    var fab = document.getElementById('rc-popup-fab');
+    if (fab) fab.classList.remove('is-open');
+    return false;
+  }
+
+  function toggleRocketChatPopup() {
+    return rcPopupOpen ? closeRocketChatPopup() : openRocketChatPopup();
+  }
+
   function refreshTopAndAlerts(state) {
     var st = state || Solari.Store.getState();
     renderTopControls(st);
     renderPrevDayBanner(st);
+    syncPersistentRocketChat(st);
   }
 
   function renderAll() {
@@ -874,13 +1133,15 @@
     } else if (currentView === 'emp-recruitment') {
       main.innerHTML = Solari.Views.Employees.renderRecruitment(state);
     } else if (currentView === 'emp-chat') {
+      var existingRcSlot = document.getElementById('rc-embed-slot');
       var existingRcFrame = document.getElementById('rc-iframe-frame');
       var desiredRcKey = (Solari.Views.Employees && Solari.Views.Employees.getRocketChatRenderKey)
         ? Solari.Views.Employees.getRocketChatRenderKey(state)
         : '';
-      if (existingRcFrame && prevRenderedView === 'emp-chat' && desiredRcKey && existingRcFrame.getAttribute('data-rc-key') === desiredRcKey) {
+      if (existingRcSlot && existingRcFrame && prevRenderedView === 'emp-chat' && desiredRcKey && existingRcFrame.getAttribute('data-rc-key') === desiredRcKey) {
         prevRenderedView = currentView;
         updateLiveTicks();
+        syncPersistentRocketChat(state);
         return;
       }
       main.innerHTML = Solari.Views.Employees.renderTeamChat(state);
@@ -925,6 +1186,7 @@
     }
     prevRenderedView = currentView;
     updateLiveTicks();
+    syncPersistentRocketChat(state);
   }
 
   function updateLiveTicks() {
@@ -1016,6 +1278,11 @@
     buildChatPopoutUrl: buildChatPopoutUrl,
     openChatPopoutWindow: openChatPopoutWindow,
     openChatFloatingWindow: openChatFloatingWindow,
+    openRocketChatPopup: openRocketChatPopup,
+    closeRocketChatPopup: closeRocketChatPopup,
+    toggleRocketChatPopup: toggleRocketChatPopup,
+    getRocketChatLiveUnread: function () { return rcLiveUnread; },
+    handleRocketChatPostMessage: handleRocketChatPostMessage,
     canInstallDesktopChat: canInstallDesktopChat,
     installDesktopChatApp: installDesktopChatApp,
     openModal: openModal,

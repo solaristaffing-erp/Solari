@@ -1327,10 +1327,20 @@
       id: 'ann-rel-day4',
       releaseId: 'rel-v4-chat-wfm',
       dateKey: '2026-12-05',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v4 — Solari Chat Mobile App (/chat), Floating Mentions, Schedule Auto Clock-Out & Holiday Block',
-      body: 'Latest ERP improvements (automatically synced):\n• Installable Solari Chat PWA at /chat (Android, iPhone & Desktop) with strict Private Channels, live @mention floats across all views, ON/OFF notification switch, auto-scroll, and instant sync.\n• Fixed Work Status dropdown visibility & live topbar Break Timer; standardized Breaks to 10m Break (Paid), 1h Lunch (Unpaid), and 5m Bio Break (Paid).\n• Shift timestamps prevent random workflow/status reverts, Schedule-based Auto Clock-Out closes shifts at scheduled end, Holiday Schedule Blocking + Manager+ Add Holiday, and Executive no-clock-in usage logging.',
+      body: 'Previous ERP improvements:\n• Installable Solari Chat PWA at /chat (Android, iPhone & Desktop) with strict Private Channels, live @mention floats across all views, ON/OFF notification switch, auto-scroll, and instant sync.\n• Live Work Status dropdown visibility & topbar Break Timer; standardized Breaks to 10m Break (Paid), 1h Lunch (Unpaid), and 5m Bio Break (Paid).',
+      author: 'Solari ERP Team · Release Notes'
+    },
+    {
+      id: 'ann-rel-v5',
+      releaseId: 'rel-v5-rc-sentinel-ats',
+      dateKey: '2026-12-08',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v5 — Live Rocket.Chat Pop-Up & Video Calls, Sentinel Bot Alerts, Real-Time Releases & ATS Auto-Onboarding',
+      body: 'Live now across Solari Staffing ERP:\n• Real-time Rocket.Chat Floating Pop-Up & Unread Counter across every ERP screen, plus 1-click Video Conferencing inside Team Chat.\n• Auto clock-out permanently removed & Timeclock Live Status protected with Sentinel Bot real-time Admin alerts (unexpected sign-out or status change).\n• Recruitment Hub redesigned with uncrowded phase cards & filters, plus automatic Employee Directory + Clerk user creation when an applicant is marked Hired.\n• ERP Releases announcement board now auto-publishes in real time whenever a new release goes live.',
       author: 'Solari ERP Team · Release Notes'
     }
   ];

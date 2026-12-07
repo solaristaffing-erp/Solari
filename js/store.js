@@ -29,6 +29,9 @@
   var recentLocalShifts = {};
   var localStateMutationSeq = 0;
   var lastRemoteSignature = '';
+  var userInitiatedClockOutMap = {};
+  var lastLocalStatusActionMs = 0;
+  var lastRemoteStatusAlertStamp = {};
   function markShiftDirty(sh) {
     if (!sh || !sh.id) return sh;
     sh.updatedAt = nowMs();
@@ -311,6 +314,8 @@
       workspaceUrl: normalizeRocketChatUrl(rawRc.workspaceUrl || ''),
       defaultPath: String(rawRc.defaultPath || 'home').replace(/^\/+/, '').trim() || 'home',
       compactLayout: Boolean(rawRc.compactLayout),
+      sentinelWebhookUrl: normalizeRocketChatUrl(rawRc.sentinelWebhookUrl || ''),
+      videoRoomPrefix: String(rawRc.videoRoomPrefix || 'SolariStaffing').replace(/[^a-zA-Z0-9_-]/g, '') || 'SolariStaffing',
       updatedAt: String(rawRc.updatedAt || '')
     };
     parsed.customClients = (parsed.customClients || []).filter(function (c) {
@@ -976,6 +981,7 @@
       return m.toLowerCase() === String(mode || '').toLowerCase();
     }) || '');
     if (normalized) {
+      lastLocalStatusActionMs = Date.now();
       shift.loginStatus = normalized;
       shift.lastStatusChangeSource = String(source || 'aux-state');
       markShiftDirty(shift);
@@ -1003,6 +1009,7 @@
       endMs: null
     };
     shift.breaks.push(brk);
+    lastLocalStatusActionMs = Date.now();
     shift.lastStatusChangeSource = String(source || 'aux-state');
     markShiftDirty(shift);
     emitAction('shiftState', employeeId + ' -> ' + def.name);
@@ -1021,6 +1028,7 @@
     var activeBreak = (shift.breaks || []).find(function (b) { return !b.endMs; });
     if (!activeBreak) return null;
     activeBreak.endMs = nowMs();
+    lastLocalStatusActionMs = Date.now();
     shift.lastStatusChangeSource = 'end-break-btn';
     markShiftDirty(shift);
     emitAction('endBreak', employeeId + ' · ' + activeBreak.name);
@@ -1041,6 +1049,8 @@
       if (!seg.endMs) seg.endMs = now;
     });
     shift.clockOutMs = now;
+    userInitiatedClockOutMap[shift.id] = Date.now();
+    lastLocalStatusActionMs = Date.now();
     markShiftDirty(shift);
     emitAction('clockOut', employeeId);
     notifyListeners();
@@ -2639,6 +2649,7 @@
     }
 
     c.stage = stage;
+    var autoCreatedEmpRes = null;
     if (stage === 'Interview') {
       if (!c.examApprovalStatus || c.examApprovalStatus === 'Not Requested') {
         c.examApprovalStatus = 'Pending Exam';
@@ -2650,6 +2661,9 @@
       c.interviewStatus = 'Offer Extended (' + ((c.contract && c.contract.status) || 'Draft') + ')';
     } else if (stage === 'Hired') {
       c.interviewStatus = 'Hired · All Requirements Verified';
+      if (!(opts && opts.skipAutoCreateUser)) {
+        autoCreatedEmpRes = autoCreateEmployeeFromHiredCandidate(c.id, { skipNotify: true });
+      }
     } else {
       c.interviewStatus = 'Moved to ' + stage;
     }
@@ -2657,7 +2671,12 @@
     emitAction('atsMove', c.name + ' -> ' + stage);
     markCandidateDirty(c);
     notifyListeners();
-    return { ok: true, candidate: c };
+    return {
+      ok: true,
+      candidate: c,
+      autoCreatedEmployee: autoCreatedEmpRes ? autoCreatedEmpRes.employee : null,
+      employeeCreated: Boolean(autoCreatedEmpRes && autoCreatedEmpRes.created)
+    };
   }
 
   function attachCandidateExam(candId, payload) {
@@ -2738,6 +2757,86 @@
     markCandidateDirty(cand);
     notifyListeners();
     return cand;
+  }
+
+  function autoCreateEmployeeFromHiredCandidate(candId, opts) {
+    var s = getState();
+    var cand = (s.candidates || []).find(function (c) { return c.id === candId; });
+    if (!cand) return { ok: false, error: 'Candidate not found.' };
+    s.employees = Array.isArray(s.employees) ? s.employees : [];
+
+    var existing = cand.linkedEmployeeId
+      ? s.employees.find(function (e) { return e && e.id === cand.linkedEmployeeId; })
+      : null;
+    if (!existing && cand.email) {
+      var candMail = String(cand.email).trim().toLowerCase();
+      existing = s.employees.find(function (e) {
+        return e && String(e.email || '').trim().toLowerCase() === candMail;
+      });
+    }
+    if (existing) {
+      cand.linkedEmployeeId = existing.id;
+      cand.interviewStatus = 'Hired · User Account Ready (' + (existing.employeeId || existing.id) + ')';
+      markCandidateDirty(cand);
+      if (!(opts && opts.skipNotify)) notifyListeners();
+      return { ok: true, employee: existing, created: false };
+    }
+
+    var draft = getHiredCandidateOnboardDraft(candId);
+    if (!draft) return { ok: false, error: 'Unable to build onboard draft.' };
+    var req = (s.requisitions || []).find(function (r) { return r && r.id === cand.reqId; }) || {};
+    var ctr = cand.contract || {};
+    var wfQuery = String(ctr.workflowName || req.assignedWorkflow || draft.role || '').trim().toLowerCase();
+    var allProjs = getAllProjects ? getAllProjects() : [];
+    var matchedProjs = [];
+    if (wfQuery) {
+      var exactProj = allProjs.find(function (p) {
+        return p && (String(p.id || '').toLowerCase() === wfQuery || String(p.name || '').toLowerCase() === wfQuery);
+      });
+      if (!exactProj) {
+        exactProj = allProjs.find(function (p) {
+          return p && wfQuery.indexOf(String(p.name || '').toLowerCase()) !== -1;
+        });
+      }
+      if (exactProj) matchedProjs.push(exactProj.id);
+    }
+
+    var emp = addEmployee({
+      firstName: draft.firstName,
+      lastName: draft.lastName,
+      name: (draft.firstName + ' ' + draft.lastName).trim() || cand.name,
+      status: 'Active',
+      activeStartDate: draft.activeStartDate,
+      hireDate: draft.activeStartDate,
+      email: draft.email,
+      location: draft.location,
+      role: draft.role,
+      department: draft.department,
+      assignedClient: draft.assignedClient,
+      assignedWorkflows: matchedProjs,
+      monthlyCompensation: draft.monthlyCompensation,
+      internetStipendAmount: ctr.includeInternetStipend === false ? 0 : (Number(ctr.internetStipendAmount || req.internetStipendAmount || 2000)),
+      roles: ['Agent'],
+      requirementAttachments: draft.requirementAttachments || [],
+      selectAfterAdd: false
+    });
+    if (!emp) return { ok: false, error: 'Failed to auto-create employee record.' };
+
+    cand.linkedEmployeeId = emp.id;
+    cand.interviewStatus = 'Hired · User Account Created (' + emp.employeeId + ')';
+    s.auditTrail = Array.isArray(s.auditTrail) ? s.auditTrail : [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: emp.id,
+      action: 'Hired Candidate Auto-Onboarded',
+      detail: 'Auto-created user account ' + emp.name + ' (' + emp.employeeId + ' · ' + emp.email + ') from Recruitment Hired stage',
+      actor: getActiveEmployee().name,
+      at: nowMs()
+    });
+    markCandidateDirty(cand);
+    emitAction('autoOnboardHired', cand.name + ' -> ' + emp.employeeId);
+    if (!(opts && opts.skipNotify)) notifyListeners();
+    return { ok: true, employee: emp, created: true };
   }
 
   function addCandidate(payload) {
@@ -2876,7 +2975,8 @@
       cand.interviewStatus = 'Offer Extended (' + contract.status + ')';
     } else if (contract.status === 'Signed' && cand.stage === 'Offer' && cand.examApprovalStatus === 'Approved') {
       cand.stage = 'Hired';
-      cand.interviewStatus = 'Fully Executed (Contractor + CEO) & Exam Approved · Ready for Onboarding';
+      cand.interviewStatus = 'Fully Executed (Contractor + CEO) & Exam Approved · Account Auto-Created';
+      autoCreateEmployeeFromHiredCandidate(cand.id, { skipNotify: true });
     } else if (contract.status === 'Pending CEO Signature') {
       cand.interviewStatus = 'Contractor Signed · Awaiting CEO Counter-Signature';
     }
@@ -2909,7 +3009,8 @@
     cand.contract.status = computeContractStatus(cand.contract);
     if (cand.contract.status === 'Signed' && cand.stage === 'Offer' && cand.examApprovalStatus === 'Approved') {
       cand.stage = 'Hired';
-      cand.interviewStatus = 'Fully Executed (Contractor + CEO) & Exam Approved · Ready for Onboarding';
+      cand.interviewStatus = 'Fully Executed (Contractor + CEO) & Exam Approved · Account Auto-Created';
+      autoCreateEmployeeFromHiredCandidate(cand.id, { skipNotify: true });
     } else if (cand.contract.status === 'Pending CEO Signature') {
       cand.interviewStatus = 'Contractor Signed · Awaiting CEO Counter-Signature';
     } else if (cand.contract.status === 'Pending Contractor Signature') {
@@ -3036,6 +3137,8 @@
       workspaceUrl: normalizeRocketChatUrl(raw.workspaceUrl || ''),
       defaultPath: String(raw.defaultPath || 'home').replace(/^\/+/, '').trim() || 'home',
       compactLayout: Boolean(raw.compactLayout),
+      sentinelWebhookUrl: normalizeRocketChatUrl(raw.sentinelWebhookUrl || ''),
+      videoRoomPrefix: String(raw.videoRoomPrefix || 'SolariStaffing').replace(/[^a-zA-Z0-9_-]/g, '') || 'SolariStaffing',
       updatedAt: String(raw.updatedAt || '')
     };
   }
@@ -3081,11 +3184,29 @@
     var nextPath = p.defaultPath !== undefined
       ? (String(p.defaultPath || 'home').replace(/^\/+/, '').trim() || 'home')
       : prev.defaultPath;
+    var nextHookUrl = prev.sentinelWebhookUrl;
+    if (p.sentinelWebhookUrl !== undefined) {
+      var rawHook = String(p.sentinelWebhookUrl || '').trim();
+      if (!rawHook) {
+        nextHookUrl = '';
+      } else {
+        var normHook = normalizeRocketChatUrl(rawHook);
+        if (!normHook) {
+          return { ok: false, error: 'Please enter a valid https:// Rocket.Chat Incoming Webhook URL.' };
+        }
+        nextHookUrl = normHook;
+      }
+    }
+    var nextVideoPrefix = p.videoRoomPrefix !== undefined
+      ? (String(p.videoRoomPrefix || 'SolariStaffing').replace(/[^a-zA-Z0-9_-]/g, '') || 'SolariStaffing')
+      : prev.videoRoomPrefix;
     s.integrations.rocketChat = {
       enabled: p.enabled !== undefined ? Boolean(p.enabled) : prev.enabled,
       workspaceUrl: nextUrl,
       defaultPath: nextPath,
       compactLayout: p.compactLayout !== undefined ? Boolean(p.compactLayout) : prev.compactLayout,
+      sentinelWebhookUrl: nextHookUrl,
+      videoRoomPrefix: nextVideoPrefix,
       updatedAt: new Date().toISOString()
     };
     localStateMutationSeq++;
@@ -5131,12 +5252,98 @@
     return employees[0].id;
   }
 
+  function reportSentinelAlert(payload) {
+    var p = payload || {};
+    var s = getState();
+    var emp = (p.employeeId && (s.employees || []).find(function (e) { return e && e.id === p.employeeId; })) || getActiveEmployee();
+    var alertType = String(p.type || 'status_anomaly');
+    var empName = String(p.employeeName || (emp && emp.name) || 'Unknown User');
+    var empEmail = String(p.employeeEmail || (emp && emp.email) || '');
+    var title = String(p.title || (
+      alertType === 'auto_sign_out'
+        ? ('Sentinel Bot: Automatic Sign-Out (' + empName + ')')
+        : alertType === 'unexpected_clock_out'
+          ? ('Sentinel Bot: Unexpected Clock-Out (' + empName + ')')
+          : ('Sentinel Bot: Unconsented Status Change (' + empName + ')')
+    ));
+    var detail = String(p.detail || 'Detected unexpected session or status change without user action.');
+    var now = nowMs();
+    var dk = Solari.Time.getDateKeyInZone(now, s.selectedTimezone || 'Asia/Manila');
+
+    s.notifications = Array.isArray(s.notifications) ? s.notifications : [];
+    var notif = {
+      id: uid('notif-sent'),
+      dedupeKey: 'sentinel::' + alertType + '::' + (emp ? emp.id : empEmail) + '::' + Math.floor(now / 15000),
+      employeeId: emp ? emp.id : '',
+      employeeName: empName,
+      dateKey: dk,
+      timeZone: s.selectedTimezone || 'Asia/Manila',
+      title: title,
+      message: detail,
+      channel: 'Sentinel Bot Alert',
+      read: false,
+      dispatchedAt: now
+    };
+    if (!s.notifications.some(function (n) { return n && n.dedupeKey === notif.dedupeKey; })) {
+      s.notifications.unshift(notif);
+      if (s.notifications.length > 250) s.notifications.length = 250;
+    }
+    s.auditTrail = Array.isArray(s.auditTrail) ? s.auditTrail : [];
+    s.auditTrail.unshift({
+      id: uid('aud-sent'),
+      employeeId: emp ? emp.id : '',
+      action: 'Sentinel Bot Alert',
+      detail: detail,
+      actor: 'Solari Sentinel Bot',
+      at: now
+    });
+    save();
+
+    if (isCloudSyncEnabled() && typeof fetch === 'function') {
+      var base = getApiBaseUrl();
+      if (base) {
+        var reqBody = JSON.stringify({
+          type: alertType,
+          employeeId: emp ? emp.id : '',
+          employeeName: empName,
+          employeeEmail: empEmail,
+          clerkUserId: p.clerkUserId || (emp && emp.clerkUserId) || (cloudProfile && cloudProfile.clerkUserId) || '',
+          fromStatus: p.fromStatus || '',
+          toStatus: p.toStatus || '',
+          detail: detail,
+          title: title
+        });
+        var tokenPromise = (typeof cloudTokenProvider === 'function')
+          ? Promise.resolve(cloudTokenProvider()).catch(function () { return null; })
+          : Promise.resolve(null);
+        tokenPromise.then(function (tok) {
+          var headers = { 'Content-Type': 'application/json' };
+          if (tok && tok !== 'cf-access-cookie') headers['Authorization'] = 'Bearer ' + tok;
+          return fetch(base + '/api/sentinel-alert', {
+            method: 'POST',
+            headers: headers,
+            body: reqBody,
+            keepalive: true
+          }).catch(function () {});
+        });
+      }
+    }
+    notifyListeners();
+    return notif;
+  }
+
   function applyRemoteState(remoteState, options) {
     if (!remoteState || !Array.isArray(remoteState.employees) || !remoteState.employees.length) {
       return getState();
     }
     var opts = options || {};
     var current = getState();
+    var targetCheckId = (opts.syncedEmployee && opts.syncedEmployee.id)
+      ? opts.syncedEmployee.id
+      : resolveSyncedEmployeeId(remoteState.employees, cloudProfile, current.activeEmployeeId);
+    var prevMyOpenShift = !opts.syncedEmployee && targetCheckId
+      ? (current.shifts || []).find(function (sh) { return sh && sh.employeeId === targetCheckId && !sh.clockOutMs; })
+      : null;
     var normalized = normalizeState(JSON.parse(JSON.stringify(remoteState)));
     if (pendingDeletedShiftIds.length) {
       normalized.shifts = (normalized.shifts || []).filter(function (sh) {
@@ -5338,10 +5545,52 @@
     state = normalized;
     save();
 
+    if (prevMyOpenShift && !dirtyShiftIds[prevMyOpenShift.id] && Date.now() - lastLocalStatusActionMs > 4000) {
+      var nextMyMatch = (state.shifts || []).find(function (sh) { return sh && sh.id === prevMyOpenShift.id; });
+      var prevStamp = Number(prevMyOpenShift.updatedAt) || 0;
+      var nextStamp = Number(nextMyMatch && nextMyMatch.updatedAt) || Date.now();
+      if (nextStamp >= prevStamp && (lastRemoteStatusAlertStamp[prevMyOpenShift.id] || 0) < nextStamp) {
+        if ((!nextMyMatch || nextMyMatch.clockOutMs) && !userInitiatedClockOutMap[prevMyOpenShift.id]) {
+          lastRemoteStatusAlertStamp[prevMyOpenShift.id] = nextStamp;
+          var myEmpOut = (state.employees || []).find(function (e) { return e && e.id === targetActiveId; });
+          reportSentinelAlert({
+            type: 'unexpected_clock_out',
+            employeeId: targetActiveId,
+            employeeName: myEmpOut ? myEmpOut.name : '',
+            employeeEmail: myEmpOut ? myEmpOut.email : '',
+            fromStatus: prevMyOpenShift.loginStatus || 'Work',
+            toStatus: 'Clocked Out',
+            detail: 'Shift was closed externally without clicking Clock Out (source: ' + ((nextMyMatch && nextMyMatch.lastStatusChangeSource) || 'remote-sync') + ').'
+          });
+        } else if (nextMyMatch && !nextMyMatch.clockOutMs) {
+          var prevOpenBrk = (prevMyOpenShift.breaks || []).find(function (b) { return b && !b.endMs; });
+          var nextOpenBrk = (nextMyMatch.breaks || []).find(function (b) { return b && !b.endMs; });
+          var prevLbl = prevOpenBrk ? ('Break: ' + prevOpenBrk.name) : (prevMyOpenShift.loginStatus || 'Work');
+          var nextLbl = nextOpenBrk ? ('Break: ' + nextOpenBrk.name) : (nextMyMatch.loginStatus || 'Work');
+          if (prevLbl !== nextLbl) {
+            lastRemoteStatusAlertStamp[prevMyOpenShift.id] = nextStamp;
+            var myEmpSt = (state.employees || []).find(function (e) { return e && e.id === targetActiveId; });
+            reportSentinelAlert({
+              type: 'unexpected_status_change',
+              employeeId: targetActiveId,
+              employeeName: myEmpSt ? myEmpSt.name : '',
+              employeeEmail: myEmpSt ? myEmpSt.email : '',
+              fromStatus: prevLbl,
+              toStatus: nextLbl,
+              detail: 'Status changed without direct user click: ' + prevLbl + ' → ' + nextLbl + ' (source: ' + (nextMyMatch.lastStatusChangeSource || 'remote-sync') + ').'
+            });
+            if (Solari.UI && typeof Solari.UI.showToast === 'function') {
+              Solari.UI.showToast('⚠️ Sentinel Bot Alert: Status changed (' + prevLbl + ' → ' + nextLbl + '). Admin notified.');
+            }
+          }
+        }
+      }
+    }
+
     if (incomingNotifs.length && Solari.UI) {
       incomingNotifs.slice(0, 3).forEach(function (n) {
         if (
-          (n.channel === 'Team Chat Mention' || n.channel === 'Team Chat DM' || n.channel === 'Announcement Mention') &&
+          (n.channel === 'Team Chat Mention' || n.channel === 'Team Chat DM' || n.channel === 'Announcement Mention' || n.channel === 'Sentinel Bot Alert') &&
           typeof Solari.UI.showMentionFloat === 'function'
         ) {
           Solari.UI.showMentionFloat(n);
@@ -5349,6 +5598,7 @@
         if (
           (n.channel === 'Announcement Mention' ||
           n.channel === 'System WFM Watchdog' ||
+          n.channel === 'Sentinel Bot Alert' ||
           n.channel === 'Team Chat Mention' ||
           n.channel === 'Team Chat DM') &&
           typeof Solari.UI.notifyDesktop === 'function'
@@ -5896,6 +6146,8 @@
     reviewCandidateExam: reviewCandidateExam,
     getHiredCandidateOnboardDraft: getHiredCandidateOnboardDraft,
     linkHiredCandidateToEmployee: linkHiredCandidateToEmployee,
+    autoCreateEmployeeFromHiredCandidate: autoCreateEmployeeFromHiredCandidate,
+    reportSentinelAlert: reportSentinelAlert,
     addCandidate: addCandidate,
     deleteCandidate: deleteCandidate,
     saveCandidateContract: saveCandidateContract,
