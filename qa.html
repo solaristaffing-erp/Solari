@@ -13,8 +13,8 @@
   <link rel="icon" type="image/png" href="assets/favicon.png" />
   <link rel="apple-touch-icon" sizes="192x192" href="/assets/chat-icon-192.png" />
   <link rel="stylesheet" href="styles.css" />
-  <link rel="manifest" href="/chat-manifest-prod.json" />
   <link rel="stylesheet" href="qa.css" />
+  <link rel="manifest" href="/chat-manifest.json" />
   <script>
     window.SOLARI_ENV = 'qa';
     window.SOLARI_STORAGE_KEY = 'solari_workforce_qa_v1';
@@ -22,13 +22,11 @@
     var isHostedQa = Boolean(window.location && window.location.hostname === 'qa.solaristaffing.net');
     window.SOLARI_REQUIRE_AUTH = isHostedQa;
     window.SOLARI_API_BASE_URL = isHostedQa ? window.location.origin : '';
-  </script>
-  <script>
     try {
-      var chatParams = new URLSearchParams(window.location.search || '');
-      window.SOLARI_CHAT_POPOUT = chatParams.get('popout') === 'chat' || window.location.pathname === '/chat' || window.location.pathname === '/chat/';
-      window.SOLARI_CHAT_INITIAL_CHANNEL = chatParams.get('channel') || '';
-      window.SOLARI_CHAT_INITIAL_DM = chatParams.get('dm') || '';
+      var qaParams = new URLSearchParams(window.location.search || '');
+      window.SOLARI_CHAT_POPOUT = qaParams.get('popout') === 'chat' || window.location.pathname === '/chat' || window.location.pathname === '/chat/';
+      window.SOLARI_CHAT_INITIAL_CHANNEL = qaParams.get('channel') || '';
+      window.SOLARI_CHAT_INITIAL_DM = qaParams.get('dm') || '';
     } catch (e) {
       window.SOLARI_CHAT_POPOUT = false;
     }
@@ -38,7 +36,7 @@
   <script>
     if (window.SOLARI_CHAT_POPOUT) {
       document.body.classList.add('chat-popout-mode');
-      document.title = 'Solari Team Chat · Standalone App';
+      document.title = 'Solari Team Chat · Standalone Window';
     }
   </script>
   <!-- QA Clerk Access Gate (active on qa.solaristaffing.net) -->
@@ -145,6 +143,12 @@
           <span class="nav-label">FI02 Simulation</span>
         </button>
 
+        <div class="nav-group-label" data-nav-group="reporting">Reporting</div>
+        <button class="nav-item" data-view="client-reporting" data-group="reporting" data-tooltip="Client Reporting">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
+          <span class="nav-label">Client Reporting</span>
+        </button>
+
         <div class="nav-group-label" data-nav-group="wfm">WFM</div>
         <button class="nav-item" data-view="wfm-timeclock" data-group="wfm" data-tooltip="Timeclock">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
@@ -192,6 +196,7 @@
         <button class="nav-item" data-view="emp-chat" data-group="emp" data-tooltip="Internal Chat">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           <span class="nav-label">Team Chat</span>
+          <span class="nav-pill" id="nav-chat-unread" hidden>0</span>
         </button>
 
         <div class="nav-group-label" data-nav-group="client">Client Management</div>
@@ -367,6 +372,7 @@
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
   <script defer src="js/data.js"></script>
+  <script defer src="js/data/invoicing-seed.js"></script>
   <script defer src="js/time.js"></script>
   <script defer src="js/store.js"></script>
   <script defer src="js/chat-realtime.js"></script>
@@ -382,6 +388,7 @@
   <script defer src="js/views/admin.js"></script>
   <script defer src="js/views/workspace.js"></script>
   <script defer src="js/views/fi-simulator.js"></script>
+  <script defer src="js/views/reporting.js"></script>
   <script defer src="js/ui.js"></script>
   <script defer src="js/qa.js"></script>
   <script defer src="js/app.js"></script>

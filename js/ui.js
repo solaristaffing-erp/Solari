@@ -387,7 +387,7 @@
   }
 
   function isViewAllowed(view) {
-    if (view === 'home' || view === 'agent-workspace' || view === 'fi-simulator' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'approval-disputes' || view === 'emp-chat' || view === 'notifications') return true;
+    if (view === 'home' || view === 'agent-workspace' || view === 'client-reporting' || view === 'fi-simulator' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'approval-disputes' || view === 'emp-chat' || view === 'notifications') return true;
     if (view === 'approval-timesheets') return Solari.Store.hasPermission('approve_timesheets') || Solari.Store.isSupervisorOrUp();
     if (view === 'approval-leave') return Solari.Store.hasPermission('approve_pto') || Solari.Store.hasPermission('approve_timesheets') || Solari.Store.isSupervisorOrUp();
     if (view === 'emp-directory') return Solari.Store.hasPermission('view_employees');
@@ -772,10 +772,75 @@
       };
     }
 
+    // Preserve Operations Hub scroll positions & unsaved form drafts on re-render
+    var isSameWsView = (prevRenderedView === 'agent-workspace' && currentView === 'agent-workspace');
+    var wsScrollSnap = null;
+    var wsDraftSnap = null;
+    if (isSameWsView) {
+      var paneBodies = main.querySelectorAll('.mc-pane-body');
+      var ledgerEl = main.querySelector('[data-ws-ledger-scroll="1"]');
+      wsScrollSnap = {
+        mainTop: main.scrollTop,
+        paneTops: Array.prototype.map.call(paneBodies, function (el) { return el.scrollTop; }),
+        ledgerTop: ledgerEl ? ledgerEl.scrollTop : 0
+      };
+      if (!global.__solariWsResetDraft) {
+        wsDraftSnap = {
+          values: {},
+          checks: {},
+          focusedId: (activeEl && activeEl.id && main.contains(activeEl)) ? activeEl.id : '',
+          selStart: (activeEl && typeof activeEl.selectionStart === 'number') ? activeEl.selectionStart : null,
+          selEnd: (activeEl && typeof activeEl.selectionEnd === 'number') ? activeEl.selectionEnd : null
+        };
+        ['ws-inv-job', 'ws-inv-company', 'ws-inv-date', 'ws-inv-qb', 'ws-inv-status', 'ws-inv-notes', 'ws-inv-review-note', 'ws-inv-search', 'ws-case-num', 'ws-muni', 'ws-status', 'ws-notes'].forEach(function (id) {
+          var el = document.getElementById(id);
+          if (el) wsDraftSnap.values[id] = el.value;
+        });
+        ['ws-inv-chk-price', 'ws-inv-chk-email', 'ws-inv-chk-order', 'ws-inv-chk-ext', 'ws-inv-chk-jen', 'ws-inv-chk-review', 'ws-inv-lock-company', 'ws-mc-lock-muni'].forEach(function (id) {
+          var el = document.getElementById(id);
+          if (el) wsDraftSnap.checks[id] = Boolean(el.checked);
+        });
+      }
+    }
+
     if (currentView === 'home') {
       main.innerHTML = Solari.Views.Home.render(state);
     } else if (currentView === 'agent-workspace') {
       main.innerHTML = Solari.Views.Workspace.render(state);
+      if (isSameWsView) {
+        if (wsDraftSnap) {
+          Object.keys(wsDraftSnap.values).forEach(function (id) {
+            var el = document.getElementById(id);
+            if (el) el.value = wsDraftSnap.values[id];
+          });
+          Object.keys(wsDraftSnap.checks).forEach(function (id) {
+            var el = document.getElementById(id);
+            if (el) el.checked = wsDraftSnap.checks[id];
+          });
+          if (wsDraftSnap.focusedId) {
+            var fEl = document.getElementById(wsDraftSnap.focusedId);
+            if (fEl) {
+              try { fEl.focus({ preventScroll: true }); } catch (e) { try { fEl.focus(); } catch (e2) {} }
+              try {
+                if (typeof wsDraftSnap.selStart === 'number' && typeof fEl.setSelectionRange === 'function') {
+                  fEl.setSelectionRange(wsDraftSnap.selStart, wsDraftSnap.selEnd);
+                }
+              } catch (e) {}
+            }
+          }
+        }
+        if (wsScrollSnap) {
+          main.scrollTop = wsScrollSnap.mainTop;
+          var nextPanes = main.querySelectorAll('.mc-pane-body');
+          wsScrollSnap.paneTops.forEach(function (topVal, idx) {
+            if (nextPanes[idx]) nextPanes[idx].scrollTop = topVal;
+          });
+          var nextLedger = main.querySelector('[data-ws-ledger-scroll="1"]');
+          if (nextLedger) nextLedger.scrollTop = wsScrollSnap.ledgerTop;
+        }
+      }
+    } else if (currentView === 'client-reporting' && Solari.Views.Reporting) {
+      main.innerHTML = Solari.Views.Reporting.render(state);
     } else if (currentView === 'fi-simulator' && Solari.Views.FiSimulator) {
       main.innerHTML = Solari.Views.FiSimulator.render(state);
     } else if (currentView === 'wfm-timeclock') {

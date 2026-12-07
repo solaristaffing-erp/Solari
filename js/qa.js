@@ -696,7 +696,7 @@
       var qaReq = Solari.Store.addRequisition({ title: 'QA Voice Spec', skillset: 'Voice', salaryOffered: 40000, includeInternetStipend: true, internetStipendAmount: 1500 });
       Solari.Store.updateRequisition(qaReq.id, { skillset: 'Non-Voice' });
       var qaCand = Solari.Store.addCandidate({ name: 'Contract Cand', email: 'cc@test.local', reqId: qaReq.id, resumeName: 'cv.pdf' });
-      var ctr = Solari.Store.saveCandidateContract(qaCand.id, { salaryOffered: 40000, signedByCandidate: 'Contract Cand' });
+      var ctr = Solari.Store.saveCandidateContract(qaCand.id, { salaryOffered: 40000, signedByCandidate: 'Contract Cand', ceoSignedBy: 'JP Zapanta' });
       Solari.Store.deleteCandidate(qaCand.id);
       Solari.Store.deleteRequisition(qaReq.id);
 
@@ -823,6 +823,10 @@
       Solari.Store.reviewCandidateExam(atsCand.id, 'Approved', '96%');
       var hireBlockedWithoutCtr = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
       Solari.Store.saveCandidateContract(atsCand.id, { salaryOffered: 38000, signedByCandidate: 'Wave Cand', targetStage: 'Offer' });
+      var hireBlockedWithoutCeo = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
+      var hrBlockedCeoSign = Solari.Store.signContractByCeo(atsCand.id, { ceoSignedBy: 'Not CEO' });
+      Solari.Store.setRolePreview('CEO');
+      var ceoSignWave = Solari.Store.signContractByCeo(atsCand.id, { ceoSignedBy: 'JP Zapanta', ceoTitle: 'CEO / Founder' });
       var hiredOk = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
       var hiredDraft = Solari.Store.getHiredCandidateOnboardDraft(atsCand.id);
       Solari.Store.deleteCandidate(atsCand.id);
@@ -834,6 +838,9 @@
         offerBlocked && offerBlocked.reason === 'contract_required' &&
         intMoved && intMoved.ok &&
         hireBlockedWithoutCtr && hireBlockedWithoutCtr.reason === 'requirements_incomplete' &&
+        hireBlockedWithoutCeo && hireBlockedWithoutCeo.reason === 'requirements_incomplete' &&
+        hrBlockedCeoSign && hrBlockedCeoSign.ok === false &&
+        ceoSignWave && ceoSignWave.ok &&
         hiredOk && hiredOk.ok &&
         hiredDraft && hiredDraft.firstName === 'Wave' && hiredDraft.requirementAttachments.length >= 2
       );
@@ -948,6 +955,165 @@
       check('Slack API Importer (channel creation, thread linking, reactions, pins, idempotent dedupe) & Team Chat UI pass',
         slackImporterOk,
         'run1=' + (impRun1.messagesImported || 0) + ',dedupeSkip=' + (impRun2.messagesSkipped || 0) + ',threads=' + (impRun1.threadsLinked || 0) + ',ch=' + (impRun1.channelsAdded || 0));
+
+      // Wave 5 checks: Chat Pop-Out Window, Left-Panel Notifications, Top Mention Banner & Desktop Notification Hooks
+      var testMentionMsg = Solari.Store.triggerTestMentionAlert('general');
+      Solari.UI.setView('home');
+      var navChatPill = document.getElementById('nav-chat-unread');
+      var topMentionBanner = document.getElementById('chat-mention-top-banner');
+      var leftBadgeVisible = Boolean(navChatPill && !navChatPill.hidden && String(navChatPill.textContent || '').indexOf('@') === 0);
+      var topBannerVisible = Boolean(topMentionBanner && topMentionBanner.innerHTML.indexOf('MENTION ALERT') !== -1);
+      Solari.UI.setView('emp-chat');
+      var chatPopHtml = document.getElementById('main-content').innerHTML;
+      var hasPopoutAndLeftNotifs = Boolean(
+        chatPopHtml.indexOf('data-action="chat-popout-window"') !== -1 &&
+        chatPopHtml.indexOf('data-action="chat-float-pip"') !== -1 &&
+        chatPopHtml.indexOf('chat-left-notifs-panel') !== -1 &&
+        chatPopHtml.indexOf('data-action="chat-enable-desktop-alerts"') !== -1
+      );
+      Solari.Store.markChatChannelRead('general');
+      Solari.UI.renderAll();
+      var clearedAfterRead = Boolean(!document.getElementById('chat-mention-top-banner'));
+      var popoutFnsReady = Boolean(
+        typeof Solari.UI.openChatPopoutWindow === 'function' &&
+        typeof Solari.UI.openChatFloatingWindow === 'function' &&
+        typeof Solari.UI.requestDesktopNotificationPermission === 'function'
+      );
+      check('Chat Pop-Out/Floating window, Left-panel mention badge, Top @mention alert banner & Desktop Notification hooks pass',
+        Boolean(testMentionMsg && leftBadgeVisible && topBannerVisible && hasPopoutAndLeftNotifs && clearedAfterRead && popoutFnsReady),
+        'leftBadge=' + leftBadgeVisible + ',topBanner=' + topBannerVisible + ',ui=' + hasPopoutAndLeftNotifs + ',clear=' + clearedAfterRead);
+
+      // Wave 7 checks: Slack -> ERP Employee Sync (idempotent) & Add/Remove Users in Channels
+      var demoForSync = Solari.SlackImporter.buildDemoSlackData();
+      var empBeforeSync = (Solari.Store.getState().employees || []).length;
+      var syncRun1 = Solari.Store.syncEmployeesFromSlack(demoForSync.users, { workspaceName: 'QA Slack Sync' });
+      var syncRun2 = Solari.Store.syncEmployeesFromSlack(demoForSync.users, { workspaceName: 'QA Slack Sync' });
+      var claireSynced = (Solari.Store.getState().employees || []).find(function (e) { return e && e.email === 'claire.mendoza@solaristaffing.com'; });
+      var rafaelSynced = (Solari.Store.getState().employees || []).find(function (e) { return e && e.email === 'rafael.santos@solaristaffing.com'; });
+      var teamCh = Solari.Store.createChatChannel({ name: 'qa-collab-room', topic: 'Member add/remove check' });
+      var addMemRes = (claireSynced && rafaelSynced)
+        ? Solari.Store.addMembersToChannel('qa-collab-room', [claireSynced.id, rafaelSynced.id])
+        : { ok: false };
+      var memsAfterAdd = Solari.Store.getChannelMembers('qa-collab-room');
+      var remMemRes = rafaelSynced ? Solari.Store.removeMemberFromChannel('qa-collab-room', rafaelSynced.id) : { ok: false };
+      var memsAfterRem = Solari.Store.getChannelMembers('qa-collab-room');
+      var modalMemHtml = Solari.Views.Employees.renderChannelMembersModalHtml('qa-collab-room', '');
+      Solari.UI.setView('emp-directory');
+      var dirWithSlackBtn = document.getElementById('main-content').innerHTML.indexOf('data-action="slack-open-emp-sync"') !== -1;
+      var wave7Ok = Boolean(
+        syncRun1.ok && syncRun1.createdCount >= 2 &&
+        (Solari.Store.getState().employees || []).length >= empBeforeSync + 2 &&
+        syncRun2.ok && syncRun2.createdCount === 0 &&
+        claireSynced && claireSynced.slackUserId === 'U_SLK_03' &&
+        teamCh && addMemRes.ok && addMemRes.addedCount === 2 &&
+        memsAfterAdd.some(function (m) { return m.id === claireSynced.id; }) &&
+        remMemRes.ok && !memsAfterRem.some(function (m) { return m.id === rafaelSynced.id; }) &&
+        modalMemHtml.indexOf('form-add-channel-members') !== -1 &&
+        dirWithSlackBtn
+      );
+      check('Slack -> ERP Employee Sync (idempotent) & Add/Remove Channel Members pass',
+        wave7Ok,
+        'created=' + (syncRun1.createdCount || 0) + ',reRunNew=' + (syncRun2.createdCount || 0) + ',added=' + (addMemRes.addedCount || 0) + ',dirBtn=' + dirWithSlackBtn);
+
+      var allEmpsNow = Solari.Store.getState().employees || [];
+      var activeNow = Solari.Store.getActiveEmployee();
+      var mentionAfterEmail = claireSynced ? Solari.Store.extractChatMentions('Reach out to test@company.com and @Claire Mendoza please', allEmpsNow, activeNow.id) : [];
+      var mentionByHandle = claireSynced ? Solari.Store.extractChatMentions('Ping @claire.mendoza on Slack handle', allEmpsNow, activeNow.id) : [];
+      Solari.UI.setView('emp-chat');
+      var chatPickerHtml = document.getElementById('main-content').innerHTML;
+      var mentionPickerOk = Boolean(
+        claireSynced &&
+        mentionAfterEmail.indexOf(claireSynced.id) !== -1 &&
+        mentionByHandle.indexOf(claireSynced.id) !== -1 &&
+        chatPickerHtml.indexOf('id="chat-mention-menu"') !== -1 &&
+        chatPickerHtml.indexOf('data-action="chat-insert-at"') !== -1
+      );
+      check('Team Chat @mention autocomplete UI & multi-occurrence/handle parsing pass',
+        mentionPickerOk,
+        'emailSafe=' + (claireSynced ? mentionAfterEmail.indexOf(claireSynced.id) !== -1 : false) + ',handle=' + (claireSynced ? mentionByHandle.indexOf(claireSynced.id) !== -1 : false));
+      // Wave 6 checks: Requisition Hybrid skill + assigned workflow & Google Doc/Email Option A contract delivery tracking
+      Solari.Store.setRolePreview('Admin');
+      var hybridReq = Solari.Store.addRequisition({
+        title: 'Hybrid QA Auditor',
+        client: 'iPermit',
+        assignedWorkflow: 'Auditing',
+        skillset: 'Hybrid',
+        salaryOffered: 36000,
+        includeInternetStipend: true
+      });
+      Solari.Store.updateRequisition(hybridReq.id, { assignedWorkflow: 'Final Inspection', skillset: 'Hybrid' });
+      var gCand = Solari.Store.addCandidate({ name: 'Google Doc Cand', email: 'gdoc@test.local', reqId: hybridReq.id });
+      var gCtr = Solari.Store.saveCandidateContract(gCand.id, { salaryOffered: 36000, targetStage: 'Offer' });
+      Solari.Store.updateCandidateContractDelivery(gCand.id, {
+        googleDocUrl: 'https://docs.google.com/document/d/demo-doc-id/edit',
+        googleDocId: 'demo-doc-id',
+        emailStatus: 'Sent (google_workspace)',
+        emailProvider: 'google_workspace',
+        emailDispatchedAt: Date.now()
+      });
+      Solari.Store.setIntegrationConfig('googleContractWebhookUrl', 'https://script.google.com/macros/s/demo/exec');
+      Solari.UI.setView('emp-recruitment');
+      var recHtml = document.getElementById('main-content').innerHTML;
+      var wave6Ok = Boolean(
+        hybridReq && hybridReq.skillset === 'Hybrid' && hybridReq.assignedWorkflow === 'Final Inspection' &&
+        gCtr && gCtr.workflowName === 'Final Inspection' && gCtr.skillset === 'Hybrid' &&
+        Solari.Store.getState().integrations.googleContractWebhookUrl === 'https://script.google.com/macros/s/demo/exec' &&
+        recHtml.indexOf('Assigned Workflow: <strong>Final Inspection</strong>') !== -1 &&
+        recHtml.indexOf('Hybrid') !== -1 &&
+        recHtml.indexOf('https://docs.google.com/document/d/demo-doc-id/edit') !== -1 &&
+        recHtml.indexOf('open-contract-bridge-setup') !== -1
+      );
+      Solari.Store.deleteCandidate(gCand.id);
+      Solari.Store.deleteRequisition(hybridReq.id);
+      Solari.Store.setRolePreview(null);
+      check('Requisition Hybrid skill + Assigned Workflow & Option A Google Doc/Email contract integration pass',
+        wave6Ok,
+        'skill=' + (hybridReq && hybridReq.skillset) + ',wf=' + (gCtr && gCtr.workflowName));
+
+      // Wave 7 checks: Dual-Signature E-Sign Portal (Contractor + CEO Counter-Signature) + CC Routing
+      Solari.Store.setRolePreview('Admin');
+      var signCand = Solari.Store.addCandidate({ name: 'ESign Tester', email: 'esign@test.local', reqId: 'req-1' });
+      Solari.Store.moveCandidateStage(signCand.id, 'Interview');
+      Solari.Store.attachCandidateExam(signCand.id, { name: 'exam.pdf', score: '95%' });
+      Solari.Store.reviewCandidateExam(signCand.id, 'Approved', '95%');
+      var signCtr = Solari.Store.saveCandidateContract(signCand.id, { salaryOffered: 34000, targetStage: 'Offer' });
+      var dummySig = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      var signRes = Solari.Store.signContractByToken(signCtr.signingToken, {
+        signerRole: 'contractor',
+        signedByCandidate: 'ESign Tester',
+        signedSignatureData: dummySig
+      });
+      var midCandAfter = Solari.Store.getState().candidates.find(function (c) { return c.id === signCand.id; });
+      var midStatus = signRes && signRes.contract && signRes.contract.status;
+      var midStage = midCandAfter && midCandAfter.stage;
+      var midCandSig = (signRes && signRes.contract && signRes.contract.signedSignatureData) || '';
+      Solari.UI.setView('emp-recruitment');
+      var recHtmlSign = document.getElementById('main-content').innerHTML;
+      var ceoRes = Solari.Store.signContractByToken(signCtr.ceoSigningToken, {
+        signerRole: 'ceo',
+        ceoSignedBy: 'JP Zapanta',
+        ceoTitle: 'Chief Executive Officer',
+        ceoSignatureData: dummySig
+      });
+      var signedCandAfter = Solari.Store.getState().candidates.find(function (c) { return c.id === signCand.id; });
+      var esignOk = Boolean(
+        signCtr && signCtr.signingToken && signCtr.signingUrl.indexOf('sign=') !== -1 &&
+        signCtr.ceoSigningToken && signCtr.ceoSigningUrl.indexOf('role=ceo') !== -1 &&
+        signRes && signRes.ok && midStatus === 'Pending CEO Signature' &&
+        midStage === 'Offer' &&
+        midCandSig.indexOf('data:image/png') === 0 &&
+        ceoRes && ceoRes.ok && ceoRes.contract.status === 'Signed' &&
+        ceoRes.contract.ceoSignatureData.indexOf('data:image/png') === 0 &&
+        signedCandAfter && signedCandAfter.stage === 'Hired' &&
+        recHtmlSign.indexOf('copy-signing-link') !== -1 &&
+        recHtmlSign.indexOf('open-ceo-sign-modal') !== -1 &&
+        Solari.App && typeof Solari.App.renderPublicSigningPortal === 'function'
+      );
+      Solari.Store.deleteCandidate(signCand.id);
+      Solari.Store.setRolePreview(null);
+      check('Dual-Signature E-Sign Portal (Contractor + CEO), drawn signatures, Pending CEO gate & Hired progression pass',
+        esignOk,
+        'tok=' + Boolean(signCtr && signCtr.signingToken && signCtr.ceoSigningToken) + ',mid=' + midStatus + ',final=' + (ceoRes && ceoRes.contract && ceoRes.contract.status) + ',stage=' + (signedCandAfter && signedCandAfter.stage));
       // Wave 8 checks: Announcement Board category toggles (General Announcement, Memos, ERP Releases, Message from Executive)
       Solari.Store.setRolePreview('Admin');
       var expectedBoards = ['General Announcement', 'Memos', 'ERP Releases', 'Message from Executive'];
@@ -1191,7 +1357,6 @@
       if (nonHolSched && nonHolSched.id) Solari.Store.deleteScheduleShift(nonHolSched.id);
       if (holAddRes && holAddRes.holiday && holAddRes.holiday.id) Solari.Store.deleteCustomHoliday(holAddRes.holiday.id);
 
-      // Shift updatedAt merge protection against stale remote snapshot
       var liveSh = Solari.Store.clockIn(emp12.id, { projectId: 'ipermit-invoice', billable: true, loginStatus: 'Work' });
       Solari.Store.setShiftAuxState(emp12.id, 'Training');
       var staleSnap = JSON.parse(JSON.stringify(Solari.Store.getState()));
@@ -1206,7 +1371,6 @@
       var shiftSyncGuardOk = Boolean(afterRemoteOpen && afterRemoteOpen.loginStatus === 'Training');
       Solari.Store.clockOut(emp12.id);
 
-      // Executive Opt-Out + App Usage Logging
       Solari.Store.setRolePreview('Executive');
       var execEligibleOk = Solari.Store.isExecutiveOptOutEligible();
       Solari.Store.setExecutiveClockInOptOut(true, false);
@@ -1219,7 +1383,90 @@
         Boolean(relCatalogOk && holAddRes && holAddRes.ok && holBlockRes && holBlockRes.blockedByHoliday && holFedBlockRes && holFedBlockRes.blockedByHoliday && dragHolBlockRes && dragHolBlockRes.blockedByHoliday && schedAutoOutOk && shiftSyncGuardOk && execEligibleOk && execSkipGateOk && execLogEntry),
         'rel=' + relCatalogOk + ',holBlk=' + Boolean(holBlockRes && holBlockRes.blockedByHoliday && holFedBlockRes && holFedBlockRes.blockedByHoliday) + ',schedOut=' + schedAutoOutOk + ',syncGuard=' + shiftSyncGuardOk + ',execLog=' + Boolean(execLogEntry));
 
-      // Wave 13 Prod checks: Phase 1 Real-Time WebSocket + D1 Unlimited History Engine
+      // Wave 13 checks (QA Only): Migrated Invoicing Seed (236 rows), Mission Control Workspace (Queue -> Active Recorder -> Ledger) + 4 Zoho/QBO Tools + Per-Client Reporting
+      var seedOk = Array.isArray(Solari.Store.getState().invoicingTracker) && Solari.Store.getState().invoicingTracker.length >= 230 &&
+        Array.isArray(Solari.Data.INVOICING_TOOLS) && Solari.Data.INVOICING_TOOLS.length === 4;
+      Solari.Views.Workspace.exitMission();
+      Solari.UI.setView('agent-workspace');
+      var wsQueueHtml = document.getElementById('main-content').innerHTML;
+      Solari.Views.Workspace.selectWorkflow('ipermit-invoice');
+      Solari.Views.Workspace.setRightMode('docked');
+      Solari.UI.renderAll();
+      var wsInvHtml = document.getElementById('main-content').innerHTML;
+      var autoStartedOk = Boolean(Solari.Views.Workspace.isAhtRunning && Solari.Views.Workspace.isAhtRunning());
+      var addedInv = Solari.Store.addInvoicingRecord({
+        jobId: '9998881', company: 'TEST HVAC CORP', qbInvoiceNumber: '739999',
+        feesInExt: true, heldForJenReview: true, zohoPriceVerified: true, qboEmailsChecked: true, qboFeesOrdered: true, handlingSec: 95
+      });
+      Solari.Views.Workspace.setRightMode('ledger');
+      Solari.UI.renderAll();
+      var wsLedgerHtml = document.getElementById('main-content').innerHTML;
+      Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
+      Solari.UI.renderAll();
+      var wsFiHtml = document.getElementById('main-content').innerHTML;
+      var wsPerWorkflowOk = Boolean(
+        wsQueueHtml.indexOf('Operations Hub') !== -1 &&
+        wsQueueHtml.indexOf('Start Recording') !== -1 &&
+        autoStartedOk &&
+        wsInvHtml.indexOf('form-ws-inv') !== -1 &&
+        wsInvHtml.indexOf('one.zoho.com') !== -1 &&
+        wsInvHtml.indexOf('qbo.intuit.com') !== -1 &&
+        wsInvHtml.indexOf('ws-mc-flag-review') !== -1 &&
+        addedInv && addedInv.ok && addedInv.record && addedInv.record.instanceId && addedInv.record.startedAt &&
+        wsLedgerHtml.indexOf('TEST HVAC CORP') !== -1 &&
+        wsFiHtml.indexOf('fi-simulator') !== -1
+      );
+      Solari.UI.setView('client-reporting');
+      Solari.Views.Reporting.resetFilters();
+      Solari.Views.Reporting.selectClient('iPermit');
+      Solari.Views.Reporting.selectWorkflow('ipermit-invoice');
+      Solari.Views.Reporting.setSubTab('overview');
+      Solari.UI.renderAll();
+      var repHtml = document.getElementById('main-content').innerHTML;
+      var repDigest = Solari.Views.Reporting.buildEmailDigest(Solari.Store.getState());
+      var rHasBk = repHtml.indexOf('Company Breakdown') !== -1;
+      var rHasCo = repHtml.indexOf('TEST HVAC CORP') !== -1;
+      var rHasJob = repHtml.indexOf('9998881') !== -1;
+      var rHasDig = repDigest.indexOf('TEST HVAC CORP') !== -1;
+      var repOk = Boolean(rHasBk && rHasCo && rHasJob && rHasDig);
+      check('Wave 13 QA (Migrated 236-row Invoicing Tracker, Operations Hub Workspace & Per-Client Reporting) passes',
+        Boolean(seedOk && wsPerWorkflowOk && repOk),
+        'seedLen=' + (Solari.Store.getState().invoicingTracker || []).length + ',wsOk=' + wsPerWorkflowOk + ',autoStart=' + autoStartedOk + ',repOk=' + repOk);
+
+      // Wave 14 checks (QA Only): Sidebar Reporting Placement After Agent Workspace + Full 4-Tab Analytics (Overview, Pivot, Hourly, Ledger+Inspector)
+      var navViews = Array.prototype.map.call(document.querySelectorAll('.nav-list [data-view]'), function (el) { return el.dataset.view; });
+      var idxWsNav = navViews.indexOf('agent-workspace');
+      var idxRepNav = navViews.indexOf('client-reporting');
+      var idxWfmNav = navViews.indexOf('wfm-timeclock');
+      var sidebarOrderOk = Boolean(idxWsNav !== -1 && idxRepNav > idxWsNav && idxWfmNav > idxRepNav && Boolean(document.querySelector('.nav-group-label[data-nav-group="reporting"]')));
+      var wsHasRepLink = wsInvHtml.indexOf('data-view-jump="client-reporting"') !== -1 && wsQueueHtml.indexOf('data-view-jump="client-reporting"') !== -1;
+
+      Solari.Views.Reporting.setSubTab('pivot');
+      Solari.UI.renderAll();
+      var pivotHtml = document.getElementById('main-content').innerHTML;
+      Solari.Views.Reporting.setSubTab('hourly');
+      Solari.UI.renderAll();
+      var hourlyHtml = document.getElementById('main-content').innerHTML;
+      Solari.Views.Reporting.setSubTab('ledger');
+      Solari.UI.renderAll();
+      var ledgerHtml = document.getElementById('main-content').innerHTML;
+      Solari.Views.Reporting.setSubTab('overview');
+
+      var analyticsTabsOk = Boolean(
+        repHtml.indexOf('Daily Volume Chart') !== -1 &&
+        repHtml.indexOf('Agent Leaderboard') !== -1 &&
+        pivotHtml.indexOf('Outcome / Status Breakdown by Agent') !== -1 &&
+        hourlyHtml.indexOf('Hourly Velocity Matrix') !== -1 &&
+        ledgerHtml.indexOf('Transaction Responses Ledger') !== -1 &&
+        ledgerHtml.indexOf('data-action="rep-inspect-tx"') !== -1
+      );
+      if (addedInv && addedInv.record) Solari.Store.deleteInvoicingRecord(addedInv.record.id);
+      Solari.Views.Workspace.exitMission();
+      check('Wave 14 QA (Sidebar Reporting Position & 4-Tab Production Analytics Suite) passes',
+        Boolean(sidebarOrderOk && wsHasRepLink && analyticsTabsOk),
+        'navOrder=' + sidebarOrderOk + '(' + idxWsNav + '->' + idxRepNav + '->' + idxWfmNav + '),wsLink=' + wsHasRepLink + ',tabs=' + analyticsTabsOk);
+
+      // Wave 15 checks (QA Only): Phase 1 Real-Time WebSocket + D1 Unlimited History Engine
       var rtApiOk = Boolean(
         Solari.ChatRealtime &&
         typeof Solari.ChatRealtime.connect === 'function' &&
@@ -1231,45 +1478,219 @@
       );
       Solari.Views.Employees.selectChatChannel('general');
       Solari.UI.setView('emp-chat');
-      var w13Emp = Solari.Store.getActiveEmployee();
-      var peerW13 = (Solari.Store.getState().employees || []).find(function (e) { return e && e.id !== w13Emp.id; }) || { id: 'emp-peer-w13', name: 'Teammate Peer', initials: 'TP' };
-      Solari.ChatRealtime.handleSimulatedEvent({ type: 'chat:presence', payload: { onlineUserIds: [w13Emp.id, peerW13.id] } });
-      var presenceOk = Boolean(Solari.ChatRealtime.isOnlineUser(peerW13.id));
-      Solari.ChatRealtime.handleSimulatedEvent({ type: 'chat:typing', payload: { channel: 'general', userId: peerW13.id, userName: peerW13.name } });
-      var typingOk = Solari.ChatRealtime.getTypingNames('general').indexOf(peerW13.name) !== -1;
+      var w15Emp = Solari.Store.getActiveEmployee();
+      var peerW15 = (Solari.Store.getState().employees || []).find(function (e) { return e && e.id !== w15Emp.id; }) || { id: 'emp-peer-w15', name: 'Teammate Peer', initials: 'TP' };
+      Solari.ChatRealtime.handleSimulatedEvent({ type: 'chat:presence', payload: { onlineUserIds: [w15Emp.id, peerW15.id] } });
+      var presenceOk = Boolean(Solari.ChatRealtime.isOnlineUser(peerW15.id));
+      Solari.ChatRealtime.handleSimulatedEvent({ type: 'chat:typing', payload: { channel: 'general', userId: peerW15.id, userName: peerW15.name } });
+      var typingOk = Solari.ChatRealtime.getTypingNames('general').indexOf(peerW15.name) !== -1;
 
-      var rtMsgId = 'msg-rt-prod-live';
+      var rtMsgId = 'msg-rt-w15-live';
       Solari.ChatRealtime.handleSimulatedEvent({
         type: 'chat:message',
         payload: {
           message: {
-            id: rtMsgId, channel: 'general', fromId: peerW13.id, fromName: peerW13.name, fromInitials: peerW13.initials || 'TP',
-            text: 'Prod Phase 1 WS live message @' + w13Emp.name, mentionedIds: [w13Emp.id], reactions: [], isPinned: false, source: 'solari', at: Date.now()
+            id: rtMsgId, channel: 'general', fromId: peerW15.id, fromName: peerW15.name, fromInitials: peerW15.initials || 'TP',
+            text: 'Phase 1 WS live message @' + w15Emp.name, mentionedIds: [w15Emp.id], reactions: [], isPinned: false, source: 'solari', at: Date.now()
           }
         }
       });
-      var mySent = Solari.Store.sendChatMessage({ channel: 'general', text: 'Original Prod Phase 1 text' });
-      var editedRes = mySent ? Solari.Store.editChatMessage(mySent.id, 'Edited Prod Phase 1 text') : null;
+      var mySent = Solari.Store.sendChatMessage({ channel: 'general', text: 'Original Phase 1 text' });
+      var editedRes = mySent ? Solari.Store.editChatMessage(mySent.id, 'Edited Phase 1 text') : null;
       var olderCnt = Solari.Store.prependChatHistory([{
-        id: 'msg-d1-prod-arch-1', channel: 'general', fromId: peerW13.id, fromName: peerW13.name, fromInitials: 'TP',
-        text: 'Archived Prod D1 message', reactions: [], isPinned: false, source: 'solari', at: Date.now() - 86400000 * 30
+        id: 'msg-d1-arch-1', channel: 'general', fromId: peerW15.id, fromName: peerW15.name, fromInitials: 'TP',
+        text: 'Archived 2025 D1 message', reactions: [], isPinned: false, source: 'solari', at: Date.now() - 86400000 * 30
       }]);
       Solari.UI.renderAll();
       var chatPhase1Html = document.getElementById('main-content').innerHTML;
       Solari.ChatRealtime.handleSimulatedEvent({ type: 'chat:delete', payload: { messageId: rtMsgId } });
       var deletedViaWs = !(Solari.Store.getState().chatMessages || []).some(function (m) { return m && m.id === rtMsgId; });
       if (mySent) Solari.Store.deleteChatMessage(mySent.id);
-      if (Solari.Store.applyRealtimeChatDelete) Solari.Store.applyRealtimeChatDelete('msg-d1-prod-arch-1');
-      check('Wave 13 Prod (Phase 1 WebSocket Events, Typing, Presence, Edit & D1 Archive UI) passes',
+      if (Solari.Store.applyRealtimeChatDelete) Solari.Store.applyRealtimeChatDelete('msg-d1-arch-1');
+      check('Wave 15 QA (Phase 1 WebSocket Events, Typing, Presence, Edit & D1 Archive UI) passes',
         Boolean(
           rtApiOk && presenceOk && typingOk && editedRes && editedRes.editedAt && olderCnt === 1 && deletedViaWs &&
-          chatPhase1Html.indexOf('Edited Prod Phase 1 text') !== -1 &&
+          chatPhase1Html.indexOf('Edited Phase 1 text') !== -1 &&
           chatPhase1Html.indexOf('(edited)') !== -1 &&
           chatPhase1Html.indexOf('chat-load-older') !== -1 &&
           chatPhase1Html.indexOf('chat-typing-bar') !== -1 &&
           chatPhase1Html.indexOf('chat-search-d1') !== -1
         ),
         'api=' + rtApiOk + ',pres=' + presenceOk + ',typ=' + typingOk + ',edit=' + Boolean(editedRes && editedRes.editedAt) + ',older=' + olderCnt + ',delWs=' + deletedViaWs);
+
+      // Wave 16 checks (QA Only): Operations Hub Scrollable Fit Screen, Zoho Right-Side Docked + Embed Frame, Job ID Required, Invoiced/On Hold/Flag Sync Guard & Executive EOD Report
+      Solari.Views.Workspace.selectWorkflow('ipermit-invoice');
+      Solari.Views.Workspace.setHeightMode('fit');
+      Solari.Views.Workspace.setRightMode('docked');
+      Solari.UI.setView('agent-workspace');
+      Solari.UI.renderAll();
+      var wsDockHtml = document.getElementById('main-content').innerHTML;
+      var paneBodyEl = document.querySelector('.mc-pane-body');
+      var paneStyle = (paneBodyEl && global.getComputedStyle) ? global.getComputedStyle(paneBodyEl) : null;
+      var fitScrollOk = Boolean(paneStyle && (paneStyle.overflowY === 'scroll' || paneStyle.overflowY === 'auto') && paneStyle.minHeight === '0px');
+      Solari.Views.Workspace.setRightMode('embed');
+      Solari.UI.renderAll();
+      var wsEmbedHtml = document.getElementById('main-content').innerHTML;
+      Solari.Views.Workspace.setRightMode('docked');
+      var portalRightOk = Boolean(
+        wsDockHtml.indexOf('data-action="ws-mc-switch-portal"') !== -1 &&
+        wsDockHtml.indexOf('target="_blank"') === -1 &&
+        wsEmbedHtml.indexOf('mc-portal-iframe') !== -1
+      );
+
+      var missingJobRes = Solari.Store.addInvoicingRecord({ company: 'No Job ID Co' });
+      var invCreated = Solari.Store.addInvoicingRecord({ jobId: '2288001', company: 'SOLARI TEST CO', qbInvoiceNumber: '740001' });
+      var holdFlagged = Solari.Store.addInvoicingRecord({
+        jobId: '2288002', company: 'HOLD REVIEW CO', status: 'On Hold',
+        needsReview: true, reviewNote: 'Check missing permit fee on Zoho'
+      });
+
+      // Verify dirtyInvoicingIds protects newly logged Job ID when remote poll arrives with stale empty invoicingTracker
+      var staleSnap = JSON.parse(JSON.stringify(Solari.Store.getState()));
+      staleSnap.invoicingTracker = [];
+      Solari.Store.applyRemoteState(staleSnap, { forceRender: true });
+      var survivedSync = (Solari.Store.getState().invoicingTracker || []).some(function (r) { return r && r.jobId === '2288001' && r.status === 'Invoiced'; });
+
+      // Add Jeneza employee + today shift in EOD timezone and test EOD Report builder
+      var jenEmp = Solari.Store.addEmployee({ firstName: 'Jeneza', lastName: 'Gallego', email: 'jgallego@ipermitusa.com', roles: ['Agent'] });
+      var eodShift = jenEmp ? Solari.Store.clockIn(jenEmp.id, { projectId: 'ipermit-invoice', billable: true }) : null;
+      if (eodShift) Solari.Store.clockOut(jenEmp.id);
+      Solari.UI.setView('client-reporting');
+      Solari.UI.renderAll();
+      var repBannerHtml = document.getElementById('main-content').innerHTML;
+      var eodObj = Solari.Views.Reporting.buildEodReport(Solari.Store.getState());
+      var eodOk = Boolean(
+        eodObj &&
+        eodObj.recipients.indexOf('jp@solaristaffing.com') !== -1 &&
+        eodObj.recipients.indexOf('jgallego@ipermitusa.com') !== -1 &&
+        eodObj.agentName.indexOf('Jeneza') !== -1 &&
+        eodObj.clockInTime !== 'Not Clocked In' &&
+        eodObj.invoicedCount >= 1 &&
+        eodObj.onHoldCount >= 1 &&
+        eodObj.flaggedRows.some(function (f) { return f.refNumber === '2288002'; }) &&
+        eodObj.plainText.indexOf('2288001') !== -1 &&
+        eodObj.plainText.indexOf('2288002') !== -1 &&
+        eodObj.plainText.indexOf('Check missing permit fee on Zoho') !== -1 &&
+        eodObj.htmlBody.indexOf('SOLARI STAFFING') !== -1 &&
+        eodObj.htmlBody.indexOf('TOTAL PROCESSED') !== -1 &&
+        typeof Solari.Views.Reporting.openEodPrintWindow === 'function' &&
+        repBannerHtml.indexOf('rep-send-eod-now') !== -1
+      );
+      Solari.Views.Workspace.exitMission();
+      check('Wave 16 QA (Operations Hub Fit Scroll, Zoho Right Launch, Required Job ID, Sync Guard & Executive EOD Report) passes',
+        Boolean(fitScrollOk && portalRightOk && missingJobRes && !missingJobRes.ok && invCreated.ok && invCreated.record.status === 'Invoiced' && holdFlagged.ok && survivedSync && eodOk),
+        'scroll=' + fitScrollOk + ',zohoRight=' + portalRightOk + ',reqJob=' + Boolean(missingJobRes && !missingJobRes.ok) + ',invSt=' + (invCreated.record && invCreated.record.status) + ',syncGuard=' + survivedSync + ',eodOk=' + eodOk);
+
+      // Wave 17 checks (QA Only): Operations Hub Scroll/Draft Preservation, Drill-Down Behind Modals, Auto EOD Bridge Default & Advance Month-Ahead Net 30 + IP-0002 + Credit Carryover
+      Solari.Views.Workspace.selectWorkflow('ipermit-invoice');
+      Solari.UI.setView('agent-workspace');
+      var jobDraftEl = document.getElementById('ws-inv-job');
+      if (jobDraftEl) jobDraftEl.value = '9988776';
+      Solari.UI.renderAll();
+      var jobDraftAfterRender = (document.getElementById('ws-inv-job') || {}).value || '';
+      var hasPaneScrollBody = Boolean(document.querySelector('.mc-pane-body'));
+      Solari.Views.Workspace.setRightMode('ledger');
+      Solari.UI.renderAll();
+      var hasLedgerScrollHook = Boolean(hasPaneScrollBody && document.querySelector('[data-ws-ledger-scroll="1"]'));
+      Solari.Views.Workspace.setRightMode('docked');
+      Solari.UI.renderAll();
+      Solari.Store.applyRemoteState(JSON.parse(JSON.stringify(Solari.Store.getState())));
+      var jobDraftAfterPoll = (document.getElementById('ws-inv-job') || {}).value || '';
+      Solari.Views.Workspace.exitMission();
+
+      var ddTargetEmp = (Solari.Store.getState().employees || [])[0];
+      var ddOpened = ddTargetEmp ? Solari.App.openScheduleDrillDownPopup(ddTargetEmp.id) : false;
+      var ddEl = document.getElementById('drilldown-backdrop');
+      var mbEl = document.getElementById('modal-backdrop');
+      var ddZ = ddEl ? Number(global.getComputedStyle(ddEl).zIndex || 0) : 0;
+      var mbZ = mbEl ? Number(global.getComputedStyle(mbEl).zIndex || 0) : 0;
+      if (Solari.PopupBridge && ddTargetEmp) Solari.PopupBridge.addSchedule(ddTargetEmp.id);
+      var modalInFrontOfDrilldown = Boolean(ddOpened && ddEl && !ddEl.hidden && mbEl && !mbEl.hidden && mbZ > ddZ);
+      Solari.UI.closeModal();
+      if (Solari.PopupBridge && Solari.PopupBridge.close) Solari.PopupBridge.close();
+
+      Solari.Store.setIntegrationConfig('googleContractWebhookUrl', 'https://script.google.com/macros/s/CONTRACT-ONLY-TEST/exec');
+      var blockedReuseRes = Solari.Store.setEodReportConfig({ eodEmailWebhookUrl: 'https://script.google.com/macros/s/CONTRACT-ONLY-TEST/exec' });
+      Solari.Store.setEodReportConfig({ eodEmailWebhookUrl: 'https://script.google.com/macros/s/EOD-ONLY-TEST/exec' });
+      var blockedContractReuseRes = Solari.Store.setIntegrationConfig('googleContractWebhookUrl', 'https://script.google.com/macros/s/EOD-ONLY-TEST/exec');
+      var eodCfgNow = Solari.Store.getEodReportConfig();
+      var integNow = Solari.Store.getState().integrations || {};
+      var eodIsolatedOk = Boolean(
+        eodCfgNow.senderEmail === 'jp@solaristaffing.com' &&
+        eodCfgNow.useContractBridge === false &&
+        blockedReuseRes && blockedReuseRes.rejectedContractBridgeUrl === true &&
+        blockedContractReuseRes && blockedContractReuseRes.rejectedEodMailerUrl === true &&
+        eodCfgNow.eodEmailWebhookUrl === 'https://script.google.com/macros/s/EOD-ONLY-TEST/exec' &&
+        integNow.googleContractSenderEmail === 'jp@solaristaffing.com' &&
+        integNow.googleContractWebhookUrl === 'https://script.google.com/macros/s/CONTRACT-ONLY-TEST/exec'
+      );
+
+      var decInv = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), '2026-12', 'iPermit');
+      var decHtml = Solari.App.buildBillablesInvoiceHtml ? Solari.App.buildBillablesInvoiceHtml('2026-12', 'iPermit') : '';
+      var decIp0002Ok = Boolean(
+        decInv &&
+        decInv.invoiceMeta.invoiceNumber === 'IP-0002' &&
+        decInv.totalActivePlacements === 11 &&
+        decInv.invoicedProjectedHours === 1824 &&
+        decInv.appliedCreditHours === -75.5 &&
+        Math.abs(decInv.netBilledHours - 1748.5) < 0.01 &&
+        Math.abs(decInv.totalAdvanceInvoiceUsd - 12239.50) < 0.01 &&
+        decInv.invoiceMeta.terms.indexOf('Net 30') !== -1 &&
+        decHtml.indexOf('size: letter landscape') !== -1 &&
+        decHtml.indexOf('Project/Dept') !== -1 &&
+        decHtml.indexOf('Overtime Hours') !== -1 &&
+        decHtml.indexOf('TOTALS &amp; SUMMARY') !== -1 &&
+        decHtml.indexOf('Tax / Surcharge:') !== -1 &&
+        decHtml.indexOf('Total Due:') !== -1 &&
+        decHtml.indexOf('Beneficiary Name:') !== -1 &&
+        decHtml.indexOf('Bank Address:') !== -1 &&
+        decHtml.indexOf('Account Number:') !== -1 &&
+        decHtml.indexOf('Routing / ABA (ACH):') !== -1 &&
+        decHtml.indexOf('Routing / ABA (Wire):') !== -1 &&
+        decHtml.indexOf('SWIFT / BIC:') !== -1 &&
+        decHtml.indexOf('Payment Memo / Reference:') !== -1 &&
+        decHtml.indexOf('Notes / Remittance Instructions:') !== -1 &&
+        decHtml.indexOf('IP-0002') !== -1 &&
+        decHtml.indexOf('1,749') !== -1 &&
+        decHtml.indexOf('Reg: 1748.5h | OT: 0h') !== -1 &&
+        decHtml.indexOf('12,239.50') !== -1 &&
+        decHtml.indexOf('(528.50)') !== -1 &&
+        decHtml.indexOf('iPermit USA') !== -1 &&
+        decHtml.indexOf('Wise US Inc') !== -1 &&
+        decHtml.indexOf('696207549721961') !== -1
+      );
+
+      // Test automatic Next-Billing Credit when actual logged hours are less than month-ahead projected hours (holiday/absence)
+      Solari.Store.setRolePreview('Manager');
+      var advJanRes = Solari.Store.saveAdvanceInvoiceConfig('2027-01', 'iPermit', {
+        invoiceNumber: 'IP-0003',
+        invoiceDate: '2026-12-25',
+        paymentDueDate: '2027-01-24',
+        terms: 'Net 30 (Month-Ahead 40h/agent/wk)',
+        staffLines: [{ name: 'Final Inspections', ftes: 1, regularHours: 168, otHours: 0, rate: 7.00 }]
+      });
+      var janT0 = Solari.Time.zonedDateTimeToMs('2027-01-04', '08:00', 'America/New_York');
+      var janSh = ddTargetEmp ? Solari.Store.addManualShift(ddTargetEmp.id, {
+        clockInMs: janT0,
+        clockOutMs: janT0 + 160 * 3600000,
+        unpaidBreakMinutes: 0,
+        projectId: 'ipermit-final-inspection',
+        billable: true
+      }) : null;
+      var janInv = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), '2027-01', 'iPermit');
+      var febInv = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), '2027-02', 'iPermit');
+      var creditCarryoverOk = Boolean(
+        advJanRes && advJanRes.ok && janSh &&
+        Math.abs(janInv.invoicedProjectedHours - 168) < 0.01 &&
+        Math.abs(janInv.totalActualHours - 160) < 0.01 &&
+        Math.abs(janInv.creditForNextBillingHours - 8) < 0.01 &&
+        Math.abs(febInv.appliedCreditHours - (-8)) < 0.01
+      );
+      Solari.Store.setRolePreview(null);
+
+      check('Wave 17 QA (Ops Hub Scroll/Draft Guard, Drill-Down Layering, Decoupled EOD jp@solaristaffing.com & Month-Ahead Net 30 IP-0002 + Credit Carryover) passes',
+        Boolean(hasLedgerScrollHook && jobDraftAfterRender === '9988776' && jobDraftAfterPoll === '9988776' && modalInFrontOfDrilldown && eodIsolatedOk && decIp0002Ok && creditCarryoverOk),
+        'scrollHook=' + hasLedgerScrollHook + ',draft=' + jobDraftAfterPoll + ',modalZ=' + mbZ + '>ddZ=' + ddZ + ',open=' + modalInFrontOfDrilldown + ',eodIsolated=' + eodIsolatedOk + ',ip0002=' + decIp0002Ok + ',carryover=' + creditCarryoverOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

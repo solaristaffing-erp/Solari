@@ -10,6 +10,19 @@ if ([string]::IsNullOrWhiteSpace($scriptDir)) {
   $scriptDir = (Get-Location).Path
 }
 $root = [System.IO.Path]::GetFullPath($scriptDir)
+
+# Prefer Node.js QA server when installed (enables /api/slack/test and /api/slack/import proxy)
+$nodeExe = (Get-Command node -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
+if (-not $nodeExe -and (Test-Path "C:\Program Files\nodejs\node.exe")) {
+  $nodeExe = "C:\Program Files\nodejs\node.exe"
+}
+$qaServerJs = Join-Path $root "server-qa.mjs"
+if ($nodeExe -and (Test-Path $qaServerJs)) {
+  $env:PORT = "$Port"
+  & $nodeExe $qaServerJs
+  exit $LASTEXITCODE
+}
+
 $listener = $null
 $boundPort = $null
 

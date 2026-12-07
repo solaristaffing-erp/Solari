@@ -323,7 +323,7 @@
             '<div class="form-group">' +
               '<label class="form-label" for="slack-token-input">Slack OAuth Token (<code>xoxb-...</code> or <code>xoxp-...</code>)</label>' +
               '<input id="slack-token-input" class="input tabular" type="password" placeholder="xoxb-1234567890-..." value="' + esc(modalState.token) + '" autocomplete="off" />' +
-              '<div class="field-hint">Your token is sent securely to the Solari server proxy for this session only and is never saved in storage or KV.</div>' +
+              '<div class="field-hint">Your token is sent securely to the Solari QA server proxy for this session only and is never saved in storage or KV.</div>' +
             '</div>' +
 
             '<details class="slack-scopes-details">' +
@@ -343,9 +343,9 @@
               '<button type="submit" class="btn btn-primary" ' + (modalState.loading ? 'disabled' : '') + '>' +
                 (modalState.loading ? 'Connecting to Slack API...' : 'Connect & Fetch Workspace') +
               '</button>' +
-              (global.SOLARI_ENV === 'qa'
-                ? '<button type="button" class="btn btn-secondary" data-action="slack-load-demo" ' + (modalState.loading ? 'disabled' : '') + '>Preview QA Demo Import</button>'
-                : '') +
+              '<button type="button" class="btn btn-secondary" data-action="slack-load-demo" ' + (modalState.loading ? 'disabled' : '') + '>' +
+                'Preview QA Demo Import' +
+              '</button>' +
             '</div>' +
           '</form>' +
           histHtml +
@@ -522,7 +522,7 @@
         '<div class="slack-result-hero">' +
           '<div class="slack-result-check">✓</div>' +
           '<h3>' + (isEmpOnly ? 'Slack Employee Sync Complete' : 'Slack Migration Complete') + '</h3>' +
-          '<p class="muted" style="margin:4px 0 0;">Synced from <strong>' + esc(res.workspaceName || 'Slack') + '</strong> into ' + (global.SOLARI_ENV === 'qa' ? 'Solari ERP QA' : 'SOLARI STAFFING ERP') + '.</p>' +
+          '<p class="muted" style="margin:4px 0 0;">Synced from <strong>' + esc(res.workspaceName || 'Slack') + '</strong> into Solari ERP QA.</p>' +
         '</div>' +
         '<div class="slack-stats-grid">' +
           '<div class="slack-stat-box"><div class="slack-stat-num tabular">' + (res.employeesCreated || res.createdCount || 0) + '</div><div class="slack-stat-lbl">New Employees Added</div></div>' +
