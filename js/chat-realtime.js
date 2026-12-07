@@ -30,6 +30,9 @@
   }
 
   function isRealtimeAllowed() {
+    if (Solari.Store && typeof Solari.Store.isRocketChatActive === 'function' && Solari.Store.isRocketChatActive()) {
+      return false;
+    }
     return Boolean(getApiBase() && global.WebSocket && global.SOLARI_REQUIRE_AUTH);
   }
 

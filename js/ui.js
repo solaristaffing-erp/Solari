@@ -313,6 +313,10 @@
   }
 
   function buildChatPopoutUrl(options) {
+    if (Solari.Store && typeof Solari.Store.isRocketChatActive === 'function' && Solari.Store.isRocketChatActive()) {
+      var rcDirect = Solari.Store.buildRocketChatEmbedUrl(null, { fullWorkspace: true });
+      if (rcDirect) return rcDirect;
+    }
     var opts = options || {};
     var isHttp = Boolean(global.location && global.location.origin && global.location.origin.indexOf('http') === 0);
     var basePage = isHttp ? '/chat' : ((global.SOLARI_ENV === 'qa') ? 'qa.html' : 'index.html');
@@ -608,10 +612,17 @@
       appDispBadge.hidden = pendingDisputeTotal === 0;
     }
 
-    var chatSummary = Solari.Store.getChatUnreadSummary ? Solari.Store.getChatUnreadSummary(activeEmp.id) : { totalUnread: 0, totalMentions: 0 };
+    var rcActiveNav = Boolean(Solari.Store && typeof Solari.Store.isRocketChatActive === 'function' && Solari.Store.isRocketChatActive());
+    var chatSummary = (!rcActiveNav && Solari.Store.getChatUnreadSummary)
+      ? Solari.Store.getChatUnreadSummary(activeEmp.id)
+      : { totalUnread: 0, totalMentions: 0 };
     var chatNavBadge = document.getElementById('nav-chat-unread');
     if (chatNavBadge) {
-      if (chatSummary.totalMentions > 0) {
+      if (rcActiveNav) {
+        chatNavBadge.textContent = '0';
+        chatNavBadge.classList.remove('nav-pill-mention');
+        chatNavBadge.hidden = true;
+      } else if (chatSummary.totalMentions > 0) {
         chatNavBadge.textContent = '@' + chatSummary.totalMentions;
         chatNavBadge.classList.add('nav-pill-mention');
         chatNavBadge.hidden = false;
@@ -645,12 +656,13 @@
     var tz = state.selectedTimezone;
     var blocks = [];
 
-    // 1. High-priority Top Alert Banner for unread Team Chat @Mentions
-    var chatSummary = Solari.Store.getChatUnreadSummary ? Solari.Store.getChatUnreadSummary(emp.id) : null;
+    // 1. High-priority Top Alert Banner for unread Team Chat @Mentions (suppressed when Rocket.Chat replaces built-in chat)
+    var rcActiveBanner = Boolean(Solari.Store && typeof Solari.Store.isRocketChatActive === 'function' && Solari.Store.isRocketChatActive());
+    var chatSummary = (!rcActiveBanner && Solari.Store.getChatUnreadSummary) ? Solari.Store.getChatUnreadSummary(emp.id) : null;
     var mentionAlerts = (chatSummary && chatSummary.activeMentionAlerts) || [];
     var notifPerm = getDesktopNotificationPermission();
 
-    if (isNotificationsEnabled() && mentionAlerts.length > 0) {
+    if (!rcActiveBanner && isNotificationsEnabled() && mentionAlerts.length > 0) {
       var recentCutoff = Date.now() - 15 * 60000;
       mentionAlerts.slice(0, 2).forEach(function (al) {
         if (al && al.id && !floatedNotifIds[al.id] && (!al.at || al.at >= recentCutoff)) {
@@ -862,6 +874,15 @@
     } else if (currentView === 'emp-recruitment') {
       main.innerHTML = Solari.Views.Employees.renderRecruitment(state);
     } else if (currentView === 'emp-chat') {
+      var existingRcFrame = document.getElementById('rc-iframe-frame');
+      var desiredRcKey = (Solari.Views.Employees && Solari.Views.Employees.getRocketChatRenderKey)
+        ? Solari.Views.Employees.getRocketChatRenderKey(state)
+        : '';
+      if (existingRcFrame && prevRenderedView === 'emp-chat' && desiredRcKey && existingRcFrame.getAttribute('data-rc-key') === desiredRcKey) {
+        prevRenderedView = currentView;
+        updateLiveTicks();
+        return;
+      }
       main.innerHTML = Solari.Views.Employees.renderTeamChat(state);
     } else if (currentView === 'client-profiles') {
       main.innerHTML = Solari.Views.Clients.renderClientProfiles(state);
@@ -992,6 +1013,7 @@
     getDesktopNotificationPermission: getDesktopNotificationPermission,
     requestDesktopNotificationPermission: requestDesktopNotificationPermission,
     isStandalonePwa: isStandalonePwa,
+    buildChatPopoutUrl: buildChatPopoutUrl,
     openChatPopoutWindow: openChatPopoutWindow,
     openChatFloatingWindow: openChatFloatingWindow,
     canInstallDesktopChat: canInstallDesktopChat,

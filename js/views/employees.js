@@ -1008,17 +1008,156 @@
     '</div>';
   }
 
+  function getRocketChatRenderKey(state) {
+    var rc = (Solari.Store && Solari.Store.getRocketChatConfig)
+      ? Solari.Store.getRocketChatConfig()
+      : { enabled: false, workspaceUrl: '', defaultPath: 'home', compactLayout: false };
+    if (!(rc.enabled && rc.workspaceUrl)) return '';
+    var active = Solari.Store && Solari.Store.getActiveEmployee ? Solari.Store.getActiveEmployee() : null;
+    var canManage = Solari.Store && Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp();
+    var isInstalledPwa = Boolean(Solari.UI && Solari.UI.isStandalonePwa && Solari.UI.isStandalonePwa());
+    var isPopout = Boolean(global.SOLARI_CHAT_POPOUT) || isInstalledPwa;
+    var embedUrl = (Solari.Store && Solari.Store.buildRocketChatEmbedUrl)
+      ? Solari.Store.buildRocketChatEmbedUrl(rc)
+      : rc.workspaceUrl;
+    return [
+      rc.enabled ? '1' : '0',
+      embedUrl,
+      isPopout ? '1' : '0',
+      canManage ? '1' : '0',
+      active ? active.id : ''
+    ].join('|');
+  }
+
+  function renderRocketChatConfigModalHtml() {
+    var rc = (Solari.Store && Solari.Store.getRocketChatConfig)
+      ? Solari.Store.getRocketChatConfig()
+      : { enabled: false, workspaceUrl: '', defaultPath: 'home', compactLayout: false };
+    var hostOrigin = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
+      ? global.location.origin
+      : 'https://qa.solaristaffing.net';
+    var cbHint = rc.workspaceUrl
+      ? (rc.workspaceUrl + '/_oauth/google')
+      : 'https://<your-workspace>.rocket.chat/_oauth/google';
+
+    return '<form id="form-rc-config" class="form-stack">' +
+      '<label style="display:flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">' +
+        '<input type="checkbox" id="rc-enabled"' + (rc.enabled ? ' checked' : '') + ' />' +
+        '<span>Enable Rocket.Chat as Solari Team Chat</span>' +
+      '</label>' +
+      '<div class="form-group">' +
+        '<label class="form-label" for="rc-workspace-url">Rocket.Chat Cloud Workspace URL</label>' +
+        '<input id="rc-workspace-url" class="input" type="url" placeholder="https://solari.rocket.chat" value="' + esc(rc.workspaceUrl || '') + '" />' +
+        '<div class="muted" style="font-size:11.5px; margin-top:4px;">Your Rocket.Chat Cloud URL or custom domain (e.g. <code>https://chat.solaristaffing.net</code>).</div>' +
+      '</div>' +
+      '<div class="form-group">' +
+        '<label class="form-label" for="rc-default-path">Default Channel / Landing Path</label>' +
+        '<input id="rc-default-path" class="input" type="text" placeholder="home" value="' + esc(rc.defaultPath || 'home') + '" />' +
+        '<div class="muted" style="font-size:11.5px; margin-top:4px;">Examples: <code>home</code>, <code>channel/general</code>, or <code>channel/operations</code>.</div>' +
+      '</div>' +
+      '<label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:13px;">' +
+        '<input type="checkbox" id="rc-compact-layout"' + (rc.compactLayout ? ' checked' : '') + ' />' +
+        '<span>Compact single-channel embed (<code>?layout=embedded</code>, hides Rocket.Chat left channel sidebar)</span>' +
+      '</label>' +
+      '<div class="rc-setup-checklist">' +
+        '<div style="font-weight:700; margin-bottom:6px;">Rocket.Chat Cloud Setup Checklist</div>' +
+        '<ol style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:4px; font-size:12px;">' +
+          '<li>Create your workspace at <strong>cloud.rocket.chat</strong>.</li>' +
+          '<li><strong>Google OAuth:</strong> In Rocket.Chat <em>Admin → Workspace → Settings → OAuth → Google</em>, paste your Google Client ID/Secret. Callback URL: <code>' + esc(cbHint) + '</code></li>' +
+          '<li><strong>Allow ERP Iframe:</strong> In Rocket.Chat <em>Admin → Workspace → Settings → General → Iframe Integration</em>, turn <strong>OFF</strong> “Restrict access inside any Iframe” (or allow <code>' + esc(hostOrigin) + '</code> &amp; <code>https://erp.solaristaffing.net</code>).</li>' +
+          '<li>Save here — changes sync to Cloudflare so all logged-in team members see Rocket.Chat automatically.</li>' +
+        '</ol>' +
+      '</div>' +
+      '<div class="modal-actions">' +
+        '<button type="button" class="btn btn-secondary" data-action="rc-config-cancel">Cancel</button>' +
+        '<button type="submit" class="btn btn-primary">Save &amp; Apply Rocket.Chat</button>' +
+      '</div>' +
+    '</form>';
+  }
+
   function renderTeamChat(state) {
     var active = Solari.Store.getActiveEmployee();
     var tz = state.selectedTimezone;
     var allEmps = state.employees || [];
     var canLead = Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp();
     var canManage = Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp();
+    var canConfigureRc = canManage || global.SOLARI_ENV === 'qa';
     var canImportSlack = Boolean(Solari.SlackImporter) && (canLead || global.SOLARI_ENV === 'qa');
     var isInstalledPwa = Boolean(Solari.UI && Solari.UI.isStandalonePwa && Solari.UI.isStandalonePwa());
     var isPopout = Boolean(global.SOLARI_CHAT_POPOUT) || isInstalledPwa;
     var notifPerm = (Solari.UI && Solari.UI.getDesktopNotificationPermission) ? Solari.UI.getDesktopNotificationPermission() : 'default';
     var canInstallApp = Boolean(Solari.UI && Solari.UI.canInstallDesktopChat && Solari.UI.canInstallDesktopChat());
+    var alertsOn = (Solari.UI && typeof Solari.UI.isNotificationsEnabled === 'function') ? Solari.UI.isNotificationsEnabled() : true;
+    var rc = (Solari.Store && Solari.Store.getRocketChatConfig)
+      ? Solari.Store.getRocketChatConfig()
+      : { enabled: false, workspaceUrl: '', defaultPath: 'home', compactLayout: false };
+
+    if (rc.enabled && rc.workspaceUrl) {
+      var embedUrl = Solari.Store.buildRocketChatEmbedUrl(rc);
+      var directUrl = Solari.Store.buildRocketChatEmbedUrl(rc, { fullWorkspace: true });
+      var rcRenderKey = getRocketChatRenderKey(state);
+      var rcHost = '';
+      try {
+        rcHost = new URL(rc.workspaceUrl).host;
+      } catch (e) {
+        rcHost = rc.workspaceUrl;
+      }
+      var rcHeaderHtml = isPopout
+        ? '<div class="chat-popout-bar">' +
+            '<div class="chat-popout-brand">' +
+              '<div class="chat-msg-avatar" style="width:28px;height:28px;font-size:11px;background:#f5455c;">RC</div>' +
+              '<div><strong>Solari · Rocket.Chat</strong> <span class="chat-ws-badge is-live">● ' + esc(rcHost) + '</span></div>' +
+            '</div>' +
+            '<div class="chat-popout-actions">' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="rc-reload-iframe">↻ Reload</button>' +
+              '<a class="btn btn-secondary btn-xs" href="' + esc(directUrl) + '" target="_blank" rel="noopener noreferrer">↗ New Tab</a>' +
+              '<button type="button" class="btn btn-ghost btn-xs" data-action="chat-open-full-erp">Full ERP ↗</button>' +
+            '</div>' +
+          '</div>'
+        : '<div class="page-header rc-embed-header">' +
+            '<div>' +
+              '<h1 class="page-title">Team Chat · Rocket.Chat <span class="chat-ws-badge is-live">● Rocket.Chat Cloud</span></h1>' +
+              '<p class="page-subtitle">Workspace: <strong>' + esc(rcHost) + '</strong> · Sign in with Google OAuth</p>' +
+            '</div>' +
+            '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="rc-reload-iframe" title="Reload embedded Rocket.Chat view">↻ Reload</button>' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-popout-window" title="Open Rocket.Chat in a standalone window">↗ Pop Out Window</button>' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-float-pip" title="Float Rocket.Chat always-on-top outside the browser">📌 Float Outside Browser</button>' +
+              '<a class="btn btn-primary btn-sm" href="' + esc(directUrl) + '" target="_blank" rel="noopener noreferrer">↗ Open in New Tab</a>' +
+              (canConfigureRc
+                ? '<button type="button" class="btn btn-secondary btn-sm" data-action="rc-open-config">⚙ Rocket.Chat Setup</button>'
+                : '') +
+            '</div>' +
+          '</div>';
+
+      return '' +
+        rcHeaderHtml +
+        '<div class="card rc-embed-shell">' +
+          '<iframe id="rc-iframe-frame" class="rc-embed-frame" src="' + esc(embedUrl) + '" data-rc-key="' + esc(rcRenderKey) + '" title="Solari Rocket.Chat Workspace" allow="camera; microphone; fullscreen; display-capture; clipboard-read; clipboard-write; autoplay" referrerpolicy="strict-origin-when-cross-origin"></iframe>' +
+          '<div class="rc-embed-foot">' +
+            '<span>Signing in with Google for the first time or seeing a blank box? Click <strong>Open in New Tab</strong> once to sign in, and confirm Rocket.Chat <em>Admin → General → Iframe Integration</em> allows this ERP domain.</span>' +
+            '<a class="btn btn-secondary btn-xs" href="' + esc(directUrl) + '" target="_blank" rel="noopener noreferrer">Open Rocket.Chat ↗</a>' +
+          '</div>' +
+        '</div>';
+    }
+
+    if (rc.enabled && !rc.workspaceUrl) {
+      return '' +
+        '<div class="page-header">' +
+          '<div>' +
+            '<h1 class="page-title">Team Chat · Rocket.Chat Setup Required</h1>' +
+            '<p class="page-subtitle">Rocket.Chat is enabled, awaiting your Rocket.Chat Cloud workspace URL.</p>' +
+          '</div>' +
+        '</div>' +
+        '<div class="card rc-setup-card" style="padding:24px; max-width:680px;">' +
+          '<h3 style="margin:0 0 8px;">Connect Your Rocket.Chat Cloud Workspace</h3>' +
+          '<p class="muted" style="margin:0 0 14px;">Rocket.Chat replacement mode is enabled, but no workspace URL has been configured yet.</p>' +
+          (canConfigureRc
+            ? '<button type="button" class="btn btn-primary" data-action="rc-open-config">⚙ Configure Rocket.Chat URL</button>'
+            : '<div class="muted">Please ask a Manager or Admin to enter the Rocket.Chat workspace URL.</div>') +
+        '</div>';
+    }
+
     var unreadSummary = (Solari.Store.getChatUnreadSummary)
       ? Solari.Store.getChatUnreadSummary(active.id)
       : { totalUnread: 0, totalMentions: 0, byChannel: {}, activeMentionAlerts: [], chatNotifications: [] };
@@ -1117,7 +1256,6 @@
       '</button>';
     }).join('');
 
-    var alertsOn = (Solari.UI && typeof Solari.UI.isNotificationsEnabled === 'function') ? Solari.UI.isNotificationsEnabled() : true;
     var recentChatNotifs = (unreadSummary.chatNotifications || []).slice(0, 5);
     var leftNotifsHtml = '' +
       '<div class="chat-left-notifs" id="chat-left-notifs-panel">' +
@@ -1268,14 +1406,28 @@
               ? '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-test-mention" data-channel="' + esc(activeChannelKey) + '" title="Simulate an incoming @mention alert (QA)">@ Test Mention Alert</button>'
               : '') +
             '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-open-new-channel">+ New Channel</button>' +
+            (canConfigureRc
+              ? '<button type="button" class="btn btn-secondary btn-sm" data-action="rc-open-config" title="Connect &amp; switch Team Chat to Rocket.Chat Cloud">🚀 Rocket.Chat Setup</button>'
+              : '') +
             (canImportSlack
               ? '<button type="button" class="btn btn-primary btn-sm" data-action="slack-open-modal">⚡ Import from Slack API</button>'
               : '') +
           '</div>' +
         '</div>';
 
+    var rcSetupBannerHtml = (!isPopout && canConfigureRc)
+      ? '<div class="rc-setup-banner">' +
+          '<div>' +
+            '<strong>🚀 Ready to switch to Rocket.Chat?</strong> ' +
+            '<span class="muted">Connect your Rocket.Chat Cloud workspace URL (Google OAuth + iframe) to replace this legacy chat for all users.</span>' +
+          '</div>' +
+          '<button type="button" class="btn btn-primary btn-xs" data-action="rc-open-config">⚙ Configure Rocket.Chat</button>' +
+        '</div>'
+      : '';
+
     return '' +
       headerHtml +
+      rcSetupBannerHtml +
       '<div class="chat-layout' + (threadParent ? ' has-thread' : '') + (chatUi.mobileSidebarOpen ? ' chat-mobile-drawer-open' : '') + '">' +
         '<div class="chat-mobile-backdrop" data-action="chat-mobile-sidebar-close"></div>' +
         '<aside class="card chat-sidebar">' +
@@ -1434,6 +1586,8 @@
     renderAddEmployee: renderAddEmployee,
     renderRecruitment: renderRecruitment,
     renderTeamChat: renderTeamChat,
+    getRocketChatRenderKey: getRocketChatRenderKey,
+    renderRocketChatConfigModalHtml: renderRocketChatConfigModalHtml,
     renderChannelMembersModalHtml: renderChannelMembersModalHtml,
     selectChatChannel: function (ch) {
       var slug = ch || 'general';

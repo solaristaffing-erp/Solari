@@ -303,6 +303,16 @@
       useContractBridge: false,
       lastSentDateKey: String(rawEod.lastSentDateKey || '')
     };
+    var rawRc = (parsed.integrations.rocketChat && typeof parsed.integrations.rocketChat === 'object')
+      ? parsed.integrations.rocketChat
+      : {};
+    parsed.integrations.rocketChat = {
+      enabled: Boolean(rawRc.enabled),
+      workspaceUrl: normalizeRocketChatUrl(rawRc.workspaceUrl || ''),
+      defaultPath: String(rawRc.defaultPath || 'home').replace(/^\/+/, '').trim() || 'home',
+      compactLayout: Boolean(rawRc.compactLayout),
+      updatedAt: String(rawRc.updatedAt || '')
+    };
     parsed.customClients = (parsed.customClients || []).filter(function (c) {
       return c && c.name !== 'Wisconsin Vision Associates, Inc.' && c.name !== 'Solari';
     });
@@ -2984,6 +2994,105 @@
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return s.integrations;
+  }
+
+  function normalizeRocketChatUrl(raw) {
+    var txt = String(raw || '').trim();
+    if (!txt) return '';
+    if (!/^https?:\/\//i.test(txt)) {
+      if (/^[a-z0-9.-]+\.[a-z]{2,}(?:\/.*)?$/i.test(txt)) {
+        txt = 'https://' + txt;
+      } else {
+        return '';
+      }
+    }
+    try {
+      var u = new URL(txt);
+      var host = String(u.hostname || '').toLowerCase();
+      var isLocal = host === 'localhost' || host === '127.0.0.1';
+      if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isLocal)) {
+        return '';
+      }
+      var cleanPath = String(u.pathname || '').replace(/\/+$/, '');
+      return u.origin + (cleanPath && cleanPath !== '/' ? cleanPath : '');
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function getRocketChatConfig() {
+    var s = getState();
+    var raw = (s.integrations && s.integrations.rocketChat && typeof s.integrations.rocketChat === 'object')
+      ? s.integrations.rocketChat
+      : {};
+    return {
+      enabled: Boolean(raw.enabled),
+      workspaceUrl: normalizeRocketChatUrl(raw.workspaceUrl || ''),
+      defaultPath: String(raw.defaultPath || 'home').replace(/^\/+/, '').trim() || 'home',
+      compactLayout: Boolean(raw.compactLayout),
+      updatedAt: String(raw.updatedAt || '')
+    };
+  }
+
+  function isRocketChatActive() {
+    var cfg = getRocketChatConfig();
+    return Boolean(cfg.enabled && cfg.workspaceUrl);
+  }
+
+  function buildRocketChatEmbedUrl(cfgOverride, opts) {
+    var cfg = cfgOverride || getRocketChatConfig();
+    var base = normalizeRocketChatUrl(cfg && cfg.workspaceUrl);
+    if (!base) return '';
+    var relPath = String((cfg && cfg.defaultPath) || 'home').replace(/^\/+/, '').trim() || 'home';
+    var url = base + '/' + relPath;
+    if (cfg && cfg.compactLayout && !(opts && opts.fullWorkspace)) {
+      url += (url.indexOf('?') === -1 ? '?' : '&') + 'layout=embedded';
+    }
+    return url;
+  }
+
+  function setRocketChatConfig(patch) {
+    var s = getState();
+    s.integrations = s.integrations || {};
+    var prev = getRocketChatConfig();
+    var p = patch || {};
+    var nextUrl = prev.workspaceUrl;
+    if (p.workspaceUrl !== undefined) {
+      var rawInput = String(p.workspaceUrl || '').trim();
+      if (!rawInput) {
+        nextUrl = '';
+      } else {
+        var normUrl = normalizeRocketChatUrl(rawInput);
+        if (!normUrl) {
+          return {
+            ok: false,
+            error: 'Please enter a valid https:// Rocket.Chat workspace URL (e.g. https://solari.rocket.chat).'
+          };
+        }
+        nextUrl = normUrl;
+      }
+    }
+    var nextPath = p.defaultPath !== undefined
+      ? (String(p.defaultPath || 'home').replace(/^\/+/, '').trim() || 'home')
+      : prev.defaultPath;
+    s.integrations.rocketChat = {
+      enabled: p.enabled !== undefined ? Boolean(p.enabled) : prev.enabled,
+      workspaceUrl: nextUrl,
+      defaultPath: nextPath,
+      compactLayout: p.compactLayout !== undefined ? Boolean(p.compactLayout) : prev.compactLayout,
+      updatedAt: new Date().toISOString()
+    };
+    localStateMutationSeq++;
+    emitAction('setRocketChatConfig', nextUrl || 'disabled');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    if (s.integrations.rocketChat.enabled && s.integrations.rocketChat.workspaceUrl && Solari.ChatRealtime && typeof Solari.ChatRealtime.disconnect === 'function') {
+      Solari.ChatRealtime.disconnect();
+    }
+    return {
+      ok: true,
+      config: Object.assign({}, s.integrations.rocketChat)
+    };
   }
 
   function sendCandidateContractWorkspaceEmail(candId, contractOverride) {
@@ -5788,6 +5897,10 @@
     signContractByToken: signContractByToken,
     signContractByCeo: signContractByCeo,
     setIntegrationConfig: setIntegrationConfig,
+    getRocketChatConfig: getRocketChatConfig,
+    setRocketChatConfig: setRocketChatConfig,
+    isRocketChatActive: isRocketChatActive,
+    buildRocketChatEmbedUrl: buildRocketChatEmbedUrl,
     sendCandidateContractWorkspaceEmail: sendCandidateContractWorkspaceEmail,
     addRequisition: addRequisition,
     updateRequisition: updateRequisition,
