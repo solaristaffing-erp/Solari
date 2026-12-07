@@ -3609,6 +3609,88 @@
       openCeoSignModal(target.dataset.candId);
     } else if (action === 'onboard-hired-cand') {
       linkAndRedirectHiredCandidate(target.dataset.candId);
+    } else if (action === 'emp-view-att') {
+      var vState = Solari.Store.getState();
+      var viewEmp = (vState.employees || []).find(function (e) { return e.id === target.dataset.empId; });
+      var viewAtt = viewEmp && Array.isArray(viewEmp.requirementAttachments)
+        ? viewEmp.requirementAttachments[Number(target.dataset.attIdx) || 0]
+        : null;
+      if (viewEmp && viewAtt) {
+        if (viewAtt.data) {
+          var dlLink = document.createElement('a');
+          dlLink.href = viewAtt.data;
+          dlLink.download = viewAtt.name || 'attachment';
+          dlLink.target = '_blank';
+          dlLink.rel = 'noopener noreferrer';
+          document.body.appendChild(dlLink);
+          dlLink.click();
+          dlLink.remove();
+        } else {
+          var empMail = String(viewEmp.email || '').trim().toLowerCase();
+          var empNameLower = String(viewEmp.name || '').trim().toLowerCase();
+          var matchedCand = (vState.candidates || []).find(function (c) {
+            if (!c) return false;
+            if (viewAtt.candidateId && c.id === viewAtt.candidateId) return true;
+            if (c.linkedEmployeeId === viewEmp.id) return true;
+            if (empMail && String(c.email || '').trim().toLowerCase() === empMail) return true;
+            return empNameLower && String(c.name || '').trim().toLowerCase() === empNameLower;
+          });
+          if (matchedCand && matchedCand.contract) {
+            var mc = matchedCand.contract;
+            var mcReq = (vState.requisitions || []).find(function (r) { return r.id === matchedCand.reqId; }) || {};
+            var mcStipendInc = mc.includeInternetStipend !== undefined ? mc.includeInternetStipend : (Number(viewEmp.internetStipendAmount || mc.internetStipendAmount || 0) > 0);
+            openFormalContractDocument({
+              candidateId: matchedCand.id,
+              candidateName: matchedCand.name || viewEmp.name,
+              candidateEmail: mc.candidateEmail || matchedCand.email || viewEmp.email || '',
+              contractorAddress: mc.contractorAddress || matchedCand.address || viewEmp.location || 'The Philippines',
+              roleTitle: mc.roleTitle || mcReq.title || viewEmp.role || 'Independent Contractor',
+              workflowName: mc.workflowName || mcReq.assignedWorkflow || viewEmp.role || 'Operations',
+              engagementScope: mc.engagementScope || '',
+              client: mc.client || mcReq.client || viewEmp.assignedClient || 'iPermit',
+              skillset: mc.skillset || mcReq.skillset || 'Non-Voice',
+              salaryOffered: Number(mc.salaryOffered || viewEmp.monthlyCompensation || mcReq.salaryOffered || 32000),
+              includeInternetStipend: mcStipendInc,
+              internetStipendAmount: mcStipendInc ? Number(mc.internetStipendAmount !== undefined ? mc.internetStipendAmount : (viewEmp.internetStipendAmount || 2000)) : 0,
+              startDate: mc.startDate || viewEmp.hireDate || '',
+              companyRep: mc.companyRep || 'JP Zapanta',
+              companyRepTitle: mc.companyRepTitle || 'CEO / Authorized Signatory',
+              signedByCandidate: mc.signedByCandidate || matchedCand.name || viewEmp.name,
+              signedSignatureData: mc.signedSignatureData || '',
+              ceoSignedBy: mc.ceoSignedBy || '',
+              ceoSignatureData: mc.ceoSignatureData || '',
+              ceoTitle: mc.ceoTitle || '',
+              requireCeoSignature: mc.requireCeoSignature !== false,
+              status: mc.status || 'Executed'
+            });
+          } else if (viewAtt.googleDocUrl || viewAtt.signingUrl) {
+            global.open(viewAtt.googleDocUrl || viewAtt.signingUrl, '_blank', 'noopener,noreferrer');
+          } else {
+            var fbStipend = Math.max(0, Number(viewEmp.internetStipendAmount || 0));
+            openFormalContractDocument({
+              candidateId: viewEmp.id,
+              candidateName: viewEmp.name,
+              candidateEmail: viewEmp.email || '',
+              contractorAddress: viewEmp.location || 'The Philippines',
+              roleTitle: viewEmp.role || 'Independent Contractor',
+              workflowName: viewEmp.role || 'Operations',
+              engagementScope: '',
+              client: viewEmp.assignedClient || 'iPermit',
+              skillset: 'Non-Voice',
+              salaryOffered: Number(viewEmp.monthlyCompensation || 32000),
+              includeInternetStipend: fbStipend > 0,
+              internetStipendAmount: fbStipend,
+              startDate: viewEmp.hireDate || viewEmp.activeStartDate || '',
+              companyRep: 'JP Zapanta',
+              companyRepTitle: 'CEO / Authorized Signatory',
+              signedByCandidate: viewEmp.name,
+              signedSignatureData: '',
+              requireCeoSignature: false,
+              status: 'Executed'
+            });
+          }
+        }
+      }
     } else if (action === 'emp-remove-att') {
       var attEmp = Solari.Store.getState().employees.find(function (e) { return e.id === target.dataset.empId; });
       if (attEmp && Array.isArray(attEmp.requirementAttachments)) {
@@ -4821,6 +4903,7 @@
         var obStatus = document.getElementById('ob-status') ? document.getElementById('ob-status').value : 'Hired';
         var obActiveStart = document.getElementById('ob-active-start') ? document.getElementById('ob-active-start').value : '';
         var obMonthlyPhp = Number((document.getElementById('ob-monthly-php') || {}).value || 32000);
+        var obStipendPhp = Number((document.getElementById('ob-stipend-php') || {}).value || 0);
         var obCyclesEl = document.getElementById('ob-cycles');
         var obCycles = obCyclesEl ? Number(obCyclesEl.value || 0) : undefined;
         var currentDraft = (Solari.Views.Employees.getOnboardDraft && Solari.Views.Employees.getOnboardDraft()) || {};
@@ -4843,6 +4926,7 @@
           timezone: document.getElementById('ob-tz').value,
           approvalCadence: document.getElementById('ob-cadence').value,
           monthlyCompensation: obMonthlyPhp,
+          internetStipendAmount: obStipendPhp,
           billingCyclesWorked: obCycles,
           payType: 'Salary',
           scheduledStart: document.getElementById('ob-start').value,
@@ -4883,13 +4967,15 @@
         e.preventDefault();
         var compEmpId = e.target.dataset.empId;
         var ecMonthlyPhp = Number((document.getElementById('ec-monthly-php') || {}).value || 0);
+        var ecStipendPhp = Number((document.getElementById('ec-stipend-php') || {}).value || 0);
         var ecCycles = document.getElementById('ec-cycles') ? Number(document.getElementById('ec-cycles').value) : undefined;
         var updatedComp = Solari.Store.updateEmployeeCompensation(compEmpId, {
           payType: 'Salary',
           monthlyCompensation: ecMonthlyPhp,
+          internetStipendAmount: ecStipendPhp,
           billingCyclesWorked: ecCycles
         });
-        if (updatedComp) Solari.UI.showToast('Saved monthly Salary compensation & accrual credits.');
+        if (updatedComp) Solari.UI.showToast('Saved monthly Salary compensation, stipend & accrual credits.');
       } else if (e.target && e.target.id === 'form-emp-lifecycle') {
         e.preventDefault();
         var lifeEmpId = e.target.dataset.empId;
@@ -5403,15 +5489,22 @@
       if (t.dataset && t.dataset.obField) {
         Solari.Views.Employees.updateOnboardDraft(t.dataset.obField, t.value);
       }
-      if (t.id === 'ec-monthly-php') {
-        var enteredPhp = Number(t.value || 0);
+      if (t.id === 'ec-monthly-php' || t.id === 'ec-stipend-php') {
+        var enteredPhp = Number((document.getElementById('ec-monthly-php') || {}).value || 0);
+        var enteredStip = Number((document.getElementById('ec-stipend-php') || {}).value || 0);
         var pMo = document.getElementById('comp-preview-php-month');
+        var pStip = document.getElementById('comp-preview-stipend-month');
+        var pTot = document.getElementById('comp-preview-total-month');
         if (pMo) pMo.textContent = '₱' + enteredPhp.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' / mo';
-      } else if (t.id === 'ob-monthly-php') {
-        var obEntered = Number(t.value || 0);
+        if (pStip) pStip.textContent = '₱' + enteredStip.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' / mo';
+        if (pTot) pTot.textContent = '₱' + (enteredPhp + enteredStip).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' / mo';
+      } else if (t.id === 'ob-monthly-php' || t.id === 'ob-stipend-php') {
+        var obEntered = Number((document.getElementById('ob-monthly-php') || {}).value || 0);
+        var obStip = Number((document.getElementById('ob-stipend-php') || {}).value || 0);
         Solari.Views.Employees.updateOnboardDraft('monthlyCompensation', obEntered);
+        Solari.Views.Employees.updateOnboardDraft('internetStipendAmount', obStip);
         var obPrev = document.getElementById('ob-php-preview');
-        if (obPrev) obPrev.textContent = '₱' + obEntered.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' / mo · Salary';
+        if (obPrev) obPrev.textContent = '₱' + obEntered.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' / mo + ₱' + obStip.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' Stipend · Salary';
       } else if (t.id === 'am-search') {
         preserveInputFocus('am-search', function (v) { Solari.UI.setAccessSearch(v); });
       } else if (t.id === 'client-profile-search') {

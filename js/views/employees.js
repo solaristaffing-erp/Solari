@@ -131,6 +131,8 @@
     if (monthlyPhp > 0 && monthlyPhp < 5000 && emp.usdToPhpRate) {
       monthlyPhp = monthlyPhp * Number(emp.usdToPhpRate);
     }
+    var stipendPhp = Math.max(0, Number(emp.internetStipendAmount || 0));
+    var totalCompPhp = monthlyPhp + stipendPhp;
     var canEditEmp = (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp()) || Solari.Store.hasPermission('edit_employees') || Solari.Store.hasPermission('add_users') || Solari.Store.hasPermission('edit_billable');
     var canEditBillingCycles = Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp();
     var canEditRoles = Solari.Store.canEditRolesAndPermissions && Solari.Store.canEditRolesAndPermissions();
@@ -152,10 +154,18 @@
       });
       var reqAtts = Array.isArray(emp.requirementAttachments) ? emp.requirementAttachments : [];
       var attPillsHtml = reqAtts.map(function (att, aIdx) {
+        var isContractAtt = /contract|agreement/i.test(String(att.category || '') + ' ' + String(att.name || '')) || Boolean(att.candidateId || att.contractId);
+        var labelHtml = '';
+        if (att.data) {
+          labelHtml = '<a href="' + esc(att.data) + '" download="' + esc(att.name) + '" target="_blank" rel="noopener noreferrer" style="text-decoration:underline; font-weight:700; color:inherit;">📎 ' + esc(att.name) + ' ↗</a>';
+        } else if (isContractAtt || att.googleDocUrl || att.signingUrl) {
+          labelHtml = '<button type="button" class="btn-ghost btn-xs" style="padding:0 2px; font-weight:700; text-decoration:underline; color:inherit; cursor:pointer;" data-action="emp-view-att" data-emp-id="' + esc(emp.id) + '" data-att-idx="' + aIdx + '">📎 ' + esc(att.name) + ' ↗</button>';
+        } else {
+          labelHtml = '📎 ' + esc(att.name);
+        }
         return '<span class="status-pill status-billable" style="font-size:11.5px; display:inline-flex; align-items:center; gap:6px;">' +
-          '📎 ' + esc(att.name) +
+          labelHtml +
           (att.category ? ' <span style="opacity:0.75;">(' + esc(att.category) + ')</span>' : '') +
-          (att.data ? ' <a href="' + esc(att.data) + '" download="' + esc(att.name) + '" style="text-decoration:underline; font-weight:700;">Download</a>' : '') +
           (canEditEmp ? ' <button type="button" class="btn-ghost btn-xs danger-text" style="padding:0 3px;" data-action="emp-remove-att" data-emp-id="' + esc(emp.id) + '" data-att-idx="' + aIdx + '">×</button>' : '') +
         '</span>';
       }).join('');
@@ -269,11 +279,16 @@
         '</div>';
     } else if (tab === 'comp') {
       bodyHtml =
-        '<div class="grid-2" style="margin-bottom:14px;">' +
+        '<div class="grid-3" style="margin-bottom:14px;">' +
           '<div class="card kpi-card">' +
             '<div class="kpi-label">Monthly Salary (₱ PHP)</div>' +
             '<div class="kpi-value tabular" id="comp-preview-php-month" style="color:var(--emerald);">' + esc(formatPhp(monthlyPhp)) + ' / mo</div>' +
-            '<div class="kpi-meta">Pay Type: <strong>Salary</strong> · Fixed contractor compensation</div>' +
+            '<div class="kpi-meta">Pay Type: <strong>Salary</strong> · Base contractor compensation</div>' +
+          '</div>' +
+          '<div class="card kpi-card">' +
+            '<div class="kpi-label">Internet Stipend (₱ PHP)</div>' +
+            '<div class="kpi-value tabular" id="comp-preview-stipend-month" style="color:var(--accent);">' + esc(formatPhp(stipendPhp)) + ' / mo</div>' +
+            '<div class="kpi-meta">Total Package: <strong id="comp-preview-total-month">' + esc(formatPhp(totalCompPhp)) + ' / mo</strong></div>' +
           '</div>' +
           '<div class="card kpi-card">' +
             '<div class="kpi-label">Accrued Time-Off Summary (' + ptoBal.calendarYear + ')</div>' +
@@ -282,7 +297,7 @@
           '</div>' +
         '</div>' +
         '<form id="form-emp-comp" class="card" data-emp-id="' + esc(emp.id) + '">' +
-          '<div class="card-header"><h3 class="card-title">Salary Compensation &amp; Time-Off Accrual</h3></div>' +
+          '<div class="card-header"><h3 class="card-title">Salary Compensation, Internet Stipend &amp; Time-Off Accrual</h3></div>' +
           '<div class="grid-2">' +
             '<div class="form-group">' +
               '<label class="form-label" for="ec-paytype">Pay Type</label>' +
@@ -295,12 +310,18 @@
               '<input id="ec-cycles" class="input tabular" type="number" min="0" step="1" value="' + ptoBal.cyclesWorked + '"' + (!canEditBillingCycles ? ' disabled' : '') + ' />' +
             '</div>' +
           '</div>' +
-          '<div class="form-group" style="margin-top:10px;">' +
-            '<label class="form-label" for="ec-monthly-php">Monthly Salary (₱ PHP)</label>' +
-            '<input id="ec-monthly-php" class="input tabular" type="number" min="0" step="100" value="' + monthlyPhp.toFixed(2) + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+          '<div class="grid-2" style="margin-top:10px;">' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="ec-monthly-php">Monthly Salary (₱ PHP)</label>' +
+              '<input id="ec-monthly-php" class="input tabular" type="number" min="0" step="100" value="' + monthlyPhp.toFixed(2) + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+            '</div>' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="ec-stipend-php">Internet Stipend (₱ PHP)</label>' +
+              '<input id="ec-stipend-php" class="input tabular" type="number" min="0" step="100" value="' + stipendPhp.toFixed(2) + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+            '</div>' +
           '</div>' +
           (canEditEmp
-            ? '<div class="modal-actions" style="margin-top:12px;"><button type="submit" class="btn btn-primary btn-sm">Save Salary &amp; Accrual Credits</button></div>'
+            ? '<div class="modal-actions" style="margin-top:12px;"><button type="submit" class="btn btn-primary btn-sm">Save Salary, Stipend &amp; Accrual Credits</button></div>'
             : '') +
         '</form>';
     } else if (tab === 'roles') {
@@ -649,6 +670,7 @@
     var isHiredOrActive = obStatus === 'Hired' || obStatus === 'Active';
     var idReadOnly = !canAllRoles && isHiredOrActive;
     var defaultMonthlyPhp = Number(d.monthlyCompensation !== undefined ? d.monthlyCompensation : 32000);
+    var defaultStipendPhp = Math.max(0, Number(d.internetStipendAmount || 0));
     var defaultActiveStart = d.activeStartDate || Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
     var canEditCycles = Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp();
     var autoComputedCycles = (Solari.Time && typeof Solari.Time.computeCompletedBillingCycles === 'function')
@@ -729,10 +751,11 @@
         '</div>' +
 
         '<div class="card">' +
-          '<div class="card-header"><h2 class="card-title">3. Salary Compensation, Time-Off Accrual &amp; System Access</h2><span id="ob-php-preview" class="status-pill status-in tabular">' + esc(formatPhp(defaultMonthlyPhp)) + ' / mo · Salary</span></div>' +
-          '<div class="grid-3" style="margin-bottom:14px;">' +
+          '<div class="card-header"><h2 class="card-title">3. Salary Compensation, Internet Stipend &amp; System Access</h2><span id="ob-php-preview" class="status-pill status-in tabular">' + esc(formatPhp(defaultMonthlyPhp)) + ' / mo + ' + esc(formatPhp(defaultStipendPhp)) + ' Stipend · Salary</span></div>' +
+          '<div class="grid-4" style="margin-bottom:14px;">' +
             '<div class="form-group"><label class="form-label" for="ob-paytype">Pay Type</label><select id="ob-paytype" data-ob-field="payType" class="select" disabled><option value="Salary" selected>Salary</option></select></div>' +
             '<div class="form-group"><label class="form-label" for="ob-monthly-php">Monthly Salary (₱ PHP)</label><input id="ob-monthly-php" data-ob-field="monthlyCompensation" class="input tabular" type="number" min="0" step="100" value="' + defaultMonthlyPhp.toFixed(2) + '" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-stipend-php">Internet Stipend (₱ PHP)</label><input id="ob-stipend-php" data-ob-field="internetStipendAmount" class="input tabular" type="number" min="0" step="100" value="' + defaultStipendPhp.toFixed(2) + '" /></div>' +
             '<div class="form-group"><label class="form-label" for="ob-cycles">Completed Billing Cycles (' + (canEditCycles ? 'Auto · Manager+ Editable' : 'Auto-Computed') + ')</label><input id="ob-cycles" data-ob-field="billingCyclesWorked" class="input tabular" type="number" min="0" step="1" value="' + defaultCycles + '"' + (canEditCycles ? '' : ' readonly style="background:var(--surface-subtle);"') + ' /></div>' +
           '</div>' +
           '<div style="font-size:12px; color:var(--text-secondary); padding:8px 10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:var(--radius-sm); margin-bottom:14px;">' +

@@ -1358,10 +1358,20 @@
       id: 'ann-rel-v7',
       releaseId: 'rel-v7-eod-rc-favicon',
       dateKey: '2026-12-08',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v7 — Expanded EOD Details + Per-Day See Total, Topbar Billable Lunch, Optional Exam, Docked Rocket.Chat & New Favicon',
       body: 'Refinements live in Solari Staffing ERP:\n• Executive Client EOD Modal: Wide preview + Expand Details toggle; Running Weekly Summary now shows every weekday with a per-day "See Total Itemized ↗" button.\n• Topbar Status Menu: Added Lunch Break (1 hr · Billable) option directly in the header dropdown.\n• Recruitment Hub: Interview Exam attachment is now optional before moving applicants to Hired.\n• Team Chat & Branding: Fixed docked Rocket.Chat full-screen visibility inside the page, suppressed legacy Slack chat floats, enlarged the Home sidebar logo, and updated the Solari browser favicon.',
+      author: 'Solari ERP Team · Release Notes'
+    },
+    {
+      id: 'ann-rel-v8',
+      releaseId: 'rel-v8-eod-monfri-stipend-rc',
+      dateKey: '2026-12-08',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v8 — Mon–Fri EOD Running Weekly & Daily Itemized Fixes, Hired Internet Stipend & Clickable Signed Contract, Rocket.Chat Spacing & New Logo',
+      body: 'Latest improvements now live:\n• Client Reporting EOD: "Week of" running summary runs Monday through Friday; replaced "All Days ↗" with "See Total Daily Itemized Invoices ↗"; fixed timezone and date matching so per-day "See Total Itemized ↗" displays all daily invoiced/on-hold/flagged records accurately.\n• Employee Directory & Onboarding: Fixed hired employees missing monthly Internet Stipend in Compensation (now editable alongside Monthly Salary) and made Signed Independent Contractor Agreement attachments clickable to open the full executed contract.\n• Team Chat (Rocket.Chat): Added message block & reaction spacing CSS so chat lines and emoji reactions never overlap.\n• Branding: Updated the Solari Staffing ERP sidebar and login logo.',
       author: 'Solari ERP Team · Release Notes'
     }
   ];

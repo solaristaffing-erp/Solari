@@ -1887,7 +1887,8 @@
       // Wave 20 checks: Updated Invoice SOP/Locked Date/Invoice#, EOD Weekly + See Total, Billable Lunch & FI Training Paid Lunch,
       // WFM Per-Workflow + Custom Dates, Approvals User/Workflow + Agent Leave Access, ATS Applicant Statuses + No-CEO Hire, 40h/Wk Cap, & RC UI Fit
       var relV6Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v6-ops-wfm-ats-rc'; }));
-      var relV7Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v7-eod-rc-favicon' && a.pinned; }));
+      var relV7Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v7-eod-rc-favicon'; }));
+      var relV8Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v8-eod-monfri-stipend-rc' && a.pinned; }));
       var sopV6Ok = Boolean(
         Array.isArray(Solari.Data.INVOICING_SOP) &&
         Solari.Data.INVOICING_SOP.some(function (s) { return s.indexOf('Company Price list') !== -1; }) &&
@@ -1904,15 +1905,22 @@
       Solari.Views.Workspace.exitMission();
 
       var eodV6 = Solari.Views.Reporting.buildEodReport(Solari.Store.getState());
+      var wkMonDay = eodV6 && eodV6.weekStartKey ? new Date(eodV6.weekStartKey + 'T12:00:00Z').getUTCDay() : -1;
+      var wkFriDay = eodV6 && eodV6.weekEndKey ? new Date(eodV6.weekEndKey + 'T12:00:00Z').getUTCDay() : -1;
       var eodWeeklyOk = Boolean(
         eodV6 &&
         eodV6.seeTotalUrl && eodV6.seeTotalUrl.indexOf('/api/public/invoicing-daily') !== -1 &&
-        Array.isArray(eodV6.weeklyDailyRows) && eodV6.weeklyDailyRows.length >= 1 &&
-        eodV6.weeklyDailyRows.every(function (wd) { return wd.seeTotalDayUrl && wd.seeTotalDayUrl.indexOf('?date=') !== -1; }) &&
+        eodV6.seeTotalUrl.indexOf('tz=') !== -1 &&
+        wkMonDay === 1 && wkFriDay === 5 &&
+        Array.isArray(eodV6.weeklyDailyRows) && eodV6.weeklyDailyRows.length >= 5 &&
+        eodV6.weeklyDailyRows.every(function (wd) { return wd.seeTotalDayUrl && wd.seeTotalDayUrl.indexOf('?date=') !== -1 && wd.seeTotalDayUrl.indexOf('&tz=') !== -1; }) &&
         eodV6.htmlBody.indexOf('TOTAL INVOICED') !== -1 &&
         eodV6.htmlBody.indexOf('AHT') !== -1 &&
         eodV6.htmlBody.indexOf('Itemized Running Weekly Summary') !== -1 &&
-        eodV6.htmlBody.indexOf('See Total Itemized') !== -1
+        eodV6.htmlBody.indexOf('Week of ') !== -1 &&
+        eodV6.htmlBody.indexOf('See Total Itemized') !== -1 &&
+        eodV6.htmlBody.indexOf('See Total Daily Itemized Invoices') !== -1 &&
+        eodV6.htmlBody.indexOf('All Days ↗') === -1
       );
       var topbarMenuPaidLunchOk = Boolean(document.querySelector('#topbar-tc-menu [data-mode="lunch-60-paid"]'));
 
@@ -1974,9 +1982,26 @@
       Solari.UI.setView('home');
       var brandImgOnlyOk = Boolean(document.querySelector('.brand-logo-full') && !document.querySelector('.brand .brand-text'));
 
-      check('Wave 20 QA (Updated SOP/Locked Date/Inv#, EOD Wide/Weekly Per-Day See Total, Billable Lunch & Topbar, Optional Exam, WFM/Approval Filters, ATS Statuses, 40h/Wk Cap, Docked RC & Suppression of Legacy Floats) passes',
-        Boolean(relV6Ok && relV7Ok && sopV6Ok && invFormLayoutOk && eodWeeklyOk && topbarMenuPaidLunchOk && fiPaidLunchOk && tsWfSelOk && tsCustomDateOk && agentLeaveAllowedOk && appBillFiltersOk && atsStatusesOk && weekly40CapOk && rcSteadyOk && legacySuppressedOk && rcFloatStyleOk && modalWideOk && brandImgOnlyOk),
-        'relV7=' + relV7Ok + ',sop=' + sopV6Ok + ',invForm=' + invFormLayoutOk + ',eodWk=' + eodWeeklyOk + ',tbLunch=' + topbarMenuPaidLunchOk + ',fiLunch=' + fiPaidLunchOk + ',tsWf=' + tsWfSelOk + ',tsDate=' + tsCustomDateOk + ',agLeave=' + agentLeaveAllowedOk + ',appFilt=' + appBillFiltersOk + ',atsSt=' + atsStatusesOk + ',wkCap=' + weekly40CapOk + ',rcLock=' + rcSteadyOk + ',noLegacy=' + legacySuppressedOk + ',rcFloat=' + rcFloatStyleOk + ',wide=' + modalWideOk + ',logoOnly=' + brandImgOnlyOk);
+      // Stipend persistence + clickable Signed Contract attachment check
+      var w20StipCand = Solari.Store.addCandidate({ name: 'Wave20 Stipend Test', email: 'w20.stipend@solaristaffing.net', stage: 'Applied', score: '95%' });
+      Solari.Store.saveCandidateContract(w20StipCand.id, { salaryOffered: 30000, internetStipendAmount: 2000, includeInternetStipend: true, signedByCandidate: 'Wave20 Stipend Test', targetStage: 'Offer' });
+      var w20DraftStip = Solari.Store.getHiredCandidateOnboardDraft(w20StipCand.id);
+      var w20StipRes = Solari.Store.autoCreateEmployeeFromHiredCandidate(w20StipCand.id);
+      var w20StipEmp = w20StipRes && w20StipRes.employee ? w20StipRes.employee : null;
+      var w20SignedAtt = w20StipEmp && Array.isArray(w20StipEmp.requirementAttachments)
+        ? w20StipEmp.requirementAttachments.find(function (a) { return a && a.category === 'Signed Contract'; })
+        : null;
+      Solari.Store.updateEmployeeCompensation(w20StipEmp.id, { monthlyCompensation: 32000, internetStipendAmount: 2500 });
+      var w20EmpStipOk = Boolean(
+        w20DraftStip && w20DraftStip.internetStipendAmount === 2000 &&
+        w20StipEmp && w20StipEmp.monthlyCompensation === 32000 && w20StipEmp.internetStipendAmount === 2500 &&
+        w20SignedAtt && w20SignedAtt.candidateId === w20StipCand.id
+      );
+      Solari.Store.deleteCandidate(w20StipCand.id);
+
+      check('Wave 20 QA (Updated SOP/Locked Date/Inv#, EOD Mon-Fri & Per-Day See Total, Billable Lunch, Stipend & Clickable Signed Contract, ATS Statuses, 40h/Wk Cap, Docked RC & Branding) passes',
+        Boolean(relV6Ok && relV7Ok && relV8Ok && sopV6Ok && invFormLayoutOk && eodWeeklyOk && topbarMenuPaidLunchOk && fiPaidLunchOk && tsWfSelOk && tsCustomDateOk && agentLeaveAllowedOk && appBillFiltersOk && atsStatusesOk && weekly40CapOk && rcSteadyOk && legacySuppressedOk && rcFloatStyleOk && modalWideOk && brandImgOnlyOk && w20EmpStipOk),
+        'relV8=' + relV8Ok + ',sop=' + sopV6Ok + ',invForm=' + invFormLayoutOk + ',eodWk=' + eodWeeklyOk + ',tbLunch=' + topbarMenuPaidLunchOk + ',fiLunch=' + fiPaidLunchOk + ',tsWf=' + tsWfSelOk + ',tsDate=' + tsCustomDateOk + ',agLeave=' + agentLeaveAllowedOk + ',appFilt=' + appBillFiltersOk + ',atsSt=' + atsStatusesOk + ',wkCap=' + weekly40CapOk + ',rcLock=' + rcSteadyOk + ',noLegacy=' + legacySuppressedOk + ',rcFloat=' + rcFloatStyleOk + ',wide=' + modalWideOk + ',logoOnly=' + brandImgOnlyOk + ',empStip=' + w20EmpStipOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
