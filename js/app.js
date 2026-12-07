@@ -4029,6 +4029,18 @@
     } else if (action === 'chat-open-full-erp') {
       var erpUrl = (global.SOLARI_ENV === 'qa') ? 'qa.html#/emp-chat' : 'index.html#/emp-chat';
       global.open(erpUrl, '_blank');
+    } else if (action === 'rc-open-config') {
+      if (Solari.Views.Employees && Solari.Views.Employees.renderRocketChatConfigModalHtml) {
+        Solari.UI.openModal('Configure Rocket.Chat Workspace', Solari.Views.Employees.renderRocketChatConfigModalHtml());
+      }
+    } else if (action === 'rc-config-cancel') {
+      Solari.UI.closeModal();
+    } else if (action === 'rc-reload-iframe') {
+      var rcFrame = document.getElementById('rc-iframe-frame');
+      if (rcFrame && rcFrame.src) {
+        rcFrame.src = rcFrame.src;
+        Solari.UI.showToast('Reloading Rocket.Chat workspace…');
+      }
     } else if (action === 'chat-open-thread') {
       Solari.Views.Employees.openChatThread(target.dataset.msgId);
       Solari.UI.renderAll();
@@ -4904,6 +4916,31 @@
           Solari.UI.renderAll();
           Solari.UI.showToast('Channel #' + createdCh.name + ' created' + (pickedMemberIds.length ? (' with ' + pickedMemberIds.length + ' member(s).') : '.'));
         }
+      } else if (e.target && e.target.id === 'form-rc-config') {
+        e.preventDefault();
+        var rcEnEl = document.getElementById('rc-enabled');
+        var rcUrlEl = document.getElementById('rc-workspace-url');
+        var rcPathEl = document.getElementById('rc-default-path');
+        var rcCompactEl = document.getElementById('rc-compact-layout');
+        var rcRes = Solari.Store.setRocketChatConfig
+          ? Solari.Store.setRocketChatConfig({
+              enabled: Boolean(rcEnEl && rcEnEl.checked),
+              workspaceUrl: rcUrlEl ? rcUrlEl.value : '',
+              defaultPath: rcPathEl ? rcPathEl.value : 'home',
+              compactLayout: Boolean(rcCompactEl && rcCompactEl.checked)
+            })
+          : { ok: false, error: 'Rocket.Chat store helper unavailable.' };
+        if (!rcRes || !rcRes.ok) {
+          Solari.UI.showToast((rcRes && rcRes.error) || 'Invalid Rocket.Chat settings.');
+          return;
+        }
+        Solari.UI.closeModal();
+        Solari.UI.renderAll();
+        Solari.UI.showToast(
+          rcRes.config && rcRes.config.enabled && rcRes.config.workspaceUrl
+            ? 'Rocket.Chat workspace activated and synced!'
+            : 'Rocket.Chat settings saved.'
+        );
       } else if (e.target && e.target.id === 'form-add-channel-members') {
         e.preventDefault();
         var addSlug = e.target.dataset.channel || 'general';

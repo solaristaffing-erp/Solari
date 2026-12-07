@@ -1765,6 +1765,50 @@
       check('Wave 17 QA (Ops Hub Scroll/Draft Guard, Drill-Down Layering, Decoupled EOD jp@solaristaffing.com & Month-Ahead Net 30 IP-0002 + Credit Carryover) passes',
         Boolean(hasLedgerScrollHook && jobDraftAfterRender === '9988776' && jobDraftAfterPoll === '9988776' && modalInFrontOfDrilldown && eodIsolatedOk && decIp0002Ok && creditCarryoverOk && postSchedKeptOpen && peerNotFalselyClosed && clockInSurvivesStaleKv && candSurvivesStalePoll && candTombstoneRecorded),
         'scrollHook=' + hasLedgerScrollHook + ',draft=' + jobDraftAfterPoll + ',modalZ=' + mbZ + '>ddZ=' + ddZ + ',open=' + modalInFrontOfDrilldown + ',eodIsolated=' + eodIsolatedOk + ',ip0002=' + decIp0002Ok + ',carryover=' + creditCarryoverOk + ',postSched=' + postSchedKeptOpen + ',peerSafe=' + peerNotFalselyClosed + ',clockInKv=' + clockInSurvivesStaleKv + ',candSurvives=' + candSurvivesStalePoll + ',candTombstone=' + candTombstoneRecorded);
+
+      // Wave 18 checks: Configurable Rocket.Chat Embedded Team Chat Integration
+      var rcBadUrlRes = Solari.Store.setRocketChatConfig({ enabled: true, workspaceUrl: 'javascript:alert(1)' });
+      var rcRejectedBadUrl = Boolean(rcBadUrlRes && rcBadUrlRes.ok === false);
+      var rcFullRes = Solari.Store.setRocketChatConfig({
+        enabled: true,
+        workspaceUrl: 'https://solari.rocket.chat/',
+        defaultPath: '/channel/general',
+        compactLayout: false
+      });
+      var rcNormOk = Boolean(
+        rcFullRes && rcFullRes.ok &&
+        rcFullRes.config.workspaceUrl === 'https://solari.rocket.chat' &&
+        rcFullRes.config.defaultPath === 'channel/general' &&
+        Solari.Store.isRocketChatActive() &&
+        Solari.Store.buildRocketChatEmbedUrl() === 'https://solari.rocket.chat/channel/general'
+      );
+      var rcCompactRes = Solari.Store.setRocketChatConfig({ compactLayout: true });
+      var rcCompactUrlOk = Boolean(
+        rcCompactRes && rcCompactRes.ok &&
+        Solari.Store.buildRocketChatEmbedUrl() === 'https://solari.rocket.chat/channel/general?layout=embedded'
+      );
+      Solari.UI.setView('emp-chat');
+      var rcFrameEl = document.getElementById('rc-iframe-frame');
+      var rcIframeRendered = Boolean(
+        rcFrameEl &&
+        rcFrameEl.getAttribute('src') === 'https://solari.rocket.chat/channel/general?layout=embedded' &&
+        rcFrameEl.getAttribute('data-rc-key')
+      );
+      if (rcFrameEl) rcFrameEl.__rcPreserved = true;
+      Solari.UI.renderAll();
+      var rcFrameAfterRender = document.getElementById('rc-iframe-frame');
+      var rcIframePreserved = Boolean(rcFrameAfterRender && rcFrameAfterRender.__rcPreserved === true);
+      var rcPopoutDirectOk = Boolean(
+        Solari.UI.buildChatPopoutUrl &&
+        Solari.UI.buildChatPopoutUrl() === 'https://solari.rocket.chat/channel/general'
+      );
+      var rcNavBadgeHidden = Boolean(document.getElementById('nav-chat-unread') && document.getElementById('nav-chat-unread').hidden);
+      var rcResetRes = Solari.Store.setRocketChatConfig({ enabled: false, workspaceUrl: '', defaultPath: 'home', compactLayout: false });
+      var rcResetOk = Boolean(rcResetRes && rcResetRes.ok && !Solari.Store.isRocketChatActive());
+
+      check('Wave 18 QA (Rocket.Chat Cloud URL validation, embed layout toggle, iframe preservation & popout routing) passes',
+        Boolean(rcRejectedBadUrl && rcNormOk && rcCompactUrlOk && rcIframeRendered && rcIframePreserved && rcPopoutDirectOk && rcNavBadgeHidden && rcResetOk),
+        'badBlocked=' + rcRejectedBadUrl + ',norm=' + rcNormOk + ',compact=' + rcCompactUrlOk + ',frame=' + rcIframeRendered + ',preserved=' + rcIframePreserved + ',popout=' + rcPopoutDirectOk + ',badgeHidden=' + rcNavBadgeHidden + ',reset=' + rcResetOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
