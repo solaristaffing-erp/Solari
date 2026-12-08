@@ -1667,31 +1667,67 @@
       id: 'ann-rel-v9',
       releaseId: 'rel-v9-sync500-apply-wo-layout',
       dateKey: '2026-12-08',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v9 — Timeclock Sync 500 Fix, Centered Sidebar Logo, Drill-Down Scroll Layout, Auto Requisition Openings + Public Apply Portal, & Workflow-Based Work Orders',
       body: 'What is new in Release v9:\n• Timeclock & Sync Reliability: Fixed the HTTP 500 server error on PUT /api/state (scoped Sentinel webhook dispatch) so Live Status and Timeclock updates save cleanly without console errors.\n• Interactive Schedule & Timeclock Drill-Down: Stacked the Schedules and Timeclocks tables full-width with pinned headers and table-level scrollbars so scrolling never requires reaching the bottom of the popup.\n• Recruitment Hub & Public Apply Portal: Requisition open counts now auto-update when candidates are marked Hired (marking Filled once openings reach 0), plus each requisition includes a shareable /apply?req=... application link with standard applicant fields and a required Resume upload.\n• Client Management & Branding: Added "Generate WO" directly on Workflow Profiles (plus Workflow Profile autofill in the Work Order modal) and centered the Home sidebar logo.',
-      author: 'Solari ERP Team · Release Notes'
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 8, 9, 0, 0)
     },
     {
       id: 'ann-rel-v10',
       releaseId: 'rel-v10-fi02-v13-simulator',
       dateKey: '2026-12-08',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v10 — Polished FI02 v1.3 SOP & FI Scheduler Trainer Simulator',
       body: 'Upgraded FI02 Final Inspections Simulation:\n• Complete Polished FI02 v1.3 SOP reference, B10 interactive workflow stepper, and Section 3 Onboarding Checklist + Troubleshooting Quiz.\n• 10 strictly fictional starter scenarios (Clean Plumbing, HERS Hold, Riverside Self-Cert, Mobile Home HCD $230 rule, Lost OG Duplicate, iPermit Ladder Gate, Palm Desert Virtual, Torrance IVR Code 390 Keypad, Irate Voicemail >=24h, Expired CA vs Out-of-State).\n• Deterministic 27-rule engine (R01–R27) with critical rule flags, Guided vs Exam modes, Mock Airtable Codebook, Bottom-Up Close-Out validator, and Trainer CSV scorecard export.',
-      author: 'Solari ERP Team · Release Notes'
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 8, 11, 0, 0)
     },
     {
       id: 'ann-rel-v11',
       releaseId: 'rel-v11-fi-us-browser',
       dateKey: '2026-12-08',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v11 — Embedded US Remote Browser (Kasm US Chrome) & Live US IP Status in Final Inspection Workspace',
       body: 'Final Inspection US Browser & Geo Integration:\n• Operations Hub -> Final Inspection now includes an Embedded US Remote Browser tab/pane (for free Mainland US Kasm Workspaces Chrome sessions) synced across all team members.\n• Added live Cloudflare edge IP/country verification (/api/network/geo) showing US IP Active vs Non-US IP directly in the Final Inspection workspace toolbar.\n• Added dedicated Final Inspection portals (iPermit Pro, Airtable Codebook, Zoho CRM, RingCentral) and Admin US Browser settings modal.',
-      author: 'Solari ERP Team · Release Notes'
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 8, 13, 0, 0)
+    },
+    {
+      id: 'ann-rel-v12',
+      releaseId: 'rel-v12-isolated-us-seats',
+      dateKey: '2026-12-09',
+      pinned: false,
+      category: 'ERP Releases',
+      title: 'Release v12 — Isolated Per-Agent US Chrome Seats & Clean California Exit IP',
+      body: 'US Browser Seat Isolation & Portal Reliability:\n• Upgraded the US Browser backend into 6 completely isolated Chromium containers (us1–us5 dedicated to each Final Inspection scheduler plus an Admin/Overflow seat) so sessions no longer mirror across agents.\n• Pinned Gluetun to a California US WireGuard exit node so US-only municipal portals (such as eTRAKiT) open cleanly without HTTP 403 blocks.\n• Updated Solari ERP workspace routing to automatically assign and open each logged-in agent\'s dedicated seat.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 9, 0, 30, 0)
+    },
+    {
+      id: 'ann-rel-v13',
+      releaseId: 'rel-v13-ats-modal-home-filter-rc-names',
+      dateKey: '2026-12-09',
+      pinned: false,
+      category: 'ERP Releases',
+      title: 'Release v13 — One-Window Recruitment Pipeline & Applicant Details Modal, Home Active-Only Presence Filter & Rocket.Chat Full Names',
+      body: 'Workspace Usability & Team Visibility:\n• Recruitment Hub: Arranged all 5 Candidate Pipeline Stages side-by-side to fit cleanly in one window, with a clickable "Details ↗" link on each card opening the full Applicant Details pop-up modal.\n• Home Dashboard: Added Online & Active / Offline / All presence filters under All Employee Logins & Live Activities and hid Terminated, Suspended, Revoked, Inactive, Resigned, and Offboarded employees.\n• Team Chat (Rocket.Chat): Enabled real/full-name display across chats, directories, and avatars.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 9, 3, 15, 0)
+    },
+    {
+      id: 'ann-rel-v14',
+      releaseId: 'rel-v14-client-tools-auto-releases',
+      dateKey: '2026-12-09',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v14 — Interactive Client Tools Quick Links (By Client & SOP Workflow) & Automatic Production Release Sync',
+      body: 'SOP Quick Links & Always-Current Release Notes:\n• Added a dedicated Client Tools → Quick Links section directly under FI02 Simulation in the left sidebar, grouping real portals by Client and Workflow from the SOPs (Final Inspection, Invoice, Permit Application, Auditing, Mailing, plus Solari Shared portals).\n• Added instant client/workflow filtering, live search, expandable SOP step checklists, quick URL copy, personal pinned links, and manager add/edit/delete controls.\n• Upgraded Production Workers and client store sync to fetch releases.json from every newly deployed commit automatically so ERP Releases always stays current on every release.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 9, 6, 15, 0)
     }
   ];
 
