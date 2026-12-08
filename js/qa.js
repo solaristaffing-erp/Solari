@@ -2445,7 +2445,10 @@
       var hasV12_25 = relEntries25.some(function (a) { return a.releaseId === 'rel-v12-isolated-us-seats'; });
       var hasV13_25 = relEntries25.some(function (a) { return a.releaseId === 'rel-v13-ats-modal-home-filter-rc-names'; });
       var hasV14_25 = relEntries25.some(function (a) { return a.releaseId === 'rel-v14-client-tools-auto-releases'; });
-      var onlyLatestPinned25 = Boolean(pinnedRels25.length === 1 && pinnedRels25[0].id === 'ann-rel-v14');
+      var latestCat25 = (Solari.Data && Array.isArray(Solari.Data.ERP_RELEASE_CATALOG) && Solari.Data.ERP_RELEASE_CATALOG.length)
+        ? Solari.Data.ERP_RELEASE_CATALOG[Solari.Data.ERP_RELEASE_CATALOG.length - 1]
+        : { id: 'ann-rel-v15' };
+      var onlyLatestPinned25 = Boolean(pinnedRels25.length === 1 && pinnedRels25[0].id === latestCat25.id);
 
       anns25.unshift({
         id: 'ann-gen-pin-w25',
@@ -2471,6 +2474,49 @@
       check('Wave 25 QA (ERP Releases Auto-Sync v12–v14, Single Latest Release Pin & Newest-First Sort) passes',
         Boolean(hasV12_25 && hasV13_25 && hasV14_25 && onlyLatestPinned25 && genStillPinned25 && orderOk25),
         'v12=' + hasV12_25 + ',v13=' + hasV13_25 + ',v14=' + hasV14_25 + ',onlyLatestPin=' + onlyLatestPinned25 + ',genPin=' + genStillPinned25 + ',order=' + orderOk25);
+
+      // Wave 26 checks: Manager shift mutations mark shift dirty (updatedAt increments) for cloud D1 persistence
+      Solari.Store.setRolePreview('Manager');
+      var w26BaseIn = Date.now() - 4 * 3600000;
+      var w26Sh = Solari.Store.addManualShift('emp-maya', {
+        clockInMs: w26BaseIn,
+        clockOutMs: w26BaseIn + 3 * 3600000,
+        projectId: 'ipermit-invoice',
+        billable: true,
+        note: 'Wave26 seed shift'
+      });
+      var ts0_26 = Number(w26Sh && w26Sh.updatedAt) || 0;
+      w26Sh.updatedAt = ts0_26 - 5000;
+      var upd26 = Solari.Store.updateShift(w26Sh.id, {
+        clockInMs: w26BaseIn,
+        clockOutMs: w26BaseIn + 4 * 3600000,
+        projectId: 'ipermit-invoice',
+        billable: true,
+        note: 'Wave26 edited shift'
+      });
+      var tsAfterUpdate26 = Number(w26Sh.updatedAt) || 0;
+      var updDirty26 = Boolean(upd26 && upd26.ok && tsAfterUpdate26 > ts0_26 - 5000);
+
+      w26Sh.updatedAt = tsAfterUpdate26 - 5000;
+      Solari.Store.toggleShiftBillable(w26Sh.id);
+      var billDirty26 = Number(w26Sh.updatedAt) > tsAfterUpdate26 - 5000;
+
+      var tsBeforeApp26 = Number(w26Sh.updatedAt) || 0;
+      w26Sh.updatedAt = tsBeforeApp26 - 5000;
+      Solari.Store.setShiftApprovalStatus(w26Sh.id, 'Approved', { signOff: true });
+      var appDirty26 = Number(w26Sh.updatedAt) > tsBeforeApp26 - 5000;
+
+      var tsBeforeOv26 = Number(w26Sh.updatedAt) || 0;
+      w26Sh.updatedAt = tsBeforeOv26 - 5000;
+      var ov26 = Solari.Store.overrideShiftWorkflowHours(w26Sh.id, 'Invoice', 3.5, 'Wave26 QA');
+      var ovDirty26 = Boolean(ov26 && ov26.ok && Number(w26Sh.updatedAt) > tsBeforeOv26 - 5000);
+
+      Solari.Store.deleteShift(w26Sh.id);
+      Solari.Store.setRolePreview(null);
+
+      check('Wave 26 QA (Shift Edit, Billable Toggle, Approval & Workflow Override Mark Shift Dirty for Cloud Sync) passes',
+        Boolean(updDirty26 && billDirty26 && appDirty26 && ovDirty26),
+        'update=' + updDirty26 + ',bill=' + billDirty26 + ',approval=' + appDirty26 + ',override=' + ovDirty26);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
