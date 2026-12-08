@@ -153,6 +153,13 @@
     arrayKeys.forEach(function (k) {
       if (!Array.isArray(parsed[k])) parsed[k] = seed[k] || [];
     });
+    parsed.notifications = parsed.notifications.filter(Boolean).map(function (n) {
+      var ts = Number(n.dispatchedAt != null ? n.dispatchedAt : (n.at != null ? n.at : NaN));
+      if (!Number.isFinite(ts)) ts = Date.now();
+      n.dispatchedAt = ts;
+      if (!n.dateKey) n.dateKey = Solari.Time.getDateKeyInZone(ts, 'America/New_York');
+      return n;
+    });
     if (!parsed.chatChannels.some(function (c) { return c && c.slug === 'general'; })) {
       parsed.chatChannels.unshift({
         id: 'ch-general', slug: 'general', name: 'general',
@@ -293,12 +300,21 @@
     if (contractBridgeUrlNorm && rawEodHookNorm === contractBridgeUrlNorm) {
       rawEodHookNorm = '';
     }
+    var defaultEodRecips = ['jp@solaristaffing.com', 'jgallego@ipermitusa.com', 'jjacoby@ipermitusa.com', 'kjacoby@ipermitusa.com'];
+    var rawRecips = Array.isArray(rawEod.recipients) && rawEod.recipients.length
+      ? rawEod.recipients.map(function (e) { return String(e || '').trim(); }).filter(function (e) { return e.indexOf('@') !== -1; })
+      : defaultEodRecips.slice();
+    var recipsVer = Number(rawEod.recipientsVersion || 0);
+    if (recipsVer < 2) {
+      ['jjacoby@ipermitusa.com', 'kjacoby@ipermitusa.com'].forEach(function (em) {
+        if (!rawRecips.some(function (x) { return x.toLowerCase() === em; })) rawRecips.push(em);
+      });
+    }
     parsed.integrations.eodReportConfig = {
       enabled: rawEod.enabled !== false,
       senderEmail: String(rawEod.senderEmail || 'jp@solaristaffing.com').trim() || 'jp@solaristaffing.com',
-      recipients: Array.isArray(rawEod.recipients) && rawEod.recipients.length
-        ? rawEod.recipients.slice()
-        : ['jp@solaristaffing.com', 'jgallego@ipermitusa.com', 'jjacoby@ipermitusa.com', 'kjacoby@ipermitusa.com'],
+      recipients: rawRecips.length ? rawRecips : defaultEodRecips.slice(),
+      recipientsVersion: Math.max(2, recipsVer || 2),
       agentMatch: String(rawEod.agentMatch || 'Jeneza').trim() || 'Jeneza',
       sendHour: rawEod.sendHour !== undefined ? Number(rawEod.sendHour) : 17,
       timezone: String(rawEod.timezone || 'America/New_York').trim() || 'America/New_York',
@@ -3887,6 +3903,7 @@
       enabled: true,
       senderEmail: 'jp@solaristaffing.com',
       recipients: ['jp@solaristaffing.com', 'jgallego@ipermitusa.com', 'jjacoby@ipermitusa.com', 'kjacoby@ipermitusa.com'],
+      recipientsVersion: 2,
       agentMatch: 'Jeneza',
       sendHour: 17,
       timezone: 'America/New_York',
@@ -3920,6 +3937,7 @@
       enabled: p.enabled !== undefined ? Boolean(p.enabled) : prev.enabled,
       senderEmail: nextSender,
       recipients: nextRecips,
+      recipientsVersion: 2,
       agentMatch: p.agentMatch !== undefined ? (String(p.agentMatch || 'Jeneza').trim() || 'Jeneza') : prev.agentMatch,
       sendHour: p.sendHour !== undefined ? Math.max(0, Math.min(23, Number(p.sendHour) || 0)) : prev.sendHour,
       timezone: p.timezone !== undefined ? (String(p.timezone || 'America/New_York').trim() || 'America/New_York') : prev.timezone,

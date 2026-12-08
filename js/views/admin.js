@@ -211,11 +211,13 @@
     });
 
     var alertsHtml = visibleAlerts.map(function (n) {
+      var ts = n.dispatchedAt != null ? n.dispatchedAt : n.at;
+      var sentLabel = ts != null ? Solari.Time.formatTimeInZone(ts, tz, true) : '—';
       return '<div class="alert-item' + (n.read ? '' : ' unread') + '">' +
         '<div>' +
           '<div class="alert-title">' + esc(n.employeeName) + ' — ' + esc(n.title) + '</div>' +
           '<div class="alert-body">' + esc(n.message) + '</div>' +
-          '<div class="alert-meta"><span>Channel: <strong>' + esc(n.channel) + '</strong></span><span>Day: <strong>' + esc(n.dateKey) + '</strong></span><span>Sent: ' + esc(Solari.Time.formatTimeInZone(n.dispatchedAt, tz, true)) + ' (' + esc(tz) + ')</span></div>' +
+          '<div class="alert-meta"><span>Channel: <strong>' + esc(n.channel) + '</strong></span><span>Day: <strong>' + esc(n.dateKey) + '</strong></span><span>Sent: ' + esc(sentLabel) + ' (' + esc(tz) + ')</span></div>' +
         '</div>' +
         '<div style="display:flex; align-items:flex-start; gap:6px; flex-shrink:0;">' +
           (!n.read ? '<button type="button" class="btn btn-secondary btn-xs" data-action="mark-alert-read" data-notif-id="' + esc(n.id) + '">Mark Read</button>' : '<span style="font-size:11.5px; color:var(--text-muted);">Read</span>') +
