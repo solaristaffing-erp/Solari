@@ -517,7 +517,11 @@
     var usBrowserCfg = (Solari.Store && Solari.Store.getUsPortalBrowserConfig)
       ? Solari.Store.getUsPortalBrowserConfig()
       : { enabled: false, browserUrl: '', regionLabel: 'US-West (California)', provider: 'Kasm Workspaces Free (US Chrome)' };
-    var usBrowserActive = Boolean(usBrowserCfg.enabled && usBrowserCfg.browserUrl);
+    var resolvedSeat = (Solari.Store && Solari.Store.resolveUsBrowserUrlForEmployee)
+      ? Solari.Store.resolveUsBrowserUrlForEmployee(emp)
+      : { url: usBrowserCfg.browserUrl, seatLabel: '', isDedicated: false };
+    var effectiveUsUrl = (resolvedSeat && resolvedSeat.url) || usBrowserCfg.browserUrl;
+    var usBrowserActive = Boolean(usBrowserCfg.enabled && effectiveUsUrl);
     var tz = state.selectedTimezone || (emp && emp.timezone) || 'America/New_York';
     var todayUs = getUsTodayDate(tz);
     var elapsedSec = getAhtElapsedSec();
@@ -648,7 +652,7 @@
         if (usBrowserActive) {
           dockedBodyHtml =
             '<div style="padding:7px 12px; background:#eff6ff; border-bottom:1px solid #bfdbfe; font-size:11.5px; color:#1e3a8a; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; flex-shrink:0;">' +
-              '<span>🇺🇸 <strong>Live US Chrome Session</strong> · ' + esc(usBrowserCfg.regionLabel) + ' (' + esc(usBrowserCfg.provider) + ') — Traffic exits directly from Mainland US.</span>' +
+              '<span>🇺🇸 <strong>' + esc((resolvedSeat && resolvedSeat.seatLabel) || 'Live US Chrome Session') + '</strong> · ' + esc(usBrowserCfg.regionLabel) + ' (' + esc(usBrowserCfg.provider) + ') — Isolated per-agent US browser.</span>' +
               '<div style="display:flex; gap:6px; align-items:center;">' +
                 '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-us-browser-reload">&#8635; Reload Frame</button>' +
                 '<button type="button" class="btn btn-primary btn-xs" data-action="ws-us-browser-popout">&#8599; Pop Out US Browser</button>' +
@@ -657,7 +661,7 @@
                   : '') +
               '</div>' +
             '</div>' +
-            '<iframe id="mc-us-browser-iframe" class="mc-portal-iframe" src="' + esc(usBrowserCfg.browserUrl) + '" allow="clipboard-read; clipboard-write; fullscreen; microphone; camera" referrerpolicy="no-referrer-when-downgrade" title="US Remote Browser"></iframe>';
+            '<iframe id="mc-us-browser-iframe" class="mc-portal-iframe" src="' + esc(effectiveUsUrl) + '" allow="clipboard-read; clipboard-write; fullscreen; microphone; camera" referrerpolicy="no-referrer-when-downgrade" title="US Remote Browser"></iframe>';
         } else {
           dockedBodyHtml =
             '<div class="mc-docked-wrap">' +
@@ -720,7 +724,7 @@
 
       rightPaneHtml = '<section class="mc-pane">' +
         '<div class="mc-browser-bar">' +
-          '<div class="mc-url-box tabular" title="' + esc(wsUi.rightMode === 'us-browser' && usBrowserActive ? usBrowserCfg.browserUrl : wsUi.activePortalUrl) + '">' + esc(wsUi.rightMode === 'us-browser' ? (usBrowserActive ? usBrowserCfg.browserUrl : 'https://browser.solaristaffing.net (US Chrome Setup)') : (wsUi.activePortalUrl || 'https://one.zoho.com/...')) + '</div>' +
+          '<div class="mc-url-box tabular" title="' + esc(wsUi.rightMode === 'us-browser' && usBrowserActive ? effectiveUsUrl : wsUi.activePortalUrl) + '">' + esc(wsUi.rightMode === 'us-browser' ? (usBrowserActive ? effectiveUsUrl : 'https://us-browser.solaristaffing.net (US Chrome Setup)') : (wsUi.activePortalUrl || 'https://one.zoho.com/...')) + '</div>' +
           '<select id="ws-mc-right-mode" class="select" style="width:auto; padding:4px 8px; font-size:12px;">' +
             '<option value="us-browser"' + (wsUi.rightMode === 'us-browser' ? ' selected' : '') + '>🇺🇸 US Remote Browser (Kasm US Chrome)</option>' +
             '<option value="docked"' + (wsUi.rightMode === 'docked' ? ' selected' : '') + '>Docked Right-Half Window (Recommended)</option>' +

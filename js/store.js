@@ -338,11 +338,22 @@
     var rawUs = (parsed.integrations.usPortalBrowser && typeof parsed.integrations.usPortalBrowser === 'object')
       ? parsed.integrations.usPortalBrowser
       : {};
+    var rawSeatUrls = (rawUs.seatUrls && typeof rawUs.seatUrls === 'object' && !Array.isArray(rawUs.seatUrls)) ? rawUs.seatUrls : {};
+    var cleanSeatUrls = {};
+    Object.keys(rawSeatUrls).forEach(function (empId) {
+      var u = normalizeUsBrowserUrl(rawSeatUrls[empId] || '');
+      if (empId && u) cleanSeatUrls[empId] = u;
+    });
+    var cleanSeatPool = Array.isArray(rawUs.seatPool)
+      ? rawUs.seatPool.map(function (x) { return normalizeUsBrowserUrl(x || ''); }).filter(Boolean)
+      : [];
     parsed.integrations.usPortalBrowser = {
       enabled: Boolean(rawUs.enabled),
       browserUrl: normalizeUsBrowserUrl(rawUs.browserUrl || ''),
       regionLabel: String(rawUs.regionLabel || 'US-West (California)').trim() || 'US-West (California)',
       provider: String(rawUs.provider || 'Kasm Workspaces Free (US Chrome)').trim() || 'Kasm Workspaces Free (US Chrome)',
+      seatUrls: cleanSeatUrls,
+      seatPool: cleanSeatPool,
       updatedAt: String(rawUs.updatedAt || '')
     };
     parsed.customClients = (parsed.customClients || []).filter(function (c) {
@@ -3350,18 +3361,64 @@
     var raw = (s.integrations && s.integrations.usPortalBrowser && typeof s.integrations.usPortalBrowser === 'object')
       ? s.integrations.usPortalBrowser
       : {};
+    var rawSeatUrls = (raw.seatUrls && typeof raw.seatUrls === 'object' && !Array.isArray(raw.seatUrls)) ? raw.seatUrls : {};
+    var seatUrls = {};
+    Object.keys(rawSeatUrls).forEach(function (k) {
+      var nu = normalizeUsBrowserUrl(rawSeatUrls[k] || '');
+      if (k && nu) seatUrls[k] = nu;
+    });
+    var seatPool = Array.isArray(raw.seatPool)
+      ? raw.seatPool.map(function (x) { return normalizeUsBrowserUrl(x || ''); }).filter(Boolean)
+      : [];
     return {
       enabled: Boolean(raw.enabled),
       browserUrl: normalizeUsBrowserUrl(raw.browserUrl || ''),
       regionLabel: String(raw.regionLabel || 'US-West (California)').trim() || 'US-West (California)',
       provider: String(raw.provider || 'Kasm Workspaces Free (US Chrome)').trim() || 'Kasm Workspaces Free (US Chrome)',
+      seatUrls: seatUrls,
+      seatPool: seatPool,
       updatedAt: String(raw.updatedAt || '')
+    };
+  }
+
+  function resolveUsBrowserUrlForEmployee(emp) {
+    var cfg = getUsPortalBrowserConfig();
+    var target = emp || getActiveEmployee();
+    if (target && target.id && cfg.seatUrls && cfg.seatUrls[target.id]) {
+      return {
+        url: cfg.seatUrls[target.id],
+        seatLabel: 'Private Seat (' + (target.name || target.id) + ')',
+        isDedicated: true
+      };
+    }
+    var hasFi = target && Array.isArray(target.assignedWorkflows) && target.assignedWorkflows.indexOf('ipermit-final-inspection') !== -1;
+    if (hasFi && cfg.seatPool && cfg.seatPool.length) {
+      var s = getState();
+      var fiEmps = (s.employees || []).filter(function (e) {
+        return e && e.status !== 'Inactive' && e.status !== 'Terminated' &&
+          Array.isArray(e.assignedWorkflows) && e.assignedWorkflows.indexOf('ipermit-final-inspection') !== -1;
+      });
+      var idx = fiEmps.findIndex(function (e) { return e.id === target.id; });
+      if (idx >= 0) {
+        return {
+          url: cfg.seatPool[idx % cfg.seatPool.length],
+          seatLabel: 'Dedicated Seat (' + (target.name || 'FI Agent') + ')',
+          isDedicated: true
+        };
+      }
+    }
+    return {
+      url: cfg.browserUrl,
+      seatLabel: 'Admin / Overflow Seat',
+      isDedicated: false
     };
   }
 
   function isUsPortalBrowserActive() {
     var cfg = getUsPortalBrowserConfig();
-    return Boolean(cfg.enabled && cfg.browserUrl);
+    var hasPool = Array.isArray(cfg.seatPool) && cfg.seatPool.length > 0;
+    var hasMap = cfg.seatUrls && Object.keys(cfg.seatUrls).length > 0;
+    return Boolean(cfg.enabled && (cfg.browserUrl || hasPool || hasMap));
   }
 
   function setUsPortalBrowserConfig(patch) {
@@ -3391,11 +3448,25 @@
     var nextProvider = p.provider !== undefined
       ? (String(p.provider || 'Kasm Workspaces Free (US Chrome)').trim() || 'Kasm Workspaces Free (US Chrome)')
       : prev.provider;
+    var nextSeatUrls = prev.seatUrls ? Object.assign({}, prev.seatUrls) : {};
+    if (p.seatUrls && typeof p.seatUrls === 'object' && !Array.isArray(p.seatUrls)) {
+      nextSeatUrls = {};
+      Object.keys(p.seatUrls).forEach(function (k) {
+        var nu = normalizeUsBrowserUrl(p.seatUrls[k] || '');
+        if (k && nu) nextSeatUrls[k] = nu;
+      });
+    }
+    var nextSeatPool = Array.isArray(prev.seatPool) ? prev.seatPool.slice() : [];
+    if (Array.isArray(p.seatPool)) {
+      nextSeatPool = p.seatPool.map(function (x) { return normalizeUsBrowserUrl(x || ''); }).filter(Boolean);
+    }
     s.integrations.usPortalBrowser = {
       enabled: p.enabled !== undefined ? Boolean(p.enabled) : prev.enabled,
       browserUrl: nextUrl,
       regionLabel: nextRegion,
       provider: nextProvider,
+      seatUrls: nextSeatUrls,
+      seatPool: nextSeatPool,
       updatedAt: new Date().toISOString()
     };
     localStateMutationSeq++;
@@ -6466,6 +6537,7 @@
     isRocketChatActive: isRocketChatActive,
     buildRocketChatEmbedUrl: buildRocketChatEmbedUrl,
     getUsPortalBrowserConfig: getUsPortalBrowserConfig,
+    resolveUsBrowserUrlForEmployee: resolveUsBrowserUrlForEmployee,
     setUsPortalBrowserConfig: setUsPortalBrowserConfig,
     isUsPortalBrowserActive: isUsPortalBrowserActive,
     sendCandidateContractWorkspaceEmail: sendCandidateContractWorkspaceEmail,

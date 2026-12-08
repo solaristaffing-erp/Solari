@@ -2235,13 +2235,31 @@
       var geoNonUsOk = fiWsPhHtml.indexOf('Non-US IP (PH)') !== -1;
       var modalHtml22 = Solari.Views.Workspace.renderUsBrowserConfigModalHtml();
       var modalOk22 = modalHtml22.indexOf('id="form-us-browser-config"') !== -1;
+      Solari.Store.setUsPortalBrowserConfig({
+        enabled: true,
+        browserUrl: 'https://us-browser.solaristaffing.net',
+        seatUrls: {
+          'emp-qa-fi-1': 'https://us1.solaristaffing.net',
+          'emp-qa-fi-2': 'https://us5.solaristaffing.net'
+        },
+        seatPool: ['https://us1.solaristaffing.net', 'https://us5.solaristaffing.net']
+      });
+      var rSeat1 = Solari.Store.resolveUsBrowserUrlForEmployee({ id: 'emp-qa-fi-1', name: 'Agent 1' });
+      var rSeat2 = Solari.Store.resolveUsBrowserUrlForEmployee({ id: 'emp-qa-fi-2', name: 'Agent 2' });
+      var rSeatAdmin = Solari.Store.resolveUsBrowserUrlForEmployee({ id: 'emp-admin', name: 'Admin' });
+      var seatIsolationOk22 = Boolean(
+        rSeat1 && rSeat1.url === 'https://us1.solaristaffing.net' && rSeat1.isDedicated &&
+        rSeat2 && rSeat2.url === 'https://us5.solaristaffing.net' && rSeat2.isDedicated &&
+        rSeat1.url !== rSeat2.url &&
+        rSeatAdmin && rSeatAdmin.url === 'https://us-browser.solaristaffing.net'
+      );
       Solari.Views.Workspace.exitMission();
-      Solari.Store.setUsPortalBrowserConfig({ enabled: false, browserUrl: '' });
+      Solari.Store.setUsPortalBrowserConfig({ enabled: false, browserUrl: '', seatUrls: {}, seatPool: [] });
       Solari.Store.setRolePreview(null);
 
-      check('Wave 22 QA (Final Inspection Embedded US Remote Browser + Geo IP Status + Config Validation) passes',
-        Boolean(urlValidation22 && fiUsEmbedOk && geoNonUsOk && modalOk22),
-        'val=' + urlValidation22 + ',embed=' + fiUsEmbedOk + ',nonUs=' + geoNonUsOk + ',modal=' + modalOk22);
+      check('Wave 22 QA (Final Inspection Embedded US Remote Browser + Geo IP Status + Per-Agent Seat Isolation) passes',
+        Boolean(urlValidation22 && fiUsEmbedOk && geoNonUsOk && modalOk22 && seatIsolationOk22),
+        'val=' + urlValidation22 + ',embed=' + fiUsEmbedOk + ',nonUs=' + geoNonUsOk + ',modal=' + modalOk22 + ',seats=' + seatIsolationOk22);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

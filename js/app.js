@@ -4008,8 +4008,10 @@
       var usFrame = document.getElementById('mc-us-browser-iframe');
       if (usFrame) usFrame.src = usFrame.src;
     } else if (action === 'ws-us-browser-popout') {
+      var resolvedPop = (Solari.Store.resolveUsBrowserUrlForEmployee ? Solari.Store.resolveUsBrowserUrlForEmployee(emp) : null);
       var usCfgOut = Solari.Store.getUsPortalBrowserConfig ? Solari.Store.getUsPortalBrowserConfig() : {};
-      if (usCfgOut.browserUrl) launchDockedPortal(usCfgOut.browserUrl);
+      var targetPopUrl = (resolvedPop && resolvedPop.url) || usCfgOut.browserUrl;
+      if (targetPopUrl) launchDockedPortal(targetPopUrl);
     } else if (action === 'ws-mc-view-ledger') {
       Solari.Views.Workspace.setRightMode('ledger');
       Solari.UI.renderAll();
