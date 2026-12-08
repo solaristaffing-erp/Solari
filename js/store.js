@@ -143,7 +143,7 @@
     var seed = Solari.Data.createSeedState();
     var arrayKeys = [
       'schedules', 'scheduleSwaps', 'announcements', 'clientTools', 'compensationRequests',
-      'auditTrail', 'requisitions', 'candidates', 'contracts', 'workspaceLogs', 'chatChannels', 'chatMessages', 'slackImportHistory',
+      'auditTrail', 'requisitions', 'candidates', 'contracts', 'workspaceLogs', 'simAttempts', 'chatChannels', 'chatMessages', 'slackImportHistory',
       'crmStages', 'crmDeals', 'workorders', 'customWorkflows', 'customClients',
       'deletedWorkflowIds', 'deletedShiftIds', 'deletedScheduleIds', 'deletedAnnouncementIds', 'deletedInvoicingIds',
       'deletedCandidateIds', 'deletedRequisitionIds',
@@ -3707,6 +3707,44 @@
     return created;
   }
 
+  function recordSimAttempt(payload) {
+    var s = getState();
+    s.simAttempts = Array.isArray(s.simAttempts) ? s.simAttempts : [];
+    var active = getActiveEmployee();
+    var p = payload || {};
+    var rec = {
+      id: uid('sim'),
+      employeeId: p.employeeId || active.id,
+      employeeName: p.employeeName || active.name,
+      employeeEmail: p.employeeEmail || active.email || '',
+      scenarioId: String(p.scenarioId || ''),
+      scenarioCode: String(p.scenarioCode || ''),
+      scenarioTitle: String(p.scenarioTitle || ''),
+      mode: String(p.mode || 'guided'),
+      score: Math.max(0, Math.min(100, Number(p.score) || 0)),
+      criticalCount: Number(p.criticalCount) || 0,
+      passed: Boolean(p.passed),
+      needsCoaching: p.needsCoaching !== undefined ? Boolean(p.needsCoaching) : !Boolean(p.passed),
+      passedCount: Number(p.passedCount) || 0,
+      totalApplicable: Number(p.totalApplicable) || 0,
+      at: nowMs()
+    };
+    s.simAttempts.unshift(rec);
+    s.simAttempts = s.simAttempts.slice(0, 100);
+    emitAction('recordSimAttempt', rec.scenarioCode + ' -> ' + rec.score + '%');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return rec;
+  }
+
+  function clearSimAttempts() {
+    var s = getState();
+    s.simAttempts = [];
+    emitAction('clearSimAttempts', 'Reset FI02 simulation attempts');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+  }
+
   function addWorkspaceLog(payload) {
     var s = getState();
     s.workspaceLogs = s.workspaceLogs || [];
@@ -6355,6 +6393,8 @@
     deleteWorkorder: deleteWorkorder,
     signWorkorderClient: signWorkorderClient,
     addWorkspaceLog: addWorkspaceLog,
+    recordSimAttempt: recordSimAttempt,
+    clearSimAttempts: clearSimAttempts,
     updateWorkspaceLogStatus: updateWorkspaceLogStatus,
     deleteWorkspaceLog: deleteWorkspaceLog,
     addInvoicingRecord: addInvoicingRecord,

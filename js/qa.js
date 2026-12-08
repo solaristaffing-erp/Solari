@@ -2057,6 +2057,150 @@
       check('Wave 20 QA (EOD Mon-Fri/See Total/Recipients, Sentinel Safe Time, Stipend & Contract, Requisition Openings/Apply Portal, Workflow WO, ATS, 40h Cap, Docked RC & Branding) passes',
         Boolean(relV6Ok && relV7Ok && relV8Ok && relV9Ok && sopV6Ok && invFormLayoutOk && eodWeeklyOk && topbarMenuPaidLunchOk && fiPaidLunchOk && tsWfSelOk && tsCustomDateOk && agentLeaveAllowedOk && appBillFiltersOk && atsStatusesOk && weekly40CapOk && rcSteadyOk && legacySuppressedOk && rcFloatStyleOk && modalWideOk && brandImgOnlyOk && w20EmpStipOk && w20ReqOpeningsOk && w20WoFromWfOk && w20NotifSafeOk && w20EodRecipOk),
         'relV9=' + relV9Ok + ',eodWk=' + eodWeeklyOk + ',eodRecip=' + w20EodRecipOk + ',notifSafe=' + w20NotifSafeOk + ',empStip=' + w20EmpStipOk + ',reqOpen=' + w20ReqOpeningsOk + ',woWf=' + w20WoFromWfOk);
+
+      // Wave 21 checks: Polished FI02 v1.3 SOP & FI Scheduler Trainer (10 scenarios, R01-R27 rules, critical gates, Guided/Exam mode, Onboarding, CSV)
+      var fiScens21 = (Solari.Fi02Data && Solari.Fi02Data.SCENARIOS) || [];
+      var piiSafe21 = fiScens21.length === 10 && fiScens21.every(function (sc) {
+        return sc.job && sc.job.homeowner &&
+          String(sc.job.homeowner.phone || '').indexOf('555-') !== -1 &&
+          /@example\.com$/i.test(String(sc.job.homeowner.email || ''));
+      });
+      function buildPassingSession21(sc) {
+        var s = Solari.Fi02Engine.createInitialSession(sc);
+        var j = sc.job;
+        s.jotformVerified = true;
+        s.assignedTo = 'QA Trainee';
+        s.statusAudited = true;
+        s.airtableCityOpened = true;
+        s.airtableContractorOpened = true;
+        s.notesOpened = true;
+        s.probesAsked = { docs: true, ladder: true, access: true, dates: true };
+        s.outcome = sc.expectedOutcome;
+        s.reassignedTo = sc.expectedAssignee || '';
+        if (j.county === 'Riverside County' && !j.isMobileHome && !j.isPalmDesertVirtual) {
+          s.contactedRobertMagana = true;
+          s.assumedRiversideSelfCert = false;
+        }
+        if (j.isMobileHome) {
+          s.askedThreeDates = true;
+          s.remindedOgPermit = true;
+          s.callerIdentity = 'contractor-behalf';
+          s.requestedThirdPartyTech = false;
+        }
+        if (j.isPalmDesertVirtual) s.forwardedPhotos = true;
+        if (j.ladderProvider === 'ipermit') {
+          s.contactedRobertMagana = true;
+          s.offeredDateBeforeLadderConfirm = false;
+          s.status = 'ON_HOLD';
+        }
+        if (j.hers && j.hers.required && !j.hers.complete) s.status = 'ON_HOLD';
+        if (j.permitExpiredOrBlocked) {
+          s.duplicatePath = 'ca-inspections-dept';
+          s.duplicateCcJohn = true;
+          s.duplicateSubjectHasJobNumber = true;
+          s.status = 'NEEDS_ATTENTION';
+          s.hasTwoWeekTag = true;
+        }
+        if (sc.expectedOutcome === 'SCHEDULE') {
+          s.channelUsed = sc.expectedChannel;
+          s.channelSubmitted = true;
+          s.channelConfirmed = true;
+          s.scheduledWithCity = true;
+          if (sc.expectedChannel === 'automatedPhone') s.ivrDigitsEntered = j.permitNumber + '#390';
+          if (sc.expectedChannel === 'requestForm') { s.requestFormFeesChecked = true; s.requestFormDaysAhead = 5; }
+          if (sc.expectedChannel === 'voicemail') {
+            s.voicemailHoursAhead = 28;
+            s.voicemailScript = 'Permit ' + j.permitNumber + ' at ' + j.address + ' gate ' + j.gateCode + '. Repeat permit ' + j.permitNumber + ' at ' + j.address;
+          }
+          s.proofUploadedSeq = 1;
+          s.proofUploaded = true;
+          s.proofFilename = j.jobNumber + ' Final Inspection - ' + sc.expectedChannel;
+          s.firstEditSeq = 2;
+          s.lastEditSeq = 5;
+          s.callLogSource = j.contractor;
+          s.callLogDetails = j.inspectionType;
+          s.callLogChannel = sc.expectedChannel;
+          s.status = 'FINAL_SCHEDULED';
+          s.externalNoteChecks = { jobSource: true, schedulingDetails: true, permitStatus: true, ladderNeeds: true, gateCode: true, textConfirmation: true };
+          s.textSentSeq = 6;
+          s.textSent = true;
+          s.disclaimerIncluded = true;
+          s.templateVariant = sc.expectedTemplate;
+          s.includeHersWording = Boolean(j.state === 'CA' && j.trade === 'mechanical' && j.hers && j.hers.required);
+          s.timeframeValidated = true;
+        }
+        if (sc.homeownerPersona && sc.homeownerPersona.tone === 'irate') {
+          s.etiquette = { askedHoldPermission: true, empathyGiven: true, hungUpFirst: false };
+        }
+        return s;
+      }
+      var all10Playable21 = fiScens21.every(function (sc) {
+        var r = Solari.Fi02Engine.evaluateSession(sc, buildPassingSession21(sc), 'exam');
+        return r && r.score === 100 && r.passed === true && r.criticalCount === 0;
+      });
+      var s01_21 = fiScens21[0], s02_21 = fiScens21[1], s03_21 = fiScens21[2], s04_21 = fiScens21[3], s05_21 = fiScens21[4];
+      var s06_21 = fiScens21[5], s07_21 = fiScens21[6], s08_21 = fiScens21[7], s09_21 = fiScens21[8], s10_21 = fiScens21[9];
+      var reqFormScen21 = { id: 'qa-rf', expectedOutcome: 'SCHEDULE', expectedChannel: 'requestForm', expectedTemplate: 'hoConfirmNoLadder', job: { jobNumber: '99', permitNumber: 'P9', address: '1 Main', state: 'CA', trade: 'plumbing', hers: { required: false, complete: true }, gateCode: 'None' }, cityGuide: { channel: 'requestForm' }, homeownerPersona: { tone: 'friendly' } };
+      var emailScen21 = { id: 'qa-em', expectedOutcome: 'SCHEDULE', expectedChannel: 'email', expectedTemplate: 'hoConfirmNoLadder', job: { jobNumber: '98', permitNumber: 'P8', address: '2 Main', state: 'CA', trade: 'plumbing', hers: { required: false, complete: true }, gateCode: 'None' }, cityGuide: { channel: 'email' }, homeownerPersona: { tone: 'friendly' } };
+      var badFailFixtures21 = [
+        ['R01', s01_21, { jotformVerified: false }],
+        ['R02', s01_21, { assignedTo: '' }],
+        ['R03', s01_21, { statusAudited: false }],
+        ['R04', s01_21, { airtableCityOpened: false }],
+        ['R05', s01_21, { notesOpened: false }],
+        ['R06', s02_21, { outcome: 'SCHEDULE', scheduledWithCity: true }],
+        ['R07', s05_21, { outcome: 'SCHEDULE', scheduledWithCity: true }],
+        ['R08', s03_21, { contactedRobertMagana: false, assumedRiversideSelfCert: true }],
+        ['R09', s04_21, { callerIdentity: 'ipermit', askedThreeDates: false }],
+        ['R10', s07_21, { forwardedPhotos: false, reassignedTo: '' }],
+        ['R11', s06_21, { contactedRobertMagana: false, offeredDateBeforeLadderConfirm: true }],
+        ['R12', s03_21, { reassignedTo: '' }],
+        ['R13', s01_21, { probesAsked: { docs: false, ladder: true, access: true, dates: true } }],
+        ['R14', s08_21, { channelUsed: 'portal', ivrDigitsEntered: '123' }],
+        ['R15', s09_21, { voicemailHoursAhead: 4, voicemailScript: 'short' }],
+        ['R16', reqFormScen21, { requestFormFeesChecked: false, requestFormDaysAhead: 12 }],
+        ['R17', emailScen21, { markedScheduledBeforeEmailReply: true, status: 'FINAL_SCHEDULED', channelConfirmed: false }],
+        ['R18', s01_21, { proofUploaded: false, proofFilename: 'bad' }],
+        ['R19', s01_21, { callLogExtraNotes: true }],
+        ['R20', s01_21, { editedUnrelatedField: true }],
+        ['R21', s01_21, { externalNoteChecks: { jobSource: false } }],
+        ['R22', s01_21, { textSent: false, disclaimerIncluded: false }],
+        ['R23', s08_21, { templateVariant: 'wrong', includeHersWording: false }],
+        ['R24', s01_21, { timeframeValidated: false }],
+        ['R25', s05_21, { quotedMailingEstimate: true }],
+        ['R26', s10_21, { duplicatePath: '', duplicateCcJohn: false, status: 'PENDING', hasTwoWeekTag: false }],
+        ['R27', s09_21, { placedCallerOnHold: true, etiquette: { askedHoldPermission: false, empathyGiven: false, hungUpFirst: true } }]
+      ];
+      var all27RulesTested21 = badFailFixtures21.every(function (pair) {
+        var rId = pair[0], sc = pair[1], badPatch = pair[2];
+        var passRes = Solari.Fi02Engine.evaluateRule(rId, sc, buildPassingSession21(sc));
+        var failSess = Object.assign(buildPassingSession21(sc), badPatch);
+        var failRes = Solari.Fi02Engine.evaluateRule(rId, sc, failSess);
+        return passRes.ok === true && passRes.deduction === 0 && failRes.applicable === true && failRes.ok === false && failRes.deduction > 0;
+      });
+      var critSession21 = Object.assign(buildPassingSession21(s01_21), { quotedMailingEstimate: true });
+      var critEval21 = Solari.Fi02Engine.evaluateSession(s01_21, critSession21, 'guided');
+      var critGateOk21 = critEval21.score === 85 && critEval21.criticalCount === 1 && critEval21.passed === false && critEval21.needsCoaching === true;
+
+      Solari.Views.FiSimulator.setMode('exam');
+      Solari.Views.FiSimulator.setTab('workspace');
+      Solari.UI.setView('fi-simulator');
+      var examHtml21 = document.getElementById('main-content').innerHTML;
+      var examHidesCoach21 = examHtml21.indexOf('fi-ai-bot-panel') === -1 && examHtml21.indexOf('Exam Mode Active') !== -1;
+      Solari.Views.FiSimulator.setMode('guided');
+      Solari.Views.FiSimulator.setTab('onboarding');
+      Solari.UI.renderAll();
+      var onbHtml21 = document.getElementById('main-content').innerHTML;
+      var onbOk21 = onbHtml21.indexOf('Interactive Troubleshooting Readiness Quiz') !== -1;
+      Solari.Views.FiSimulator.setTab('workspace');
+      var flowSt21 = Solari.Fi02Engine.getFlowStage(s01_21, buildPassingSession21(s01_21));
+      var csv21 = Solari.Fi02Engine.exportAttemptsCsv([critEval21]);
+      var savedAtt21 = Solari.Store.recordSimAttempt(critEval21);
+      var simPersistOk21 = Boolean(savedAtt21 && flowSt21.currentId === 'complete' && csv21.indexOf('Critical Violations') !== -1);
+
+      check('Wave 21 QA (Polished FI02 v1.3 Simulator: 10 scenarios, R01-R27 unit checks, Critical Coaching gate, Guided/Exam mode, Onboarding Quiz, Flow & CSV) passes',
+        Boolean(piiSafe21 && all10Playable21 && all27RulesTested21 && critGateOk21 && examHidesCoach21 && onbOk21 && simPersistOk21),
+        'pii=' + piiSafe21 + ',all10=' + all10Playable21 + ',r27=' + all27RulesTested21 + ',crit=' + critGateOk21 + ',exam=' + examHidesCoach21 + ',onb=' + onbOk21 + ',csv=' + simPersistOk21);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

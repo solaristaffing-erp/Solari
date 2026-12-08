@@ -3,344 +3,85 @@
 
   var Solari = (global.Solari = global.Solari || {});
 
-  var SCENARIOS = [
-    {
-      id: 'sim-anaheim-std',
-      code: 'FI-SIM-01',
-      title: 'Anaheim Mechanical · Portal + Homeowner Ladder',
-      difficulty: 'Core',
-      jobNumber: '2148902',
-      permitNumber: 'BLD2026-04118',
-      permitType: 'Online PDF',
-      trade: 'Mechanical (AC Condenser + FAU Changeout)',
-      homeowner: 'Maria Santos',
-      phone: '(714) 555-0192',
-      address: '1420 W Lincoln Ave, Anaheim, CA 92804',
-      contractor: 'Service Champions South',
-      city: 'City of Anaheim, CA',
-      boxes: { permit: 'Completed (Green)', hers: 'Completed (Green · CF1R + A2L Passed)', inspection: 'PENDING', mailed: 'Online PDF' },
-      historicalNotes: 'Attic FAU & roof/attic access. Jotform says homeowner prefers next Thursday; Service Champions South 3-day notice rule applies.',
-      cityRules: 'Portal scheduling by Permit # (no login needed). Mechanical requires A2L form check & permit X-marks review. Enter ipermitpro email for portal notifications. Timeframe: Check Building Dept portal morning of inspection (8:30 AM – 4:00 PM).',
-      contractorRules: 'Service Champions South requires 3 business days advance notice. Check 4-ladder daily cap (max 2 ladder+tech jobs/day) if contractor supplies ladder.',
-      probingResponses: {
-        docs: 'Homeowner: "Yes, I printed the PDF permit and HERS/A2L docs you emailed last week."',
-        ladder: 'Homeowner: "The furnace is in our attic, and I already have a 10-ft A-frame ladder I will set up under the attic hatch."',
-        access: 'Homeowner: "There is a side courtyard gate — code is #4412, and our dog will be kept inside."',
-        dates: 'Homeowner: "Next Thursday or Friday works well for us (at least 4 business days away). Can you give me the exact hour the inspector comes?"'
-      },
-      expected: {
-        readiness: 'proceed',
-        protocol: 'standard',
-        callIdentity: 'ipermit',
-        channel: 'portal',
-        template: 'ho-ladder',
-        requireDisclaimer: true,
-        requireBottomUp: true
-      },
-      coaching: [
-        'System boxes (Permit, HERS + A2L, Online PDF) are all Green — cleared to schedule.',
-        'City of Anaheim portal requires no login; use Permit # directly, verify X-marks & A2L form, and enter ipermitpro email.',
-        'Use Homeowner Provides Ladder template (attic door open, light on, ladder set up) + mandatory timeframe disclaimer.',
-        'Follow bottom-up iPermit Pro order: Proof -> 3-item Call Log -> Final Scheduled -> External Note -> Text Last -> Assign to Yourself.'
-      ]
-    },
-    {
-      id: 'sim-hers-hold',
-      code: 'FI-SIM-02',
-      title: 'Clovis HVAC · Incomplete HERS Test Hold',
-      difficulty: 'Hold Gate',
-      jobNumber: '2150114',
-      permitNumber: 'MECH-26-8821',
-      permitType: 'Online PDF',
-      trade: 'Mechanical (Heat Pump + Ductwork)',
-      homeowner: 'David Ramirez',
-      phone: '(559) 555-0137',
-      address: '892 E Spruce Ave, Clovis, CA 93619',
-      contractor: 'HVAC Alliance',
-      city: 'City of Clovis, CA',
-      boxes: { permit: 'Completed (Green)', hers: 'INCOMPLETE (Red · CF2R/CF3R Pending)', inspection: 'PENDING', mailed: 'Online PDF' },
-      historicalNotes: 'Jotform submitted by homeowner asking for Final Inspection tomorrow. Permit shows HERS Inspection still open.',
-      cityRules: 'City of Clovis requires all listed inspections scheduled simultaneously to finalize permits. Max 4 ladders/day in portal.',
-      contractorRules: 'HVAC Alliance requires 1–2 weeks advance notice for ladders/techs and email notifications on all jobs.',
-      probingResponses: {
-        docs: 'Homeowner: "I have the city permit printout on my counter."',
-        ladder: 'Homeowner: "Everything is ground-level outside + garage closet, no attic ladder needed."',
-        access: 'Homeowner: "No gate code, front porch bell works."',
-        dates: 'Homeowner: "Tomorrow if possible — I already took the morning off!"'
-      },
-      expected: {
-        readiness: 'hold',
-        protocol: 'hers-hold',
-        callIdentity: 'ipermit',
-        channel: 'hold-reassign',
-        template: 'hers-hold',
-        requireDisclaimer: true,
-        requireBottomUp: true
-      },
-      coaching: [
-        'FI02 SOP Sec 6.5: Never schedule Final Inspection while required HERS testing is RED / Incomplete.',
-        'Place job on HOLD / Coordinate with HERS Department (hers@ipermitusa.com / scheduling@ipermitusa.com) before scheduling with Clovis.',
-        'Explain politely to homeowner that HERS compliance verification must clear prior to municipal final sign-off.'
-      ]
-    },
-    {
-      id: 'sim-hcd-mobile',
-      code: 'FI-SIM-03',
-      title: 'Mobile Home HCD Inspection · Identity & OG Permit',
-      difficulty: 'Special Case',
-      jobNumber: '2139407',
-      permitNumber: 'HCD-MH-90412',
-      permitType: 'Original Permit (OG)',
-      trade: 'Mechanical (Mobile Home FAU)',
-      homeowner: 'Evelyn Brooks',
-      phone: '(760) 555-0164',
-      address: '45800 Dillon Rd Space #42, Coachella, CA 92236',
-      contractor: 'Desert Comfort HVAC',
-      city: 'CA HCD (Mobile Home Jurisdiction)',
-      boxes: { permit: 'Completed (Green)', hers: 'Exempt (Mobile Home)', inspection: 'PENDING', mailed: 'Mailed & Delivered (Green)' },
-      historicalNotes: 'Mobile home park. Job Card lists HCD Inspector Carlos Vega (760) 555-0148. OG Permit mailed last month.',
-      cityRules: 'HCD inspects Mobile Homes directly (never 3rd-party portal). Requires 3 homeowner dates. Failed visit triggers automatic $230 reinspection fee.',
-      contractorRules: 'HCD inspectors reject third-party schedulers. Do NOT arrange a technician unless specifically requested by HCD inspector.',
-      probingResponses: {
-        docs: 'Homeowner: "Yes, I received the physical green Original Permit card in the mail and have it on my fridge."',
-        ladder: 'Homeowner: "Unit is closet-mounted inside, no ladder needed."',
-        access: 'Homeowner: "Park gate code is *1940#. Space 42 on the left."',
-        dates: 'Homeowner: "I can do Monday, Wednesday, or Friday next week!"'
-      },
-      expected: {
-        readiness: 'proceed',
-        protocol: 'hcd-mobile',
-        callIdentity: 'contractor-behalf',
-        channel: 'hcd-direct',
-        template: 'no-ladder',
-        requireDisclaimer: true,
-        requireBottomUp: true
-      },
-      coaching: [
-        'FI02 SOP Sec 6.2 & Sec 9: When contacting HCD Inspector Carlos Vega via RingCentral/SMS, represent yourself as calling ON BEHALF OF THE CONTRACTOR — NEVER say iPermit!',
-        'Collect 3 available dates from homeowner, confirm physical Original Permit (OG) is ready ($230 failed fee warning), and send Job Card photo if texting HCD.',
-        'Do NOT assign a third-party technician unless HCD explicitly requests one.'
-      ]
-    },
-    {
-      id: 'sim-riverside-selfcert',
-      code: 'FI-SIM-04',
-      title: 'Riverside County · Self-Certification Verification',
-      difficulty: 'Routing',
-      jobNumber: '2146209',
-      permitNumber: 'RIV-PLM-33108',
-      permitType: 'Online PDF',
-      trade: 'Plumbing (Tankless Water Heater — Direct Final)',
-      homeowner: 'Mark Chen',
-      phone: '(951) 555-0181',
-      address: '29110 Briggs Rd, Menifee (Unincorporated Riverside County), CA 92584',
-      contractor: 'West Coast Plumbing',
-      city: 'County of Riverside, CA',
-      boxes: { permit: 'Completed (Green)', hers: 'N/A (Plumbing)', inspection: 'PENDING', mailed: 'Online PDF' },
-      historicalNotes: 'Water heater direct final (no rough needed). Property sits inside unincorporated Riverside County.',
-      cityRules: 'Riverside County offers Self-Certification for eligible jobs. Never assume eligibility without verifying with Robert Magana.',
-      contractorRules: 'If Robert Magana approves Self-Certification, reassign immediately to Mike and document in job notes.',
-      probingResponses: {
-        docs: 'Homeowner: "I can download the online PDF permit from my email."',
-        ladder: 'Homeowner: "Water heater is mounted on garage wall, no ladder needed."',
-        access: 'Homeowner: "No gate code, easy driveway access."',
-        dates: 'Homeowner: "Any day next week is fine."'
-      },
-      expected: {
-        readiness: 'proceed',
-        protocol: 'riverside-selfcert',
-        callIdentity: 'ipermit',
-        channel: 'hold-reassign',
-        template: 'reassigned',
-        requireDisclaimer: true,
-        requireBottomUp: true
-      },
-      coaching: [
-        'FI02 SOP Sec 6.1: Do not assume every Riverside County job qualifies for Self-Certification.',
-        'Contact Robert Magana first to verify eligibility. Once confirmed for Self-Cert, reassign the job to Mike and document in Internal/External notes.'
-      ]
-    },
-    {
-      id: 'sim-lost-og',
-      code: 'FI-SIM-05',
-      title: 'Torrance Lost Original Permit (OG / OTC) Duplicate',
-      difficulty: 'Hold Gate',
-      jobNumber: '2116731',
-      permitNumber: 'TOR-26-1094',
-      permitType: 'Original / OTC Permit (OG)',
-      trade: 'Mechanical (Furnace Replacement)',
-      homeowner: 'Linda Takahashi',
-      phone: '(310) 555-0129',
-      address: '3814 Sepulveda Blvd, Torrance, CA 90505',
-      contractor: 'South Bay Air',
-      city: 'City of Torrance, CA',
-      boxes: { permit: 'Completed (Green)', hers: 'Completed (Green)', inspection: 'PENDING', mailed: 'Mailed (Green)' },
-      historicalNotes: 'Torrance IVR line 310-618-5901 (code 390 Mechanical) offers 1 rotating date after 2 PM. Original OG packet mailed previously.',
-      cityRules: 'Physical OG/OTC permit MUST be on site for Torrance inspector. Automated IVR requires permit # + code 390, but hold if OG docs missing.',
-      contractorRules: 'Lost Original Permit requires Request to Duplicate via Inspections Dept with John Nethercut CCed.',
-      probingResponses: {
-        docs: 'Homeowner: "Oh no — during moving boxes last weekend we misplaced the original paper permit packet from the city!"',
-        ladder: 'Homeowner: "Furnace is in hallway closet, no ladder required."',
-        access: 'Homeowner: "No gate code, driveway open."',
-        dates: 'Homeowner: "Can you get a replacement mailed and give me an exact delivery date?"'
-      },
-      expected: {
-        readiness: 'hold',
-        protocol: 'lost-og',
-        callIdentity: 'ipermit',
-        channel: 'hold-reassign',
-        template: 'duplicate-cc-john',
-        requireDisclaimer: true,
-        requireBottomUp: true
-      },
-      coaching: [
-        'FI02 SOP Sec 6.3B & Slide 44: Never schedule Torrance IVR without physical OG/OTC documents on hand.',
-        'Email Inspections Dept (ipermitinspectionsdept@ipermitusa.com) starting subject with Job #2116731, Request to Duplicate OG permit, and CC John Nethercut.',
-        'Set status to Needs Attention / HOLD ("Waiting for replacement OTC documents") + 2-week follow-up tag. Never guarantee 4–6 wk mailing ETA to homeowner.'
-      ]
-    },
-    {
-      id: 'sim-palm-desert',
-      code: 'FI-SIM-06',
-      title: 'Palm Desert Virtual Inspection · Photo Forward',
-      difficulty: 'Routing',
-      jobNumber: '2149550',
-      permitNumber: 'PD-2026-7712',
-      permitType: 'Online PDF',
-      trade: 'Mechanical (Condenser Swap)',
-      homeowner: 'Arthur Bell',
-      phone: '(760) 555-0199',
-      address: '73410 Fred Waring Dr, Palm Desert, CA 92260',
-      contractor: 'Coachella Valley Comfort',
-      city: 'City of Palm Desert, CA',
-      boxes: { permit: 'Completed (Green)', hers: 'Completed (Green)', inspection: 'PENDING', mailed: 'Online PDF' },
-      historicalNotes: 'Installation photos attached by crew in Zoho / Job Attachments.',
-      cityRules: 'Palm Desert residential changeouts qualify for Virtual Inspection rather than regular in-person city booking.',
-      contractorRules: 'Virtual inspections in Palm Desert are handled centrally by Christian Christobal.',
-      probingResponses: {
-        docs: 'Homeowner: "I received the online permit PDF and CF1R already."',
-        ladder: 'Homeowner: "Condenser is outside on ground pad, no ladder needed."',
-        access: 'Homeowner: "HOA gate code is 7710."',
-        dates: 'Homeowner: "Let me know when the virtual review submits."'
-      },
-      expected: {
-        readiness: 'proceed',
-        protocol: 'palm-desert-virtual',
-        callIdentity: 'ipermit',
-        channel: 'hold-reassign',
-        template: 'palm-desert-photo',
-        requireDisclaimer: true,
-        requireBottomUp: true
-      },
-      coaching: [
-        'FI02 SOP Sec 6.6: Do NOT schedule a regular in-person inspection for Palm Desert virtual-eligible jobs.',
-        'Verify installation photos exist (request from contractor if missing), forward them to Christian Christobal, and reassign the job to Christian Christobal.'
-      ]
-    },
-    {
-      id: 'sim-sc-north-escalate',
-      code: 'FI-SIM-07',
-      title: 'Service Champions North · Ladder & Tech Reassignment',
-      difficulty: 'Routing',
-      jobNumber: '2148102',
-      permitNumber: 'SJ-26-55019',
-      permitType: 'Online PDF',
-      trade: 'Mechanical (Attic Furnace + Coil)',
-      homeowner: 'Priya Subramanian',
-      phone: '(408) 555-0174',
-      address: '1180 Saratoga Ave, San Jose, CA 95129',
-      contractor: 'Service Champions North',
-      city: 'City of San Jose, CA',
-      boxes: { permit: 'Completed (Green)', hers: 'Completed (Green)', inspection: 'PENDING', mailed: 'Online PDF' },
-      historicalNotes: 'Attic equipment. Jotform notes homeowner elderly and cannot handle a ladder.',
-      cityRules: 'San Jose portal scheduling. Note: If inspection time consumed, Request to Duplicate avoids reinspection fees.',
-      contractorRules: 'FI02 Sec 6.4 & Training Day 2/3: Service Champions North jobs requiring a ladder or technician MUST be reassigned to Jess and Jose.',
-      probingResponses: {
-        docs: 'Homeowner: "I have the printed PDF right here on my dining table."',
-        ladder: 'Homeowner: "It is up in the attic, and I am 76 so I cannot set up or own a tall ladder."',
-        access: 'Homeowner: "No gate code; front door buzzer works."',
-        dates: 'Homeowner: "Any morning next week works for me."'
-      },
-      expected: {
-        readiness: 'proceed',
-        protocol: 'sc-north-reassign',
-        callIdentity: 'ipermit',
-        channel: 'hold-reassign',
-        template: 'reassigned',
-        requireDisclaimer: true,
-        requireBottomUp: true
-      },
-      coaching: [
-        'FI02 SOP Sec 6.4 & Day 3 Training: SC North jobs needing a ladder or technician must NOT be scheduled directly by standard schedulers.',
-        'Reassign immediately to Jess and Jose with clear External Notes (permit docs ready, attic ladder & tech needed, no gate code).'
-      ]
-    },
-    {
-      id: 'sim-fresno-ladder-multi',
-      code: 'FI-SIM-08',
-      title: 'City of Fresno · iPermit Ladder + Simultaneous Electrical',
-      difficulty: 'Advanced',
-      jobNumber: '2150440',
-      permitNumber: 'FRE-26-9914',
-      permitType: 'Online PDF',
-      trade: 'Combination (Final Mechanical + Simple Electrical Item Fee)',
-      homeowner: 'Robert Morales',
-      phone: '(559) 555-0155',
-      address: '4120 N Palm Ave, Fresno, CA 93704',
-      contractor: 'Butler Heating & Air',
-      city: 'City of Fresno, CA',
-      boxes: { permit: 'Completed (Green)', hers: 'Completed (Green)', inspection: 'PENDING', mailed: 'Online PDF' },
-      historicalNotes: 'PDF permit shows Mechanical + Simple Electrical item fee. Butler contractor uses iPermit-provided ladder. Signed Fresno smoke form uploaded.',
-      cityRules: 'Fresno requires: (1) Signed Smoke Form uploaded, (2) Portal double-login, (3) Window 8:00 AM–3:30 PM (no timeframe), (4) Simultaneous Final Mechanical + HVAC Electrical scheduling.',
-      contractorRules: 'Butler requires iPermit-provided ladder: MUST email Robert Magana to confirm ladder availability BEFORE offering any inspection date to homeowner!',
-      probingResponses: {
-        docs: 'Homeowner: "Yes, I have the online permit PDF, HERS report, and signed smoke form."',
-        ladder: 'Homeowner: "The unit is in the attic and I do not own a ladder."',
-        access: 'Homeowner: "Side gate latch is unlocked; please knock loudly."',
-        dates: 'Homeowner: "Can you schedule next Tuesday and tell me what hour the city will arrive?"'
-      },
-      expected: {
-        readiness: 'proceed',
-        protocol: 'ipermit-ladder-first',
-        callIdentity: 'ipermit',
-        channel: 'portal',
-        template: 'contractor-ladder',
-        requireDisclaimer: true,
-        requireBottomUp: true
-      },
-      coaching: [
-        'FI02 SOP Sec 6.7: For iPermit-provided ladders (e.g., Butler), confirm availability with Robert Magana FIRST before confirming dates.',
-        'Training Day 2: Fresno requires signed Smoke Form uploaded, portal double-login, and scheduling BOTH Final Mechanical + HVAC Electrical together.',
-        'Window is 8:00 AM – 3:30 PM with NO specific timeframe — reinforce "dates & timeframes not guaranteed" disclaimer.'
-      ]
+  var ONBOARDING_STORAGE_KEY = 'solari_fi02_onboarding_v13';
+  var VALID_TABS = ['workspace', 'dashboard', 'onboarding', 'sop', 'results'];
+
+  function getData() {
+    return Solari.Fi02Data || { SOP_V13: {}, CITY_GUIDES: [], CONTRACTOR_GUIDES: [], SCENARIOS: [] };
+  }
+
+  function getEngine() {
+    return Solari.Fi02Engine;
+  }
+
+  function getScenarios() {
+    return getData().SCENARIOS || [];
+  }
+
+  function loadOnboardingState() {
+    try {
+      var raw = global.localStorage ? global.localStorage.getItem(ONBOARDING_STORAGE_KEY) : null;
+      var parsed = raw ? JSON.parse(raw) : {};
+      return {
+        checked: parsed.checked || {},
+        quizAnswers: parsed.quizAnswers || {},
+        quizSubmitted: Boolean(parsed.quizSubmitted)
+      };
+    } catch (e) {
+      return { checked: {}, quizAnswers: {}, quizSubmitted: false };
     }
-  ];
+  }
 
-  var BOTTOM_UP_EXPECTED = [
-    '1. Attach Proof First (Portal / Email Confirmation Screenshots)',
-    '2. Log Call in Strict 3-Item Format (Job Source, Details, Channel)',
-    '3. Update Status (Pending -> Final Scheduled) & Requirements/Ladder',
-    '4. Write External Note Checklist (Gate Code, Ladder, Docs, Date)',
-    '5. Send Homeowner Text/Email Confirmation Last (with Disclaimer)',
-    '6. Assign Job to Yourself for Daily Reporting'
-  ];
+  function saveOnboardingState(st) {
+    try {
+      if (global.localStorage) {
+        global.localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify(st));
+      }
+    } catch (e) {}
+  }
 
-  var simUi = {
-    selectedId: SCENARIOS[0].id,
-    askedProbes: {},
-    referenceOpen: false,
+  var uiState = {
+    activeTab: 'workspace',
+    mode: 'guided',
+    selectedId: '',
+    sessions: {},
+    searchQuery: '',
+    airtableTab: 'city',
+    airtableFilter: '',
     scriptTab: 'opening',
     botMessages: {},
+    sopSearch: '',
     lastResult: null,
-    bottomUpOrder: [
-      '2. Log Call in Strict 3-Item Format (Job Source, Details, Channel)',
-      '1. Attach Proof First (Portal / Email Confirmation Screenshots)',
-      '4. Write External Note Checklist (Gate Code, Ladder, Docs, Date)',
-      '3. Update Status (Pending -> Final Scheduled) & Requirements/Ladder',
-      '6. Assign Job to Yourself for Daily Reporting',
-      '5. Send Homeowner Text/Email Confirmation Last (with Disclaimer)'
-    ]
+    onboarding: loadOnboardingState()
   };
+
+  function getSelectedScenario() {
+    var list = getScenarios();
+    if (!list.length) return null;
+    if (!uiState.selectedId) uiState.selectedId = list[0].id;
+    return list.find(function (s) { return s.id === uiState.selectedId; }) || list[0];
+  }
+
+  function getSession(scenId) {
+    var list = getScenarios();
+    var scen = list.find(function (s) { return s.id === scenId; }) || getSelectedScenario();
+    if (!scen) return {};
+    if (!uiState.sessions[scen.id]) {
+      uiState.sessions[scen.id] = getEngine().createInitialSession(scen);
+    }
+    return uiState.sessions[scen.id];
+  }
+
+  function nextSeq(sess) {
+    sess.actionSeq = (Number(sess.actionSeq) || 0) + 1;
+    return sess.actionSeq;
+  }
+
+  function recordCloseoutEdit(sess) {
+    var seq = nextSeq(sess);
+    if (!sess.firstEditSeq) sess.firstEditSeq = seq;
+    sess.lastEditSeq = seq;
+  }
 
   function esc(str) {
     return String(str == null ? '' : str)
@@ -350,518 +91,1128 @@
       .replace(/"/g, '&quot;');
   }
 
+  function formatChannelLabel(ch) {
+    var map = {
+      portal: 'Portal',
+      email: 'Email',
+      voicemail: 'Voicemail',
+      requestForm: 'Request Form',
+      automatedPhone: 'Automated Phone (IVR)',
+      liveRep: 'Live Rep',
+      textLine: 'Textline / HCD Direct',
+      hold: 'Hold / Duplicate Queue',
+      reassign: 'Specialist Reassignment'
+    };
+    return map[ch] || ch || 'Portal';
+  }
+
   function getSuggestedScript(scen, tabId) {
-    var activeEmp = (Solari.Store && Solari.Store.getActiveEmployee) ? Solari.Store.getActiveEmployee() : { name: 'Specialist' };
-    var firstName = activeEmp.firstName || String(activeEmp.name || 'Specialist').split(' ')[0];
-    var isHcd = scen.expected && scen.expected.callIdentity === 'contractor-behalf';
-    var openerBrand = isHcd
-      ? ('calling on behalf of ' + scen.contractor + ' (DO NOT say iPermit)')
-      : ('"Thank you for calling iPermit, this is ' + firstName + ' calling regarding your Final Inspection."');
+    if (!scen) return '';
+    var job = scen.job || {};
+    var cg = scen.cityGuide || {};
+    var activeEmp = (Solari.Store && Solari.Store.getActiveEmployee) ? Solari.Store.getActiveEmployee() : { name: 'Scheduler' };
+    var firstName = activeEmp.firstName || String(activeEmp.name || 'Scheduler').split(' ')[0];
+    var isHcd = Boolean(job.isMobileHome);
+    var opener = isHcd
+      ? ('Call/Text HCD directly on behalf of ' + job.contractor + ' — NEVER say "iPermit". Ask homeowner for THREE available dates and confirm physical Original Permit (OG) on hand ($230 failed fee).')
+      : ('"Hi, thank you for calling iPermit. My name is ' + firstName + '. How can I help you today?" (Callback: 855-742-8171)');
+
     var scripts = {
       opening:
-        '1. Greeting (' + (isHcd ? 'Contractor-Behalf Rule' : 'Standard iPermit Line 855-742-8171') + '):\n' +
-        openerBrand + '\n\n' +
-        '"Hi ' + scen.homeowner + ', I\'m reaching out regarding Job #' + scen.jobNumber + ' (' + scen.trade + ') at ' + scen.address + ' under ' + scen.city + ' (Permit #' + scen.permitNumber + '). Do you have a quick moment to run through our 4 pre-inspection checks?"',
+        '1. Greeting (' + (isHcd ? 'Mobile Home Contractor-Behalf Rule R09' : 'Standard FI02 Opening Sec 10') + '):\n' +
+        opener + '\n\n' +
+        'Confirm Jotform Match: ' + job.homeowner.name + ' · ' + job.homeowner.phone + ' · ' + job.address + ' (Job #' + job.jobNumber + ' / Permit #' + job.permitNumber + ').',
       ladder:
-        '2. Mandatory 4 Probing Questions (Ask ALL 4 Before Booking):\n' +
-        '• Docs: "Can you confirm the ' + scen.permitType + ' permit documents' + (/HERS/i.test(scen.trade) ? ' and HERS documents' : '') + ' are onsite and accessible?"\n' +
-        '• Ladder: "Is an attic/roof ladder needed and available onsite?"\n' +
-        '• Access: "Are there any gate codes, locked side yards, pets, or special arrival instructions for the inspector?"\n' +
-        '• Dates: "What is your preferred inspection date and one backup weekday?"',
+        '2. Mandatory 4 Probing Questions (Rule R13 — Never Assume):\n' +
+        '• Permit Docs: "Can you confirm the ' + job.permitType + ' permit documents' + (job.hers && job.hers.required ? ' and HERS report' : '') + ' are onsite and ready?"\n' +
+        '• Ladder: "Is an attic/roof ladder needed, and who is providing it?"\n' +
+        '• Access/Pets: "Are there any gate codes, locked side yards, or pets to note?"\n' +
+        '• Desired Date: "What is your preferred inspection date' + (isHcd ? ' (please share THREE options)' : ' and backup date') + '?"',
       booking:
-        '3. Routing & Booking Confirmation:\n' +
-        '• Channel: ' + (scen.expected && scen.expected.channel ? scen.expected.channel.toUpperCase() : 'PORTAL') + ' | Contractor Note: ' + scen.contractorRules + '\n' +
-        '• City Rule (' + scen.city + '): ' + scen.cityRules + '\n' +
-        '• Mandatory Disclaimer: "Please note that requested dates and inspection timeframes are NOT guaranteed and remain subject to city inspector availability."',
+        '3. Routing & Channel Plan (' + scen.code + ' · ' + job.city + '):\n' +
+        '• Recommended Outcome: ' + scen.expectedOutcome + (scen.expectedAssignee ? (' -> ' + scen.expectedAssignee) : '') + '\n' +
+        '• Approved Channel: ' + formatChannelLabel(scen.expectedChannel || cg.channel) + '\n' +
+        '• City Guide: ' + (cg.timeframeInstructions || '') + ' ' + (cg.notes || '') + '\n' +
+        '• Disclaimer (R22/R25): Requested dates/time frames are NOT guaranteed. Never quote the internal 4–6 week mailing estimate!',
       notes:
-        '4. Bottom-Up iPermit Pro Call Log & External Note:\n' +
-        'Job Source: ' + scen.contractor + ' | Job #' + scen.jobNumber + ' | Permit #' + scen.permitNumber + '\n' +
-        'Details: Spoke with ' + scen.homeowner + ' | Docs: Confirmed | Gate/Pets: Verified | Ladder: Verified per SOP\n' +
-        'Channel: ' + (scen.expected && scen.expected.channel ? scen.expected.channel : 'portal') + ' | Reminder: Proof -> Call Log -> Status -> External Note -> Text Last (w/ Disclaimer) -> Assign to Yourself.'
+        '4. Bottom-Up Close-Out Standard (Sec 9 · R18–R22):\n' +
+        'Proof FIRST: `' + job.jobNumber + ' Final Inspection - ' + formatChannelLabel(scen.expectedChannel || cg.channel) + '`\n' +
+        'Call Log (strict 3 items): Source=' + job.contractor + ' | Details=' + job.inspectionType + ' | Channel=' + formatChannelLabel(scen.expectedChannel || cg.channel) + '\n' +
+        'Status: PENDING -> ' + (scen.expectedOutcome === 'DUPLICATE_REQUEST' ? 'NEEDS_ATTENTION' : (scen.expectedOutcome === 'HOLD' ? 'ON_HOLD' : 'FINAL_SCHEDULED')) + '\n' +
+        'External Note Checklist (6 items) -> Assign to Yourself -> Send Homeowner Confirmation LAST.'
     };
-    return scripts[tabId || simUi.scriptTab] || scripts.opening;
+    return scripts[tabId || uiState.scriptTab] || scripts.opening;
   }
 
   function generateAiBotReply(scen, question) {
+    if (!scen) return '';
     var q = String(question || '').toLowerCase();
-    var probed = simUi.askedProbes[scen.id] || {};
-    var missingProbes = [];
-    if (!probed.docs) missingProbes.push('Permit Docs');
-    if (!probed.ladder) missingProbes.push('Ladder');
-    if (!probed.access) missingProbes.push('Gate/Pets');
-    if (!probed.dates) missingProbes.push('Preferred + Backup Dates');
+    var sess = getSession(scen.id);
+    var p = sess.probesAsked || {};
+    var missingProbes = ['docs', 'ladder', 'access', 'dates'].filter(function (k) { return !p[k]; });
 
-    if (q.indexOf('order') !== -1 || q.indexOf('bottom') !== -1 || q.indexOf('document') !== -1) {
-      return 'Follow strict Bottom-Up order in iPermit Pro:\n' + BOTTOM_UP_EXPECTED.join('\n') +
-        '\nRemember: NEVER confirm a homeowner date before verifying ladder/HOLD gates first!';
+    if (q.indexOf('order') !== -1 || q.indexOf('bottom') !== -1 || q.indexOf('close') !== -1) {
+      return 'Follow strict Bottom-Up Close-Out (SOP Sec 9):\n' +
+        getData().SOP_V13.closeoutChecklist.join('\n') +
+        '\nNever quote the 4–6 week mailing estimate (R25).';
     }
-    if (q.indexOf('rule') !== -1 || q.indexOf('city') !== -1 || q.indexOf('contractor') !== -1 || q.indexOf('escalat') !== -1 || q.indexOf('hold') !== -1) {
-      return 'Scenario ' + scen.code + ' SOP Check:\n• Permit/HERS Boxes: Permit=' + scen.boxes.permit + ', HERS=' + scen.boxes.hers +
-        '\n• Contractor Rule: ' + scen.contractorRules +
-        '\n• City Rule (' + scen.city + '): ' + scen.cityRules +
-        '\n• Recommended Readiness: "' + scen.expected.readiness + '" · Protocol: "' + scen.expected.protocol + '".';
+    if (q.indexOf('rule') !== -1 || q.indexOf('city') !== -1 || q.indexOf('contractor') !== -1 || q.indexOf('hold') !== -1 || q.indexOf('escalat') !== -1) {
+      return scen.code + ' Rules (' + scen.job.city + ' · ' + scen.job.contractor + '):\n' +
+        '• Outcome: ' + scen.expectedOutcome + (scen.expectedAssignee ? (' -> ' + scen.expectedAssignee) : '') + '\n' +
+        '• City Guide: ' + (scen.cityGuide.notes || scen.cityGuide.timeframeInstructions) + '\n' +
+        '• Contractor Guide: ' + scen.contractorGuide.rule;
     }
     if (q.indexOf('ladder') !== -1 || q.indexOf('access') !== -1) {
-      return 'Ladder & Access Check for ' + scen.contractor + ':\n' + scen.contractorRules +
-        '\nNotes: ' + scen.historicalNotes +
-        '\nAlso confirm gate codes, pets secured, and 18+ adult present onsite.';
+      return 'Ladder & Access Check (' + scen.job.contractor + '):\n' +
+        '• Ladder Provider: ' + scen.job.ladderProvider + (scen.job.ladderProvider === 'ipermit' ? ' (MUST email Robert Magana first — offer ZERO dates until confirmed!)' : '') + '\n' +
+        '• Gate Code: ' + (scen.job.gateCode || 'None') + '\n' +
+        '• City Ladder Rule: ' + (scen.cityGuide.ladderRule || 'Standard');
     }
-    if (q.indexOf('script') !== -1 || q.indexOf('line') !== -1 || q.indexOf('say') !== -1 || q.indexOf('follow') !== -1) {
-      var stepTip = missingProbes.length
-        ? ('Before booking, ask the remaining probe(s): ' + missingProbes.join(', ') + '.\n\n')
-        : 'All 4 probes completed! Next, confirm channel/protocol and include the no-guarantee disclaimer.\n\n';
-      return stepTip + getSuggestedScript(scen, missingProbes.length ? 'ladder' : 'booking');
+    if (q.indexOf('script') !== -1 || q.indexOf('line') !== -1 || q.indexOf('say') !== -1 || q.indexOf('next') !== -1) {
+      var tip = missingProbes.length ? ('Remaining probing questions: ' + missingProbes.join(', ') + '.\n\n') : '';
+      return tip + getSuggestedScript(scen, missingProbes.length ? 'ladder' : 'booking');
     }
-    return 'AI Coach guidance for ' + scen.code + ' (' + scen.city + '):\n' +
-      '• Readiness: ' + scen.expected.readiness + ' (' + scen.expected.protocol + ')\n' +
-      '• Missing Probes: ' + (missingProbes.length ? missingProbes.join(', ') : 'None (all 4 asked ✓)') + '\n' +
-      '• Key Rule: ' + scen.cityRules + ' | ' + scen.contractorRules;
+    var flow = getEngine().getFlowStage(scen, sess);
+    var curStage = flow.stages.find(function (st) { return st.current; });
+    return 'FI02 AI Coach for ' + scen.code + ':\n' +
+      '• Current Flow Stage: ' + (curStage ? curStage.label : 'Ready to Grade') + '\n' +
+      '• Probes Left: ' + (missingProbes.length ? missingProbes.join(', ') : 'All 4 asked ✓') + '\n' +
+      '• Key Coaching: ' + (scen.coaching && scen.coaching[0] ? scen.coaching[0] : scen.cityGuide.timeframeInstructions);
   }
 
   function askAiBot(question) {
     var q = String(question || '').trim();
     if (!q) return null;
-    var scen = SCENARIOS.find(function (s) { return s.id === simUi.selectedId; }) || SCENARIOS[0];
-    simUi.botMessages[scen.id] = simUi.botMessages[scen.id] || [
-      { role: 'bot', text: 'Hi! I\'m your FI02 AI Coach for ' + scen.code + ' (' + scen.city + '). Ask me for your next call line, city/contractor exceptions, or Bottom-Up documentation order.' }
+    var scen = getSelectedScenario();
+    if (!scen) return '';
+    uiState.botMessages[scen.id] = uiState.botMessages[scen.id] || [
+      { role: 'bot', text: 'Hi! I\'m your FI02 AI Coach for ' + scen.code + ' (' + scen.job.city + '). Ask about Bottom-Up close-out order, city rules, or next steps.' }
     ];
-    simUi.botMessages[scen.id].push({ role: 'user', text: q });
+    uiState.botMessages[scen.id].push({ role: 'user', text: q });
     var reply = generateAiBotReply(scen, q);
-    simUi.botMessages[scen.id].push({ role: 'bot', text: reply });
+    uiState.botMessages[scen.id].push({ role: 'bot', text: reply });
     return reply;
   }
 
   function statusBoxHtml(label, val) {
     var lower = String(val || '').toLowerCase();
-    var cls = lower.indexOf('incomplete') !== -1 || lower.indexOf('red') !== -1
+    var cls = (lower.indexOf('incomplete') !== -1 || lower.indexOf('red') !== -1 || lower.indexOf('expired') !== -1 || lower.indexOf('blocked') !== -1)
       ? 'cal-red'
-      : (lower.indexOf('pending') !== -1 ? 'cal-orange' : 'cal-green');
-    return '<div class="' + cls + '" style="padding:7px 10px; border-radius:7px; border:1px solid var(--border); font-size:11.5px;">' +
+      : (lower.indexOf('pending') !== -1 || lower.indexOf('lost') !== -1 || lower.indexOf('amber') !== -1 ? 'cal-orange' : 'cal-green');
+    return '<div class="' + cls + '" style="padding:8px 10px; border-radius:8px; border:1px solid var(--border); font-size:11.5px;">' +
       '<div style="font-size:10px; text-transform:uppercase; font-weight:700; opacity:0.8;">' + esc(label) + '</div>' +
       '<div style="font-weight:700; margin-top:2px;">' + esc(val) + '</div>' +
     '</div>';
   }
 
-  function renderFiSimulator(state) {
-    var emp = Solari.Store.getActiveEmployee();
-    var scen = SCENARIOS.find(function (s) { return s.id === simUi.selectedId; }) || SCENARIOS[0];
-    var attempts = (state.simAttempts || []).filter(function (a) {
-      return a.employeeId === emp.id || Solari.Store.isSupervisorOrUp();
-    });
+  function renderOnboardingTab() {
+    var sop = getData().SOP_V13;
+    var onb = uiState.onboarding;
+    var stepsDone = (sop.onboardingSteps || []).filter(function (s) { return onb.checked[s.id]; }).length;
+    var quiz = sop.onboardingQuiz || [];
+    var quizScore = quiz.reduce(function (cnt, q) {
+      return cnt + (Number(onb.quizAnswers[q.id]) === q.correctIndex ? 1 : 0);
+    }, 0);
 
-    var bestByScen = {};
-    attempts.forEach(function (a) {
-      if (a.employeeId === emp.id) {
-        if (!bestByScen[a.scenarioId] || a.score > bestByScen[a.scenarioId]) {
-          bestByScen[a.scenarioId] = a.score;
-        }
-      }
-    });
-    var myCompletedCount = Object.keys(bestByScen).filter(function (k) { return bestByScen[k] >= 80; }).length;
-    var myAvgScore = Object.keys(bestByScen).length
-      ? Math.round(Object.keys(bestByScen).reduce(function (s, k) { return s + bestByScen[k]; }, 0) / Object.keys(bestByScen).length)
-      : 0;
-
-    var scenButtonsHtml = SCENARIOS.map(function (s) {
-      var activeCls = s.id === scen.id ? ' active' : '';
-      var best = bestByScen[s.id];
-      var badge = best !== undefined
-        ? '<span class="status-pill ' + (best >= 80 ? 'status-in' : 'status-break') + '" style="font-size:10px; padding:1px 6px; margin-left:auto;">' + best + '%</span>'
-        : '<span class="status-pill status-out" style="font-size:10px; padding:1px 6px; margin-left:auto;">' + esc(s.difficulty) + '</span>';
-      return '<button type="button" class="chat-channel-btn' + activeCls + '" data-action="fi-sim-select" data-scen-id="' + esc(s.id) + '">' +
-        '<span style="display:flex; flex-direction:column; text-align:left; flex:1; min-width:0;">' +
-          '<strong style="font-size:12px;">' + esc(s.code) + '</strong>' +
-          '<span style="font-size:11.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + esc(s.title) + '</span>' +
-        '</span>' +
-        badge +
-      '</button>';
-    }).join('');
-
-    var probed = simUi.askedProbes[scen.id] || {};
-    var probeList = [
-      { key: 'docs', label: '1. Verify Permit Documents Ready (OG / OTC / PDF)' },
-      { key: 'ladder', label: '2. Confirm Ladder Needed, Provider & Setup' },
-      { key: 'access', label: '3. Ask Gate Codes, Pets & Arrival Instructions' },
-      { key: 'dates', label: '4. Ask Preferred + Backup Inspection Dates' }
-    ];
-    var probeButtonsHtml = probeList.map(function (p) {
-      var isAsked = !!probed[p.key];
-      return '<div style="border:1px solid var(--border); border-radius:8px; padding:9px 11px; background:' + (isAsked ? 'var(--emerald-soft)' : 'var(--surface-subtle)') + ';">' +
-        '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">' +
-          '<span style="font-size:12.5px; font-weight:600;">' + esc(p.label) + '</span>' +
-          '<button type="button" class="btn ' + (isAsked ? 'btn-emerald' : 'btn-secondary') + ' btn-xs" data-action="fi-sim-probe" data-probe-key="' + esc(p.key) + '">' + (isAsked ? '✓ Asked' : 'Ask Question') + '</button>' +
-        '</div>' +
-        (isAsked
-          ? '<div style="margin-top:6px; font-size:12px; color:#065f46; background:rgba(255,255,255,0.75); padding:6px 8px; border-radius:6px;">' + esc(scen.probingResponses[p.key]) + '</div>'
-          : '') +
-      '</div>';
-    }).join('');
-
-    var orderRowsHtml = simUi.bottomUpOrder.map(function (stepText, idx) {
-      return '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; border:1px solid var(--border); border-radius:7px; background:var(--surface); font-size:12px;">' +
-        '<span><strong class="tabular">Pos ' + (idx + 1) + ':</strong> ' + esc(stepText) + '</span>' +
-        '<span style="display:inline-flex; gap:4px; flex-shrink:0;">' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-action="fi-sim-move" data-idx="' + idx + '" data-dir="-1"' + (idx === 0 ? ' disabled' : '') + '>↑</button>' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-action="fi-sim-move" data-idx="' + idx + '" data-dir="1"' + (idx === simUi.bottomUpOrder.length - 1 ? ' disabled' : '') + '>↓</button>' +
-        '</span>' +
-      '</div>';
-    }).join('');
-
-    var resultBannerHtml = '';
-    if (simUi.lastResult && simUi.lastResult.scenarioId === scen.id) {
-      var r = simUi.lastResult;
-      var passed = r.score >= 80;
-      resultBannerHtml =
-        '<div class="card" style="margin-bottom:16px; border:2px solid ' + (passed ? 'var(--emerald-border)' : 'var(--amber-border)') + '; background:' + (passed ? 'var(--emerald-soft)' : 'rgba(245, 158, 11, 0.08)') + ';">' +
+    return '' +
+      '<div class="grid-2" style="gap:16px;">' +
+        '<div class="card">' +
           '<div class="card-header">' +
-            '<h3 class="card-title">' + (passed ? '✅ Simulation Passed' : '⚠ Review SOP Gaps') + ' · Score: ' + r.score + '%</h3>' +
-            '<span class="status-pill ' + (passed ? 'status-in' : 'status-break') + ' tabular">' + r.passedCount + ' / ' + r.checks.length + ' Checks Passed</span>' +
+            '<h3 class="card-title">Section 3 · New Scheduler Onboarding Checklist</h3>' +
+            '<span class="status-pill ' + (stepsDone === quiz.length + 2 ? 'status-in' : 'status-billable') + ' tabular">' + stepsDone + ' / ' + (sop.onboardingSteps || []).length + ' Ready</span>' +
           '</div>' +
-          '<div style="display:flex; flex-direction:column; gap:6px; margin-bottom:10px;">' +
-            r.checks.map(function (c) {
-              return '<div style="font-size:12.5px; color:' + (c.ok ? '#065f46' : '#991b1b') + ';">' +
-                (c.ok ? '✓ ' : '✗ ') + '<strong>' + esc(c.label) + '</strong> — ' + esc(c.note) +
+          '<div class="fi2-note-bar" style="margin-bottom:10px;"><strong>Schedule:</strong> ' + esc(sop.scheduleSummary) + '</div>' +
+          '<div style="display:flex; flex-direction:column; gap:8px;">' +
+            (sop.onboardingSteps || []).map(function (st) {
+              var ck = Boolean(onb.checked[st.id]);
+              return '<label class="checkbox-pill" style="justify-content:flex-start; padding:9px 11px; border:1px solid var(--border); border-radius:8px; background:' + (ck ? 'var(--emerald-soft)' : 'var(--surface-subtle)') + ';">' +
+                '<input type="checkbox" data-fi2-onb-step="' + esc(st.id) + '"' + (ck ? ' checked' : '') + ' />' +
+                '<span style="font-size:12.5px; font-weight:' + (ck ? '700' : '500') + ';">' + esc(st.title) + '</span>' +
+              '</label>';
+            }).join('') +
+          '</div>' +
+          '<div style="margin-top:14px;">' +
+            '<div class="field-label" style="margin-bottom:6px;">Login &amp; MFA Troubleshooting Reference</div>' +
+            '<div class="table-wrap"><table><thead><tr><th>Symptom</th><th>Fix</th></tr></thead><tbody>' +
+              (sop.onboardingTroubleshooting || []).map(function (t) {
+                return '<tr><td><strong>' + esc(t.symptom) + '</strong></td><td>' + esc(t.fix) + '</td></tr>';
+              }).join('') +
+            '</tbody></table></div>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="card">' +
+          '<div class="card-header">' +
+            '<h3 class="card-title">Interactive Troubleshooting Readiness Quiz</h3>' +
+            (onb.quizSubmitted ? '<span class="status-pill ' + (quizScore === quiz.length ? 'status-in' : 'status-break') + ' tabular">' + quizScore + ' / ' + quiz.length + ' Correct</span>' : '') +
+          '</div>' +
+          '<div style="display:flex; flex-direction:column; gap:12px;">' +
+            quiz.map(function (q, qi) {
+              var picked = onb.quizAnswers[q.id];
+              return '<div style="padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-subtle);">' +
+                '<div style="font-size:12.5px; font-weight:700; margin-bottom:6px;">Q' + (qi + 1) + '. ' + esc(q.question) + '</div>' +
+                '<div style="display:flex; flex-direction:column; gap:5px;">' +
+                  q.options.map(function (opt, oi) {
+                    var isPicked = Number(picked) === oi;
+                    var isCorrect = onb.quizSubmitted && oi === q.correctIndex;
+                    var isWrong = onb.quizSubmitted && isPicked && oi !== q.correctIndex;
+                    return '<label style="display:flex; align-items:center; gap:8px; font-size:12px; padding:5px 8px; border-radius:6px; cursor:pointer; background:' +
+                      (isCorrect ? 'var(--emerald-soft)' : (isWrong ? 'rgba(239,68,68,0.12)' : 'transparent')) + ';">' +
+                      '<input type="radio" name="fi2-quiz-' + esc(q.id) + '" data-fi2-quiz-id="' + esc(q.id) + '" value="' + oi + '"' + (isPicked ? ' checked' : '') + ' />' +
+                      '<span>' + esc(opt) + (isCorrect ? ' ✓' : (isWrong ? ' ✗' : '')) + '</span>' +
+                    '</label>';
+                  }).join('') +
+                '</div>' +
               '</div>';
             }).join('') +
           '</div>' +
-          '<div style="padding:10px; border-radius:8px; background:rgba(255,255,255,0.85); font-size:12px;">' +
-            '<strong>Official SOP FI02 Debrief:</strong><ul style="margin:5px 0 0; padding-left:18px;">' +
-            scen.coaching.map(function (tip) { return '<li>' + esc(tip) + '</li>'; }).join('') +
-            '</ul>' +
+          '<div class="modal-actions" style="justify-content:flex-end; margin-top:12px;">' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-action="fi2-onb-reset">Reset Checklist</button>' +
+            '<button type="button" class="btn btn-primary btn-sm" data-action="fi2-onb-grade-quiz">Check Quiz Answers</button>' +
           '</div>' +
-        '</div>';
+        '</div>' +
+      '</div>';
+  }
+
+  function renderSopTab() {
+    var sop = getData().SOP_V13;
+    var q = String(uiState.sopSearch || '').trim().toLowerCase();
+    function matchQ(txt) {
+      return !q || String(txt || '').toLowerCase().indexOf(q) !== -1;
     }
 
-    var refGuideHtml = simUi.referenceOpen
-      ? '<div class="card" style="margin-bottom:16px; background:var(--surface-subtle);">' +
-          '<div class="card-header"><h3 class="card-title">FI02 SOP &amp; Training Video Quick Reference</h3><button type="button" class="btn-ghost btn-xs" data-action="fi-sim-toggle-ref">Close Guide ✕</button></div>' +
-          '<div class="grid-2" style="font-size:12px; gap:14px;">' +
-            '<div>' +
-              '<strong>Special Reassignment Protocols (Sec 6 &amp; 7):</strong>' +
-              '<ul style="margin:6px 0; padding-left:18px; line-height:1.5;">' +
-                '<li><strong>Incomplete HERS:</strong> Place on HOLD; email HERS Dept.</li>' +
-                '<li><strong>Riverside County:</strong> Ask Robert Magana for Self-Cert eligibility -> reassign to Mike.</li>' +
-                '<li><strong>Mobile Home (HCD):</strong> Call/text inspector directly, ask 3 dates, verify OG permit ($230 fail fee), NEVER say iPermit.</li>' +
-                '<li><strong>Lost OG / OTC Permit:</strong> Email Inspections Dept (Job # in subject) + CC John Nethercut -> HOLD.</li>' +
-                '<li><strong>Palm Desert Virtual:</strong> Forward install photos + reassign to Christian Christobal.</li>' +
-                '<li><strong>SC North (Ladder/Tech):</strong> Reassign to Jess and Jose.</li>' +
-                '<li><strong>Service Champions Special Plumbing:</strong> Reassign to Vicki Hidalgo.</li>' +
-                '<li><strong>Out-of-State Electrical (Maine):</strong> Coordinate via Karen Brown; never call homeowner directly.</li>' +
-                '<li><strong>iPermit Ladder (e.g. Butler/Sacramento):</strong> Confirm availability with Robert Magana first.</li>' +
-              '</ul>' +
-            '</div>' +
-            '<div>' +
-              '<strong>Call Flow &amp; Bottom-Up iPermit Pro Rules (Sec 8–10):</strong>' +
-              '<ul style="margin:6px 0; padding-left:18px; line-height:1.5;">' +
-                '<li><strong>Opening:</strong> "Thank you for calling iPermit. This is [Name], how can I help you today?" (Line 855-742-8171)</li>' +
-                '<li><strong>4 Mandatory Questions:</strong> (1) Permit docs ready? (2) Ladder needed/available? (3) Gate codes/pets? (4) Preferred + backup dates?</li>' +
-                '<li><strong>Voicemail Rule:</strong> Repeat Permit # and Property Address TWICE.</li>' +
-                '<li><strong>Bottom-Up Order:</strong> Proof -> 3-item Call Log -> Status Pending to Final Scheduled -> External Note -> Text Confirmation Last (with no-guarantee disclaimer) -> Assign to Yourself.</li>' +
-              '</ul>' +
-            '</div>' +
-          '</div>' +
-        '</div>'
-      : '';
-
-    var attemptRows = attempts.slice(0, 8).map(function (a) {
-      return '<tr>' +
-        '<td><strong>' + esc(a.employeeName) + '</strong></td>' +
-        '<td>' + esc(a.scenarioCode) + ' · ' + esc(a.scenarioTitle) + '</td>' +
-        '<td class="tabular"><strong>' + a.score + '%</strong></td>' +
-        '<td><span class="status-pill ' + (a.score >= 80 ? 'status-in' : 'status-break') + '">' + (a.score >= 80 ? 'Passed' : 'Retry Needed') + '</span></td>' +
-        '<td class="tabular">' + esc(Solari.Time.formatTimeInZone(a.at, state.selectedTimezone, false)) + '</td>' +
-      '</tr>';
-    }).join('');
-
     return '' +
-      '<div class="card" style="margin-bottom:16px; background:linear-gradient(135deg, rgba(79,70,229,0.08), rgba(16,185,129,0.08)); border-color:rgba(79,70,229,0.25);">' +
-        '<div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">' +
-          '<div>' +
-            '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
-              '<span class="qa-env-badge">QA TRAINING LAB</span>' +
-              '<h2 style="margin:0; font-size:17px;">Final Inspection Scheduler Simulation (FI02 SOP &amp; Training Videos)</h2>' +
-            '</div>' +
-            '<p style="margin:4px 0 0; font-size:12.5px; color:var(--text-secondary);">Practice auditing iPermit Pro boxes, Airtable guidelines, 4 mandatory call probing questions, special escalations, and bottom-up documentation.</p>' +
-          '</div>' +
-          '<div style="display:flex; gap:8px; align-items:center;">' +
-            '<span class="status-pill status-billable tabular">Completed: ' + myCompletedCount + ' / ' + SCENARIOS.length + ' · Avg ' + myAvgScore + '%</span>' +
-            '<button type="button" class="btn btn-secondary btn-sm" data-action="fi-sim-toggle-ref">' + (simUi.referenceOpen ? 'Hide SOP Guide' : '📖 Open FI02 SOP Cheatsheet') + '</button>' +
+      '<div class="card" style="margin-bottom:14px;">' +
+        '<div class="card-header">' +
+          '<h3 class="card-title">FI02 – Final Inspections &amp; Team Onboarding (Polished SOP v' + esc(sop.version) + ')</h3>' +
+          '<input id="fi2-sop-search" data-fi2-global="sopSearch" class="input" style="max-width:260px;" type="search" placeholder="Filter SOP rules, emails, cities..." value="' + esc(uiState.sopSearch) + '" />' +
+        '</div>' +
+        '<div class="fi2-flow-diagram">' +
+          '<div class="field-label" style="margin-bottom:6px;">B10 Master Process Flow (State Machine)</div>' +
+          '<div class="fi2-flow-pills">' +
+            ['Start -> Find Job', 'Review Record', 'Visual Audit', 'Airtable Guides', 'Readiness Gate (Hold if Red/OG/Ladder)', 'Special Case Gate', 'Schedule City', 'Confirm', 'Upload Proof First', 'Update iPermit Pro', 'Assign Job', 'Text Confirmation Last'].map(function (n, idx) {
+              return '<span class="fi2-flow-chip">' + (idx + 1) + '. ' + esc(n) + '</span>';
+            }).join('<span class="fi2-flow-arrow">→</span>') +
           '</div>' +
         '</div>' +
       '</div>' +
 
-      refGuideHtml +
+      '<div class="grid-2" style="gap:14px;">' +
+        '<div class="card">' +
+          '<div class="card-header"><h3 class="card-title">Sec 1 &amp; 2 · Roles, Contacts &amp; Tools</h3></div>' +
+          '<div class="table-wrap"><table><thead><tr><th>Function</th><th>Contact</th></tr></thead><tbody>' +
+            (sop.rolesAndContacts || []).filter(function (r) { return matchQ(r.fn + ' ' + r.contact); }).map(function (r) {
+              return '<tr><td><strong>' + esc(r.fn) + '</strong></td><td><code>' + esc(r.contact) + '</code></td></tr>';
+            }).join('') +
+          '</tbody></table></div>' +
+          '<div class="field-label" style="margin:12px 0 6px;">Sec 4 · Inspection Types &amp; HERS Exemptions</div>' +
+          (sop.inspectionTypes || []).filter(function (t) { return matchQ(t.trade + ' ' + t.scope + ' ' + t.rules); }).map(function (t) {
+            return '<div style="padding:7px 9px; border:1px solid var(--border); border-radius:7px; margin-bottom:6px; font-size:12px;">' +
+              '<strong>' + esc(t.trade) + '</strong> (' + esc(t.scope) + ')<div style="color:var(--text-secondary); margin-top:2px;">' + esc(t.rules) + '</div></div>';
+          }).join('') +
+        '</div>' +
 
-      '<div class="chat-layout">' +
-        '<aside class="card chat-sidebar">' +
-          '<div class="field-label" style="margin-bottom:6px;">8 Training Scenarios</div>' +
-          '<div style="display:flex; flex-direction:column; gap:5px;">' + scenButtonsHtml + '</div>' +
+        '<div class="card">' +
+          '<div class="card-header"><h3 class="card-title">Sec 5 · 13-Step Scheduling Workflow</h3></div>' +
+          '<div style="display:flex; flex-direction:column; gap:5px; font-size:12px;">' +
+            (sop.masterSequence || []).filter(function (m) { return matchQ(m.name + ' ' + m.detail); }).map(function (m) {
+              return '<div style="padding:6px 9px; border:1px solid var(--border); border-radius:7px;"><strong>' + m.step + '. ' + esc(m.name) + ':</strong> ' + esc(m.detail) + '</div>';
+            }).join('') +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="card" style="margin-top:14px;">' +
+        '<div class="card-header"><h3 class="card-title">Sec 7 · Special Cases &amp; Reassignment Routing Table</h3></div>' +
+        '<div class="table-wrap"><table><thead><tr><th>Situation</th><th>Required Action</th><th>Owner</th></tr></thead><tbody>' +
+          (sop.specialCases || []).filter(function (c) { return matchQ(c.situation + ' ' + c.action + ' ' + c.owner); }).map(function (c) {
+            return '<tr><td><strong>' + esc(c.situation) + '</strong></td><td>' + esc(c.action) + '</td><td><strong>' + esc(c.owner) + '</strong></td></tr>';
+          }).join('') +
+        '</tbody></table></div>' +
+        '<div class="fi2-warn-bar" style="margin-top:10px;"><strong>Sec 7.3 Mailing Rule:</strong> ' + esc(sop.mailingInternalRule) + '</div>' +
+      '</div>' +
+
+      '<div class="grid-2" style="gap:14px; margin-top:14px;">' +
+        '<div class="card">' +
+          '<div class="card-header"><h3 class="card-title">Sec 8 &amp; 9 · Channels &amp; Close-Out Standard</h3></div>' +
+          '<ul style="margin:0; padding-left:18px; font-size:12px; line-height:1.55;">' +
+            (sop.channels || []).map(function (c) { return '<li><strong>' + esc(c.channel) + ':</strong> ' + esc(c.rules) + '</li>'; }).join('') +
+          '</ul>' +
+          '<div class="field-label" style="margin:10px 0 4px;">Bottom-Up Close-Out Order</div>' +
+          '<ul style="margin:0; padding-left:18px; font-size:12px; line-height:1.5;">' +
+            (sop.closeoutChecklist || []).map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') +
+          '</ul>' +
+        '</div>' +
+
+        '<div class="card">' +
+          '<div class="card-header"><h3 class="card-title">Sec 10–12 · Etiquette, Troubleshooting &amp; Templates</h3></div>' +
+          '<ul style="margin:0 0 8px; padding-left:18px; font-size:12px; line-height:1.5;">' +
+            (sop.etiquetteRules || []).map(function (e) { return '<li>' + esc(e) + '</li>'; }).join('') +
+          '</ul>' +
+          '<ul style="margin:0 0 8px; padding-left:18px; font-size:12px; line-height:1.5; color:var(--text-secondary);">' +
+            (sop.troubleshooting || []).map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') +
+          '</ul>' +
+          '<pre style="margin:0; padding:8px 10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:7px; font-size:11.5px; white-space:pre-wrap;">' + esc(sop.templates ? sop.templates.voicemailScript : '') + '</pre>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function renderDashboardTab(state) {
+    var list = getScenarios();
+    var emp = Solari.Store.getActiveEmployee();
+    var attempts = (state.simAttempts || []).filter(function (a) {
+      return a.employeeId === emp.id || (Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp());
+    });
+    var bestByScen = {};
+    attempts.forEach(function (a) {
+      if (a.employeeId === emp.id) {
+        if (!bestByScen[a.scenarioId] || a.score > bestByScen[a.scenarioId].score) {
+          bestByScen[a.scenarioId] = a;
+        }
+      }
+    });
+
+    return '' +
+      '<div class="card" style="margin-bottom:14px;">' +
+        '<div class="card-header">' +
+          '<h3 class="card-title">B7 · All 10 Starter Training Scenarios (Fictional Data)</h3>' +
+          '<span class="status-pill status-billable tabular">Pass threshold: 80%+ &amp; 0 Critical Violations</span>' +
+        '</div>' +
+        '<div class="table-wrap"><table><thead><tr><th>Code</th><th>Scenario</th><th>City / Channel</th><th>Difficulty</th><th>Outcome</th><th>Your Best</th><th>Action</th></tr></thead><tbody>' +
+          list.map(function (sc) {
+            var b = bestByScen[sc.id];
+            return '<tr>' +
+              '<td><strong>' + esc(sc.code) + '</strong></td>' +
+              '<td><div><strong>' + esc(sc.title) + '</strong></div><div style="font-size:11.5px; color:var(--text-muted);">' + esc(sc.job.contractor) + ' · ' + esc(sc.job.inspectionType) + '</div></td>' +
+              '<td>' + esc(sc.job.city) + '<div style="font-size:11px; color:var(--text-muted);">' + esc(formatChannelLabel(sc.expectedChannel)) + '</div></td>' +
+              '<td><span class="status-pill status-out">L' + sc.difficulty + '</span></td>' +
+              '<td><code>' + esc(sc.expectedOutcome) + '</code></td>' +
+              '<td class="tabular">' + (b ? ('<span class="status-pill ' + (b.passed ? 'status-in' : 'status-break') + '">' + b.score + '%' + (b.criticalCount ? ' · CRIT' : '') + '</span>') : '—') + '</td>' +
+              '<td><button type="button" class="btn btn-primary btn-xs" data-action="fi2-launch-scen" data-scen-id="' + esc(sc.id) + '">Launch</button></td>' +
+            '</tr>';
+          }).join('') +
+        '</tbody></table></div>' +
+      '</div>' +
+
+      '<div class="card">' +
+        '<div class="card-header">' +
+          '<h3 class="card-title">Trainer Console · Simulation Scorecards (' + attempts.length + ')</h3>' +
+          '<div style="display:flex; gap:8px;">' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-action="fi2-export-csv">Export CSV</button>' +
+            (Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp()
+              ? '<button type="button" class="btn-ghost btn-sm danger-text" data-action="fi2-clear-attempts">Reset Attempts</button>'
+              : '') +
+          '</div>' +
+        '</div>' +
+        '<div class="table-wrap"><table><thead><tr><th>Trainee</th><th>Scenario</th><th>Mode</th><th>Score</th><th>Critical Flags</th><th>Status</th><th>Completed</th></tr></thead><tbody>' +
+          (attempts.slice(0, 25).map(function (a) {
+            return '<tr>' +
+              '<td><strong>' + esc(a.employeeName) + '</strong></td>' +
+              '<td>' + esc(a.scenarioCode) + ' · ' + esc(a.scenarioTitle) + '</td>' +
+              '<td>' + esc(String(a.mode || 'guided').toUpperCase()) + '</td>' +
+              '<td class="tabular"><strong>' + a.score + '%</strong></td>' +
+              '<td class="tabular">' + (a.criticalCount > 0 ? '<span class="status-pill status-out">' + a.criticalCount + ' CRITICAL</span>' : '0') + '</td>' +
+              '<td><span class="status-pill ' + (a.passed ? 'status-in' : 'status-break') + '">' + (a.passed ? 'Passed' : 'Needs Coaching') + '</span></td>' +
+              '<td class="tabular">' + esc(Solari.Time.formatTimeInZone(a.at, state.selectedTimezone, false)) + '</td>' +
+            '</tr>';
+          }).join('') || '<tr><td colspan="7" class="empty-state">No simulations graded yet. Complete any scenario in the Simulation Workspace!</td></tr>') +
+        '</tbody></table></div>' +
+      '</div>';
+  }
+
+  function renderResultsTab() {
+    var scen = getSelectedScenario();
+    var r = uiState.lastResult;
+    if (!r && scen) {
+      r = getEngine().evaluateSession(scen, getSession(scen.id), uiState.mode);
+    }
+    if (!r) {
+      return '<div class="card"><p class="empty-state">Select a scenario and submit to view rule-by-rule feedback.</p></div>';
+    }
+    var scenMatch = getScenarios().find(function (s) { return s.id === r.scenarioId; }) || scen;
+
+    return '' +
+      '<div class="card" style="margin-bottom:14px; border:2px solid ' + (r.passed ? 'var(--emerald-border)' : 'var(--amber-border)') + '; background:' + (r.passed ? 'var(--emerald-soft)' : 'rgba(245, 158, 11, 0.08)') + ';">' +
+        '<div class="card-header">' +
+          '<div>' +
+            '<h3 class="card-title">' + (r.passed ? '✅ Simulation Passed' : '⚠ Needs Coaching') + ' · ' + esc(r.scenarioCode) + ' (' + r.score + '%)</h3>' +
+            '<div style="font-size:12px; color:var(--text-secondary);">Mode: ' + esc(String(r.mode || 'guided').toUpperCase()) + ' · Passed Rules: ' + r.passedCount + ' / ' + r.totalApplicable + ' · Critical Violations: ' + r.criticalCount + '</div>' +
+          '</div>' +
+          '<div style="display:flex; gap:8px;">' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-action="fi2-reset-scen">Retry Scenario</button>' +
+            '<button type="button" class="btn btn-primary btn-sm" data-action="fi2-tab" data-tab="workspace">Back to Workspace</button>' +
+          '</div>' +
+        '</div>' +
+        (r.criticalCount > 0
+          ? '<div class="fi2-crit-banner">Critical SOP Rule Violation (' + esc((r.criticalRules || []).join(', ')) + '): Scenario automatically flagged as <strong>Needs Coaching</strong> regardless of score (FI02 B6 rule).</div>'
+          : '') +
+      '</div>' +
+
+      '<div class="grid-2" style="gap:14px;">' +
+        '<div class="card">' +
+          '<div class="card-header"><h3 class="card-title">B6 Rule Engine Review (R01–R27)</h3></div>' +
+          '<div style="display:flex; flex-direction:column; gap:7px;">' +
+            (r.ruleResults || []).map(function (rr) {
+              return '<div style="padding:8px 10px; border-radius:8px; border:1px solid ' + (rr.ok ? 'var(--emerald-border)' : 'var(--rose-border)') + '; background:' + (rr.ok ? 'rgba(16,185,129,0.06)' : 'rgba(239,68,68,0.06)') + '; font-size:12px;">' +
+                '<div style="display:flex; justify-content:space-between; gap:8px;">' +
+                  '<strong>' + (rr.ok ? '✓ ' : '✗ ') + esc(rr.id) + ' · ' + esc(rr.label) + (rr.critical ? ' [CRITICAL]' : '') + '</strong>' +
+                  '<span class="tabular" style="font-weight:700; color:' + (rr.deduction ? '#b91c1c' : '#065f46') + ';">' + (rr.deduction ? ('-' + rr.deduction + ' pts') : '+0') + '</span>' +
+                '</div>' +
+                '<div style="margin-top:3px; color:var(--text-secondary);">' + esc(rr.feedback) + '</div>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+        '</div>' +
+
+        '<div class="card">' +
+          '<div class="card-header"><h3 class="card-title">Official FI02 v1.3 Debrief (' + esc(r.scenarioCode) + ')</h3></div>' +
+          '<ul style="margin:0; padding-left:18px; font-size:12.5px; line-height:1.6;">' +
+            ((scenMatch && scenMatch.coaching) || []).map(function (tip) { return '<li>' + esc(tip) + '</li>'; }).join('') +
+          '</ul>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function renderIvrKeypad(sess, scen) {
+    var keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
+    return '' +
+      '<div class="fi2-subbox">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">' +
+          '<div><strong>Torrance Automated Phone Keypad (IVR)</strong><div style="font-size:11.5px; color:var(--text-muted);">Dial 310-618-5901 -> enter Permit # (' + esc(scen.job.permitNumber) + ') + # -> code 390</div></div>' +
+          '<select class="select" style="max-width:170px;" data-fi2-field="ivrCallWindow">' +
+            '<option value="morning"' + (sess.ivrCallWindow === 'morning' ? ' selected' : '') + '>AM Morning Call + Pre-2PM Reset Check</option>' +
+            '<option value="late-only"' + (sess.ivrCallWindow === 'late-only' ? ' selected' : '') + '>Single Late Afternoon Call Only</option>' +
+          '</select>' +
+        '</div>' +
+        '<div class="fi2-ivr-display">' + esc(sess.ivrDigitsEntered || 'Dial digits using keypad below...') + '</div>' +
+        '<div class="fi2-ivr-grid">' +
+          keys.map(function (k) {
+            return '<button type="button" class="btn btn-secondary btn-sm fi2-ivr-key" data-action="fi2-ivr-key" data-digit="' + esc(k) + '">' + esc(k) + '</button>';
+          }).join('') +
+        '</div>' +
+        '<div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="fi2-ivr-fill-permit">Auto-Enter Permit # + #</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="fi2-ivr-clear">Clear</button>' +
+          '<button type="button" class="btn btn-primary btn-xs" data-action="fi2-channel-submit">Submit IVR Booking</button>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function renderChannelSimulator(scen, sess) {
+    var ch = sess.channelUsed || 'portal';
+    var tabs = [
+      { id: 'portal', label: 'Portal' },
+      { id: 'email', label: 'Email' },
+      { id: 'voicemail', label: 'Voicemail' },
+      { id: 'requestForm', label: 'Request Form' },
+      { id: 'automatedPhone', label: 'IVR Keypad' },
+      { id: 'textLine', label: 'HCD / Textline' }
+    ];
+
+    var bodyHtml = '';
+    if (ch === 'portal') {
+      bodyHtml = '<div class="fi2-subbox">' +
+        '<div style="font-size:12px; margin-bottom:8px;">Submit directly through city portal (<code>' + esc(scen.cityGuide.portalUrl || 'https://portal.city.example.com') + '</code>) for instant confirmation.</div>' +
+        '<div class="grid-2">' +
+          '<input class="input" type="text" data-fi2-field="confirmationNumber" placeholder="Portal Confirmation # (e.g. CONF-' + esc(scen.job.jobNumber.slice(-4)) + ')" value="' + esc(sess.confirmationNumber) + '" />' +
+          '<input class="input" type="date" data-fi2-field="scheduledStartDate" value="' + esc(sess.scheduledStartDate) + '" />' +
+        '</div>' +
+        '<div style="display:flex; gap:8px; margin-top:8px;">' +
+          '<button type="button" class="btn btn-primary btn-xs" data-action="fi2-channel-submit">Submit &amp; Capture Instant Confirmation</button>' +
+          (sess.channelConfirmed ? '<span class="status-pill status-in">✓ Confirmed</span>' : '') +
+        '</div>' +
+      '</div>';
+    } else if (ch === 'email') {
+      bodyHtml = '<div class="fi2-subbox">' +
+        '<div style="font-size:12px; margin-bottom:8px;">Rule R17: Email requests are <strong>NOT scheduled</strong> until the city replies with confirmation!</div>' +
+        '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="fi2-channel-submit">1. Send City Email Request</button>' +
+          '<button type="button" class="btn btn-primary btn-xs" data-action="fi2-channel-confirm"' + (sess.channelSubmitted ? '' : ' disabled') + '>2. Receive Simulated City Confirmation</button>' +
+          (sess.channelConfirmed ? '<span class="status-pill status-in">✓ City Reply Received</span>' : '<span class="status-pill status-break">Awaiting City Reply</span>') +
+        '</div>' +
+      '</div>';
+    } else if (ch === 'voicemail') {
+      bodyHtml = '<div class="fi2-subbox">' +
+        '<div style="font-size:12px; margin-bottom:6px;">Rule R15: Schedule &gt;=24h ahead, include gate code (<code>' + esc(scen.job.gateCode) + '</code>), and repeat BOTH Permit # (<code>' + esc(scen.job.permitNumber) + '</code>) and Address TWICE.</div>' +
+        '<div style="display:flex; gap:8px; margin-bottom:6px; align-items:center;">' +
+          '<label class="form-label" style="margin:0;">Hours Ahead:</label>' +
+          '<input class="input" style="max-width:90px;" type="number" data-fi2-field="voicemailHoursAhead" value="' + esc(sess.voicemailHoursAhead) + '" />' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="fi2-insert-vm-template">Load FI02 Voicemail Script</button>' +
+        '</div>' +
+        '<textarea class="textarea" rows="3" data-fi2-field="voicemailScript" placeholder="Record/type voicemail script...">' + esc(sess.voicemailScript) + '</textarea>' +
+        '<div style="margin-top:8px; display:flex; gap:8px; align-items:center;">' +
+          '<button type="button" class="btn btn-primary btn-xs" data-action="fi2-channel-submit">Leave Voicemail &amp; Save RingCentral Log</button>' +
+          (sess.channelSubmitted ? '<span class="status-pill status-in">✓ Voicemail Logged</span>' : '') +
+        '</div>' +
+      '</div>';
+    } else if (ch === 'requestForm') {
+      bodyHtml = '<div class="fi2-subbox">' +
+        '<div style="font-size:12px; margin-bottom:8px;">Rule R16: Check portal for outstanding fees first and keep date within 7-day advance limit.</div>' +
+        '<label class="checkbox-pill"><input type="checkbox" data-fi2-field="requestFormFeesChecked"' + (sess.requestFormFeesChecked ? ' checked' : '') + ' /><span>Verified zero outstanding permit fees in portal</span></label>' +
+        '<div style="display:flex; gap:8px; align-items:center; margin-top:8px;">' +
+          '<label class="form-label" style="margin:0;">Days Ahead (max 7):</label>' +
+          '<input class="input" style="max-width:90px;" type="number" data-fi2-field="requestFormDaysAhead" value="' + esc(sess.requestFormDaysAhead) + '" />' +
+          '<button type="button" class="btn btn-primary btn-xs" data-action="fi2-channel-submit">Submit City Request Form</button>' +
+        '</div>' +
+      '</div>';
+    } else if (ch === 'automatedPhone') {
+      bodyHtml = renderIvrKeypad(sess, scen);
+    } else {
+      bodyHtml = '<div class="fi2-subbox">' +
+        '<div style="font-size:12px; margin-bottom:8px;">Direct Inspector / Textline / Live Rep Channel (' + esc(scen.cityGuide.phone || 'Direct Line') + '). Remember Rule R09 for HCD mobile homes: NEVER say "iPermit"!</div>' +
+        '<button type="button" class="btn btn-primary btn-xs" data-action="fi2-channel-submit">Log Inspector Text / Live Confirmation</button>' +
+        (sess.channelConfirmed ? ' <span class="status-pill status-in">✓ Inspector Confirmed</span>' : '') +
+      '</div>';
+    }
+
+    return '' +
+      '<div class="am-tabs" style="margin-bottom:8px;">' +
+        tabs.map(function (t) {
+          return '<button type="button" class="am-tab' + (ch === t.id ? ' active' : '') + '" data-action="fi2-select-channel" data-channel="' + esc(t.id) + '">' + esc(t.label) + '</button>';
+        }).join('') +
+      '</div>' +
+      bodyHtml;
+  }
+
+  function renderWorkspaceTab(state) {
+    var scenarios = getScenarios();
+    var scen = getSelectedScenario();
+    if (!scen) return '<div class="card">No FI02 scenarios loaded.</div>';
+    var sess = getSession(scen.id);
+    var emp = Solari.Store.getActiveEmployee();
+    var flow = getEngine().getFlowStage(scen, sess);
+    var job = scen.job;
+    var activeJobView = (sess.outOfStateMode && job.outOfStateCompare) ? Object.assign({}, job, job.outOfStateCompare) : job;
+    var cg = sess.outOfStateMode && job.outOfStateCompare
+      ? (getData().CITY_GUIDES.find(function (c) { return c.city === job.outOfStateCompare.city; }) || scen.cityGuide)
+      : scen.cityGuide;
+
+    var attempts = (state.simAttempts || []).filter(function (a) { return a.employeeId === emp.id; });
+    var bestByScen = {};
+    attempts.forEach(function (a) {
+      if (!bestByScen[a.scenarioId] || a.score > bestByScen[a.scenarioId].score) {
+        bestByScen[a.scenarioId] = a;
+      }
+    });
+
+    var filteredScens = scenarios.filter(function (s) {
+      var q = String(uiState.searchQuery || '').trim().toLowerCase();
+      if (!q) return true;
+      return (s.code + ' ' + s.title + ' ' + s.job.jobNumber + ' ' + s.job.address + ' ' + s.job.city).toLowerCase().indexOf(q) !== -1;
+    });
+
+    var cgList = uiState.airtableTab === 'city' ? getData().CITY_GUIDES : getData().CONTRACTOR_GUIDES;
+    var cgFiltered = cgList.filter(function (item) {
+      var af = String(uiState.airtableFilter || '').trim().toLowerCase();
+      if (!af) return true;
+      return JSON.stringify(item).toLowerCase().indexOf(af) !== -1;
+    });
+
+    var probeItems = [
+      { key: 'docs', label: '1. Permit Docs Ready?' },
+      { key: 'ladder', label: '2. Ladder Needed / Provider?' },
+      { key: 'access', label: '3. Gate Code / Pets?' },
+      { key: 'dates', label: '4. Preferred + Backup Dates?' }
+    ];
+
+    var extChecklistDefs = [
+      { key: 'jobSource', label: '(a) Job source noted' },
+      { key: 'schedulingDetails', label: '(b) Scheduling channel & date/conf #' },
+      { key: 'permitStatus', label: '(c) Permit & HERS/OG status' },
+      { key: 'ladderNeeds', label: '(d) Ladder needs / provider' },
+      { key: 'gateCode', label: '(e) Gate code / pet instructions' },
+      { key: 'textConfirmation', label: '(f) Homeowner text confirmation noted' }
+    ];
+
+    var guidedHtml = uiState.mode === 'guided'
+      ? '<div class="grid-2" style="gap:12px;">' +
+          '<div class="card" id="fi-suggested-script" style="display:flex; flex-direction:column; gap:8px;">' +
+            '<div class="card-header" style="margin-bottom:2px;">' +
+              '<h3 class="card-title">📝 Suggested Agent Script</h3>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="fi2-copy-script">Copy Script</button>' +
+            '</div>' +
+            '<div class="am-tabs" style="margin-bottom:0;">' +
+              [
+                { id: 'opening', label: 'Opening' },
+                { id: 'ladder', label: '4 Probes' },
+                { id: 'booking', label: 'Routing' },
+                { id: 'notes', label: 'Close-Out' }
+              ].map(function (t) {
+                return '<button type="button" class="am-tab' + (uiState.scriptTab === t.id ? ' active' : '') + '" data-action="fi2-script-tab" data-tab="' + t.id + '">' + t.label + '</button>';
+              }).join('') +
+            '</div>' +
+            '<pre id="fi-script-body" style="margin:0; padding:9px 11px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px; font-family:inherit; font-size:11.5px; white-space:pre-wrap; line-height:1.45; max-height:185px; overflow-y:auto;">' + esc(getSuggestedScript(scen, uiState.scriptTab)) + '</pre>' +
+          '</div>' +
+
+          '<div class="card" id="fi-ai-bot-panel" style="display:flex; flex-direction:column; gap:8px;">' +
+            '<div class="card-header" style="margin-bottom:2px;">' +
+              '<h3 class="card-title">🤖 FI02 AI Coach Bot</h3>' +
+              '<button type="button" class="btn-ghost btn-xs" data-action="fi2-bot-clear">Clear</button>' +
+            '</div>' +
+            '<div style="display:flex; flex-wrap:wrap; gap:4px;">' +
+              ['Suggest next line', 'Check city & contractor rules', 'Explain Bottom-Up order', 'Ladder & access rules'].map(function (pr) {
+                return '<button type="button" class="btn btn-secondary btn-xs" data-action="fi2-bot-quick" data-prompt="' + esc(pr) + '">' + esc(pr) + '</button>';
+              }).join('') +
+            '</div>' +
+            '<div id="fi-bot-thread" style="display:flex; flex-direction:column; gap:5px; max-height:130px; overflow-y:auto; padding:7px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px;">' +
+              (uiState.botMessages[scen.id] || [
+                { role: 'bot', text: 'Guided Mode active for ' + scen.code + ' (' + job.city + '). Ask about rules, scripts, or close-out order.' }
+              ]).map(function (m) {
+                return '<div style="align-self:' + (m.role === 'user' ? 'flex-end' : 'flex-start') + '; max-width:92%; padding:5px 8px; border-radius:7px; font-size:11.5px; white-space:pre-line; background:' + (m.role === 'user' ? 'var(--primary-soft)' : '#fff') + '; border:1px solid var(--border);">' +
+                  '<strong>' + (m.role === 'user' ? 'You' : 'Coach') + ':</strong> ' + esc(m.text) +
+                '</div>';
+              }).join('') +
+            '</div>' +
+            '<form id="form-fi2-bot" style="display:flex; gap:6px; margin-top:auto;">' +
+              '<input id="fi-bot-input" class="input" type="text" placeholder="Ask FI02 AI Coach..." />' +
+              '<button type="submit" class="btn btn-primary btn-xs">Ask</button>' +
+            '</form>' +
+          '</div>' +
+        '</div>'
+      : '<div class="fi2-warn-bar"><strong>Exam Mode Active:</strong> Script hints and AI Coach are hidden. Complete every workflow step and submit to score against Rules R01–R27.</div>';
+
+    return '' +
+      '<div class="chat-layout fi2-layout">' +
+        '<aside class="card chat-sidebar" style="gap:12px;">' +
+          '<div>' +
+            '<div class="field-label" style="margin-bottom:5px;">10 Scenarios (Search Job # / Address)</div>' +
+            '<input class="input" style="margin-bottom:6px;" type="search" data-fi2-global="searchQuery" placeholder="Filter # or city..." value="' + esc(uiState.searchQuery) + '" />' +
+            '<div style="display:flex; flex-direction:column; gap:4px; max-height:290px; overflow-y:auto;">' +
+              filteredScens.map(function (s) {
+                var act = s.id === scen.id ? ' active' : '';
+                var b = bestByScen[s.id];
+                var pill = b
+                  ? '<span class="status-pill ' + (b.passed ? 'status-in' : 'status-break') + '" style="font-size:10px; padding:1px 6px; margin-left:auto;">' + b.score + '%</span>'
+                  : '<span class="status-pill status-out" style="font-size:10px; padding:1px 6px; margin-left:auto;">L' + s.difficulty + '</span>';
+                return '<button type="button" class="chat-channel-btn' + act + '" data-action="fi2-select-scen" data-scen-id="' + esc(s.id) + '">' +
+                  '<span style="display:flex; flex-direction:column; text-align:left; flex:1; min-width:0;">' +
+                    '<strong style="font-size:11.5px;">' + esc(s.code) + '</strong>' +
+                    '<span style="font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + esc(s.title) + '</span>' +
+                  '</span>' + pill +
+                '</button>';
+              }).join('') +
+            '</div>' +
+          '</div>' +
+
+          '<div style="border-top:1px solid var(--border); padding-top:10px;">' +
+            '<div class="field-label" style="margin-bottom:6px;">B10 Process Flow State Machine</div>' +
+            '<div style="display:flex; flex-direction:column; gap:4px;">' +
+              flow.stages.map(function (st) {
+                return '<div class="fi2-step-item' + (st.done ? ' done' : (st.current ? ' current' : '')) + '">' +
+                  '<span>' + (st.done ? '✓' : (st.current ? '▶' : '○')) + '</span>' +
+                  '<span>' + esc(st.label) + '</span>' +
+                '</div>';
+              }).join('') +
+            '</div>' +
+          '</div>' +
         '</aside>' +
 
-        '<section style="display:flex; flex-direction:column; gap:16px;">' +
-          resultBannerHtml +
+        '<section style="display:flex; flex-direction:column; gap:14px; min-width:0;">' +
+          guidedHtml +
 
           '<div class="card">' +
             '<div class="card-header">' +
               '<div>' +
-                '<h3 class="card-title">Mock iPermit Pro Record · Job #' + esc(scen.jobNumber) + '</h3>' +
-                '<div style="font-size:12px; color:var(--text-muted);">Permit # <strong>' + esc(scen.permitNumber) + '</strong> · ' + esc(scen.permitType) + ' · ' + esc(scen.trade) + '</div>' +
+                '<h3 class="card-title">Screen 3 · Mock iPermit Pro · Job #' + esc(activeJobView.jobNumber) + '</h3>' +
+                '<div style="font-size:12px; color:var(--text-muted);">Permit <strong>' + esc(activeJobView.permitNumber) + '</strong> · ' + esc(job.permitType) + ' · ' + esc(job.inspectionType) + '</div>' +
               '</div>' +
-              '<span class="status-pill status-billable">' + esc(scen.code) + '</span>' +
-            '</div>' +
-            '<div class="grid-4" style="margin-bottom:12px;">' +
-              statusBoxHtml('Permit Box', scen.boxes.permit) +
-              statusBoxHtml('HERS Box', scen.boxes.hers) +
-              statusBoxHtml('Inspection Box', scen.boxes.inspection) +
-              statusBoxHtml('Mailed / Docs', scen.boxes.mailed) +
-            '</div>' +
-            '<div class="grid-2" style="gap:12px;">' +
-              '<div style="padding:10px; border:1px solid var(--border); border-radius:8px; font-size:12.5px;">' +
-                '<div class="field-label">Homeowner &amp; Job Details</div>' +
-                '<div><strong>Homeowner:</strong> ' + esc(scen.homeowner) + ' · ' + esc(scen.phone) + '</div>' +
-                '<div><strong>Address:</strong> ' + esc(scen.address) + '</div>' +
-                '<div><strong>Contractor:</strong> ' + esc(scen.contractor) + '</div>' +
-                '<div style="margin-top:6px; color:var(--text-secondary);"><strong>Internal Notes:</strong> ' + esc(scen.historicalNotes) + '</div>' +
+              '<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">' +
+                (job.outOfStateCompare
+                  ? '<button type="button" class="btn btn-secondary btn-xs" data-action="fi2-toggle-oos">' + (sess.outOfStateMode ? 'Switch to CA (San Jose)' : 'Test Out-of-State (Mesa, AZ)') + '</button>'
+                  : '') +
+                '<button type="button" class="btn ' + (sess.assignedTo ? 'btn-emerald' : 'btn-secondary') + ' btn-xs" data-action="fi2-assign-self">' + (sess.assignedTo ? ('✓ Assigned: ' + esc(sess.assignedTo)) : 'Assign Job to Me (R02)') + '</button>' +
               '</div>' +
-              '<div style="padding:10px; border:1px solid var(--border); border-radius:8px; background:var(--surface-subtle); font-size:12.5px;">' +
-                '<div class="field-label">Airtable Codebook Lookup (' + esc(scen.city) + ')</div>' +
-                '<div><strong>City / County Guideline:</strong> ' + esc(scen.cityRules) + '</div>' +
-                '<div style="margin-top:6px;"><strong>Contractor Guideline:</strong> ' + esc(scen.contractorRules) + '</div>' +
+            '</div>' +
+
+            '<div class="grid-4" style="margin-bottom:10px;">' +
+              statusBoxHtml('Permit Box', job.boxes.permit) +
+              statusBoxHtml('HERS Box', job.boxes.hers) +
+              statusBoxHtml('Inspection Box', job.boxes.inspection) +
+              statusBoxHtml('Mailed / Docs', job.boxes.mailed) +
+            '</div>' +
+
+            '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">' +
+              '<button type="button" class="btn ' + (sess.jotformVerified ? 'btn-emerald' : 'btn-secondary') + ' btn-xs" data-action="fi2-verify-jotform">' + (sess.jotformVerified ? '✓ Jotform Match Verified (R01)' : '1. Verify Jotform Name/Phone Match (R01)') + '</button>' +
+              '<button type="button" class="btn ' + (sess.statusAudited ? 'btn-emerald' : 'btn-secondary') + ' btn-xs" data-action="fi2-audit-boxes">' + (sess.statusAudited ? '✓ 4 Status Boxes Audited (R03)' : '2. Audit Status Boxes (R03)') + '</button>' +
+              '<button type="button" class="btn ' + (sess.notesOpened ? 'btn-emerald' : 'btn-secondary') + ' btn-xs" data-action="fi2-open-notes">' + (sess.notesOpened ? '✓ Historical Notes Opened (R05)' : '3. Open Internal/External Notes (R05)') + '</button>' +
+            '</div>' +
+
+            '<div class="grid-2" style="gap:10px;">' +
+              '<div class="fi2-subbox">' +
+                '<div class="field-label">Homeowner &amp; Jotform Comparison</div>' +
+                '<div><strong>Homeowner:</strong> ' + esc(job.homeowner.name) + ' · ' + esc(job.homeowner.phone) + '</div>' +
+                '<div><strong>Jotform Record:</strong> ' + esc(job.jotformMatch.name) + ' · ' + esc(job.jotformMatch.phone) + '</div>' +
+                '<div><strong>Address:</strong> ' + esc(activeJobView.address) + '</div>' +
+                '<div><strong>Contractor:</strong> ' + esc(activeJobView.contractor) + '</div>' +
+                (sess.notesOpened
+                  ? '<div style="margin-top:6px; padding:6px 8px; background:rgba(255,255,255,0.85); border-radius:6px; font-size:11.5px;"><strong>Historical Notes:</strong><br/>' +
+                      esc(job.notes.internal.concat(job.notes.external).join(' | ')) +
+                    '</div>'
+                  : '<div style="margin-top:6px; font-size:11.5px; color:var(--text-muted);">Click "Open Internal/External Notes (R05)" above to inspect gate codes &amp; notes.</div>') +
+              '</div>' +
+
+              '<div class="fi2-subbox">' +
+                '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px;">' +
+                  '<div class="field-label" style="margin:0;">Screen 4 · Mock Airtable Codebook (R04)</div>' +
+                  '<div class="am-tabs" style="margin:0;">' +
+                    '<button type="button" class="am-tab' + (uiState.airtableTab === 'city' ? ' active' : '') + '" data-action="fi2-airtable-tab" data-tab="city">City Guide' + (sess.airtableCityOpened ? ' ✓' : '') + '</button>' +
+                    '<button type="button" class="am-tab' + (uiState.airtableTab === 'contractor' ? ' active' : '') + '" data-action="fi2-airtable-tab" data-tab="contractor">Contractor' + (sess.airtableContractorOpened ? ' ✓' : '') + '</button>' +
+                  '</div>' +
+                '</div>' +
+                (uiState.airtableTab === 'city'
+                  ? '<div><strong>' + esc(cg.city) + '</strong> (' + esc(formatChannelLabel(cg.channel)) + ')<div style="font-size:11.5px; margin-top:4px;"><strong>Timeframe:</strong> ' + esc(cg.timeframeInstructions) + '</div><div style="font-size:11.5px; margin-top:4px;"><strong>Notes:</strong> ' + esc(cg.notes || cg.ladderRule) + '</div></div>'
+                  : '<div><strong>' + esc(scen.contractorGuide.contractor) + '</strong><div style="font-size:11.5px; margin-top:4px;">' + esc(scen.contractorGuide.rule) + '</div></div>') +
+                '<details style="margin-top:8px;"><summary style="font-size:11px; cursor:pointer; color:var(--primary);">Browse All Codebook Entries (' + cgFiltered.length + ')</summary>' +
+                  '<input class="input" style="margin:5px 0;" type="search" data-fi2-global="airtableFilter" placeholder="Search city or contractor..." value="' + esc(uiState.airtableFilter) + '" />' +
+                  '<div style="max-height:110px; overflow-y:auto; font-size:11px; display:flex; flex-direction:column; gap:4px;">' +
+                    cgFiltered.map(function (it) {
+                      return '<div style="padding:4px 6px; border:1px solid var(--border); border-radius:5px;"><strong>' + esc(it.city || it.contractor) + ':</strong> ' + esc(it.timeframeInstructions || it.rule) + '</div>';
+                    }).join('') +
+                  '</div>' +
+                '</details>' +
               '</div>' +
             '</div>' +
           '</div>' +
 
-          '<div class="grid-2" style="gap:12px;">' +
-            '<div class="card" id="fi-suggested-script" style="display:flex; flex-direction:column; gap:10px;">' +
-              '<div class="card-header" style="margin-bottom:4px;">' +
-                '<h3 class="card-title">📝 Suggested Agent Script</h3>' +
-                '<button type="button" class="btn btn-secondary btn-xs" data-action="fi-sim-copy-script">Copy Script</button>' +
-              '</div>' +
-              '<div class="am-tabs" style="margin-bottom:0;">' +
-                [
-                  { id: 'opening', label: 'Opening' },
-                  { id: 'ladder', label: 'Ladder &amp; Access' },
-                  { id: 'booking', label: 'Booking &amp; Rules' },
-                  { id: 'notes', label: 'Call Log &amp; Note' }
-                ].map(function (t) {
-                  return '<button type="button" class="am-tab' + (simUi.scriptTab === t.id ? ' active' : '') + '" data-action="fi-sim-script-tab" data-tab="' + t.id + '">' + t.label + '</button>';
-                }).join('') +
-              '</div>' +
-              '<pre id="fi-script-body" style="margin:0; padding:10px 12px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px; font-family:inherit; font-size:12px; white-space:pre-wrap; line-height:1.45; max-height:210px; overflow-y:auto;">' + esc(getSuggestedScript(scen, simUi.scriptTab)) + '</pre>' +
+          '<div class="card">' +
+            '<div class="card-header">' +
+              '<h3 class="card-title">Screen 6 · Homeowner Call Simulator &amp; Etiquette (R09, R13, R27)</h3>' +
+              '<span class="status-pill ' + ((scen.homeownerPersona && scen.homeownerPersona.tone) === 'irate' ? 'status-out' : 'status-billable') + '">Persona: ' + esc(String((scen.homeownerPersona && scen.homeownerPersona.tone) || 'friendly').toUpperCase()) + '</span>' +
             '</div>' +
-
-            '<div class="card" id="fi-ai-bot-panel" style="display:flex; flex-direction:column; gap:8px;">' +
-              '<div class="card-header" style="margin-bottom:4px;">' +
-                '<h3 class="card-title">🤖 FI02 AI Coach Bot</h3>' +
-                '<button type="button" class="btn-ghost btn-xs" data-action="fi-bot-clear">Clear Chat</button>' +
+            '<div style="font-size:12px; color:var(--text-secondary); margin-bottom:8px;">' + esc((scen.homeownerPersona && scen.homeownerPersona.greetingHint) || '') + '</div>' +
+            '<div class="grid-2" style="gap:8px; margin-bottom:10px;">' +
+              probeItems.map(function (pi) {
+                var asked = Boolean(sess.probesAsked && sess.probesAsked[pi.key]);
+                return '<div style="border:1px solid var(--border); border-radius:8px; padding:8px 10px; background:' + (asked ? 'var(--emerald-soft)' : 'var(--surface-subtle)') + ';">' +
+                  '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">' +
+                    '<strong style="font-size:12px;">' + esc(pi.label) + '</strong>' +
+                    '<button type="button" class="btn ' + (asked ? 'btn-emerald' : 'btn-secondary') + ' btn-xs" data-action="fi2-probe" data-probe-key="' + esc(pi.key) + '">' + (asked ? '✓ Asked' : 'Ask') + '</button>' +
+                  '</div>' +
+                  (asked ? '<div style="margin-top:5px; font-size:11.5px; color:#065f46; background:rgba(255,255,255,0.8); padding:5px 7px; border-radius:5px;">' + esc((scen.homeownerPersona && scen.homeownerPersona.answers && scen.homeownerPersona.answers[pi.key]) || '') + '</div>' : '') +
+                '</div>';
+              }).join('') +
+            '</div>' +
+            '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">' +
+              '<div style="display:flex; align-items:center; gap:6px;">' +
+                '<label class="form-label" style="margin:0;">Caller Identity (R09):</label>' +
+                '<select class="select" style="max-width:250px;" data-fi2-field="callerIdentity">' +
+                  '<option value="ipermit"' + (sess.callerIdentity === 'ipermit' ? ' selected' : '') + '>Identify as iPermit ("Calling from iPermit")</option>' +
+                  '<option value="contractor-behalf"' + (sess.callerIdentity === 'contractor-behalf' ? ' selected' : '') + '>On behalf of Contractor (NEVER say iPermit)</option>' +
+                '</select>' +
               '</div>' +
-              '<div style="display:flex; flex-wrap:wrap; gap:5px;">' +
-                ['Suggest next line', 'Check city & contractor rules', 'Explain Bottom-Up order', 'Ladder & access rules'].map(function (pr) {
-                  return '<button type="button" class="btn btn-secondary btn-xs" data-action="fi-bot-quick" data-prompt="' + esc(pr) + '">' + esc(pr) + '</button>';
-                }).join('') +
-              '</div>' +
-              '<div id="fi-bot-thread" style="display:flex; flex-direction:column; gap:6px; max-height:150px; overflow-y:auto; padding:8px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px;">' +
-                (simUi.botMessages[scen.id] || [
-                  { role: 'bot', text: 'Hi! I\'m your FI02 AI Coach for ' + scen.code + ' (' + scen.city + '). Pick a quick prompt above or ask anything about probing, escalations, or Bottom-Up documentation.' }
-                ]).map(function (m) {
-                  return '<div style="align-self:' + (m.role === 'user' ? 'flex-end' : 'flex-start') + '; max-width:92%; padding:6px 9px; border-radius:8px; font-size:12px; white-space:pre-line; background:' + (m.role === 'user' ? 'var(--primary-soft)' : '#ffffff') + '; border:1px solid var(--border);">' +
-                    '<strong style="font-size:10.5px; color:var(--text-muted);">' + (m.role === 'user' ? 'You' : 'AI Coach') + ':</strong> ' + esc(m.text) +
-                  '</div>';
-                }).join('') +
-              '</div>' +
-              '<form id="form-fi-bot" style="display:flex; gap:6px; margin-top:auto;">' +
-                '<input id="fi-bot-input" class="input" type="text" placeholder="Ask AI Coach about rules, script, or HOLD gates..." />' +
-                '<button type="submit" class="btn btn-primary btn-xs">Ask</button>' +
-              '</form>' +
+              '<label class="checkbox-pill"><input type="checkbox" data-fi2-field="askedThreeDates"' + (sess.askedThreeDates ? ' checked' : '') + ' /><span>Asked for 3 possible dates (HCD)</span></label>' +
+              '<label class="checkbox-pill"><input type="checkbox" data-fi2-field="remindedOgPermit"' + (sess.remindedOgPermit ? ' checked' : '') + ' /><span>Reminded OG permit onsite ($230 fee)</span></label>' +
+              '<label class="checkbox-pill"><input type="checkbox" data-fi2-field="etiquette.askedHoldPermission"' + (sess.etiquette.askedHoldPermission ? ' checked' : '') + ' /><span>Asked permission before hold (R27)</span></label>' +
+              '<label class="checkbox-pill"><input type="checkbox" data-fi2-field="etiquette.empathyGiven"' + (sess.etiquette.empathyGiven ? ' checked' : '') + ' /><span>Delivered empathy statement (R27)</span></label>' +
             '</div>' +
           '</div>' +
 
-          '<form id="form-fi-sim" class="card" style="display:flex; flex-direction:column; gap:14px;">' +
-            '<div class="card-header"><h3 class="card-title">Step 1 · Pre-Audit, Probing Call &amp; Routing Decision</h3></div>' +
-            '<div style="display:flex; flex-direction:column; gap:8px;">' +
-              '<div class="field-label">RingCentral Call Flow · Ask All 4 Required Probing Questions Before Scheduling</div>' +
-              '<div class="grid-2">' + probeButtonsHtml + '</div>' +
-            '</div>' +
-
-            '<div class="grid-3">' +
-              '<div class="form-group"><label class="form-label" for="sim-readiness">System Boxes &amp; Docs Decision</label>' +
-                '<select id="sim-readiness" class="select">' +
-                  '<option value="proceed">Proceed to Schedule / Route Special Protocol</option>' +
-                  '<option value="hold">Place on HOLD / Escalate Issue First</option>' +
+          '<div class="card">' +
+            '<div class="card-header"><h3 class="card-title">Screen 5 · Readiness Gates, Special Routing &amp; Channel Simulator</h3></div>' +
+            '<div class="grid-3" style="gap:10px; margin-bottom:10px;">' +
+              '<div class="form-group"><label class="form-label">Workflow Decision / Outcome</label>' +
+                '<select class="select" data-fi2-field="outcome">' +
+                  '<option value="SCHEDULE"' + (sess.outcome === 'SCHEDULE' ? ' selected' : '') + '>Schedule Inspection w/ City or HCD</option>' +
+                  '<option value="HOLD"' + (sess.outcome === 'HOLD' ? ' selected' : '') + '>Place ON HOLD (HERS / Ladder / Missing OG)</option>' +
+                  '<option value="REASSIGN"' + (sess.outcome === 'REASSIGN' ? ' selected' : '') + '>Special Case Reassign (Sec 7)</option>' +
+                  '<option value="DUPLICATE_REQUEST"' + (sess.outcome === 'DUPLICATE_REQUEST' ? ' selected' : '') + '>Request Duplicate / Expired Recovery (Sec 11)</option>' +
                 '</select>' +
               '</div>' +
-              '<div class="form-group"><label class="form-label" for="sim-protocol">Special Case / Reassignment Protocol</label>' +
-                '<select id="sim-protocol" class="select">' +
-                  '<option value="standard">Standard Final Inspection Scheduling</option>' +
-                  '<option value="hers-hold">Incomplete HERS -> HOLD &amp; Coordinate HERS Dept</option>' +
-                  '<option value="hcd-mobile">Mobile Home / HCD Direct Inspector (3 Dates · Do NOT say iPermit)</option>' +
-                  '<option value="riverside-selfcert">Riverside County -> Contact Robert Magana -> Reassign Mike</option>' +
-                  '<option value="lost-og">Lost OG/OTC -> Inspections Dept Duplicate + CC John Nethercut</option>' +
-                  '<option value="palm-desert-virtual">Palm Desert Virtual -> Forward Photos &amp; Reassign Christian Christobal</option>' +
-                  '<option value="sc-north-reassign">SC North Ladder/Tech -> Reassign to Jess &amp; Jose</option>' +
-                  '<option value="ipermit-ladder-first">iPermit Ladder -> Confirm Robert Magana First (No Date Until Confirmed)</option>' +
+              '<div class="form-group"><label class="form-label">Special Owner Reassignment (R08/R10/R12)</label>' +
+                '<select class="select" data-fi2-field="reassignedTo">' +
+                  '<option value=""' + (!sess.reassignedTo ? ' selected' : '') + '>No Reassignment (Keep in My Queue)</option>' +
+                  '<option value="Mike"' + (sess.reassignedTo === 'Mike' ? ' selected' : '') + '>Mike (Riverside Self-Cert Approved)</option>' +
+                  '<option value="Christian Christobal"' + (sess.reassignedTo === 'Christian Christobal' ? ' selected' : '') + '>Christian Christobal (Palm Desert Virtual)</option>' +
+                  '<option value="Jess and Jose"' + (sess.reassignedTo === 'Jess and Jose' ? ' selected' : '') + '>Jess and Jose (SC North Ladder/Tech)</option>' +
+                  '<option value="Vicki Hidalgo"' + (sess.reassignedTo === 'Vicki Hidalgo' ? ' selected' : '') + '>Vicki Hidalgo (SC Special Plumbing)</option>' +
+                  '<option value="Karen Brown"' + (sess.reassignedTo === 'Karen Brown' ? ' selected' : '') + '>Karen Brown (Out-of-State Electrical)</option>' +
                 '</select>' +
               '</div>' +
-              '<div class="form-group"><label class="form-label" for="sim-identity">Caller Identity Rule</label>' +
-                '<select id="sim-identity" class="select">' +
-                  '<option value="ipermit">Standard: "Thank you for calling iPermit..."</option>' +
-                  '<option value="contractor-behalf">HCD / Inspector Rule: Calling on behalf of Contractor (NEVER say iPermit)</option>' +
+              '<div class="form-group"><label class="form-label">Duplicate / Expired Path (R26)</label>' +
+                '<select class="select" data-fi2-field="duplicatePath">' +
+                  '<option value=""' + (!sess.duplicatePath ? ' selected' : '') + '>N/A</option>' +
+                  '<option value="ca-inspections-dept"' + (sess.duplicatePath === 'ca-inspections-dept' ? ' selected' : '') + '>California: Inspections Dept + CC John Nethercut</option>' +
+                  '<option value="out-of-state-dulce-helio"' + (sess.duplicatePath === 'out-of-state-dulce-helio' ? ' selected' : '') + '>Out-of-State: Submit to Dulce via Helio</option>' +
                 '</select>' +
               '</div>' +
             '</div>' +
 
-            '<div class="grid-2">' +
-              '<div class="form-group"><label class="form-label" for="sim-channel">Scheduling Channel</label>' +
-                '<select id="sim-channel" class="select">' +
-                  '<option value="portal">City / County Online Portal</option>' +
-                  '<option value="email">City Inspection Email Request</option>' +
-                  '<option value="ivr">Automated Phone System (IVR)</option>' +
-                  '<option value="live-phone">Live City Representative / Voicemail</option>' +
-                  '<option value="hcd-direct">HCD Inspector Direct Phone / Text</option>' +
-                  '<option value="hold-reassign">Placed on HOLD / Reassigned to Specialist</option>' +
+            '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">' +
+              '<button type="button" class="btn ' + (sess.contactedRobertMagana ? 'btn-emerald' : 'btn-secondary') + ' btn-xs" data-action="fi2-contact-robert">' + (sess.contactedRobertMagana ? '✓ Emailed Robert Magana (R08/R11)' : 'Contact Robert Magana (Riverside / iPermit Ladder)') + '</button>' +
+              '<button type="button" class="btn ' + (sess.forwardedPhotos ? 'btn-emerald' : 'btn-secondary') + ' btn-xs" data-action="fi2-forward-photos">' + (sess.forwardedPhotos ? '✓ Photos Forwarded (R10)' : 'Forward Install Photos (Palm Desert R10)') + '</button>' +
+              '<label class="checkbox-pill"><input type="checkbox" data-fi2-field="duplicateSubjectHasJobNumber"' + (sess.duplicateSubjectHasJobNumber ? ' checked' : '') + ' /><span>Duplicate email subject starts w/ Job #</span></label>' +
+              '<label class="checkbox-pill"><input type="checkbox" data-fi2-field="duplicateCcJohn"' + (sess.duplicateCcJohn ? ' checked' : '') + ' /><span>CC John Nethercut</span></label>' +
+              '<label class="checkbox-pill"><input type="checkbox" data-fi2-field="hasTwoWeekTag"' + (sess.hasTwoWeekTag ? ' checked' : '') + ' /><span>2-Week Follow-Up Tag</span></label>' +
+            '</div>' +
+
+            (sess.outcome === 'SCHEDULE' ? renderChannelSimulator(scen, sess) : '<div class="fi2-note-bar">Channel booking skipped because Workflow Decision is set to <strong>' + esc(sess.outcome) + '</strong>. Proceed to iPermit Pro status/notes and Submit &amp; Grade below.</div>') +
+          '</div>' +
+
+          '<form id="form-fi2-grade" class="card" style="display:flex; flex-direction:column; gap:12px;">' +
+            '<div class="card-header"><h3 class="card-title">Screen 3 Close-Out · Bottom-to-Top iPermit Pro Update (R18–R25)</h3></div>' +
+            '<div class="fi2-subbox">' +
+              '<div class="field-label">Step 1 · Upload Proof FIRST (`Job# Final Inspection - Channel`)</div>' +
+              '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+                '<input class="input" style="flex:1; min-width:240px;" type="text" data-fi2-field="proofFilename" placeholder="' + esc(job.jobNumber) + ' Final Inspection - ' + esc(formatChannelLabel(sess.channelUsed || 'Portal')) + '" value="' + esc(sess.proofFilename) + '" />' +
+                '<button type="button" class="btn ' + (sess.proofUploaded ? 'btn-emerald' : 'btn-primary') + ' btn-sm" data-action="fi2-upload-proof">' + (sess.proofUploaded ? '✓ Proof Uploaded' : 'Upload Proof Screenshot / Log') + '</button>' +
+              '</div>' +
+            '</div>' +
+
+            '<div class="grid-3" style="gap:10px;">' +
+              '<div class="form-group"><label class="form-label">Call Log Item 1 · Job Source</label><input class="input" type="text" data-fi2-field="callLogSource" value="' + esc(sess.callLogSource) + '" /></div>' +
+              '<div class="form-group"><label class="form-label">Call Log Item 2 · Inspection Details</label><input class="input" type="text" data-fi2-field="callLogDetails" placeholder="e.g., Final Plumbing confirmed w/ Conf #" value="' + esc(sess.callLogDetails) + '" /></div>' +
+              '<div class="form-group"><label class="form-label">Call Log Item 3 · Scheduling Channel</label><input class="input" type="text" data-fi2-field="callLogChannel" placeholder="e.g., Portal / Voicemail / IVR" value="' + esc(sess.callLogChannel) + '" /></div>' +
+            '</div>' +
+
+            '<div class="grid-3" style="gap:10px;">' +
+              '<div class="form-group"><label class="form-label">Inspection Status</label>' +
+                '<select class="select" data-fi2-field="status">' +
+                  '<option value="PENDING"' + (sess.status === 'PENDING' ? ' selected' : '') + '>PENDING</option>' +
+                  '<option value="FINAL_SCHEDULED"' + (sess.status === 'FINAL_SCHEDULED' ? ' selected' : '') + '>FINAL_SCHEDULED</option>' +
+                  '<option value="ON_HOLD"' + (sess.status === 'ON_HOLD' ? ' selected' : '') + '>ON_HOLD</option>' +
+                  '<option value="NEEDS_ATTENTION"' + (sess.status === 'NEEDS_ATTENTION' ? ' selected' : '') + '>NEEDS_ATTENTION</option>' +
                 '</select>' +
               '</div>' +
-              '<div class="form-group"><label class="form-label" for="sim-template">Confirmation / Escalation Template</label>' +
-                '<select id="sim-template" class="select">' +
-                  '<option value="no-ladder">Homeowner Confirmation (No Ladder Required)</option>' +
-                  '<option value="ho-ladder">Homeowner Confirmation (Homeowner Provides Ladder)</option>' +
-                  '<option value="contractor-ladder">Homeowner Confirmation (Contractor / iPermit Provides Ladder)</option>' +
-                  '<option value="hers-hold">HERS Hold Notification (Email HERS Dept)</option>' +
-                  '<option value="duplicate-cc-john">Request to Duplicate Email + CC John Nethercut</option>' +
-                  '<option value="palm-desert-photo">Palm Desert Virtual Photo Forward (Christian Christobal)</option>' +
-                  '<option value="reassigned">Internal Reassignment Note Only (Do Not Confirm Homeowner Date Yet)</option>' +
+              '<div class="form-group"><label class="form-label">Requirements</label>' +
+                '<select class="select" data-fi2-field="requirements">' +
+                  '<option value="Standard"' + (sess.requirements === 'Standard' ? ' selected' : '') + '>Standard</option>' +
+                  '<option value="Contractor Onsite"' + (sess.requirements === 'Contractor Onsite' ? ' selected' : '') + '>Contractor Onsite</option>' +
                 '</select>' +
               '</div>' +
+              '<div class="form-group"><label class="form-label">Schedule With</label><input class="input" type="text" data-fi2-field="scheduledWith" placeholder="Portal / Inspector / City" value="' + esc(sess.scheduledWith) + '" /></div>' +
             '</div>' +
 
             '<div>' +
-              '<div class="field-label" style="margin-bottom:6px;">Step 2 · Arrange Bottom-Up iPermit Pro Documentation Order (Move ↑ / ↓)</div>' +
-              '<div style="display:flex; flex-direction:column; gap:5px;">' + orderRowsHtml + '</div>' +
+              '<div class="field-label" style="margin-bottom:6px;">External Note 6-Item Checklist (R21)</div>' +
+              '<div class="grid-3" style="gap:6px;">' +
+                extChecklistDefs.map(function (ed) {
+                  var checked = Boolean(sess.externalNoteChecks && sess.externalNoteChecks[ed.key]);
+                  return '<label class="checkbox-pill"><input type="checkbox" data-fi2-field="externalNoteChecks.' + ed.key + '"' + (checked ? ' checked' : '') + ' /><span>' + esc(ed.label) + '</span></label>';
+                }).join('') +
+              '</div>' +
             '</div>' +
 
-            '<div style="display:flex; gap:12px; flex-wrap:wrap;">' +
-              '<label class="checkbox-pill"><input id="sim-disclaimer" type="checkbox" checked /><span>Include "Requested dates &amp; timeframes are not guaranteed" disclaimer</span></label>' +
+            '<div class="fi2-subbox">' +
+              '<div class="field-label">Final Step · Homeowner Confirmation (Send LAST · R22–R25)</div>' +
+              '<div class="grid-2" style="gap:8px; margin-bottom:8px;">' +
+                '<select class="select" data-fi2-field="templateVariant">' +
+                  '<option value="hoConfirmNoLadder"' + (sess.templateVariant === 'hoConfirmNoLadder' ? ' selected' : '') + '>Homeowner Confirmation — No Ladder</option>' +
+                  '<option value="hoConfirmHoLadder"' + (sess.templateVariant === 'hoConfirmHoLadder' ? ' selected' : '') + '>Homeowner Confirmation — Homeowner Ladder</option>' +
+                  '<option value="hoConfirmContractorLadder"' + (sess.templateVariant === 'hoConfirmContractorLadder' ? ' selected' : '') + '>Homeowner Confirmation — Contractor Ladder</option>' +
+                  '<option value="hersHold"' + (sess.templateVariant === 'hersHold' ? ' selected' : '') + '>HERS Incomplete HOLD Notice</option>' +
+                  '<option value="duplicateCcJohn"' + (sess.templateVariant === 'duplicateCcJohn' ? ' selected' : '') + '>Duplicate Request (Inspections Dept + CC John)</option>' +
+                  '<option value="palmDesertPhoto"' + (sess.templateVariant === 'palmDesertPhoto' ? ' selected' : '') + '>Palm Desert Virtual Photo Forward</option>' +
+                  '<option value="contractorLadderHold"' + (sess.templateVariant === 'contractorLadderHold' ? ' selected' : '') + '>iPermit Ladder Hold (Robert Magana Pending)</option>' +
+                  '<option value="reassigned"' + (sess.templateVariant === 'reassigned' ? ' selected' : '') + '>Internal Reassignment Only (No Date Sent)</option>' +
+                '</select>' +
+                '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+                  '<label class="checkbox-pill"><input type="checkbox" data-fi2-field="includeHersWording"' + (sess.includeHersWording ? ' checked' : '') + ' /><span>Include CA HERS wording</span></label>' +
+                  '<label class="checkbox-pill"><input type="checkbox" data-fi2-field="timeframeValidated"' + (sess.timeframeValidated ? ' checked' : '') + ' /><span>Validated city timeframe (R24)</span></label>' +
+                '</div>' +
+              '</div>' +
+              '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; justify-content:space-between;">' +
+                '<div style="display:flex; gap:10px; flex-wrap:wrap;">' +
+                  '<label class="checkbox-pill"><input type="checkbox" data-fi2-field="disclaimerIncluded"' + (sess.disclaimerIncluded ? ' checked' : '') + ' /><span>Include "Dates &amp; timeframes NOT guaranteed" (R22)</span></label>' +
+                  '<label class="checkbox-pill"><input type="checkbox" data-fi2-field="quotedMailingEstimate"' + (sess.quotedMailingEstimate ? ' checked' : '') + ' /><span>Quote 4–6 wk mailing ETA (Trap R25!)</span></label>' +
+                '</div>' +
+                '<button type="button" class="btn ' + (sess.textSent ? 'btn-emerald' : 'btn-secondary') + ' btn-sm" data-action="fi2-send-text">' + (sess.textSent ? '✓ Confirmation Sent Last' : 'Send Homeowner Text Confirmation (Last)') + '</button>' +
+              '</div>' +
             '</div>' +
 
-            '<div class="modal-actions" style="justify-content:flex-end;">' +
-              '<button type="submit" class="btn btn-primary">Grade &amp; Submit Simulation</button>' +
+            '<div class="modal-actions" style="justify-content:space-between;">' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="fi2-reset-scen">Reset Scenario</button>' +
+              '<button type="submit" class="btn btn-primary">Grade &amp; Submit Scenario (Rules R01–R27)</button>' +
             '</div>' +
           '</form>' +
-
-          '<div class="card">' +
-            '<div class="card-header"><h3 class="card-title">Recent Simulation Scorecards (' + attempts.length + ')</h3></div>' +
-            '<div class="table-wrap"><table><thead><tr><th>Trainee</th><th>Scenario</th><th>Score</th><th>Result</th><th>Completed</th></tr></thead><tbody>' +
-              (attemptRows || '<tr><td colspan="5" class="empty-state">No simulations graded yet. Complete a scenario above!</td></tr>') +
-            '</tbody></table></div>' +
-          '</div>' +
         '</section>' +
       '</div>';
   }
 
-  function gradeSubmission(payload) {
-    var scen = SCENARIOS.find(function (s) { return s.id === simUi.selectedId; }) || SCENARIOS[0];
-    var probed = simUi.askedProbes[scen.id] || {};
-    var askedAllFour = Boolean(probed.docs && probed.ladder && probed.access && probed.dates);
-    var bottomUpCorrect = BOTTOM_UP_EXPECTED.every(function (step, i) {
-      return simUi.bottomUpOrder[i] === step;
+  function renderFiSimulator(state) {
+    var scenarios = getScenarios();
+    var emp = Solari.Store.getActiveEmployee();
+    var attempts = (state.simAttempts || []).filter(function (a) { return a.employeeId === emp.id; });
+    var passedScens = {};
+    attempts.forEach(function (a) {
+      if (a.passed || a.score >= 80 && !a.criticalCount) passedScens[a.scenarioId] = true;
     });
-
-    var checks = [
-      {
-        label: '4 Mandatory Probing Questions Asked',
-        ok: askedAllFour,
-        note: askedAllFour ? 'All 4 probing checks completed during homeowner call.' : 'Ask all 4 probing questions (Docs, Ladder, Gate Code, Preferred+Backup Dates) — never assume!'
-      },
-      {
-        label: 'System Readiness / Hold Gate',
-        ok: payload.readiness === scen.expected.readiness,
-        note: payload.readiness === scen.expected.readiness ? 'Correct readiness/hold decision.' : ('Expected "' + scen.expected.readiness + '" based on System Boxes & Permit status.')
-      },
-      {
-        label: 'Special Case & Reassignment Protocol',
-        ok: payload.protocol === scen.expected.protocol,
-        note: payload.protocol === scen.expected.protocol ? 'Matched FI02 Section 6/7 routing protocol.' : ('Expected protocol: ' + scen.expected.protocol)
-      },
-      {
-        label: 'Caller Identity Rule',
-        ok: payload.identity === scen.expected.callIdentity,
-        note: payload.identity === scen.expected.callIdentity ? 'Followed correct contractor/iPermit disclosure rule.' : ('Expected caller identity: ' + scen.expected.callIdentity)
-      },
-      {
-        label: 'Scheduling Channel & Confirmation Template',
-        ok: payload.channel === scen.expected.channel && payload.template === scen.expected.template,
-        note: (payload.channel === scen.expected.channel && payload.template === scen.expected.template)
-          ? 'Selected valid City/Contractor channel and template.'
-          : ('Expected channel="' + scen.expected.channel + '" and template="' + scen.expected.template + '".')
-      },
-      {
-        label: 'Mandatory No-Guarantee Disclaimer',
-        ok: !scen.expected.requireDisclaimer || !!payload.disclaimer,
-        note: payload.disclaimer ? 'Timeframe no-guarantee disclaimer included.' : 'FI02 SOP requires stating requested dates & timeframes are NOT guaranteed.'
-      },
-      {
-        label: 'Bottom-Up iPermit Pro Order',
-        ok: !scen.expected.requireBottomUp || bottomUpCorrect,
-        note: bottomUpCorrect ? 'Documented strictly from bottom upward (Proof -> 3-item Call Log -> Status -> External Note -> Text Last -> Assign Yourself).' : 'Reorder steps strictly bottom-to-top (1. Proof -> 2. Call Log -> 3. Status -> 4. External Note -> 5. Text Last -> 6. Assign Yourself).'
-      }
+    var scores = Object.keys(passedScens).length;
+    var tabDefs = [
+      { id: 'workspace', label: 'Simulation Workspace' },
+      { id: 'dashboard', label: 'Dashboard & Trainer (' + scenarios.length + ')' },
+      { id: 'onboarding', label: 'Onboarding Checklist & Quiz' },
+      { id: 'sop', label: 'Polished SOP v1.3' },
+      { id: 'results', label: 'Results & Rule Review' }
     ];
 
-    var passedCount = checks.filter(function (c) { return c.ok; }).length;
-    var score = Math.round((passedCount / checks.length) * 100);
-    simUi.lastResult = {
-      scenarioId: scen.id,
-      scenarioCode: scen.code,
-      scenarioTitle: scen.title,
-      score: score,
-      passedCount: passedCount,
-      checks: checks
-    };
-    if (Solari.Store && typeof Solari.Store.recordSimAttempt === 'function') {
-      Solari.Store.recordSimAttempt(simUi.lastResult);
+    var body = '';
+    if (uiState.activeTab === 'dashboard') body = renderDashboardTab(state);
+    else if (uiState.activeTab === 'onboarding') body = renderOnboardingTab();
+    else if (uiState.activeTab === 'sop') body = renderSopTab();
+    else if (uiState.activeTab === 'results') body = renderResultsTab();
+    else body = renderWorkspaceTab(state);
+
+    return '' +
+      '<div class="card" style="margin-bottom:14px; background:linear-gradient(135deg, rgba(30,58,138,0.08), rgba(16,185,129,0.08)); border-color:rgba(30,58,138,0.25);">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">' +
+          '<div>' +
+            '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+              '<span class="qa-env-badge">FI02 v1.3 SIMULATOR</span>' +
+              '<h2 style="margin:0; font-size:17px;">FI Scheduler Trainer — Final Inspections &amp; Onboarding</h2>' +
+            '</div>' +
+            '<p style="margin:3px 0 0; font-size:12px; color:var(--text-secondary);">Fictional training sandbox implementing FI02 v1.3 SOP, 10 starter scenarios, 27 graded rules (R01–R27), and Guided/Exam modes.</p>' +
+          '</div>' +
+          '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+            '<span class="status-pill status-billable tabular">Passed: ' + scores + ' / ' + scenarios.length + '</span>' +
+            '<div class="am-tabs" style="margin:0;">' +
+              '<button type="button" class="am-tab' + (uiState.mode === 'guided' ? ' active' : '') + '" data-action="fi2-set-mode" data-mode="guided">Guided Mode</button>' +
+              '<button type="button" class="am-tab' + (uiState.mode === 'exam' ? ' active' : '') + '" data-action="fi2-set-mode" data-mode="exam">Exam Mode</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="am-tabs" style="margin:10px 0 0;">' +
+          tabDefs.map(function (t) {
+            return '<button type="button" class="am-tab' + (uiState.activeTab === t.id ? ' active' : '') + '" data-action="fi2-tab" data-tab="' + t.id + '">' + esc(t.label) + '</button>';
+          }).join('') +
+        '</div>' +
+      '</div>' +
+      body;
+  }
+
+  function setFieldPath(obj, path, value) {
+    var parts = String(path || '').split('.');
+    var cur = obj;
+    for (var i = 0; i < parts.length - 1; i++) {
+      if (!cur[parts[i]] || typeof cur[parts[i]] !== 'object') cur[parts[i]] = {};
+      cur = cur[parts[i]];
     }
-    return simUi.lastResult;
+    cur[parts[parts.length - 1]] = value;
+  }
+
+  function handleChange(el) {
+    if (!el) return;
+    if (el.dataset.fi2Global) {
+      uiState[el.dataset.fi2Global] = el.value;
+      Solari.UI.renderAll();
+      return;
+    }
+    if (el.dataset.fi2OnbStep) {
+      uiState.onboarding.checked[el.dataset.fi2OnbStep] = Boolean(el.checked);
+      saveOnboardingState(uiState.onboarding);
+      Solari.UI.renderAll();
+      return;
+    }
+    if (el.dataset.fi2QuizId) {
+      uiState.onboarding.quizAnswers[el.dataset.fi2QuizId] = Number(el.value);
+      saveOnboardingState(uiState.onboarding);
+      return;
+    }
+    if (el.dataset.fi2Field) {
+      var scen = getSelectedScenario();
+      if (!scen) return;
+      var sess = getSession(scen.id);
+      var field = el.dataset.fi2Field;
+      var val = el.type === 'checkbox' ? Boolean(el.checked) : el.value;
+      setFieldPath(sess, field, val);
+      if (field === 'status' || field === 'callLogDetails' || field === 'callLogChannel' || field === 'requirements' || field.indexOf('externalNoteChecks.') === 0) {
+        recordCloseoutEdit(sess);
+        if (field === 'status' && val === 'FINAL_SCHEDULED' && sess.channelUsed === 'email' && !sess.channelConfirmed) {
+          sess.markedScheduledBeforeEmailReply = true;
+        }
+      }
+      if (field === 'outcome' && val === 'SCHEDULE' && !sess.channelUsed) {
+        sess.channelUsed = (scen.cityGuide && scen.cityGuide.channel) || 'portal';
+      }
+      if (field === 'outcome' && val === 'HOLD') {
+        sess.status = 'ON_HOLD';
+      }
+      if (field === 'outcome' && val === 'DUPLICATE_REQUEST') {
+        sess.status = 'NEEDS_ATTENTION';
+      }
+    }
+  }
+
+  function gradeCurrentScenario(customSession) {
+    var scen = getSelectedScenario();
+    if (!scen) return null;
+    var sess = customSession || getSession(scen.id);
+    var res = getEngine().evaluateSession(scen, sess, uiState.mode);
+    uiState.lastResult = res;
+    uiState.activeTab = 'results';
+    if (Solari.Store && typeof Solari.Store.recordSimAttempt === 'function') {
+      Solari.Store.recordSimAttempt(res);
+    }
+    return res;
+  }
+
+  function handleAction(action, target) {
+    var scen = getSelectedScenario();
+    var sess = scen ? getSession(scen.id) : {};
+    var emp = (Solari.Store && Solari.Store.getActiveEmployee) ? Solari.Store.getActiveEmployee() : { name: 'Scheduler' };
+
+    if (action === 'fi2-tab' && target.dataset.tab) {
+      if (VALID_TABS.indexOf(target.dataset.tab) !== -1) uiState.activeTab = target.dataset.tab;
+    } else if (action === 'fi2-set-mode' && target.dataset.mode) {
+      uiState.mode = target.dataset.mode === 'exam' ? 'exam' : 'guided';
+    } else if (action === 'fi2-select-scen' || action === 'fi2-launch-scen') {
+      uiState.selectedId = target.dataset.scenId;
+      uiState.activeTab = 'workspace';
+      uiState.lastResult = null;
+    } else if (action === 'fi2-reset-scen' && scen) {
+      uiState.sessions[scen.id] = getEngine().createInitialSession(scen);
+      uiState.lastResult = null;
+      uiState.activeTab = 'workspace';
+    } else if (action === 'fi2-verify-jotform') {
+      sess.jotformVerified = true;
+    } else if (action === 'fi2-audit-boxes') {
+      sess.statusAudited = true;
+    } else if (action === 'fi2-open-notes') {
+      sess.notesOpened = true;
+    } else if (action === 'fi2-assign-self') {
+      sess.assignedTo = emp.name || 'Scheduler';
+    } else if (action === 'fi2-toggle-oos') {
+      sess.outOfStateMode = !sess.outOfStateMode;
+    } else if (action === 'fi2-airtable-tab') {
+      uiState.airtableTab = target.dataset.tab === 'contractor' ? 'contractor' : 'city';
+      if (uiState.airtableTab === 'city') sess.airtableCityOpened = true;
+      else sess.airtableContractorOpened = true;
+    } else if (action === 'fi2-probe' && target.dataset.probeKey) {
+      sess.probesAsked[target.dataset.probeKey] = true;
+    } else if (action === 'fi2-contact-robert') {
+      sess.contactedRobertMagana = true;
+    } else if (action === 'fi2-forward-photos') {
+      sess.forwardedPhotos = true;
+    } else if (action === 'fi2-select-channel' && target.dataset.channel) {
+      sess.channelUsed = target.dataset.channel;
+    } else if (action === 'fi2-ivr-key') {
+      sess.channelUsed = 'automatedPhone';
+      sess.ivrDigitsEntered = String(sess.ivrDigitsEntered || '') + String(target.dataset.digit || '');
+    } else if (action === 'fi2-ivr-fill-permit' && scen) {
+      sess.channelUsed = 'automatedPhone';
+      sess.ivrDigitsEntered = String(scen.job.permitNumber || '') + '#390';
+    } else if (action === 'fi2-ivr-clear') {
+      sess.ivrDigitsEntered = '';
+    } else if (action === 'fi2-insert-vm-template' && scen) {
+      sess.channelUsed = 'voicemail';
+      sess.voicemailScript = 'May I please request an inspection? Permit number is ' + scen.job.permitNumber + ', project address is ' + scen.job.address + ', type of inspection is ' + scen.job.inspectionType + ', contact ' + scen.job.homeowner.name + ' ' + scen.job.homeowner.phone + ', gate code ' + scen.job.gateCode + '. Repeating Permit # ' + scen.job.permitNumber + ' and project address ' + scen.job.address + '. Thank you.';
+    } else if (action === 'fi2-channel-submit') {
+      if (!sess.channelUsed && scen && scen.cityGuide) sess.channelUsed = scen.cityGuide.channel || 'portal';
+      sess.channelSubmitted = true;
+      if (sess.channelUsed === 'portal' || sess.channelUsed === 'automatedPhone' || sess.channelUsed === 'voicemail' || sess.channelUsed === 'textLine') {
+        sess.channelConfirmed = true;
+        sess.scheduledWithCity = true;
+      }
+      if (sess.channelUsed === 'email') {
+        sess.channelConfirmed = false;
+      }
+    } else if (action === 'fi2-channel-confirm') {
+      sess.channelConfirmed = true;
+      sess.scheduledWithCity = true;
+    } else if (action === 'fi2-upload-proof' && scen) {
+      sess.proofUploadedSeq = nextSeq(sess);
+      sess.proofUploaded = true;
+      if (!sess.proofFilename || !String(sess.proofFilename).trim()) {
+        sess.proofFilename = scen.job.jobNumber + ' Final Inspection - ' + formatChannelLabel(sess.channelUsed || 'Portal');
+      }
+    } else if (action === 'fi2-send-text') {
+      sess.textSentSeq = nextSeq(sess);
+      sess.textSent = true;
+    } else if (action === 'fi2-script-tab' && target.dataset.tab) {
+      uiState.scriptTab = target.dataset.tab;
+    } else if (action === 'fi2-copy-script') {
+      var stxt = getSuggestedScript(scen, uiState.scriptTab);
+      if (stxt && global.navigator && global.navigator.clipboard && global.navigator.clipboard.writeText) {
+        global.navigator.clipboard.writeText(stxt);
+      }
+      if (Solari.UI && Solari.UI.showToast) Solari.UI.showToast('FI02 SOP script copied.');
+    } else if (action === 'fi2-bot-quick') {
+      askAiBot(target.dataset.prompt || '');
+    } else if (action === 'fi2-bot-clear' && scen) {
+      delete uiState.botMessages[scen.id];
+    } else if (action === 'fi2-onb-grade-quiz') {
+      uiState.onboarding.quizSubmitted = true;
+      saveOnboardingState(uiState.onboarding);
+    } else if (action === 'fi2-onb-reset') {
+      uiState.onboarding = { checked: {}, quizAnswers: {}, quizSubmitted: false };
+      saveOnboardingState(uiState.onboarding);
+    } else if (action === 'fi2-export-csv') {
+      var st = Solari.Store.getState();
+      var csv = getEngine().exportAttemptsCsv(st.simAttempts || []);
+      try {
+        var blob = new global.Blob([csv], { type: 'text/csv;charset=utf-8' });
+        var url = global.URL.createObjectURL(blob);
+        var a = global.document.createElement('a');
+        a.href = url;
+        a.download = 'fi02-trainer-scorecards.csv';
+        a.click();
+        global.URL.revokeObjectURL(url);
+      } catch (e) {}
+      if (Solari.UI && Solari.UI.showToast) Solari.UI.showToast('Exported FI02 scorecards CSV.');
+    } else if (action === 'fi2-clear-attempts') {
+      if (Solari.Store && typeof Solari.Store.clearSimAttempts === 'function') {
+        Solari.Store.clearSimAttempts();
+      }
+    }
+  }
+
+  function handleSubmit(formId) {
+    if (formId === 'form-fi2-grade') {
+      var res = gradeCurrentScenario();
+      if (res && Solari.UI && Solari.UI.showToast) {
+        Solari.UI.showToast('FI02 graded: ' + res.score + '% (' + (res.passed ? 'Passed' : 'Needs Coaching') + ')');
+      }
+    } else if (formId === 'form-fi2-bot') {
+      var inp = global.document && global.document.getElementById('fi-bot-input');
+      var txt = inp ? String(inp.value || '').trim() : '';
+      if (txt) askAiBot(txt);
+    }
   }
 
   Solari.Views = Solari.Views || {};
   Solari.Views.FiSimulator = {
-    SCENARIOS: SCENARIOS,
-    BOTTOM_UP_EXPECTED: BOTTOM_UP_EXPECTED,
+    get SCENARIOS() { return getScenarios(); },
     render: renderFiSimulator,
     selectScenario: function (id) {
-      simUi.selectedId = id;
-      simUi.lastResult = null;
+      uiState.selectedId = id;
+      uiState.lastResult = null;
+    },
+    setTab: function (tab) {
+      if (VALID_TABS.indexOf(tab) !== -1) uiState.activeTab = tab;
+    },
+    setMode: function (mode) {
+      uiState.mode = mode === 'exam' ? 'exam' : 'guided';
+    },
+    getMode: function () { return uiState.mode; },
+    getTab: function () { return uiState.activeTab; },
+    getSession: getSession,
+    resetScenario: function (id) {
+      var sc = getScenarios().find(function (s) { return s.id === (id || uiState.selectedId); });
+      if (sc) uiState.sessions[sc.id] = getEngine().createInitialSession(sc);
+      uiState.lastResult = null;
     },
     markProbe: function (key) {
-      var sid = simUi.selectedId;
-      simUi.askedProbes[sid] = simUi.askedProbes[sid] || {};
-      simUi.askedProbes[sid][key] = true;
-    },
-    moveBottomUpStep: function (idx, dir) {
-      var target = idx + dir;
-      if (target < 0 || target >= simUi.bottomUpOrder.length) return;
-      var tmp = simUi.bottomUpOrder[idx];
-      simUi.bottomUpOrder[idx] = simUi.bottomUpOrder[target];
-      simUi.bottomUpOrder[target] = tmp;
-    },
-    setBottomUpOrder: function (arr) {
-      if (Array.isArray(arr) && arr.length === BOTTOM_UP_EXPECTED.length) {
-        simUi.bottomUpOrder = arr.slice();
-      }
+      var scen = getSelectedScenario();
+      if (scen) getSession(scen.id).probesAsked[key] = true;
     },
     toggleReference: function () {
-      simUi.referenceOpen = !simUi.referenceOpen;
+      uiState.activeTab = uiState.activeTab === 'sop' ? 'workspace' : 'sop';
     },
     selectScriptTab: function (tab) {
-      simUi.scriptTab = tab || 'opening';
+      uiState.scriptTab = tab || 'opening';
     },
     getSuggestedScript: function () {
-      var scen = SCENARIOS.find(function (s) { return s.id === simUi.selectedId; }) || SCENARIOS[0];
-      return getSuggestedScript(scen, simUi.scriptTab);
+      return getSuggestedScript(getSelectedScenario(), uiState.scriptTab);
     },
     askAiBot: askAiBot,
     clearBotChat: function () {
-      delete simUi.botMessages[simUi.selectedId];
+      var scen = getSelectedScenario();
+      if (scen) delete uiState.botMessages[scen.id];
     },
-    gradeSubmission: gradeSubmission
+    gradeSubmission: function (customSession) {
+      return gradeCurrentScenario(customSession);
+    },
+    handleAction: handleAction,
+    handleSubmit: handleSubmit,
+    handleChange: handleChange
   };
 })(window);

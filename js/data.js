@@ -526,6 +526,7 @@
       candidates: [],
       contracts: [],
       workspaceLogs: [],
+      simAttempts: [],
       chatChannels: [
         { id: 'ch-general', slug: 'general', name: 'general', description: 'Company-wide announcements and shift handoffs', topic: 'Company-Wide', isPrivate: false, source: 'solari', createdAt: Date.now() },
         { id: 'ch-leadership', slug: 'leadership', name: 'leadership', description: 'Supervisors, Managers, HR, and Leadership coordination', topic: 'Supervisors & Managers+', isPrivate: true, leadOnly: true, source: 'solari', createdAt: Date.now() }
@@ -1265,6 +1266,7 @@
       candidates: candidates,
       contracts: [],
       workspaceLogs: [],
+      simAttempts: [],
       chatChannels: [
         { id: 'ch-general', slug: 'general', name: 'general', description: 'Company-wide announcements and shift handoffs', topic: 'Company-Wide', isPrivate: false, source: 'solari', createdAt: Date.now() - 86400000 },
         { id: 'ch-leadership', slug: 'leadership', name: 'leadership', description: 'Supervisors, Managers, HR, and Leadership coordination', topic: 'Supervisors & Managers+', isPrivate: true, leadOnly: true, source: 'solari', createdAt: Date.now() - 86400000 }
@@ -1382,6 +1384,16 @@
       category: 'ERP Releases',
       title: 'Release v9 — Timeclock Sync 500 Fix, Centered Sidebar Logo, Drill-Down Scroll Layout, Auto Requisition Openings + Public Apply Portal, & Workflow-Based Work Orders',
       body: 'What is new in Release v9:\n• Timeclock & Sync Reliability: Fixed the HTTP 500 server error on PUT /api/state (scoped Sentinel webhook dispatch) so Live Status and Timeclock updates save cleanly without console errors.\n• Interactive Schedule & Timeclock Drill-Down: Stacked the Schedules and Timeclocks tables full-width with pinned headers and table-level scrollbars so scrolling never requires reaching the bottom of the popup.\n• Recruitment Hub & Public Apply Portal: Requisition open counts now auto-update when candidates are marked Hired (marking Filled once openings reach 0), plus each requisition includes a shareable /apply?req=... application link with standard applicant fields and a required Resume upload.\n• Client Management & Branding: Added "Generate WO" directly on Workflow Profiles (plus Workflow Profile autofill in the Work Order modal) and centered the Home sidebar logo.',
+      author: 'Solari ERP Team · Release Notes'
+    },
+    {
+      id: 'ann-rel-v10',
+      releaseId: 'rel-v10-fi02-v13-simulator',
+      dateKey: '2026-12-08',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v10 — Polished FI02 v1.3 SOP & FI Scheduler Trainer Simulator',
+      body: 'Upgraded FI02 Final Inspections Simulation:\n• Complete Polished FI02 v1.3 SOP reference, B10 interactive workflow stepper, and Section 3 Onboarding Checklist + Troubleshooting Quiz.\n• 10 strictly fictional starter scenarios (Clean Plumbing, HERS Hold, Riverside Self-Cert, Mobile Home HCD $230 rule, Lost OG Duplicate, iPermit Ladder Gate, Palm Desert Virtual, Torrance IVR Code 390 Keypad, Irate Voicemail >=24h, Expired CA vs Out-of-State).\n• Deterministic 27-rule engine (R01–R27) with critical rule flags, Guided vs Exam modes, Mock Airtable Codebook, Bottom-Up Close-Out validator, and Trainer CSV scorecard export.',
       author: 'Solari ERP Team · Release Notes'
     }
   ];
