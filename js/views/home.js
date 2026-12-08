@@ -5,6 +5,13 @@
   var selectedDateKey = null;
   var ANNOUNCEMENT_BOARDS = ['General Announcement', 'Memos', 'ERP Releases', 'Message from Executive'];
   var selectedAnnBoard = 'All';
+  var presenceFilter = 'all';
+
+  function isActiveEmployeeForPresence(emp) {
+    if (!emp) return false;
+    var st = String(emp.status || 'Active').trim().toLowerCase();
+    return st !== 'terminated' && st !== 'suspended' && st !== 'revoked' && st !== 'inactive' && st !== 'resigned' && st !== 'offboarded';
+  }
 
   function normalizeAnnouncementBoard(cat) {
     var raw = String(cat || '').trim();
@@ -204,21 +211,53 @@
 
     // Visible Employee Login & Live Activities (scoped to assigned employees; Exempt: Manager, Director, Executive, Admin, CEO)
     var isHomeExempt = Solari.Store.isHomeTeamExempt ? Solari.Store.isHomeTeamExempt() : false;
-    var visibleTeamEmps = Solari.Store.getVisibleEmployeesForHome
+    var scopedTeamEmps = Solari.Store.getVisibleEmployeesForHome
       ? Solari.Store.getVisibleEmployeesForHome(emp)
       : [emp];
+    var visibleTeamEmps = scopedTeamEmps.filter(isActiveEmployeeForPresence);
     var visibleIdSet = {};
-    visibleTeamEmps.forEach(function (e) { visibleIdSet[e.id] = true; });
+    scopedTeamEmps.forEach(function (e) { if (e) visibleIdSet[e.id] = true; });
 
     var loggedInCount = 0;
-    var presenceRows = visibleTeamEmps.map(function (e) {
+    var teamPresenceEntries = visibleTeamEmps.map(function (e, idx) {
       var sh = Solari.Store.getOpenShift(e.id);
+      if (sh) loggedInCount++;
+      return { emp: e, shift: sh, isOnline: Boolean(sh), idx: idx };
+    });
+    var offlineCount = teamPresenceEntries.length - loggedInCount;
+    var activePresenceFilter = (presenceFilter === 'online' || presenceFilter === 'offline') ? presenceFilter : 'all';
+    var filteredPresenceEntries = teamPresenceEntries.filter(function (entry) {
+      if (activePresenceFilter === 'online') return entry.isOnline;
+      if (activePresenceFilter === 'offline') return !entry.isOnline;
+      return true;
+    });
+    if (activePresenceFilter === 'all') {
+      filteredPresenceEntries = filteredPresenceEntries.slice().sort(function (a, b) {
+        if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
+        return a.idx - b.idx;
+      });
+    }
+
+    var presenceFiltersHtml =
+      '<div id="home-presence-filters" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">' +
+        [
+          { id: 'online', label: 'Online & Active (' + loggedInCount + ')' },
+          { id: 'offline', label: 'Offline (' + offlineCount + ')' },
+          { id: 'all', label: 'All (' + teamPresenceEntries.length + ')' }
+        ].map(function (opt) {
+          var isOn = activePresenceFilter === opt.id;
+          return '<button type="button" class="btn btn-xs ' + (isOn ? 'btn-primary' : 'btn-secondary') + '" data-action="home-presence-filter" data-filter="' + opt.id + '">' + esc(opt.label) + '</button>';
+        }).join('') +
+      '</div>';
+
+    var presenceRows = filteredPresenceEntries.map(function (entry) {
+      var e = entry.emp;
+      var sh = entry.shift;
       var activeSeg = sh && sh.segments && sh.segments.length ? sh.segments[sh.segments.length - 1] : null;
       var activeBrk = sh && sh.breaks ? sh.breaks.find(function (b) { return !b.endMs; }) : null;
       var proj = activeSeg ? Solari.Store.getProjectById(activeSeg.projectId) : null;
       var statusHtml = '<span class="status-pill status-out"><span class="dot"></span>Off Shift</span>';
       if (sh) {
-        loggedInCount++;
         if (activeBrk) {
           statusHtml = '<span class="status-pill status-break"><span class="dot"></span>On Break · ' + esc(activeBrk.name) + '</span>';
         } else {
@@ -234,7 +273,15 @@
         '<td>' + (proj ? esc(proj.client + ' · ' + proj.name) : '<span style="color:var(--text-muted);">—</span>') + '</td>' +
         '<td class="tabular" data-home-emp-elapsed="' + esc(e.id) + '">' + esc(elapsedStr) + '</td>' +
       '</tr>';
-    }).join('');
+    }).join('') || (
+      '<tr><td colspan="4" class="empty-state">' +
+        (activePresenceFilter === 'online'
+          ? 'No active employees are currently clocked in.'
+          : (activePresenceFilter === 'offline'
+              ? 'No active employees are currently offline.'
+              : 'No active employees in your visible scope.')) +
+      '</td></tr>'
+    );
 
     var filteredAudits = (state.auditTrail || []).filter(function (a) {
       if (isHomeExempt) return true;
@@ -252,10 +299,11 @@
         '<div class="card-header">' +
           '<h2 class="card-title">' + (isHomeExempt ? 'All Employee Logins &amp; Live Activities' : 'Assigned Employee Logins &amp; Live Activities') + '</h2>' +
           '<div style="display:flex; align-items:center; gap:6px;">' +
-            '<span class="status-pill status-in tabular">' + loggedInCount + ' / ' + visibleTeamEmps.length + ' Active</span>' +
+            '<span class="status-pill status-in tabular">' + loggedInCount + ' / ' + teamPresenceEntries.length + ' Active</span>' +
             '<button type="button" class="btn-ghost btn-xs" data-action="sync-live-now" title="Refresh live cloud status">↻ Sync</button>' +
           '</div>' +
         '</div>' +
+        presenceFiltersHtml +
         '<div class="table-wrap">' +
           '<table><thead><tr><th>Employee</th><th>Login Status</th><th>Workflow</th><th>Duration</th></tr></thead><tbody>' + presenceRows + '</tbody></table>' +
         '</div>' +
@@ -359,6 +407,9 @@
     selectDate: function (dk) { selectedDateKey = dk; },
     setAnnouncementBoard: function (b) { selectedAnnBoard = b || 'All'; },
     getAnnouncementBoard: function () { return selectedAnnBoard; },
+    setPresenceFilter: function (f) { presenceFilter = (f === 'online' || f === 'offline') ? f : 'all'; },
+    getPresenceFilter: function () { return presenceFilter; },
+    isActiveEmployeeForPresence: isActiveEmployeeForPresence,
     normalizeBoard: normalizeAnnouncementBoard,
     ANNOUNCEMENT_BOARDS: ANNOUNCEMENT_BOARDS
   };

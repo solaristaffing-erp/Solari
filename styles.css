@@ -5528,17 +5528,17 @@ body.chat-popout-mode .rc-embed-frame {
 }
 
 .ats-board {
-  display: flex;
-  flex-direction: row;
-  gap: 12px;
-  overflow-x: auto;
-  align-items: flex-start;
-  padding-bottom: 6px;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  align-items: start;
+  overflow-x: visible;
+  padding-bottom: 4px;
 }
 
 .ats-board.is-single-stage {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  grid-template-columns: 1fr;
 }
 
 .ats-board.is-single-stage .ats-col {
@@ -5549,18 +5549,19 @@ body.chat-popout-mode .rc-embed-frame {
 
 .ats-board.is-single-stage .ats-col-body {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 10px;
   max-height: none;
 }
 
 .ats-col {
-  flex: 0 0 295px;
-  min-width: 285px;
-  max-width: 315px;
+  min-width: 0;
+  max-width: none;
+  width: 100%;
   max-height: 68vh;
   display: flex;
   flex-direction: column;
+  padding: 8px;
 }
 
 .ats-col-head {
@@ -5579,27 +5580,74 @@ body.chat-popout-mode .rc-embed-frame {
 }
 
 .ats-card {
-  padding: 10px 11px;
+  padding: 8px 9px;
 }
 
 .ats-card-quick-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   margin-top: 6px;
   flex-wrap: wrap;
 }
 
-.ats-expand-btn {
-  margin-left: auto;
+.ats-card-quick-row .select {
+  min-width: 0;
+  flex: 1 1 74px;
+  padding: 2px 5px;
   font-size: 11px;
-  font-weight: 600;
 }
 
-.ats-card-details {
-  margin-top: 8px;
-  padding-top: 8px;
+.ats-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 5px;
   border-top: 1px dashed var(--border, #e2e8f0);
+}
+
+.ats-details-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+  margin-left: auto;
+}
+
+.ats-details-link:hover {
+  opacity: 0.8;
+}
+
+.ats-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.ats-detail-box {
+  padding: 10px 12px;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 8px;
+  background: var(--surface-subtle, #f8fafc);
+}
+
+@media (max-width: 1100px) {
+  .ats-board {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .ats-board {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Home Sidebar Pure Logo Design (Clean Centered Branding) */

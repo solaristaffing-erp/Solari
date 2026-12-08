@@ -785,6 +785,140 @@
     expandedCards: {}
   };
 
+  function renderCandidateDetailsModalHtml(candId, state) {
+    var st = state || (Solari.Store && Solari.Store.getState ? Solari.Store.getState() : {});
+    var reqs = st.requisitions || [];
+    var cands = st.candidates || [];
+    var c = cands.find(function (item) { return item && item.id === candId; });
+    if (!c) {
+      return '<div class="empty-state">Applicant record was not found or has been removed.</div>';
+    }
+    var req = reqs.find(function (r) { return r.id === c.reqId; });
+    var stages = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired'];
+    var canManage = Solari.Store.hasPermission('manage_recruitment') || Solari.Store.hasPermission('add_users') || (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp());
+    var stageOpts = stages.map(function (stName) {
+      return '<option value="' + esc(stName) + '"' + (stName === c.stage ? ' selected' : '') + '>' + esc(stName) + '</option>';
+    }).join('');
+    var ctrBadge = c.contract
+      ? '<span class="status-pill ' + (c.contract.status === 'Signed' ? 'status-in' : 'status-break') + '" style="padding:2px 8px; font-size:11px;">Contract: ' + esc(c.contract.status) + '</span>'
+      : '<span class="status-pill status-out" style="padding:2px 8px; font-size:11px;">No Contract</span>';
+    var examStatus = c.examApprovalStatus || 'Not Requested';
+    var examCls = examStatus === 'Approved' ? 'status-in' : (examStatus === 'Rejected' ? 'status-late' : (examStatus === 'Pending Approval' || examStatus === 'Pending Exam' ? 'status-break' : 'status-out'));
+    var examBadge = '<span class="status-pill ' + examCls + '" style="padding:2px 8px; font-size:11px;">Exam: ' + esc(examStatus) + '</span>';
+    var showExamControls = canManage && (c.stage === 'Interview' || c.stage === 'Offer' || c.examAttachmentName || examStatus !== 'Not Requested');
+    var hasContractorSigned = Boolean(c.contract && (c.contract.status === 'Signed' || c.contract.status === 'Pending CEO Signature' || c.contract.signedByCandidate || c.contract.contractAttachmentName));
+    var allReqMet = hasContractorSigned;
+    var appStatus = c.applicantStatus || 'Active';
+    var appStatusCls = appStatus === 'Accepted' ? 'status-in' : (appStatus === 'Rejected' ? 'status-late' : (appStatus === 'No Show' ? 'status-break' : (appStatus === 'Reprofiled' ? 'status-billable' : 'status-out')));
+    var appStatusOpts = ['Active', 'Accepted', 'Rejected', 'No Show', 'Reprofiled'].map(function (as) {
+      return '<option value="' + esc(as) + '"' + (as === appStatus ? ' selected' : '') + '>' + esc(as) + '</option>';
+    }).join('');
+
+    var profileLines = [
+      c.email ? '<div><span class="muted">Email:</span> <strong>' + esc(c.email) + '</strong></div>' : '',
+      c.phone ? '<div><span class="muted">Phone:</span> <strong>' + esc(c.phone) + '</strong></div>' : '',
+      c.address ? '<div><span class="muted">Address:</span> <strong>' + esc(c.address) + '</strong></div>' : '',
+      c.currentRole ? '<div><span class="muted">Current Role:</span> <strong>' + esc(c.currentRole) + '</strong></div>' : '',
+      c.experienceYears ? '<div><span class="muted">Experience:</span> <strong>' + esc(c.experienceYears) + ' yrs</strong></div>' : '',
+      c.expectedSalary ? '<div><span class="muted">Expected Salary:</span> <strong>₱' + esc(c.expectedSalary) + '</strong></div>' : '',
+      c.availableStartDate ? '<div><span class="muted">Available Start:</span> <strong>' + esc(c.availableStartDate) + '</strong></div>' : '',
+      c.wfhSetup ? '<div><span class="muted">WFH Setup:</span> <strong>' + esc(c.wfhSetup) + '</strong></div>' : '',
+      c.interviewStatus ? '<div><span class="muted">Notes / Status:</span> <strong>' + esc(c.interviewStatus) + '</strong></div>' : '',
+      c.linkedinUrl ? '<div style="margin-top:4px;"><a href="' + esc(c.linkedinUrl) + '" target="_blank" rel="noopener noreferrer" style="color:var(--primary); text-decoration:underline; font-weight:600;">Profile / Portfolio ↗</a></div>' : '',
+      c.coverNote ? '<div style="margin-top:6px; font-style:italic; color:var(--text-secondary);">“' + esc(c.coverNote) + '”</div>' : ''
+    ].filter(Boolean).join('');
+
+    var docsLines = [
+      c.resumeName
+        ? (c.resumeData
+            ? '<div><a href="' + esc(c.resumeData) + '" download="' + esc(c.resumeName) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:var(--primary); text-decoration:underline;">📎 Resume: ' + esc(c.resumeName) + ' ↗</a></div>'
+            : '<div>📎 Resume: <strong>' + esc(c.resumeName) + '</strong></div>')
+        : '<div class="muted">No resume attached.</div>',
+      c.examAttachmentName ? '<div style="color:var(--emerald);">📝 Exam: <strong>' + esc(c.examAttachmentName) + '</strong> (' + esc(examStatus) + ')</div>' : '<div class="muted">Exam Status: ' + esc(examStatus) + '</div>',
+      c.contract && c.contract.googleDocUrl ? '<div><a href="' + esc(c.contract.googleDocUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:var(--primary); text-decoration:underline;">📄 Google Doc ↗</a></div>' : '',
+      c.contract && c.contract.signingUrl ? '<div><a href="' + esc(c.contract.signingUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:#991b1b; text-decoration:underline;">✍️ Contractor Sign (' + (c.contract.signedByCandidate ? 'Signed ✓' : 'Pending') + ') ↗</a></div>' : '',
+      c.contract && c.contract.requireCeoSignature !== false && c.contract.ceoSigningUrl && Solari.Store.isAdminOrCeo()
+        ? '<div><a href="' + esc(c.contract.ceoSigningUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:#1e40af; text-decoration:underline;">👑 CEO Sign Link (' + (c.contract.ceoSignedBy ? 'Signed ✓' : 'Pending') + ') ↗</a></div>'
+        : '',
+      c.contract && (c.contract.requireCeoSignature !== false || c.contract.emailStatus)
+        ? '<div style="margin-top:6px; display:flex; gap:4px; flex-wrap:wrap;">' +
+            (c.contract.requireCeoSignature !== false
+              ? '<span class="status-pill ' + (c.contract.signedByCandidate ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10.5px;">Cand ' + (c.contract.signedByCandidate ? '✓' : 'Pending') + '</span>' +
+                '<span class="status-pill ' + (c.contract.ceoSignedBy ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10.5px;">CEO ' + (c.contract.ceoSignedBy ? '✓' : 'Pending') + '</span>'
+              : '') +
+            (c.contract.emailStatus
+              ? '<span class="status-pill ' + (String(c.contract.emailStatus).indexOf('Sent') === 0 ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10.5px;">Email: ' + esc(c.contract.emailStatus) + '</span>'
+              : '') +
+          '</div>'
+        : ''
+    ].filter(Boolean).join('');
+
+    return '<div data-ats-detail-modal-cand-id="' + esc(c.id) + '">' +
+      '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; padding-bottom:10px; border-bottom:1px solid var(--border);">' +
+        '<div>' +
+          '<div style="font-size:16px; font-weight:700;">' + esc(c.name) + '</div>' +
+          '<div style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">' + esc(req ? (req.title + ' · ' + req.client) : 'General Pool') + (c.email ? (' · ' + esc(c.email)) : '') + '</div>' +
+          '<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">' +
+            '<span class="status-pill status-billable" style="padding:2px 8px; font-size:11px;">Stage: ' + esc(c.stage) + '</span>' +
+            (examStatus !== 'Not Requested' ? examBadge : '') +
+            ctrBadge +
+            (appStatus !== 'Active' ? '<span class="status-pill ' + appStatusCls + '" style="padding:2px 8px; font-size:11px;">Status: ' + esc(appStatus) + '</span>' : '') +
+            (c.linkedEmployeeId ? '<span class="status-pill status-in" style="padding:2px 8px; font-size:11px;">✓ Account Active</span>' : '') +
+          '</div>' +
+        '</div>' +
+        '<span class="status-pill status-in" style="padding:3px 10px; font-size:12px;">Score: ' + esc(c.examScore || c.score || '—') + '</span>' +
+      '</div>' +
+      (canManage
+        ? '<div class="grid-2" style="margin-top:12px;">' +
+            '<div class="form-group" style="margin:0;"><label class="form-label">Pipeline Stage</label><select class="select" data-action="ats-move-stage" data-cand-id="' + esc(c.id) + '">' + stageOpts + '</select></div>' +
+            '<div class="form-group" style="margin:0;"><label class="form-label">Applicant Status</label><select class="select" data-action="ats-set-applicant-status" data-cand-id="' + esc(c.id) + '">' + appStatusOpts + '</select></div>' +
+          '</div>'
+        : '') +
+      '<div class="ats-detail-grid">' +
+        '<div class="ats-detail-box">' +
+          '<div style="font-weight:700; font-size:12.5px; margin-bottom:6px;">Applicant Profile &amp; Contact</div>' +
+          '<div style="display:flex; flex-direction:column; gap:4px; font-size:12px;">' + (profileLines || '<div class="muted">No additional contact info provided.</div>') + '</div>' +
+        '</div>' +
+        '<div class="ats-detail-box">' +
+          '<div style="font-weight:700; font-size:12.5px; margin-bottom:6px;">Documents, Exam &amp; Contract</div>' +
+          '<div style="display:flex; flex-direction:column; gap:5px; font-size:12px;">' + docsLines + '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="modal-actions" style="margin-top:14px; flex-wrap:wrap; justify-content:space-between;">' +
+        '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+          (canManage
+            ? (showExamControls
+                ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-exam-modal" data-cand-id="' + esc(c.id) + '">' + (c.examAttachmentName ? 'Exam File' : 'Attach Exam') + '</button>'
+                : '') +
+              (showExamControls && c.examAttachmentName && c.examApprovalStatus !== 'Approved'
+                ? '<button type="button" class="btn btn-emerald btn-xs" data-action="cand-approve-exam" data-cand-id="' + esc(c.id) + '">Approve Exam</button>'
+                : '') +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="open-contract-modal" data-cand-id="' + esc(c.id) + '">' + (c.contract && c.contract.status === 'Signed' ? 'View Contract' : 'Contract Form') + '</button>' +
+              (c.contract && !c.contract.ceoSignedBy && c.contract.requireCeoSignature !== false && Solari.Store.isAdminOrCeo()
+                ? '<button type="button" class="btn btn-primary btn-xs" data-action="open-ceo-sign-modal" data-cand-id="' + esc(c.id) + '" title="Counter-Sign Contract as CEO">✍️ CEO Sign</button>'
+                : '') +
+              (c.contract
+                ? '<button type="button" class="btn btn-secondary btn-xs" data-action="send-contract-google" data-cand-id="' + esc(c.id) + '" title="Create Google Doc & send E-Sign Email">' + (c.contract.emailStatus && String(c.contract.emailStatus).indexOf('Sent') === 0 ? 'Resend E-Sign Email' : 'Send E-Sign Email') + '</button>'
+                : '') +
+              (c.contract && c.contract.signingUrl
+                ? '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-signing-link" data-cand-id="' + esc(c.id) + '" title="Copy Contractor E-Sign Link">Copy E-Sign Link</button>'
+                : '') +
+              (c.stage === 'Hired' && !c.linkedEmployeeId && allReqMet
+                ? '<button type="button" class="btn btn-emerald btn-xs" data-action="onboard-hired-cand" data-cand-id="' + esc(c.id) + '">Add Employee →</button>'
+                : '') +
+              (c.linkedEmployeeId
+                ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ats-view-linked-emp" data-emp-id="' + esc(c.linkedEmployeeId) + '">Profile →</button>'
+                : '') +
+              '<button type="button" class="btn btn-danger btn-xs" data-action="delete-cand" data-cand-id="' + esc(c.id) + '">Delete</button>'
+            : (c.linkedEmployeeId
+                ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ats-view-linked-emp" data-emp-id="' + esc(c.linkedEmployeeId) + '">Profile →</button>'
+                : '')) +
+        '</div>' +
+        '<button type="button" class="btn btn-secondary btn-sm" data-action="close-modal">Close</button>' +
+      '</div>' +
+    '</div>';
+  }
+
   function renderRecruitment(state) {
     var reqs = state.requisitions || [];
     var cands = state.candidates || [];
@@ -861,127 +995,48 @@
           return '<option value="' + esc(st) + '"' + (st === c.stage ? ' selected' : '') + '>' + esc(st) + '</option>';
         }).join('');
         var ctrBadge = c.contract
-          ? '<span class="status-pill ' + (c.contract.status === 'Signed' ? 'status-in' : 'status-break') + '" style="padding:1px 6px; font-size:10px;">Contract: ' + esc(c.contract.status) + '</span>'
-          : '<span class="status-pill status-out" style="padding:1px 6px; font-size:10px;">No Contract</span>';
+          ? '<span class="status-pill ' + (c.contract.status === 'Signed' ? 'status-in' : 'status-break') + '" style="padding:1px 5px; font-size:9.5px;">Contract: ' + esc(c.contract.status) + '</span>'
+          : '<span class="status-pill status-out" style="padding:1px 5px; font-size:9.5px;">No Contract</span>';
         var examStatus = c.examApprovalStatus || 'Not Requested';
         var examCls = examStatus === 'Approved' ? 'status-in' : (examStatus === 'Rejected' ? 'status-late' : (examStatus === 'Pending Approval' || examStatus === 'Pending Exam' ? 'status-break' : 'status-out'));
-        var examBadge = '<span class="status-pill ' + examCls + '" style="padding:1px 6px; font-size:10px;">Exam: ' + esc(examStatus) + '</span>';
-        var showExamControls = canManage && (c.stage === 'Interview' || c.stage === 'Offer' || c.examAttachmentName || examStatus !== 'Not Requested');
-        var hasContractorSigned = Boolean(c.contract && (c.contract.status === 'Signed' || c.contract.status === 'Pending CEO Signature' || c.contract.signedByCandidate || c.contract.contractAttachmentName));
-        var allReqMet = hasContractorSigned;
+        var examBadge = '<span class="status-pill ' + examCls + '" style="padding:1px 5px; font-size:9.5px;">Exam: ' + esc(examStatus) + '</span>';
         var appStatus = c.applicantStatus || 'Active';
         var appStatusCls = appStatus === 'Accepted' ? 'status-in' : (appStatus === 'Rejected' ? 'status-late' : (appStatus === 'No Show' ? 'status-break' : (appStatus === 'Reprofiled' ? 'status-billable' : 'status-out')));
         var appStatusOpts = ['Active', 'Accepted', 'Rejected', 'No Show', 'Reprofiled'].map(function (as) {
           return '<option value="' + esc(as) + '"' + (as === appStatus ? ' selected' : '') + '>' + esc(as) + '</option>';
         }).join('');
-        var isExpanded = Boolean(atsUi.expandedCards[c.id]);
+        var roleLabel = req ? req.title : 'General Pool';
 
-        return '<div class="kanban-card ats-card' + (isExpanded ? ' is-expanded' : '') + '">' +
+        return '<div class="kanban-card ats-card">' +
           '<div class="ats-card-compact">' +
             '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">' +
               '<div style="min-width:0;">' +
-                '<strong style="font-size:13px; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + esc(c.name) + '</strong>' +
-                '<div style="font-size:11.5px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + esc(req ? req.title : 'General Pool') + (c.email ? (' · ' + esc(c.email)) : '') + '</div>' +
+                '<strong title="' + esc(c.name) + '" style="font-size:12.5px; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + esc(c.name) + '</strong>' +
+                '<div title="' + esc(roleLabel + (c.email ? ' · ' + c.email : '')) + '" style="font-size:11px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + esc(roleLabel) + '</div>' +
               '</div>' +
-              '<span class="status-pill status-in" style="padding:1px 6px; font-size:10.5px; flex-shrink:0;">' + esc(c.examScore || c.score) + '</span>' +
+              '<span class="status-pill status-in" style="padding:1px 5px; font-size:10px; flex-shrink:0;">' + esc(c.examScore || c.score || '—') + '</span>' +
             '</div>' +
             '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' +
               (examStatus !== 'Not Requested' ? examBadge : '') + ctrBadge +
               (appStatus !== 'Active'
-                ? '<span class="status-pill ' + appStatusCls + '" style="padding:1px 6px; font-size:10px;">Status: ' + esc(appStatus) + '</span>'
+                ? '<span class="status-pill ' + appStatusCls + '" style="padding:1px 5px; font-size:9.5px;">Status: ' + esc(appStatus) + '</span>'
                 : '') +
               (c.linkedEmployeeId
-                ? '<span class="status-pill status-in" style="padding:1px 6px; font-size:10px;">✓ Account Active</span>'
+                ? '<span class="status-pill status-in" style="padding:1px 5px; font-size:9.5px;">✓ Account Active</span>'
                 : '') +
             '</div>' +
-            '<div class="ats-card-quick-row">' +
-              (canManage
-                ? '<select class="select" style="padding:3px 6px; font-size:11.5px; flex:1; min-width:95px;" data-action="ats-move-stage" data-cand-id="' + esc(c.id) + '" aria-label="Pipeline stage">' + stageOpts + '</select>' +
-                  '<select class="select" style="padding:3px 6px; font-size:11.5px; width:auto; min-width:95px;" data-action="ats-set-applicant-status" data-cand-id="' + esc(c.id) + '" aria-label="Applicant status">' + appStatusOpts + '</select>'
-                : '') +
+            (canManage
+              ? '<div class="ats-card-quick-row">' +
+                  '<select class="select" data-action="ats-move-stage" data-cand-id="' + esc(c.id) + '" aria-label="Pipeline stage">' + stageOpts + '</select>' +
+                  '<select class="select" data-action="ats-set-applicant-status" data-cand-id="' + esc(c.id) + '" aria-label="Applicant status">' + appStatusOpts + '</select>' +
+                '</div>'
+              : '') +
+            '<div class="ats-card-footer">' +
               (c.linkedEmployeeId
                 ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ats-view-linked-emp" data-emp-id="' + esc(c.linkedEmployeeId) + '">Profile →</button>'
-                : '') +
-              '<button type="button" class="btn btn-ghost btn-xs ats-expand-btn" data-action="ats-toggle-card" data-cand-id="' + esc(c.id) + '">' +
-                (isExpanded ? 'Less ▴' : 'Details ▾') +
-              '</button>' +
+                : '<span></span>') +
+              '<button type="button" class="ats-details-link" data-action="open-cand-details-modal" data-cand-id="' + esc(c.id) + '">Details ↗</button>' +
             '</div>' +
-          '</div>' +
-          '<div class="ats-card-details"' + (isExpanded ? '' : ' hidden') + '>' +
-            '<div style="font-size:11.5px; color:var(--text-secondary);">' + esc(c.interviewStatus) + '</div>' +
-            (c.phone || c.address || c.experienceYears || c.currentRole
-              ? '<div style="font-size:11px; color:var(--text-muted); margin-top:3px;">' +
-                  [
-                    c.phone ? ('Tel: ' + esc(c.phone)) : '',
-                    c.address ? esc(c.address) : '',
-                    c.experienceYears ? (esc(c.experienceYears) + ' yrs exp') : '',
-                    c.currentRole ? esc(c.currentRole) : ''
-                  ].filter(Boolean).join(' · ') +
-                '</div>'
-              : '') +
-            (c.expectedSalary || c.availableStartDate || c.wfhSetup
-              ? '<div style="font-size:11px; color:var(--text-muted); margin-top:2px;">' +
-                  [
-                    c.expectedSalary ? ('Ask: ₱' + esc(c.expectedSalary)) : '',
-                    c.availableStartDate ? ('Start: ' + esc(c.availableStartDate)) : '',
-                    c.wfhSetup ? ('WFH: ' + esc(c.wfhSetup)) : ''
-                  ].filter(Boolean).join(' · ') +
-                '</div>'
-              : '') +
-            (c.linkedinUrl
-              ? '<div style="font-size:11px; margin-top:2px;"><a href="' + esc(c.linkedinUrl) + '" target="_blank" rel="noopener noreferrer" style="color:var(--primary); text-decoration:underline;">Profile / Portfolio ↗</a></div>'
-              : '') +
-            (c.coverNote ? '<div style="font-size:11px; color:var(--text-secondary); margin-top:2px; font-style:italic;">“' + esc(c.coverNote) + '”</div>' : '') +
-            (c.resumeName
-              ? (c.resumeData
-                  ? '<div style="font-size:11px; color:var(--primary); margin-top:2px;"><a href="' + esc(c.resumeData) + '" download="' + esc(c.resumeName) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:var(--primary); text-decoration:underline;">📎 Resume: ' + esc(c.resumeName) + ' ↗</a></div>'
-                  : '<div style="font-size:11px; color:var(--primary); margin-top:2px;">📎 Resume: ' + esc(c.resumeName) + '</div>')
-              : '') +
-            (c.examAttachmentName ? '<div style="font-size:11px; color:var(--emerald); margin-top:2px;">📝 Exam: ' + esc(c.examAttachmentName) + '</div>' : '') +
-            (c.contract && c.contract.googleDocUrl
-              ? '<div style="font-size:11px; margin-top:3px;"><a href="' + esc(c.contract.googleDocUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:var(--primary); text-decoration:underline;">📄 Google Doc ↗</a></div>'
-              : '') +
-            (c.contract && c.contract.signingUrl
-              ? '<div style="font-size:11px; margin-top:2px;"><a href="' + esc(c.contract.signingUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:#991b1b; text-decoration:underline;">✍️ Contractor Sign (' + (c.contract.signedByCandidate ? 'Signed ✓' : 'Pending') + ') ↗</a></div>'
-              : '') +
-            (c.contract && c.contract.requireCeoSignature !== false && c.contract.ceoSigningUrl && Solari.Store.isAdminOrCeo()
-              ? '<div style="font-size:11px; margin-top:2px;"><a href="' + esc(c.contract.ceoSigningUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:#1e40af; text-decoration:underline;">👑 CEO Sign Link (' + (c.contract.ceoSignedBy ? 'Signed ✓' : 'Pending') + ') ↗</a></div>'
-              : '') +
-            (c.contract && (c.contract.requireCeoSignature !== false || c.contract.emailStatus)
-              ? '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">' +
-                  (c.contract.requireCeoSignature !== false
-                    ? '<span class="status-pill ' + (c.contract.signedByCandidate ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10px;">Cand ' + (c.contract.signedByCandidate ? '✓' : 'Pending') + '</span>' +
-                      '<span class="status-pill ' + (c.contract.ceoSignedBy ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10px;">CEO ' + (c.contract.ceoSignedBy ? '✓' : 'Pending') + '</span>'
-                    : '') +
-                  (c.contract.emailStatus
-                    ? '<span class="status-pill ' + (String(c.contract.emailStatus).indexOf('Sent') === 0 ? 'status-in' : 'status-out') + '" style="padding:1px 6px; font-size:10px;">Email: ' + esc(c.contract.emailStatus) + '</span>'
-                    : '') +
-                '</div>'
-              : '') +
-            (canManage
-              ? '<div style="display:flex; gap:5px; margin-top:6px; flex-wrap:wrap;">' +
-                  (showExamControls
-                    ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-exam-modal" data-cand-id="' + esc(c.id) + '">' + (c.examAttachmentName ? 'Exam File' : 'Attach Exam') + '</button>'
-                    : '') +
-                  (showExamControls && c.examAttachmentName && c.examApprovalStatus !== 'Approved'
-                    ? '<button type="button" class="btn btn-emerald btn-xs" data-action="cand-approve-exam" data-cand-id="' + esc(c.id) + '">Approve Exam</button>'
-                    : '') +
-                  '<button type="button" class="btn btn-secondary btn-xs" data-action="open-contract-modal" data-cand-id="' + esc(c.id) + '">' + (c.contract && c.contract.status === 'Signed' ? 'View Contract' : 'Contract Form') + '</button>' +
-                  (c.contract && !c.contract.ceoSignedBy && c.contract.requireCeoSignature !== false && Solari.Store.isAdminOrCeo()
-                    ? '<button type="button" class="btn btn-primary btn-xs" data-action="open-ceo-sign-modal" data-cand-id="' + esc(c.id) + '" title="Counter-Sign Contract as CEO">✍️ CEO Sign</button>'
-                    : '') +
-                  (c.contract
-                    ? '<button type="button" class="btn btn-secondary btn-xs" data-action="send-contract-google" data-cand-id="' + esc(c.id) + '" title="Create Google Doc & send E-Sign Email">' + (c.contract.emailStatus && String(c.contract.emailStatus).indexOf('Sent') === 0 ? 'Resend E-Sign Email' : 'Send E-Sign Email') + '</button>'
-                    : '') +
-                  (c.contract && c.contract.signingUrl
-                    ? '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-signing-link" data-cand-id="' + esc(c.id) + '" title="Copy Contractor E-Sign Link">Copy E-Sign Link</button>'
-                    : '') +
-                  (c.stage === 'Hired' && !c.linkedEmployeeId && allReqMet
-                    ? '<button type="button" class="btn btn-emerald btn-xs" data-action="onboard-hired-cand" data-cand-id="' + esc(c.id) + '">Add Employee →</button>'
-                    : '') +
-                  '<button type="button" class="btn btn-danger btn-xs" data-action="delete-cand" data-cand-id="' + esc(c.id) + '">Delete</button>' +
-                '</div>'
-              : '') +
           '</div>' +
         '</div>';
       }).join('');
@@ -1012,7 +1067,7 @@
         '<div class="card-header" style="flex-wrap:wrap; gap:10px;">' +
           '<div>' +
             '<h2 class="card-title">Candidate Pipeline Stages</h2>' +
-            '<div class="muted" style="font-size:12px;">Click a phase tab to focus or click <strong>Details ▾</strong> on any card · Moving to <strong>Hired</strong> auto-creates the user account</div>' +
+            '<div class="muted" style="font-size:12px;">Click a phase tab to focus or click <strong>Details</strong> on any card to open full applicant details · Moving to <strong>Hired</strong> auto-creates the user account</div>' +
           '</div>' +
           '<div class="ats-toolbar">' +
             '<div class="ats-stage-pills">' + stageFilterPills + '</div>' +
@@ -1728,6 +1783,7 @@
     renderDirectory: renderDirectory,
     renderAddEmployee: renderAddEmployee,
     renderRecruitment: renderRecruitment,
+    renderCandidateDetailsModalHtml: renderCandidateDetailsModalHtml,
     renderTeamChat: renderTeamChat,
     getRocketChatRenderKey: getRocketChatRenderKey,
     renderRocketChatConfigModalHtml: renderRocketChatConfigModalHtml,

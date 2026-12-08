@@ -1492,6 +1492,34 @@
     });
   }
 
+  function openCandidateDetailsModal(candId) {
+    var state = Solari.Store.getState();
+    var cand = (state.candidates || []).find(function (c) { return c && c.id === candId; });
+    if (!cand || !Solari.Views.Employees || !Solari.Views.Employees.renderCandidateDetailsModalHtml) return;
+    var html = Solari.Views.Employees.renderCandidateDetailsModalHtml(candId, state);
+    Solari.UI.openModal('Applicant Details · ' + cand.name, html, { wide: true });
+  }
+
+  function refreshOpenCandidateDetailsModal(candId) {
+    var backdrop = document.getElementById('modal-backdrop');
+    if (!backdrop || backdrop.hidden) return;
+    var container = backdrop.querySelector('[data-ats-detail-modal-cand-id]');
+    if (!container) return;
+    var activeId = container.getAttribute('data-ats-detail-modal-cand-id');
+    if (candId && activeId !== candId) return;
+    var state = Solari.Store.getState();
+    var cand = (state.candidates || []).find(function (c) { return c && c.id === activeId; });
+    if (!cand || !Solari.Views.Employees || !Solari.Views.Employees.renderCandidateDetailsModalHtml) {
+      Solari.UI.closeModal();
+      return;
+    }
+    Solari.UI.openModal(
+      'Applicant Details · ' + cand.name,
+      Solari.Views.Employees.renderCandidateDetailsModalHtml(cand.id, state),
+      { wide: true }
+    );
+  }
+
   function openExamModal(candId) {
     var state = Solari.Store.getState();
     var cand = (state.candidates || []).find(function (c) { return c.id === candId; });
@@ -3449,6 +3477,11 @@
         Solari.Views.Home.setAnnouncementBoard(target.dataset.board || 'All');
       }
       Solari.UI.renderAll();
+    } else if (action === 'home-presence-filter') {
+      if (Solari.Views.Home && Solari.Views.Home.setPresenceFilter) {
+        Solari.Views.Home.setPresenceFilter(target.dataset.filter || 'all');
+      }
+      Solari.UI.renderAll();
     } else if (action === 'open-announcement-modal') {
       openAnnouncementModal();
     } else if (action === 'open-edit-announcement-modal') {
@@ -3615,14 +3648,21 @@
       if (Solari.Store.deleteCandidate(target.dataset.candId)) {
         Solari.UI.showToast('Candidate removed from ATS.');
       }
+      refreshOpenCandidateDetailsModal(target.dataset.candId);
+    } else if (action === 'open-cand-details-modal') {
+      openCandidateDetailsModal(target.dataset.candId);
+    } else if (action === 'close-modal') {
+      Solari.UI.closeModal();
     } else if (action === 'open-exam-modal') {
       openExamModal(target.dataset.candId);
     } else if (action === 'cand-approve-exam') {
       Solari.Store.reviewCandidateExam(target.dataset.candId, 'Approved');
       Solari.UI.showToast('Candidate exam approved.');
+      refreshOpenCandidateDetailsModal(target.dataset.candId);
     } else if (action === 'cand-reject-exam') {
       Solari.Store.reviewCandidateExam(target.dataset.candId, 'Rejected');
       Solari.UI.showToast('Candidate exam rejected.');
+      refreshOpenCandidateDetailsModal(target.dataset.candId);
     } else if (action === 'open-contract-modal') {
       openContractModal(target.dataset.candId);
     } else if (action === 'open-contract-bridge-setup') {
@@ -3652,6 +3692,8 @@
     } else if (action === 'open-ceo-sign-modal') {
       openCeoSignModal(target.dataset.candId);
     } else if (action === 'onboard-hired-cand') {
+      var detailModalBeforeOnboard = document.querySelector('#modal-backdrop [data-ats-detail-modal-cand-id]');
+      if (detailModalBeforeOnboard) Solari.UI.closeModal();
       linkAndRedirectHiredCandidate(target.dataset.candId);
     } else if (action === 'emp-view-att') {
       var vState = Solari.Store.getState();
@@ -4274,6 +4316,8 @@
       }
     } else if (action === 'ats-view-linked-emp') {
       if (target.dataset.empId && Solari.Views.Employees && Solari.Views.Employees.openProfile) {
+        var detailModalBeforeProfile = document.querySelector('#modal-backdrop [data-ats-detail-modal-cand-id]');
+        if (detailModalBeforeProfile) Solari.UI.closeModal();
         Solari.Views.Employees.openProfile(target.dataset.empId);
         Solari.UI.setView('emp-directory');
       }
@@ -5477,19 +5521,25 @@
             openContractModal(t.dataset.candId, { targetStage: 'Offer' });
           } else {
             Solari.UI.showToast(mvRes.error);
+            refreshOpenCandidateDetailsModal(t.dataset.candId);
           }
         } else if (t.value === 'Interview') {
           Solari.UI.showToast('Moved to Interview (Exam attachment is optional).');
+          refreshOpenCandidateDetailsModal(t.dataset.candId);
         } else if (t.value === 'Hired') {
+          var detailModalBeforeHired = document.querySelector('#modal-backdrop [data-ats-detail-modal-cand-id]');
+          if (detailModalBeforeHired) Solari.UI.closeModal();
           handleAutoOnboardHiredCandidate(t.dataset.candId, mvRes && mvRes.autoCreatedEmployee);
         } else {
           Solari.UI.showToast('Candidate stage updated to ' + t.value);
+          refreshOpenCandidateDetailsModal(t.dataset.candId);
         }
       } else if (t.dataset && t.dataset.action === 'ats-set-applicant-status') {
         var asRes = Solari.Store.setCandidateApplicantStatus
           ? Solari.Store.setCandidateApplicantStatus(t.dataset.candId, t.value)
           : { ok: false, error: 'Status update helper unavailable.' };
         Solari.UI.showToast(asRes && asRes.ok ? ('Applicant status set to ' + asRes.applicantStatus + '.') : ((asRes && asRes.error) || 'Could not update status.'));
+        refreshOpenCandidateDetailsModal(t.dataset.candId);
       } else if (t.dataset && t.dataset.action === 'crm-select-stage') {
         Solari.Store.moveCrmDealStage(t.dataset.dealId, t.value);
         Solari.UI.showToast('Deal moved to ' + t.value);
