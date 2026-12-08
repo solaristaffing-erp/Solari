@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "latestReleaseId": "rel-v14-client-tools-auto-releases",
-  "updatedAt": "2026-12-08T22:13:14.673Z",
+  "latestReleaseId": "rel-v15-timeclock-edit-sync-fix",
+  "updatedAt": "2026-12-08T22:55:07.207Z",
   "releases": [
     {
       "id": "ann-rel-day1",
@@ -163,13 +163,25 @@
       "id": "ann-rel-v14",
       "releaseId": "rel-v14-client-tools-auto-releases",
       "dateKey": "2026-12-09",
-      "pinned": true,
+      "pinned": false,
       "category": "ERP Releases",
       "title": "Release v14 — Interactive Client Tools Quick Links (By Client & SOP Workflow) & Automatic Production Release Sync",
       "body": "SOP Quick Links & Always-Current Release Notes:\n• Added a dedicated Client Tools → Quick Links section directly under FI02 Simulation in the left sidebar, grouping real portals by Client and Workflow from the SOPs (Final Inspection, Invoice, Permit Application, Auditing, Mailing, plus Solari Shared portals).\n• Added instant client/workflow filtering, live search, expandable SOP step checklists, quick URL copy, personal pinned links, and manager add/edit/delete controls.\n• Upgraded Production Workers and client store sync to fetch releases.json from every newly deployed commit automatically so ERP Releases always stays current on every release.",
       "author": "Solari ERP Team · Release Notes",
       "createdAt": 1796796900000,
       "updatedAt": 1796796900000
+    },
+    {
+      "id": "ann-rel-v15",
+      "releaseId": "rel-v15-timeclock-edit-sync-fix",
+      "dateKey": "2026-12-09",
+      "pinned": true,
+      "category": "ERP Releases",
+      "title": "Release v15 — Timeclock Edit Cloud Persistence Fix",
+      "body": "Timeclock & WFM Edit Reliability:\n• Fixed an issue where manager timeclock edits (including edits from WFM Schedules user drill-down), billable toggles, approvals, and workflow hour overrides reverted on hard refresh.\n• Shift-mutating actions now mark shifts dirty (`updatedAt` + `dirtyShiftIds`) and flush immediately to Cloudflare D1 so changes persist cleanly across refreshes.",
+      "author": "Solari ERP Team · Release Notes",
+      "createdAt": 1796799600000,
+      "updatedAt": 1796799600000
     }
   ]
 }

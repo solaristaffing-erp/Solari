@@ -1354,6 +1354,7 @@
     s.shifts.unshift(shift);
     markShiftDirty(shift);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return shift;
   }
 
@@ -1376,7 +1377,9 @@
         seg.rate = (proj && proj.rate) || fallbackRate;
       }
     });
+    markShiftDirty(shift);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
   }
 
   function recordShiftActivity(employeeId) {
@@ -1487,8 +1490,10 @@
       actor: actor ? actor.name : 'Manager',
       at: nowMs()
     });
+    markShiftDirty(sh);
     emitAction('updateShift', shiftId);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return { ok: true, shift: sh };
   }
 
@@ -1949,8 +1954,10 @@
         note: String(options.note || '').trim() || 'Billable hours verified & signed off'
       };
     }
+    markShiftDirty(sh);
     emitAction('timesheetApproval', shiftId + ' -> ' + status);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
   }
 
   function signOffBillableShift(shiftId, note) {
@@ -2089,6 +2096,7 @@
       actor: getActiveEmployee().name,
       at: nowMs()
     });
+    markShiftDirty(sh);
     emitAction('overrideShiftWorkflowHours', workflowName + ' -> ' + hrs.toFixed(2) + 'h');
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
