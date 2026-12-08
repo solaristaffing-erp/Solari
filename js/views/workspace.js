@@ -33,7 +33,17 @@
     invFeesOnly: false,
     invReviewOnly: false,
     invShowAll: false,
-    lastRecordedBanner: null
+    lastRecordedBanner: null,
+    geoStatus: {
+      loading: false,
+      checked: false,
+      country: '',
+      region: '',
+      city: '',
+      colo: '',
+      isUs: false,
+      error: ''
+    }
   };
 
   function esc(str) {
@@ -68,6 +78,38 @@
   function getPortalsForWorkflow(wfId) {
     if (wfId === 'ipermit-invoice' && Solari.Data && Array.isArray(Solari.Data.INVOICING_TOOLS)) {
       return Solari.Data.INVOICING_TOOLS;
+    }
+    if (wfId === 'ipermit-final-inspection') {
+      return [
+        {
+          id: 'tool-fi-ipermit-pro',
+          shortLabel: 'iPermit Pro Portal',
+          label: 'iPermit Pro Portal (Scheduling)',
+          url: 'https://pro.ipermitusa.com',
+          note: 'Primary permit management, status boxes & scheduling'
+        },
+        {
+          id: 'tool-fi-airtable',
+          shortLabel: 'Airtable Codebook',
+          label: 'Airtable Codebook (City / Contractor)',
+          url: 'https://airtable.com',
+          note: 'City & contractor scheduling guides, ladder & channel rules'
+        },
+        {
+          id: 'tool-fi-zoho',
+          shortLabel: 'Zoho CRM',
+          label: 'Zoho CRM (Job Records)',
+          url: 'https://one.zoho.com/zohoone/ipermit/home/cxapp/crm-194813000000002071/org746745924',
+          note: 'Job records & historical installation photos'
+        },
+        {
+          id: 'tool-fi-ringcentral',
+          shortLabel: 'RingCentral / Textline',
+          label: 'RingCentral & Textline',
+          url: 'https://app.ringcentral.com',
+          note: '855-742-8171 calls, voicemails & homeowner SMS confirmations'
+        }
+      ];
     }
     return [
       {
@@ -152,8 +194,121 @@
     wsUi.mode = 'active';
     var portals = getPortalsForWorkflow(wsUi.selectedWfId);
     wsUi.activePortalUrl = (portals[0] && portals[0].url) || '';
+    if (wsUi.selectedWfId === 'ipermit-final-inspection') {
+      if (Solari.Store && Solari.Store.isUsPortalBrowserActive && Solari.Store.isUsPortalBrowserActive()) {
+        wsUi.rightMode = 'us-browser';
+      }
+      if (!wsUi.geoStatus.checked && !wsUi.geoStatus.loading) {
+        fetchGeoStatus(false);
+      }
+    } else if (wsUi.rightMode === 'us-browser') {
+      wsUi.rightMode = 'docked';
+    }
     resetAht(true);
     return wsUi.selectedWfId;
+  }
+
+  function fetchGeoStatus(force) {
+    if (wsUi.geoStatus.loading && !force) return Promise.resolve(wsUi.geoStatus);
+    if (typeof global.fetch !== 'function') return Promise.resolve(wsUi.geoStatus);
+    var baseUrl = String(global.SOLARI_API_BASE_URL || '').replace(/\/+$/, '');
+    wsUi.geoStatus = Object.assign({}, wsUi.geoStatus, { loading: true, error: '' });
+    return global.fetch(baseUrl + '/api/network/geo', { cache: 'no-store' })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        wsUi.geoStatus = {
+          loading: false,
+          checked: true,
+          country: String((data && data.country) || '').toUpperCase(),
+          region: String((data && data.region) || ''),
+          city: String((data && data.city) || ''),
+          colo: String((data && data.colo) || ''),
+          isUs: Boolean(data && data.isUs),
+          error: ''
+        };
+        if (Solari.UI && typeof Solari.UI.getView === 'function' && Solari.UI.getView() === 'agent-workspace') {
+          Solari.UI.renderAll();
+        }
+        return wsUi.geoStatus;
+      })
+      .catch(function (err) {
+        wsUi.geoStatus = {
+          loading: false,
+          checked: true,
+          country: 'LOCAL',
+          region: '',
+          city: '',
+          colo: '',
+          isUs: false,
+          error: String((err && err.message) || 'Offline')
+        };
+        if (Solari.UI && typeof Solari.UI.getView === 'function' && Solari.UI.getView() === 'agent-workspace') {
+          Solari.UI.renderAll();
+        }
+        return wsUi.geoStatus;
+      });
+  }
+
+  function renderGeoBadgeHtml() {
+    var g = wsUi.geoStatus || {};
+    var badgeHtml = '';
+    if (g.loading && !g.checked) {
+      badgeHtml = '<span class="status-pill status-out" style="font-size:10.5px;">🌐 Checking IP...</span>';
+    } else if (g.checked && g.isUs) {
+      var loc = [g.region || g.city, 'US'].filter(Boolean).join(', ');
+      badgeHtml = '<span class="status-pill status-in" style="font-size:10.5px;" title="Your browser is currently exiting from a US IP address">🟢 US IP Active · ' + esc(loc) + '</span>';
+    } else if (g.checked) {
+      badgeHtml = '<span class="status-pill status-break" style="font-size:10.5px;" title="Local connection is outside Mainland US — use the Embedded US Browser tab for US portals">🟠 Non-US IP (' + esc(g.country || 'Unknown') + ') · Use US Browser</span>';
+    } else {
+      badgeHtml = '<span class="status-pill status-out" style="font-size:10.5px;">🌐 IP Unchecked</span>';
+    }
+    return '<span style="display:inline-flex; align-items:center; gap:4px;">' +
+      badgeHtml +
+      '<button type="button" class="btn-ghost btn-xs" style="padding:1px 5px;" data-action="ws-geo-refresh" title="Refresh detected IP country &amp; region">&#8635;</button>' +
+    '</span>';
+  }
+
+  function renderUsBrowserConfigModalHtml() {
+    var cfg = (Solari.Store && Solari.Store.getUsPortalBrowserConfig)
+      ? Solari.Store.getUsPortalBrowserConfig()
+      : { enabled: false, browserUrl: '', regionLabel: 'US-West (California)', provider: 'Kasm Workspaces Free (US Chrome)' };
+    return '<form id="form-us-browser-config" class="form-stack">' +
+      '<label class="checkbox-pill" style="justify-content:flex-start;">' +
+        '<input id="us-browser-enabled" type="checkbox"' + (cfg.enabled ? ' checked' : '') + ' />' +
+        '<span>Enable Embedded US Remote Browser inside Final Inspection Workspace</span>' +
+      '</label>' +
+      '<div class="form-group">' +
+        '<label class="form-label" for="us-browser-url">Kasm / US Remote Browser URL (HTTPS)</label>' +
+        '<input id="us-browser-url" class="input" type="url" placeholder="https://browser.solaristaffing.net" value="' + esc(cfg.browserUrl) + '" />' +
+        '<div style="font-size:11.5px; color:var(--text-muted); margin-top:4px;">Point to your free Mainland US Kasm Workspaces Chrome URL (exposed via Cloudflare Tunnel with zero open ports).</div>' +
+      '</div>' +
+      '<div class="grid-2">' +
+        '<div class="form-group">' +
+          '<label class="form-label" for="us-browser-region">Mainland US Region Label</label>' +
+          '<input id="us-browser-region" class="input" type="text" placeholder="US-West · San Jose, CA" value="' + esc(cfg.regionLabel) + '" />' +
+        '</div>' +
+        '<div class="form-group">' +
+          '<label class="form-label" for="us-browser-provider">Browser / Exit Provider</label>' +
+          '<input id="us-browser-provider" class="input" type="text" placeholder="Kasm Workspaces Free (US Chrome)" value="' + esc(cfg.provider) + '" />' +
+        '</div>' +
+      '</div>' +
+      '<div style="padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-subtle); font-size:12px;">' +
+        '<div style="font-weight:700; margin-bottom:5px;">Free Mainland US Setup Checklist (No Paid VPN Needed)</div>' +
+        '<ol style="margin:0; padding-left:18px; line-height:1.5;">' +
+          '<li>Launch an <strong>Oracle Cloud Always Free</strong> Ubuntu VM in <strong>US-West (San Jose/Phoenix)</strong> or <strong>US-East (Ashburn)</strong>.</li>' +
+          '<li>Install <strong>Kasm Workspaces Community Edition</strong> (free up to 5 concurrent US Chrome sessions).</li>' +
+          '<li>Expose Kasm over HTTPS via <strong>Cloudflare Tunnel</strong> (e.g., <code>https://browser.solaristaffing.net</code>) with <code>frame-ancestors https://erp.solaristaffing.net</code>.</li>' +
+          '<li>Save the URL here — Final Inspection agents get instant in-workspace US Chrome access with zero laptop VPN install!</li>' +
+        '</ol>' +
+      '</div>' +
+      '<div class="modal-actions">' +
+        '<button type="button" class="btn btn-secondary" data-action="ws-us-browser-config-cancel">Cancel</button>' +
+        '<button type="submit" class="btn btn-primary">Save &amp; Sync US Browser</button>' +
+      '</div>' +
+    '</form>';
   }
 
   function exitMission() {
@@ -358,6 +513,11 @@
     var workflows = getOperationalWorkflows();
     var currentProj = workflows.find(function (w) { return w.id === wsUi.selectedWfId; }) || workflows[0] || { id: 'ipermit-invoice', client: 'iPermit', name: 'Invoice' };
     var isInv = currentProj.id === 'ipermit-invoice';
+    var isFinalInsp = currentProj.id === 'ipermit-final-inspection';
+    var usBrowserCfg = (Solari.Store && Solari.Store.getUsPortalBrowserConfig)
+      ? Solari.Store.getUsPortalBrowserConfig()
+      : { enabled: false, browserUrl: '', regionLabel: 'US-West (California)', provider: 'Kasm Workspaces Free (US Chrome)' };
+    var usBrowserActive = Boolean(usBrowserCfg.enabled && usBrowserCfg.browserUrl);
     var tz = state.selectedTimezone || (emp && emp.timezone) || 'America/New_York';
     var todayUs = getUsTodayDate(tz);
     var elapsedSec = getAhtElapsedSec();
@@ -484,7 +644,46 @@
     if (wsUi.widthMode !== 'full') {
       var activePortalObj = portals.find(function (p) { return p.url === wsUi.activePortalUrl; }) || portals[0] || {};
       var dockedBodyHtml = '';
-      if (wsUi.rightMode === 'ledger') {
+      if (wsUi.rightMode === 'us-browser') {
+        if (usBrowserActive) {
+          dockedBodyHtml =
+            '<div style="padding:7px 12px; background:#eff6ff; border-bottom:1px solid #bfdbfe; font-size:11.5px; color:#1e3a8a; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; flex-shrink:0;">' +
+              '<span>🇺🇸 <strong>Live US Chrome Session</strong> · ' + esc(usBrowserCfg.regionLabel) + ' (' + esc(usBrowserCfg.provider) + ') — Traffic exits directly from Mainland US.</span>' +
+              '<div style="display:flex; gap:6px; align-items:center;">' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-us-browser-reload">&#8635; Reload Frame</button>' +
+                '<button type="button" class="btn btn-primary btn-xs" data-action="ws-us-browser-popout">&#8599; Pop Out US Browser</button>' +
+                (Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp()
+                  ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-us-browser-config">⚙ Settings</button>'
+                  : '') +
+              '</div>' +
+            '</div>' +
+            '<iframe id="mc-us-browser-iframe" class="mc-portal-iframe" src="' + esc(usBrowserCfg.browserUrl) + '" allow="clipboard-read; clipboard-write; fullscreen; microphone; camera" referrerpolicy="no-referrer-when-downgrade" title="US Remote Browser"></iframe>';
+        } else {
+          dockedBodyHtml =
+            '<div class="mc-docked-wrap">' +
+              '<div class="mc-docked-center" style="max-width:520px;">' +
+                '<div class="mc-docked-icon">🇺🇸</div>' +
+                '<div style="font-size:17px; font-weight:800; color:var(--text);">Embedded US Remote Browser Not Connected Yet</div>' +
+                '<div style="margin:4px 0;">' + renderGeoBadgeHtml() + '</div>' +
+                '<div style="font-size:12.5px; color:var(--text-muted); line-height:1.5;">Run a <strong>100% Free US Chrome session</strong> (Kasm Workspaces Community Edition on an Oracle Always Free US-West/East VM) and paste its HTTPS URL here so Final Inspection agents open US city portals straight inside Solari ERP without installing a VPN on their laptops.</div>' +
+                '<div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-top:4px;">' +
+                  (Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp()
+                    ? '<button type="button" class="btn btn-primary btn-sm" data-action="ws-us-browser-config">⚙ Connect US Remote Browser URL</button>'
+                    : '<span class="status-pill status-out">Ask an Admin / Supervisor to connect the Kasm US Browser URL</span>') +
+                  '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-launch-docked">&#8599; Open City Portal Side-by-Side</button>' +
+                '</div>' +
+                '<div class="mc-portal-switcher" style="text-align:left; width:100%;">' +
+                  '<div style="font-size:10.5px; font-weight:800; letter-spacing:0.05em; color:var(--text-muted); margin-bottom:6px;">FREE CHROME FALLBACK + FI02 PORTAL RULE (SEC 11)</div>' +
+                  '<div style="font-size:11.5px; color:var(--text-secondary); line-height:1.45; margin-bottom:8px;">While setting up your free US Chrome server, agents can install a free Chrome-only US extension (<strong>Windscribe Free</strong> 10GB/mo w/ manual US-East/West + Tyler bypass list, or <strong>Proton VPN Free</strong> unlimited). Per FI02 Sec 11, disable VPN on <strong>Tyler portals (HTTP 403)</strong>.</div>' +
+                  '<div style="display:flex; flex-wrap:wrap; gap:6px;">' +
+                    '<a class="btn btn-secondary btn-xs" href="https://chromewebstore.google.com/detail/windscribe-free-proxy-and/hnmpcagpplmpfojmgmnngilcnanddlhb" target="_blank" rel="noopener noreferrer">↗ Windscribe Chrome Ext (Free US)</a>' +
+                    '<a class="btn btn-secondary btn-xs" href="https://chromewebstore.google.com/detail/proton-vpn-fast-secure-vp/jplgfhpmjnbigmhklmmbgecoobifkmpa" target="_blank" rel="noopener noreferrer">↗ Proton VPN Chrome Ext (Free)</a>' +
+                  '</div>' +
+                '</div>' +
+              '</div>' +
+            '</div>';
+        }
+      } else if (wsUi.rightMode === 'ledger') {
         dockedBodyHtml = isInv ? renderInvoicingLedger(state) : renderStandardLedger(state, emp, currentProj);
       } else if (wsUi.rightMode === 'embed') {
         dockedBodyHtml =
@@ -521,9 +720,10 @@
 
       rightPaneHtml = '<section class="mc-pane">' +
         '<div class="mc-browser-bar">' +
-          '<div class="mc-url-box tabular" title="' + esc(wsUi.activePortalUrl) + '">' + esc(wsUi.activePortalUrl || 'https://one.zoho.com/...') + '</div>' +
+          '<div class="mc-url-box tabular" title="' + esc(wsUi.rightMode === 'us-browser' && usBrowserActive ? usBrowserCfg.browserUrl : wsUi.activePortalUrl) + '">' + esc(wsUi.rightMode === 'us-browser' ? (usBrowserActive ? usBrowserCfg.browserUrl : 'https://browser.solaristaffing.net (US Chrome Setup)') : (wsUi.activePortalUrl || 'https://one.zoho.com/...')) + '</div>' +
           '<select id="ws-mc-right-mode" class="select" style="width:auto; padding:4px 8px; font-size:12px;">' +
-            '<option value="docked"' + (wsUi.rightMode === 'docked' ? ' selected' : '') + '>Docked Right-Half Window (Zoho/QBO Recommended)</option>' +
+            '<option value="us-browser"' + (wsUi.rightMode === 'us-browser' ? ' selected' : '') + '>🇺🇸 US Remote Browser (Kasm US Chrome)</option>' +
+            '<option value="docked"' + (wsUi.rightMode === 'docked' ? ' selected' : '') + '>Docked Right-Half Window (Recommended)</option>' +
             '<option value="embed"' + (wsUi.rightMode === 'embed' ? ' selected' : '') + '>Embedded Right Pane Frame</option>' +
             '<option value="ledger"' + (wsUi.rightMode === 'ledger' ? ' selected' : '') + '>Tracker Ledger (' + totalLedgerCount + ' Records)</option>' +
           '</select>' +
@@ -604,7 +804,12 @@
               '<span class="status-pill status-billable tabular" style="font-size:10.5px;">Daily Target (' + wsUi.dailyTarget + '): ' + batchCount + ' / ' + wsUi.dailyTarget + '</span>' +
               '<button type="button" class="btn-ghost btn-xs" data-action="ws-mc-reset-batch">Reset Batch</button>' +
             '</div>' +
-            '<div style="display:flex; gap:5px; flex-wrap:wrap;">' +
+            '<div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center;">' +
+              (isFinalInsp ? renderGeoBadgeHtml() : '') +
+              (isFinalInsp ? '<button type="button" class="btn ' + (wsUi.rightMode === 'us-browser' ? 'btn-emerald' : 'btn-secondary') + ' btn-xs" data-action="ws-mc-view-us-browser">🇺🇸 US Browser</button>' : '') +
+              (isFinalInsp && Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp()
+                ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-us-browser-config">⚙ Configure US Browser</button>'
+                : '') +
               (currentProj.id === 'ipermit-final-inspection'
                 ? '<button type="button" class="btn btn-primary btn-xs" data-view-jump="fi-simulator">🎓 FI02 Simulator &amp; AI Coach</button>'
                 : '<button type="button" class="btn btn-secondary btn-xs" style="background:#fff7ed; color:#9a3412; border-color:#fed7aa;" data-action="ws-mc-toggle-sop">📋 SLA &amp; SOP Guide</button>') +
@@ -717,6 +922,10 @@
     getAhtStartedAtMs: function () { return wsUi.ahtStartedAtMs || (Date.now() - getAhtElapsedMs()); },
     formatMmSs: formatMmSs,
     formatSlaStatus: formatSlaStatus,
-    getFilteredInvoicingRecords: getFilteredInvoicingRecords
+    getFilteredInvoicingRecords: getFilteredInvoicingRecords,
+    fetchGeoStatus: fetchGeoStatus,
+    getGeoStatus: function () { return Object.assign({}, wsUi.geoStatus); },
+    setGeoStatus: function (g) { wsUi.geoStatus = Object.assign({}, wsUi.geoStatus, g || {}); },
+    renderUsBrowserConfigModalHtml: renderUsBrowserConfigModalHtml
   };
 })(window);
