@@ -124,8 +124,10 @@ html, body {
 }
 
 .brand {
+  position: relative;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   padding: 2px 6px 14px;
   border-bottom: 1px solid var(--border);
@@ -1515,7 +1517,10 @@ tr:last-child td {
 }
 
 .sidebar-collapse-btn {
-  margin-left: auto;
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
   width: 28px;
   height: 28px;
   flex-shrink: 0;
@@ -1538,6 +1543,7 @@ tr:last-child td {
 }
 
 .app-shell.sidebar-collapsed .sidebar-collapse-btn {
+  position: static;
   margin-left: 0;
   transform: rotate(180deg);
 }
@@ -5191,8 +5197,8 @@ body.chat-popout-mode .chat-layout {
   background: var(--surface, #ffffff);
   border: 1px solid var(--border, #e2e8f0);
   border-radius: 14px;
-  width: min(1240px, 96vw);
-  max-height: 90vh;
+  width: min(1420px, 96vw);
+  max-height: 92vh;
   display: flex;
   flex-direction: column;
   box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
@@ -5214,12 +5220,13 @@ body.chat-popout-mode .chat-layout {
   padding: 16px 20px;
   overflow-y: auto;
   flex: 1 1 auto;
+  min-height: 0;
   background: var(--surface-subtle, #f8fafc);
 }
 
 .drilldown-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr;
   gap: 16px;
 }
 
@@ -5228,8 +5235,26 @@ body.chat-popout-mode .chat-layout {
   border: 1px solid var(--border, #e2e8f0);
   border-radius: 10px;
   padding: 14px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: 42vh;
+  min-height: 200px;
+}
+
+.drilldown-box .table-wrap {
   overflow: auto;
-  max-height: 62vh;
+  flex: 1 1 auto;
+  min-height: 0;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 8px;
+}
+
+.drilldown-box .table-wrap thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface-subtle, #f8fafc);
 }
 
 .drilldown-box h3 {
@@ -5577,12 +5602,19 @@ body.chat-popout-mode .rc-embed-frame {
   border-top: 1px dashed var(--border, #e2e8f0);
 }
 
-/* Home Sidebar Pure Logo Design (Clean Branding) */
+/* Home Sidebar Pure Logo Design (Clean Centered Branding) */
 .brand-logo-wrap {
   display: flex;
   align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 0 28px;
   min-width: 0;
   flex: 1 1 auto;
+}
+
+.app-shell.sidebar-collapsed .brand-logo-wrap {
+  padding: 0;
 }
 
 .brand-logo-full {
@@ -5592,6 +5624,7 @@ body.chat-popout-mode .rc-embed-frame {
   border-radius: 6px;
   object-fit: contain;
   display: block;
+  margin: 0 auto;
 }
 
 .brand-logo-compact {

@@ -1890,7 +1890,8 @@
       // WFM Per-Workflow + Custom Dates, Approvals User/Workflow + Agent Leave Access, ATS Applicant Statuses + No-CEO Hire, 40h/Wk Cap, & RC UI Fit
       var relV6Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v6-ops-wfm-ats-rc'; }));
       var relV7Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v7-eod-rc-favicon'; }));
-      var relV8Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v8-eod-monfri-stipend-rc' && a.pinned; }));
+      var relV8Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v8-eod-monfri-stipend-rc'; }));
+      var relV9Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v9-sync500-apply-wo-layout' && a.pinned; }));
       var sopV6Ok = Boolean(
         Array.isArray(Solari.Data.INVOICING_SOP) &&
         Solari.Data.INVOICING_SOP.some(function (s) { return s.indexOf('Company Price list') !== -1; }) &&
@@ -2001,9 +2002,34 @@
       );
       Solari.Store.deleteCandidate(w20StipCand.id);
 
-      check('Wave 20 QA (Updated SOP/Locked Date/Inv#, EOD Mon-Fri & Per-Day See Total, Billable Lunch, Stipend & Clickable Signed Contract, ATS Statuses, 40h/Wk Cap, Docked RC & Branding) passes',
-        Boolean(relV6Ok && relV7Ok && relV8Ok && sopV6Ok && invFormLayoutOk && eodWeeklyOk && topbarMenuPaidLunchOk && fiPaidLunchOk && tsWfSelOk && tsCustomDateOk && agentLeaveAllowedOk && appBillFiltersOk && atsStatusesOk && weekly40CapOk && rcSteadyOk && legacySuppressedOk && rcFloatStyleOk && modalWideOk && brandImgOnlyOk && w20EmpStipOk),
-        'relV8=' + relV8Ok + ',sop=' + sopV6Ok + ',invForm=' + invFormLayoutOk + ',eodWk=' + eodWeeklyOk + ',tbLunch=' + topbarMenuPaidLunchOk + ',fiLunch=' + fiPaidLunchOk + ',tsWf=' + tsWfSelOk + ',tsDate=' + tsCustomDateOk + ',agLeave=' + agentLeaveAllowedOk + ',appFilt=' + appBillFiltersOk + ',atsSt=' + atsStatusesOk + ',wkCap=' + weekly40CapOk + ',rcLock=' + rcSteadyOk + ',noLegacy=' + legacySuppressedOk + ',rcFloat=' + rcFloatStyleOk + ',wide=' + modalWideOk + ',logoOnly=' + brandImgOnlyOk + ',empStip=' + w20EmpStipOk);
+      // Requisition openings decrement on Hired, Public Apply link + Workflow-based Work Order draft checks
+      Solari.Store.setRolePreview('Manager');
+      var w20Req = Solari.Store.addRequisition({ title: 'Wave20 Auto Openings Role', client: 'iPermit', openings: 1, skillset: 'Non-Voice', salaryOffered: 32000 });
+      var w20ReqCand = w20Req ? Solari.Store.addCandidate({ name: 'Wave20 Hire Opening', email: 'w20.open@solaristaffing.net', reqId: w20Req.id, stage: 'Offer', resumeName: 'resume.pdf' }) : null;
+      if (w20ReqCand) Solari.Store.saveCandidateContract(w20ReqCand.id, { salaryOffered: 32000, signedByCandidate: 'Wave20 Hire Opening' });
+      var w20HireMove = w20ReqCand ? Solari.Store.moveCandidateStage(w20ReqCand.id, 'Hired') : null;
+      var w20ReqAfter = w20Req ? (Solari.Store.getState().requisitions || []).find(function (r) { return r && r.id === w20Req.id; }) : null;
+      Solari.UI.setView('emp-recruitment');
+      var w20RecHtml2 = document.getElementById('main-content').innerHTML;
+      var w20ReqOpeningsOk = Boolean(
+        w20HireMove && w20HireMove.ok &&
+        w20ReqAfter && w20ReqAfter.hiredCount === 1 && w20ReqAfter.remainingOpenings === 0 && w20ReqAfter.status === 'Filled' &&
+        w20RecHtml2.indexOf('/apply?req=') !== -1 && w20RecHtml2.indexOf('copy-req-apply-link') !== -1
+      );
+      if (w20ReqCand) Solari.Store.deleteCandidate(w20ReqCand.id);
+      if (w20Req) Solari.Store.deleteRequisition(w20Req.id);
+      Solari.Store.setRolePreview(null);
+
+      var w20WoDraft = Solari.Store.buildWorkorderDraftFromWorkflow ? Solari.Store.buildWorkorderDraftFromWorkflow('ipermit-invoice') : null;
+      var w20WoFromWfOk = Boolean(
+        w20WoDraft && w20WoDraft.clientName === 'iPermit' &&
+        w20WoDraft.workflowName && w20WoDraft.ftes >= 1 &&
+        w20WoDraft.rate > 0 && Array.isArray(w20WoDraft.kpis) && w20WoDraft.kpis.length >= 3
+      );
+
+      check('Wave 20 QA (EOD Mon-Fri/See Total, Stipend & Contract, Requisition Openings/Apply Portal, Workflow WO, ATS, 40h Cap, Docked RC & Branding) passes',
+        Boolean(relV6Ok && relV7Ok && relV8Ok && relV9Ok && sopV6Ok && invFormLayoutOk && eodWeeklyOk && topbarMenuPaidLunchOk && fiPaidLunchOk && tsWfSelOk && tsCustomDateOk && agentLeaveAllowedOk && appBillFiltersOk && atsStatusesOk && weekly40CapOk && rcSteadyOk && legacySuppressedOk && rcFloatStyleOk && modalWideOk && brandImgOnlyOk && w20EmpStipOk && w20ReqOpeningsOk && w20WoFromWfOk),
+        'relV9=' + relV9Ok + ',eodWk=' + eodWeeklyOk + ',empStip=' + w20EmpStipOk + ',reqOpen=' + w20ReqOpeningsOk + ',woWf=' + w20WoFromWfOk + ',atsSt=' + atsStatusesOk + ',wkCap=' + weekly40CapOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

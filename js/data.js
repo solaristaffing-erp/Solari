@@ -1368,10 +1368,20 @@
       id: 'ann-rel-v8',
       releaseId: 'rel-v8-eod-monfri-stipend-rc',
       dateKey: '2026-12-08',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v8 — Mon–Fri EOD Running Weekly & Daily Itemized Fixes, Hired Internet Stipend & Clickable Signed Contract, Rocket.Chat Spacing & New Logo',
       body: 'Latest improvements now live:\n• Client Reporting EOD: "Week of" running summary runs Monday through Friday; replaced "All Days ↗" with "See Total Daily Itemized Invoices ↗"; fixed timezone and date matching so per-day "See Total Itemized ↗" displays all daily invoiced/on-hold/flagged records accurately.\n• Employee Directory & Onboarding: Fixed hired employees missing monthly Internet Stipend in Compensation (now editable alongside Monthly Salary) and made Signed Independent Contractor Agreement attachments clickable to open the full executed contract.\n• Team Chat (Rocket.Chat): Added message block & reaction spacing CSS so chat lines and emoji reactions never overlap.\n• Branding: Updated the Solari Staffing ERP sidebar and login logo.',
+      author: 'Solari ERP Team · Release Notes'
+    },
+    {
+      id: 'ann-rel-v9',
+      releaseId: 'rel-v9-sync500-apply-wo-layout',
+      dateKey: '2026-12-08',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v9 — Timeclock Sync 500 Fix, Centered Sidebar Logo, Drill-Down Scroll Layout, Auto Requisition Openings + Public Apply Portal, & Workflow-Based Work Orders',
+      body: 'What is new in Release v9:\n• Timeclock & Sync Reliability: Fixed the HTTP 500 server error on PUT /api/state (scoped Sentinel webhook dispatch) so Live Status and Timeclock updates save cleanly without console errors.\n• Interactive Schedule & Timeclock Drill-Down: Stacked the Schedules and Timeclocks tables full-width with pinned headers and table-level scrollbars so scrolling never requires reaching the bottom of the popup.\n• Recruitment Hub & Public Apply Portal: Requisition open counts now auto-update when candidates are marked Hired (marking Filled once openings reach 0), plus each requisition includes a shareable /apply?req=... application link with standard applicant fields and a required Resume upload.\n• Client Management & Branding: Added "Generate WO" directly on Workflow Profiles (plus Workflow Profile autofill in the Work Order modal) and centered the Home sidebar logo.',
       author: 'Solari ERP Team · Release Notes'
     }
   ];
