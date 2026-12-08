@@ -2201,6 +2201,47 @@
       check('Wave 21 QA (Polished FI02 v1.3 Simulator: 10 scenarios, R01-R27 unit checks, Critical Coaching gate, Guided/Exam mode, Onboarding Quiz, Flow & CSV) passes',
         Boolean(piiSafe21 && all10Playable21 && all27RulesTested21 && critGateOk21 && examHidesCoach21 && onbOk21 && simPersistOk21),
         'pii=' + piiSafe21 + ',all10=' + all10Playable21 + ',r27=' + all27RulesTested21 + ',crit=' + critGateOk21 + ',exam=' + examHidesCoach21 + ',onb=' + onbOk21 + ',csv=' + simPersistOk21);
+
+      // Wave 22 checks: Final Inspection Embedded US Remote Browser (Kasm) + Live Geo IP Status Badge + Validation
+      Solari.Store.setRolePreview('Admin');
+      var badUs1 = Solari.Store.setUsPortalBrowserConfig({ enabled: true, browserUrl: 'javascript:alert(1)' });
+      var badUs2 = Solari.Store.setUsPortalBrowserConfig({ enabled: true, browserUrl: 'http://bad' });
+      var goodUs = Solari.Store.setUsPortalBrowserConfig({
+        enabled: true,
+        browserUrl: 'https://browser.solaristaffing.net/',
+        regionLabel: 'US-West · San Jose, CA'
+      });
+      var urlValidation22 = Boolean(
+        badUs1 && !badUs1.ok &&
+        badUs2 && !badUs2.ok &&
+        goodUs && goodUs.ok &&
+        Solari.Store.isUsPortalBrowserActive() &&
+        Solari.Store.getUsPortalBrowserConfig().browserUrl === 'https://browser.solaristaffing.net'
+      );
+      Solari.Views.Workspace.setGeoStatus({ checked: true, loading: false, country: 'US', region: 'California', city: 'San Jose', isUs: true });
+      Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
+      Solari.UI.setView('agent-workspace');
+      var fiWsUsHtml = document.getElementById('main-content').innerHTML;
+      var fiUsEmbedOk = Boolean(
+        Solari.Views.Workspace.getRightMode() === 'us-browser' &&
+        fiWsUsHtml.indexOf('id="mc-us-browser-iframe"') !== -1 &&
+        fiWsUsHtml.indexOf('https://browser.solaristaffing.net') !== -1 &&
+        fiWsUsHtml.indexOf('iPermit Pro Portal') !== -1 &&
+        fiWsUsHtml.indexOf('US IP Active') !== -1
+      );
+      Solari.Views.Workspace.setGeoStatus({ checked: true, loading: false, country: 'PH', region: 'Metro Manila', isUs: false });
+      Solari.UI.renderAll();
+      var fiWsPhHtml = document.getElementById('main-content').innerHTML;
+      var geoNonUsOk = fiWsPhHtml.indexOf('Non-US IP (PH)') !== -1;
+      var modalHtml22 = Solari.Views.Workspace.renderUsBrowserConfigModalHtml();
+      var modalOk22 = modalHtml22.indexOf('id="form-us-browser-config"') !== -1;
+      Solari.Views.Workspace.exitMission();
+      Solari.Store.setUsPortalBrowserConfig({ enabled: false, browserUrl: '' });
+      Solari.Store.setRolePreview(null);
+
+      check('Wave 22 QA (Final Inspection Embedded US Remote Browser + Geo IP Status + Config Validation) passes',
+        Boolean(urlValidation22 && fiUsEmbedOk && geoNonUsOk && modalOk22),
+        'val=' + urlValidation22 + ',embed=' + fiUsEmbedOk + ',nonUs=' + geoNonUsOk + ',modal=' + modalOk22);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

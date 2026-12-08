@@ -1395,6 +1395,16 @@
       title: 'Release v10 — Polished FI02 v1.3 SOP & FI Scheduler Trainer Simulator',
       body: 'Upgraded FI02 Final Inspections Simulation:\n• Complete Polished FI02 v1.3 SOP reference, B10 interactive workflow stepper, and Section 3 Onboarding Checklist + Troubleshooting Quiz.\n• 10 strictly fictional starter scenarios (Clean Plumbing, HERS Hold, Riverside Self-Cert, Mobile Home HCD $230 rule, Lost OG Duplicate, iPermit Ladder Gate, Palm Desert Virtual, Torrance IVR Code 390 Keypad, Irate Voicemail >=24h, Expired CA vs Out-of-State).\n• Deterministic 27-rule engine (R01–R27) with critical rule flags, Guided vs Exam modes, Mock Airtable Codebook, Bottom-Up Close-Out validator, and Trainer CSV scorecard export.',
       author: 'Solari ERP Team · Release Notes'
+    },
+    {
+      id: 'ann-rel-v11',
+      releaseId: 'rel-v11-fi-us-browser',
+      dateKey: '2026-12-08',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v11 — Embedded US Remote Browser (Kasm US Chrome) & Live US IP Status in Final Inspection Workspace',
+      body: 'Final Inspection US Browser & Geo Integration:\n• Operations Hub -> Final Inspection now includes an Embedded US Remote Browser tab/pane (for free Mainland US Kasm Workspaces Chrome sessions) synced across all team members.\n• Added live Cloudflare edge IP/country verification (/api/network/geo) showing US IP Active vs Non-US IP directly in the Final Inspection workspace toolbar.\n• Added dedicated Final Inspection portals (iPermit Pro, Airtable Codebook, Zoho CRM, RingCentral) and Admin US Browser settings modal.',
+      author: 'Solari ERP Team · Release Notes'
     }
   ];
 

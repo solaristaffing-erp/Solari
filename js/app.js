@@ -3984,6 +3984,32 @@
     } else if (action === 'ws-mc-view-embed') {
       Solari.Views.Workspace.setRightMode('embed');
       Solari.UI.renderAll();
+    } else if (action === 'ws-mc-view-us-browser') {
+      Solari.Views.Workspace.setRightMode('us-browser');
+      if (Solari.Views.Workspace.fetchGeoStatus) Solari.Views.Workspace.fetchGeoStatus(false);
+      Solari.UI.renderAll();
+    } else if (action === 'ws-geo-refresh') {
+      if (Solari.Views.Workspace && Solari.Views.Workspace.fetchGeoStatus) {
+        Solari.Views.Workspace.fetchGeoStatus(true).then(function (g) {
+          Solari.UI.showToast(g && g.isUs ? ('US IP verified: ' + (g.region || g.city || 'US')) : ('Detected network region: ' + ((g && g.country) || 'Unknown')));
+        });
+      }
+    } else if (action === 'ws-us-browser-config') {
+      if (!Solari.Store.isSupervisorOrUp || !Solari.Store.isSupervisorOrUp()) {
+        Solari.UI.showToast('Only Supervisors/Managers+ can configure the US Remote Browser URL.');
+        return;
+      }
+      if (Solari.Views.Workspace && Solari.Views.Workspace.renderUsBrowserConfigModalHtml) {
+        Solari.UI.openModal('Configure US Remote Browser (Kasm / Mainland US)', Solari.Views.Workspace.renderUsBrowserConfigModalHtml());
+      }
+    } else if (action === 'ws-us-browser-config-cancel') {
+      Solari.UI.closeModal();
+    } else if (action === 'ws-us-browser-reload') {
+      var usFrame = document.getElementById('mc-us-browser-iframe');
+      if (usFrame) usFrame.src = usFrame.src;
+    } else if (action === 'ws-us-browser-popout') {
+      var usCfgOut = Solari.Store.getUsPortalBrowserConfig ? Solari.Store.getUsPortalBrowserConfig() : {};
+      if (usCfgOut.browserUrl) launchDockedPortal(usCfgOut.browserUrl);
     } else if (action === 'ws-mc-view-ledger') {
       Solari.Views.Workspace.setRightMode('ledger');
       Solari.UI.renderAll();
@@ -5160,6 +5186,34 @@
           rcRes.config && rcRes.config.enabled && rcRes.config.workspaceUrl
             ? 'Rocket.Chat workspace activated and synced!'
             : 'Rocket.Chat settings saved.'
+        );
+      } else if (e.target && e.target.id === 'form-us-browser-config') {
+        e.preventDefault();
+        var usEnEl = document.getElementById('us-browser-enabled');
+        var usUrlEl = document.getElementById('us-browser-url');
+        var usRegEl = document.getElementById('us-browser-region');
+        var usProvEl = document.getElementById('us-browser-provider');
+        var usRes = Solari.Store.setUsPortalBrowserConfig
+          ? Solari.Store.setUsPortalBrowserConfig({
+              enabled: Boolean(usEnEl && usEnEl.checked),
+              browserUrl: usUrlEl ? usUrlEl.value : '',
+              regionLabel: usRegEl ? usRegEl.value : 'US-West (California)',
+              provider: usProvEl ? usProvEl.value : 'Kasm Workspaces Free (US Chrome)'
+            })
+          : { ok: false, error: 'US Browser store helper unavailable.' };
+        if (!usRes || !usRes.ok) {
+          Solari.UI.showToast((usRes && usRes.error) || 'Invalid US Remote Browser URL.');
+          return;
+        }
+        if (usRes.config && usRes.config.enabled && usRes.config.browserUrl && Solari.Views.Workspace) {
+          Solari.Views.Workspace.setRightMode('us-browser');
+        }
+        Solari.UI.closeModal();
+        Solari.UI.renderAll();
+        Solari.UI.showToast(
+          usRes.config && usRes.config.enabled && usRes.config.browserUrl
+            ? 'US Remote Browser saved and embedded in Final Inspection!'
+            : 'US Remote Browser settings saved.'
         );
       } else if (e.target && e.target.id === 'form-add-channel-members') {
         e.preventDefault();

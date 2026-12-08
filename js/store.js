@@ -335,6 +335,16 @@
       videoRoomPrefix: String(rawRc.videoRoomPrefix || 'SolariStaffing').replace(/[^a-zA-Z0-9_-]/g, '') || 'SolariStaffing',
       updatedAt: String(rawRc.updatedAt || '')
     };
+    var rawUs = (parsed.integrations.usPortalBrowser && typeof parsed.integrations.usPortalBrowser === 'object')
+      ? parsed.integrations.usPortalBrowser
+      : {};
+    parsed.integrations.usPortalBrowser = {
+      enabled: Boolean(rawUs.enabled),
+      browserUrl: normalizeUsBrowserUrl(rawUs.browserUrl || ''),
+      regionLabel: String(rawUs.regionLabel || 'US-West (California)').trim() || 'US-West (California)',
+      provider: String(rawUs.provider || 'Kasm Workspaces Free (US Chrome)').trim() || 'Kasm Workspaces Free (US Chrome)',
+      updatedAt: String(rawUs.updatedAt || '')
+    };
     parsed.customClients = (parsed.customClients || []).filter(function (c) {
       return c && c.name !== 'Wisconsin Vision Associates, Inc.' && c.name !== 'Solari';
     });
@@ -3319,6 +3329,82 @@
     return {
       ok: true,
       config: Object.assign({}, s.integrations.rocketChat)
+    };
+  }
+
+  function normalizeUsBrowserUrl(raw) {
+    var txt = String(raw || '').trim();
+    if (!txt) return '';
+    try {
+      var u = new URL(txt);
+      if (u.protocol !== 'https:') return '';
+      var cleanPath = String(u.pathname || '').replace(/\/+$/, '');
+      return u.origin + (cleanPath && cleanPath !== '/' ? cleanPath : '');
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function getUsPortalBrowserConfig() {
+    var s = getState();
+    var raw = (s.integrations && s.integrations.usPortalBrowser && typeof s.integrations.usPortalBrowser === 'object')
+      ? s.integrations.usPortalBrowser
+      : {};
+    return {
+      enabled: Boolean(raw.enabled),
+      browserUrl: normalizeUsBrowserUrl(raw.browserUrl || ''),
+      regionLabel: String(raw.regionLabel || 'US-West (California)').trim() || 'US-West (California)',
+      provider: String(raw.provider || 'Kasm Workspaces Free (US Chrome)').trim() || 'Kasm Workspaces Free (US Chrome)',
+      updatedAt: String(raw.updatedAt || '')
+    };
+  }
+
+  function isUsPortalBrowserActive() {
+    var cfg = getUsPortalBrowserConfig();
+    return Boolean(cfg.enabled && cfg.browserUrl);
+  }
+
+  function setUsPortalBrowserConfig(patch) {
+    var s = getState();
+    s.integrations = s.integrations || {};
+    var prev = getUsPortalBrowserConfig();
+    var p = patch || {};
+    var nextUrl = prev.browserUrl;
+    if (p.browserUrl !== undefined) {
+      var rawInput = String(p.browserUrl || '').trim();
+      if (!rawInput) {
+        nextUrl = '';
+      } else {
+        var normUrl = normalizeUsBrowserUrl(rawInput);
+        if (!normUrl) {
+          return {
+            ok: false,
+            error: 'Please enter a valid https:// US Remote Browser URL (e.g. https://browser.solaristaffing.net).'
+          };
+        }
+        nextUrl = normUrl;
+      }
+    }
+    var nextRegion = p.regionLabel !== undefined
+      ? (String(p.regionLabel || 'US-West (California)').trim() || 'US-West (California)')
+      : prev.regionLabel;
+    var nextProvider = p.provider !== undefined
+      ? (String(p.provider || 'Kasm Workspaces Free (US Chrome)').trim() || 'Kasm Workspaces Free (US Chrome)')
+      : prev.provider;
+    s.integrations.usPortalBrowser = {
+      enabled: p.enabled !== undefined ? Boolean(p.enabled) : prev.enabled,
+      browserUrl: nextUrl,
+      regionLabel: nextRegion,
+      provider: nextProvider,
+      updatedAt: new Date().toISOString()
+    };
+    localStateMutationSeq++;
+    emitAction('setUsPortalBrowserConfig', nextUrl || 'disabled');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return {
+      ok: true,
+      config: Object.assign({}, s.integrations.usPortalBrowser)
     };
   }
 
@@ -6379,6 +6465,9 @@
     setRocketChatConfig: setRocketChatConfig,
     isRocketChatActive: isRocketChatActive,
     buildRocketChatEmbedUrl: buildRocketChatEmbedUrl,
+    getUsPortalBrowserConfig: getUsPortalBrowserConfig,
+    setUsPortalBrowserConfig: setUsPortalBrowserConfig,
+    isUsPortalBrowserActive: isUsPortalBrowserActive,
     sendCandidateContractWorkspaceEmail: sendCandidateContractWorkspaceEmail,
     addRequisition: addRequisition,
     updateRequisition: updateRequisition,
