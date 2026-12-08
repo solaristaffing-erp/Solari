@@ -2369,6 +2369,74 @@
       check('Wave 23 QA (Recruitment 5-Stage One-Window + Details Modal & Home Active-Only Presence Filter) passes',
         Boolean(recModalOk23 && inactiveHiddenAll23 && onlineFilterOk23 && offlineFilterOk23),
         'recModal=' + recModalOk23 + ',cols=' + atsColsCount23 + ',hideInactive=' + inactiveHiddenAll23 + ',online=' + onlineFilterOk23 + ',offline=' + offlineFilterOk23);
+
+      // Wave 24 checks: Client Tools Quick Links (Left Panel Category under FI02 Simulation, By Client -> Workflow from SOPs, Interactive Filters & CRUD)
+      var navListEl24 = document.querySelector('.nav-list');
+      var navItems24 = navListEl24 ? Array.prototype.slice.call(navListEl24.children) : [];
+      var fiIdx24 = navItems24.findIndex(function (el) { return el.dataset && el.dataset.view === 'fi-simulator'; });
+      var ctGroupIdx24 = navItems24.findIndex(function (el) { return el.dataset && el.dataset.navGroup === 'client-tools'; });
+      var ctNavIdx24 = navItems24.findIndex(function (el) { return el.dataset && el.dataset.view === 'client-tools'; });
+      var sidebarOrderOk24 = Boolean(fiIdx24 !== -1 && ctGroupIdx24 === fiIdx24 + 1 && ctNavIdx24 === ctGroupIdx24 + 1);
+
+      Solari.Store.setRolePreview('Admin');
+      Solari.Views.ClientTools.resetFilters();
+      Solari.UI.setView('client-tools');
+      var ctHtml24 = document.getElementById('main-content').innerHTML;
+      var workflowsOk24 = Boolean(
+        ctHtml24.indexOf('Final Inspection') !== -1 &&
+        ctHtml24.indexOf('Invoice') !== -1 &&
+        ctHtml24.indexOf('Permit Application') !== -1 &&
+        ctHtml24.indexOf('Auditing') !== -1 &&
+        ctHtml24.indexOf('Mailing') !== -1 &&
+        ctHtml24.indexOf('Shared / Internal') !== -1 &&
+        ctHtml24.indexOf('iPermit Pro Portal') !== -1 &&
+        ctHtml24.indexOf('QuickBooks Online') !== -1
+      );
+
+      Solari.Views.ClientTools.setClient('iPermit');
+      Solari.Views.ClientTools.setWorkflow('Invoice');
+      Solari.Views.ClientTools.setSearch('QuickBooks');
+      Solari.Views.ClientTools.toggleSop('iPermit::Invoice');
+      Solari.UI.renderAll();
+      var ctFilteredHtml24 = document.getElementById('main-content').innerHTML;
+      var interactiveFilterOk24 = Boolean(
+        ctFilteredHtml24.indexOf('QuickBooks Online') !== -1 &&
+        ctFilteredHtml24.indexOf('Airtable Codebook') === -1 &&
+        ctFilteredHtml24.indexOf('Hide SOP Steps') !== -1 &&
+        document.querySelector('[data-ct-group="iPermit::Invoice"] .ct-sop-drawer:not([hidden])')
+      );
+
+      var wasPinned24 = Solari.Views.ClientTools.togglePin('ct-inv-qbo-cust');
+      Solari.Views.ClientTools.resetFilters();
+      Solari.UI.renderAll();
+      var pinOk24 = Boolean(wasPinned24 && document.querySelector('.ct-pinned-strip') && Solari.Views.ClientTools.isPinned('ct-inv-qbo-cust'));
+      Solari.Views.ClientTools.togglePin('ct-inv-qbo-cust');
+
+      var addedTool24 = Solari.Store.addClientTool({
+        client: 'iPermit',
+        workflow: 'Invoice',
+        workflowId: 'ipermit-invoice',
+        name: 'Wave24 Tax Lookup',
+        url: 'https://tax.example.org/lookup',
+        tag: 'Tax',
+        sopStep: 'SOP Step 6'
+      });
+      var updTool24 = addedTool24.ok
+        ? Solari.Store.updateClientTool(addedTool24.tool.id, { name: 'Wave24 Tax Lookup v2' })
+        : { ok: false };
+      var delTool24 = addedTool24.ok ? Solari.Store.deleteClientTool(addedTool24.tool.id) : { ok: false };
+      var crudOk24 = Boolean(addedTool24.ok && updTool24.ok && updTool24.tool.name === 'Wave24 Tax Lookup v2' && delTool24.ok);
+
+      Solari.UI.setView('home');
+      var homeCtHtml24 = document.getElementById('main-content').innerHTML;
+      var homeJumpOk24 = homeCtHtml24.indexOf('data-view-jump="client-tools"') !== -1;
+
+      Solari.Views.ClientTools.resetFilters();
+      Solari.Store.setRolePreview(null);
+
+      check('Wave 24 QA (Client Tools Quick Links Left Panel under FI02 Simulation, By Client/Workflow SOP Grouping, Interactive Filters, Pin & CRUD) passes',
+        Boolean(sidebarOrderOk24 && workflowsOk24 && interactiveFilterOk24 && pinOk24 && crudOk24 && homeJumpOk24),
+        'nav=' + sidebarOrderOk24 + ',wfs=' + workflowsOk24 + ',filter=' + interactiveFilterOk24 + ',pin=' + pinOk24 + ',crud=' + crudOk24 + ',home=' + homeJumpOk24);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

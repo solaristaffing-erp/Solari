@@ -1197,14 +1197,7 @@
       }
     ];
 
-    var clientTools = [
-      { id: 'tool-1', name: 'iPermit Portal', client: 'iPermit', tag: 'Production', url: 'https://ipermit.example.com', desc: 'Permit intake, auditing & inspection queue' },
-      { id: 'tool-2', name: 'iPermit QA Audit Console', client: 'iPermit', tag: 'Compliance', url: 'https://audit.ipermit.example.com', desc: 'Inspection SLA tracking & permit escalation ledger' },
-      { id: 'tool-3', name: 'Solari SOP Knowledge Base', client: 'Shared', tag: 'Playbooks', url: 'https://kb.solari.work', desc: 'BPO workflows, QA rubrics & escalation scripts' },
-      { id: 'tool-4', name: 'Zendesk / Helpdesk', client: 'Shared', tag: 'Ticketing', url: 'https://support.solari.work', desc: 'Omnichannel customer ticket workspace' },
-      { id: 'tool-5', name: 'RingCentral / Dialer', client: 'Shared', tag: 'Voice', url: 'https://voice.solari.work', desc: 'Inbound & outbound CSR voice console' },
-      { id: 'tool-6', name: 'Payroll & ESS Portal', client: 'Shared', tag: 'HRIS', url: 'https://ess.solari.work', desc: 'Payslips, tax forms & benefit elections' }
-    ];
+    var clientTools = JSON.parse(JSON.stringify(DEFAULT_CLIENT_TOOLS));
 
     var compensationRequests = [
       { id: 'comp-1', employeeId: 'emp-maya', currentRate: 95, requestedRate: 105, effectiveDate: dateKeyOffset(14, defaultTz), reason: 'Annual merit review & Tier-2 iPermit audit certification', status: 'Pending' },
@@ -1294,6 +1287,300 @@
       dismissedBannerKeys: {}
     };
   }
+
+  var DEFAULT_CLIENT_TOOLS = [
+    // iPermit · Final Inspection (FI02 SOP v1.3)
+    {
+      id: 'ct-fi-ipermit-pro',
+      name: 'iPermit Pro Portal',
+      client: 'iPermit',
+      workflowId: 'ipermit-final-inspection',
+      workflow: 'Final Inspection',
+      sopStep: 'SOP Steps 1–3, 11–12',
+      tag: 'Primary Portal',
+      url: 'https://pro.ipermitusa.com',
+      desc: 'Primary permit management, status boxes & inspection scheduling',
+      requiresUsIp: true
+    },
+    {
+      id: 'ct-fi-airtable',
+      name: 'Airtable Codebook',
+      client: 'iPermit',
+      workflowId: 'ipermit-final-inspection',
+      workflow: 'Final Inspection',
+      sopStep: 'SOP Step 4',
+      tag: 'Guides',
+      url: 'https://airtable.com',
+      desc: 'City/county scheduling guides, ladder & contractor rules'
+    },
+    {
+      id: 'ct-fi-jotform',
+      name: 'Jotform Intake Forms',
+      client: 'iPermit',
+      workflowId: 'ipermit-final-inspection',
+      workflow: 'Final Inspection',
+      sopStep: 'SOP Step 1',
+      tag: 'Forms',
+      url: 'https://www.jotform.com',
+      desc: 'Digital forms: verify homeowner name, phone & project details'
+    },
+    {
+      id: 'ct-fi-zoho',
+      name: 'Zoho CRM · Job Records',
+      client: 'iPermit',
+      workflowId: 'ipermit-final-inspection',
+      workflow: 'Final Inspection',
+      sopStep: 'Job Lookup',
+      tag: 'CRM',
+      url: 'https://one.zoho.com/zohoone/ipermit/home/cxapp/crm-194813000000002071/org746745924',
+      desc: 'Job records, permit lookups & historical installation photos'
+    },
+    {
+      id: 'ct-fi-o365',
+      name: 'Office 365 / Outlook',
+      client: 'iPermit',
+      workflowId: 'ipermit-final-inspection',
+      workflow: 'Final Inspection',
+      sopStep: 'SOP Sec 3 & 8',
+      tag: 'Email / M365',
+      url: 'https://www.office.com',
+      desc: 'Arcxis OneLogin Outlook, Teams, Excel & city scheduling emails'
+    },
+    {
+      id: 'ct-fi-ringcentral',
+      name: 'RingCentral (855-742-8171)',
+      client: 'iPermit',
+      workflowId: 'ipermit-final-inspection',
+      workflow: 'Final Inspection',
+      sopStep: 'SOP Sec 8',
+      tag: 'Voice',
+      url: 'https://app.ringcentral.com',
+      desc: 'Business calls & direct FI line; call logs serve as proof'
+    },
+    {
+      id: 'ct-fi-textline',
+      name: 'Textline SMS',
+      client: 'iPermit',
+      workflowId: 'ipermit-final-inspection',
+      workflow: 'Final Inspection',
+      sopStep: 'SOP Step 13',
+      tag: 'SMS',
+      url: 'https://application.textline.com',
+      desc: 'Homeowner & contractor SMS confirmations with non-guarantee disclaimer'
+    },
+    {
+      id: 'ct-fi-jibble',
+      name: 'Jibble Time Tracking',
+      client: 'iPermit',
+      workflowId: 'ipermit-final-inspection',
+      workflow: 'Final Inspection',
+      sopStep: 'SOP Sec 3',
+      tag: 'Time Tracking',
+      url: 'https://web.jibble.io',
+      desc: 'Client shift time tracking (desktop app captures screenshots every 5m)'
+    },
+
+    // iPermit · Invoice (Invoicing SOP)
+    {
+      id: 'ct-inv-zoho-queue',
+      name: 'Zoho CRM · Invoices Queue',
+      client: 'iPermit',
+      workflowId: 'ipermit-invoice',
+      workflow: 'Invoice',
+      sopStep: 'SOP Step 1',
+      tag: 'Queue',
+      url: 'https://one.zoho.com/zohoone/ipermit/home/cxapp/crm-194813000000002071/org746745924/tab/Invoices/custom-view/4846992000010511331/list?filter_id=4846992001486834816&page=1',
+      desc: 'Jen\'s saved filter (No QB Invoice #) — click Job ID or batch same company'
+    },
+    {
+      id: 'ct-inv-zoho-price',
+      name: 'Zoho CRM · Company Price List',
+      client: 'iPermit',
+      workflowId: 'ipermit-invoice',
+      workflow: 'Invoice',
+      sopStep: 'SOP Step 2',
+      tag: 'Pricing',
+      url: 'https://one.zoho.com/zohoone/ipermit/home/cxapp/crm-194813000000002071/org746745924/tab/CustomModule1/4846992001250500517?redirect=false',
+      desc: 'Switch to Standard View -> scroll to Company Price List to verify Service Fee'
+    },
+    {
+      id: 'ct-inv-qbo-cust',
+      name: 'QuickBooks Online · Customer Detail',
+      client: 'iPermit',
+      workflowId: 'ipermit-invoice',
+      workflow: 'Invoice',
+      sopStep: 'SOP Step 5',
+      tag: 'Emails',
+      url: 'https://qbo.intuit.com/app/customerdetail?nameId=1820',
+      desc: 'Verify whether company has multiple billing emails and add all to invoice'
+    },
+    {
+      id: 'ct-inv-qbo-home',
+      name: 'QuickBooks Online · Home / Invoices',
+      client: 'iPermit',
+      workflowId: 'ipermit-invoice',
+      workflow: 'Invoice',
+      sopStep: 'SOP Steps 4–6',
+      tag: 'Billing',
+      url: 'https://qbo.intuit.com/app/homepage',
+      desc: 'Search Job ID, place Permit & Processing fees ABOVE Service Fees, Save & Close'
+    },
+
+    // iPermit · Permit Application (Playbook)
+    {
+      id: 'ct-pa-ipermit-pro',
+      name: 'iPermit Pro Portal',
+      client: 'iPermit',
+      workflowId: 'ipermit-permit-application',
+      workflow: 'Permit Application',
+      sopStep: 'SOP Steps 1–4',
+      tag: 'Primary Portal',
+      url: 'https://pro.ipermitusa.com',
+      desc: 'Validate applicant entity/license, submit intake packet & log jurisdiction tracking #',
+      requiresUsIp: true
+    },
+    {
+      id: 'ct-pa-zoho',
+      name: 'Zoho CRM · Job Packets',
+      client: 'iPermit',
+      workflowId: 'ipermit-permit-application',
+      workflow: 'Permit Application',
+      sopStep: 'SOP Steps 1 & 3',
+      tag: 'CRM',
+      url: 'https://one.zoho.com/zohoone/ipermit/home/cxapp/crm-194813000000002071/org746745924',
+      desc: 'Retrieve engineered drawings, COI, authorization letters & site scope'
+    },
+    {
+      id: 'ct-pa-airtable',
+      name: 'Airtable Codebook',
+      client: 'iPermit',
+      workflowId: 'ipermit-permit-application',
+      workflow: 'Permit Application',
+      sopStep: 'SOP Step 2',
+      tag: 'Jurisdictions',
+      url: 'https://airtable.com',
+      desc: 'Municipal jurisdiction intake forms, fee schedules & portal requirements'
+    },
+    {
+      id: 'ct-pa-o365',
+      name: 'Office 365 / Outlook',
+      client: 'iPermit',
+      workflowId: 'ipermit-permit-application',
+      workflow: 'Permit Application',
+      sopStep: 'Coordination',
+      tag: 'Email / M365',
+      url: 'https://www.office.com',
+      desc: 'Permit intake correspondence & jurisdiction follow-ups (permits@ipermitusa.com)'
+    },
+
+    // iPermit · Auditing (Playbook)
+    {
+      id: 'ct-aud-ipermit-pro',
+      name: 'iPermit Pro Portal',
+      client: 'iPermit',
+      workflowId: 'ipermit-auditing',
+      workflow: 'Auditing',
+      sopStep: 'SOP Steps 1–4',
+      tag: 'Audit Queue',
+      url: 'https://pro.ipermitusa.com',
+      desc: 'Audit parcel, owner, contractor fields, required stamps & attachment legibility',
+      requiresUsIp: true
+    },
+    {
+      id: 'ct-aud-zoho',
+      name: 'Zoho CRM · Compliance Records',
+      client: 'iPermit',
+      workflowId: 'ipermit-auditing',
+      workflow: 'Auditing',
+      sopStep: 'SOP Steps 2–4',
+      tag: 'CRM',
+      url: 'https://one.zoho.com/zohoone/ipermit/home/cxapp/crm-194813000000002071/org746745924',
+      desc: 'Inspect compliance defects and record Audit Pass or Exception Hold disposition'
+    },
+    {
+      id: 'ct-aud-airtable',
+      name: 'Airtable Codebook',
+      client: 'iPermit',
+      workflowId: 'ipermit-auditing',
+      workflow: 'Auditing',
+      sopStep: 'SOP Step 1',
+      tag: 'Compliance',
+      url: 'https://airtable.com',
+      desc: 'Local municipal code rules, expirations & required contractor license checks'
+    },
+
+    // iPermit · Mailing (Playbook + FI02 Sec 7.3)
+    {
+      id: 'ct-mail-ipermit-pro',
+      name: 'iPermit Pro Portal',
+      client: 'iPermit',
+      workflowId: 'ipermit-mailing',
+      workflow: 'Mailing',
+      sopStep: 'SOP Steps 1–4',
+      tag: 'Mailing Queue',
+      url: 'https://pro.ipermitusa.com',
+      desc: 'Verify OG/OTC mailing destination, attach carrier tracking # & confirm dispatch',
+      requiresUsIp: true
+    },
+    {
+      id: 'ct-mail-zoho',
+      name: 'Zoho CRM · Dispatch Records',
+      client: 'iPermit',
+      workflowId: 'ipermit-mailing',
+      workflow: 'Mailing',
+      sopStep: 'SOP Steps 1–2',
+      tag: 'CRM',
+      url: 'https://one.zoho.com/zohoone/ipermit/home/cxapp/crm-194813000000002071/org746745924',
+      desc: 'Municipality street/PO Box destination, recipient desk & fee check enclosure details'
+    },
+    {
+      id: 'ct-mail-o365',
+      name: 'Office 365 / Outlook',
+      client: 'iPermit',
+      workflowId: 'ipermit-mailing',
+      workflow: 'Mailing',
+      sopStep: 'Coordination',
+      tag: 'Dispatch',
+      url: 'https://www.office.com',
+      desc: 'Coordinate certified OG/OTC permit dispatches (mailing@ipermitusa.com)'
+    },
+
+    // Solari · Shared / Internal
+    {
+      id: 'ct-sol-us-browser',
+      name: 'Dedicated US Browser (Final Inspection)',
+      client: 'Solari',
+      workflowId: 'solari-shared',
+      workflow: 'Shared / Internal',
+      sopStep: 'Per-Agent Seat',
+      tag: 'US Remote Chrome',
+      url: 'https://us-browser.solaristaffing.net',
+      desc: 'Your isolated US-IP Chrome desktop for US-only city & county permit portals',
+      dynamicUsBrowser: true
+    },
+    {
+      id: 'ct-sol-rocketchat',
+      name: 'Solari Team Chat (Rocket.Chat)',
+      client: 'Solari',
+      workflowId: 'solari-shared',
+      workflow: 'Shared / Internal',
+      sopStep: 'Communication',
+      tag: 'Team Chat',
+      url: 'https://chat.solaristaffing.net',
+      desc: 'Real-time channels, team lead support & direct messages'
+    },
+    {
+      id: 'ct-sol-gdocs',
+      name: 'Google Workspace / Docs',
+      client: 'Solari',
+      workflowId: 'solari-shared',
+      workflow: 'Shared / Internal',
+      sopStep: 'Documentation',
+      tag: 'Playbooks',
+      url: 'https://docs.google.com',
+      desc: 'Shared SOP playbooks, cheat sheets & operations trackers'
+    }
+  ];
 
   var ERP_RELEASE_CATALOG = [
     {
@@ -1420,6 +1707,7 @@
     WORKSPACE_PLAYBOOKS: WORKSPACE_PLAYBOOKS,
     PTO_TYPES: PTO_TYPES,
     ACCESS_ROLES: ACCESS_ROLES,
+    DEFAULT_CLIENT_TOOLS: DEFAULT_CLIENT_TOOLS,
     localTimezone: localTz,
     createCleanState: createCleanState,
     createSeedState: createSeedState

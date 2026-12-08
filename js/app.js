@@ -1492,6 +1492,13 @@
     });
   }
 
+  function openClientToolModal(toolId) {
+    if (!Solari.Views.ClientTools || !Solari.Views.ClientTools.renderToolModalHtml) return;
+    var state = Solari.Store.getState();
+    var html = Solari.Views.ClientTools.renderToolModalHtml(toolId, state);
+    Solari.UI.openModal(toolId ? 'Edit Client Tool Link' : 'Add Client Tool Link', html);
+  }
+
   function openCandidateDetailsModal(candId) {
     var state = Solari.Store.getState();
     var cand = (state.candidates || []).find(function (c) { return c && c.id === candId; });
@@ -3482,6 +3489,67 @@
         Solari.Views.Home.setPresenceFilter(target.dataset.filter || 'all');
       }
       Solari.UI.renderAll();
+    } else if (action === 'ct-select-client') {
+      if (Solari.Views.ClientTools && Solari.Views.ClientTools.setClient) {
+        Solari.Views.ClientTools.setClient(target.dataset.client || 'All');
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'ct-select-workflow') {
+      if (Solari.Views.ClientTools && Solari.Views.ClientTools.setWorkflow) {
+        Solari.Views.ClientTools.setWorkflow(target.dataset.workflow || 'All');
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'ct-toggle-pinned-only') {
+      if (Solari.Views.ClientTools && Solari.Views.ClientTools.togglePinnedOnly) {
+        Solari.Views.ClientTools.togglePinnedOnly();
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'ct-reset-filters') {
+      if (Solari.Views.ClientTools && Solari.Views.ClientTools.resetFilters) {
+        Solari.Views.ClientTools.resetFilters();
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'ct-toggle-sop') {
+      if (Solari.Views.ClientTools && Solari.Views.ClientTools.toggleSop) {
+        Solari.Views.ClientTools.toggleSop(target.dataset.groupKey || '');
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'ct-toggle-pin') {
+      if (Solari.Views.ClientTools && Solari.Views.ClientTools.togglePin) {
+        var nowPinned = Solari.Views.ClientTools.togglePin(target.dataset.toolId || '');
+        Solari.UI.renderAll();
+        Solari.UI.showToast(nowPinned ? 'Tool pinned to quick links.' : 'Tool unpinned.');
+      }
+    } else if (action === 'ct-copy-url') {
+      var copyUrl = target.dataset.url || '';
+      var copyName = target.dataset.toolName || 'Tool';
+      if (copyUrl) {
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(copyUrl);
+            Solari.UI.showToast('Copied ' + copyName + ' URL.');
+          } else {
+            global.prompt('Copy URL for ' + copyName + ':', copyUrl);
+          }
+        } catch (errCopy) {
+          global.prompt('Copy URL for ' + copyName + ':', copyUrl);
+        }
+      }
+    } else if (action === 'ct-open-workspace') {
+      var wfJumpId = target.dataset.workflowId || '';
+      if (wfJumpId && Solari.Views.Workspace && Solari.Views.Workspace.selectWorkflow) {
+        Solari.Views.Workspace.selectWorkflow(wfJumpId);
+      }
+      Solari.UI.setView('agent-workspace');
+    } else if (action === 'open-add-client-tool-modal') {
+      openClientToolModal(null);
+    } else if (action === 'open-edit-client-tool-modal') {
+      openClientToolModal(target.dataset.toolId || '');
+    } else if (action === 'delete-client-tool') {
+      if (Solari.Store.deleteClientTool) {
+        var delToolRes = Solari.Store.deleteClientTool(target.dataset.toolId || '');
+        Solari.UI.showToast(delToolRes && delToolRes.ok ? 'Removed client tool link.' : ((delToolRes && delToolRes.error) || 'Could not remove tool.'));
+      }
     } else if (action === 'open-announcement-modal') {
       openAnnouncementModal();
     } else if (action === 'open-edit-announcement-modal') {
@@ -5149,6 +5217,41 @@
           Solari.UI.renderAll();
           Solari.UI.showToast('Simulation graded: ' + gradeRes.score + '% (' + gradeRes.passedCount + '/' + gradeRes.checks.length + ')');
         }
+      } else if (e.target && e.target.id === 'form-client-tool') {
+        e.preventDefault();
+        var editId = e.target.dataset.toolId || '';
+        var ctClientEl = document.getElementById('ct-tool-client');
+        var ctWfEl = document.getElementById('ct-tool-workflow');
+        var ctNameEl = document.getElementById('ct-tool-name');
+        var ctTagEl = document.getElementById('ct-tool-tag');
+        var ctUrlEl = document.getElementById('ct-tool-url');
+        var ctSopEl = document.getElementById('ct-tool-sop');
+        var ctDescEl = document.getElementById('ct-tool-desc');
+        var ctUsEl = document.getElementById('ct-tool-us-ip');
+        var wfNameClean = ctWfEl ? ctWfEl.value.trim() : '';
+        var allProjsCt = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : [];
+        var matchedProjCt = allProjsCt.find(function (p) {
+          return p && String(p.name || '').toLowerCase() === wfNameClean.toLowerCase();
+        });
+        var payloadCt = {
+          client: ctClientEl ? ctClientEl.value : 'iPermit',
+          workflow: wfNameClean || 'Shared / Internal',
+          workflowId: matchedProjCt ? matchedProjCt.id : (wfNameClean.toLowerCase().indexOf('shared') !== -1 ? 'solari-shared' : ''),
+          name: ctNameEl ? ctNameEl.value : '',
+          tag: ctTagEl ? ctTagEl.value : 'Portal',
+          url: ctUrlEl ? ctUrlEl.value : '',
+          sopStep: ctSopEl ? ctSopEl.value : '',
+          desc: ctDescEl ? ctDescEl.value : '',
+          requiresUsIp: Boolean(ctUsEl && ctUsEl.checked)
+        };
+        var saveToolRes = editId
+          ? Solari.Store.updateClientTool(editId, payloadCt)
+          : Solari.Store.addClientTool(payloadCt);
+        if (!saveToolRes || !saveToolRes.ok) {
+          return Solari.UI.showToast((saveToolRes && saveToolRes.error) || 'Could not save client tool.');
+        }
+        Solari.UI.closeModal();
+        Solari.UI.showToast(editId ? 'Client tool updated.' : 'Client tool added.');
       } else if (e.target && e.target.id === 'form-fi-bot') {
         e.preventDefault();
         var botInp = document.getElementById('fi-bot-input');
@@ -5741,6 +5844,13 @@
         preserveInputFocus('chat-search-input', function (v) {
           Solari.Views.Employees.setChatSearch(v);
           Solari.UI.renderAll();
+        });
+      } else if (t.id === 'ct-search-input') {
+        preserveInputFocus('ct-search-input', function (v) {
+          if (Solari.Views.ClientTools && Solari.Views.ClientTools.setSearch) {
+            Solari.Views.ClientTools.setSearch(v);
+            Solari.UI.renderAll();
+          }
         });
       } else if (t.id === 'ats-search-input') {
         preserveInputFocus('ats-search-input', function (v) {

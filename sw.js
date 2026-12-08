@@ -1,5 +1,5 @@
 /* Solari Team Chat Service Worker (PWA Offline Shell + Fast Updates) */
-var CACHE_NAME = 'solari-chat-pwa-v14';
+var CACHE_NAME = 'solari-chat-pwa-v15';
 var SHELL_ASSETS = [
   '/chat',
   '/styles.css',
@@ -9,6 +9,7 @@ var SHELL_ASSETS = [
   '/js/auth-config.js',
   '/js/auth.js',
   '/js/views/employees.js',
+  '/js/views/client-tools.js',
   '/js/ui.js',
   '/js/app.js',
   '/assets/chat-icon-192.png',
