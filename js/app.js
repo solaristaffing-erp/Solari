@@ -3826,6 +3826,11 @@
       openAdvanceInvoiceModal(target.dataset.monthKey, target.dataset.clientName);
     } else if (action === 'generate-billables-invoice') {
       openBillablesInvoiceWindow(target.dataset.monthKey, target.dataset.clientName);
+    } else if (action && action.indexOf('fi2-') === 0) {
+      if (Solari.Views.FiSimulator && Solari.Views.FiSimulator.handleAction) {
+        Solari.Views.FiSimulator.handleAction(action, target);
+      }
+      Solari.UI.renderAll();
     } else if (action === 'fi-sim-select') {
       if (Solari.Views.FiSimulator) Solari.Views.FiSimulator.selectScenario(target.dataset.scenId);
       Solari.UI.renderAll();
@@ -5052,6 +5057,12 @@
       } else if (e.target && e.target.id === 'form-ws-inv') {
         e.preventDefault();
         submitMissionControlDisposition('');
+      } else if (e.target && e.target.id && e.target.id.indexOf('form-fi2-') === 0) {
+        e.preventDefault();
+        if (Solari.Views.FiSimulator && Solari.Views.FiSimulator.handleSubmit) {
+          Solari.Views.FiSimulator.handleSubmit(e.target.id, e.target);
+        }
+        Solari.UI.renderAll();
       } else if (e.target && e.target.id === 'form-fi-sim') {
         e.preventDefault();
         if (Solari.Views.FiSimulator && Solari.Views.FiSimulator.gradeSubmission) {
@@ -5173,6 +5184,15 @@
 
     document.addEventListener('change', function (e) {
       var t = e.target;
+      if (t.dataset && (t.dataset.fi2Field || t.dataset.fi2OnbStep || t.dataset.fi2QuizId || t.dataset.fi2Global)) {
+        if (Solari.Views.FiSimulator && Solari.Views.FiSimulator.handleChange) {
+          Solari.Views.FiSimulator.handleChange(t);
+          if (t.dataset.fi2Field && (t.tagName === 'SELECT' || t.type === 'checkbox')) {
+            Solari.UI.renderAll();
+          }
+        }
+        return;
+      }
       if (t.id === 'switch-client') {
         var wfSel = document.getElementById('switch-project');
         if (wfSel) {
@@ -5542,6 +5562,17 @@
 
     document.addEventListener('input', function (e) {
       var t = e.target;
+      if (t.dataset && t.dataset.fi2Field && t.tagName !== 'SELECT' && t.type !== 'checkbox') {
+        if (Solari.Views.FiSimulator && Solari.Views.FiSimulator.handleChange) {
+          Solari.Views.FiSimulator.handleChange(t);
+        }
+      } else if (t.id === 'fi2-sop-search') {
+        preserveInputFocus('fi2-sop-search', function (v) {
+          if (Solari.Views.FiSimulator && Solari.Views.FiSimulator.handleChange) {
+            Solari.Views.FiSimulator.handleChange({ dataset: { fi2Global: 'sopSearch' }, value: v });
+          }
+        });
+      }
       if (t.dataset && t.dataset.obField) {
         Solari.Views.Employees.updateOnboardDraft(t.dataset.obField, t.value);
       }

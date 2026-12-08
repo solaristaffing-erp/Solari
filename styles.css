@@ -5715,3 +5715,114 @@ body.view-emp-chat-locked .rc-embed-foot {
   background: #f5455c;
   border-color: #f5455c;
 }
+
+
+/* FI02 v1.3 Scheduler Trainer Styles */
+.fi2-layout {
+  align-items: start;
+}
+
+.fi2-subbox {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  font-size: 12.5px;
+}
+
+.fi2-note-bar {
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--primary);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  font-size: 12px;
+}
+
+.fi2-warn-bar {
+  padding: 10px 12px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-left: 4px solid #d97706;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.1);
+  font-size: 12.5px;
+}
+
+.fi2-crit-banner {
+  margin-top: 8px;
+  padding: 9px 12px;
+  border: 1px solid rgba(220, 38, 38, 0.4);
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.1);
+  color: #991b1b;
+  font-size: 12.5px;
+}
+
+.fi2-step-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+}
+
+.fi2-step-item.done {
+  color: #065f46;
+  background: var(--emerald-soft);
+  border-color: var(--emerald-border);
+  font-weight: 600;
+}
+
+.fi2-step-item.current {
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-color: rgba(37, 99, 235, 0.35);
+  font-weight: 700;
+}
+
+.fi2-ivr-display {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #0f172a;
+  color: #34d399;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  margin-bottom: 8px;
+}
+
+.fi2-ivr-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(46px, 68px));
+  gap: 6px;
+}
+
+.fi2-ivr-key:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.fi2-flow-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.fi2-flow-chip {
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.fi2-flow-arrow {
+  font-size: 12px;
+  color: var(--text-muted);
+}
