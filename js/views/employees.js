@@ -816,16 +816,25 @@
       '</button>';
     }).join('');
 
+    var hostOriginRec = (typeof window !== 'undefined' && window.location && window.location.origin && window.location.origin.indexOf('http') === 0)
+      ? window.location.origin
+      : (typeof window !== 'undefined' && window.SOLARI_ENV === 'qa' ? 'https://qa.solaristaffing.net' : 'https://erp.solaristaffing.net');
     var reqCards = reqs.map(function (r) {
       var count = cands.filter(function (c) { return c.reqId === r.id; }).length;
+      var hiredCount = cands.filter(function (c) { return c.reqId === r.id && c.stage === 'Hired'; }).length;
+      var totalOpenings = Math.max(1, Number(r.openings || 1));
+      var remaining = Math.max(0, totalOpenings - hiredCount);
+      var reqStatus = (remaining === 0 && r.status !== 'Closed') ? 'Filled' : (r.status || 'Open');
+      var reqStatusCls = reqStatus === 'Filled' ? 'status-in' : (reqStatus === 'Closed' ? 'status-out' : 'status-billable');
+      var applyUrl = hostOriginRec + '/apply?req=' + encodeURIComponent(r.id);
       var salaryStr = r.salaryOffered ? formatPhp(r.salaryOffered) + '/mo' : '₱32,000.00/mo';
       return '<div class="card kpi-card">' +
         '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">' +
           '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
-            '<span class="status-pill status-billable">' + esc(r.status) + '</span>' +
+            '<span class="status-pill ' + reqStatusCls + '">' + esc(reqStatus) + '</span>' +
             '<span class="status-pill status-in">' + esc(r.skillset || 'Non-Voice') + '</span>' +
           '</div>' +
-          '<span class="tabular" style="font-size:12px; color:var(--text-muted);">' + r.openings + ' openings</span>' +
+          '<span class="tabular" style="font-size:12px; font-weight:700; color:' + (remaining === 0 ? 'var(--emerald)' : 'var(--text-muted)') + ';">' + remaining + ' open · ' + hiredCount + '/' + totalOpenings + ' hired</span>' +
         '</div>' +
         '<div style="font-weight:700; font-size:14.5px; margin-top:4px;">' + esc(r.title) + '</div>' +
         '<div class="kpi-meta">' + esc(r.client) + ' · ' + esc(r.location) + '</div>' +
@@ -833,14 +842,14 @@
         '<div class="kpi-meta tabular" style="margin-top:4px;">Salary: <strong>' + esc(salaryStr) + '</strong>' +
           (r.includeInternetStipend ? ' · +Internet Stipend (' + esc(formatPhp(r.internetStipendAmount || 1500)) + ')' : '') +
         '</div>' +
-        '<div class="kpi-meta" style="margin-top:4px;">Hiring Mgr: <strong>' + esc(r.hiringManager) + '</strong> · ' + count + ' candidates</div>' +
+        '<div class="kpi-meta" style="margin-top:4px;">Hiring Mgr: <strong>' + esc(r.hiringManager) + '</strong> · ' + count + ' applicants (' + hiredCount + ' hired)</div>' +
         (r.resumeAttachmentName ? '<div class="kpi-meta" style="margin-top:2px;">📎 JD/Resume Spec: <strong>' + esc(r.resumeAttachmentName) + '</strong></div>' : '') +
-        (canManage
-          ? '<div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">' +
-              '<button type="button" class="btn btn-secondary btn-xs" data-action="open-edit-req-modal" data-req-id="' + esc(r.id) + '">Edit</button>' +
-              '<button type="button" class="btn btn-danger btn-xs" data-action="delete-req" data-req-id="' + esc(r.id) + '">Delete</button>' +
-            '</div>'
-          : '') +
+        '<div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; align-items:center;">' +
+          '<a class="btn btn-primary btn-xs" href="' + esc(applyUrl) + '" target="_blank" rel="noopener noreferrer">Apply Form ↗</a>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-req-apply-link" data-apply-url="' + esc(applyUrl) + '">Copy Apply Link</button>' +
+          (canManage ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-edit-req-modal" data-req-id="' + esc(r.id) + '">Edit</button>' : '') +
+          (canManage ? '<button type="button" class="btn btn-danger btn-xs" data-action="delete-req" data-req-id="' + esc(r.id) + '">Delete</button>' : '') +
+        '</div>' +
       '</div>';
     }).join('');
 
@@ -900,7 +909,34 @@
           '</div>' +
           '<div class="ats-card-details"' + (isExpanded ? '' : ' hidden') + '>' +
             '<div style="font-size:11.5px; color:var(--text-secondary);">' + esc(c.interviewStatus) + '</div>' +
-            (c.resumeName ? '<div style="font-size:11px; color:var(--primary); margin-top:2px;">📎 Resume: ' + esc(c.resumeName) + '</div>' : '') +
+            (c.phone || c.address || c.experienceYears || c.currentRole
+              ? '<div style="font-size:11px; color:var(--text-muted); margin-top:3px;">' +
+                  [
+                    c.phone ? ('Tel: ' + esc(c.phone)) : '',
+                    c.address ? esc(c.address) : '',
+                    c.experienceYears ? (esc(c.experienceYears) + ' yrs exp') : '',
+                    c.currentRole ? esc(c.currentRole) : ''
+                  ].filter(Boolean).join(' · ') +
+                '</div>'
+              : '') +
+            (c.expectedSalary || c.availableStartDate || c.wfhSetup
+              ? '<div style="font-size:11px; color:var(--text-muted); margin-top:2px;">' +
+                  [
+                    c.expectedSalary ? ('Ask: ₱' + esc(c.expectedSalary)) : '',
+                    c.availableStartDate ? ('Start: ' + esc(c.availableStartDate)) : '',
+                    c.wfhSetup ? ('WFH: ' + esc(c.wfhSetup)) : ''
+                  ].filter(Boolean).join(' · ') +
+                '</div>'
+              : '') +
+            (c.linkedinUrl
+              ? '<div style="font-size:11px; margin-top:2px;"><a href="' + esc(c.linkedinUrl) + '" target="_blank" rel="noopener noreferrer" style="color:var(--primary); text-decoration:underline;">Profile / Portfolio ↗</a></div>'
+              : '') +
+            (c.coverNote ? '<div style="font-size:11px; color:var(--text-secondary); margin-top:2px; font-style:italic;">“' + esc(c.coverNote) + '”</div>' : '') +
+            (c.resumeName
+              ? (c.resumeData
+                  ? '<div style="font-size:11px; color:var(--primary); margin-top:2px;"><a href="' + esc(c.resumeData) + '" download="' + esc(c.resumeName) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:var(--primary); text-decoration:underline;">📎 Resume: ' + esc(c.resumeName) + ' ↗</a></div>'
+                  : '<div style="font-size:11px; color:var(--primary); margin-top:2px;">📎 Resume: ' + esc(c.resumeName) + '</div>')
+              : '') +
             (c.examAttachmentName ? '<div style="font-size:11px; color:var(--emerald); margin-top:2px;">📝 Exam: ' + esc(c.examAttachmentName) + '</div>' : '') +
             (c.contract && c.contract.googleDocUrl
               ? '<div style="font-size:11px; margin-top:3px;"><a href="' + esc(c.contract.googleDocUrl) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:var(--primary); text-decoration:underline;">📄 Google Doc ↗</a></div>'

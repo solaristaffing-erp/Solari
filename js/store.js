@@ -197,6 +197,7 @@
       parsed.deletedRequisitionIds.forEach(function (id) { delReqMap[id] = true; });
       parsed.requisitions = parsed.requisitions.filter(function (r) { return r && !delReqMap[r.id]; });
     }
+    syncRequisitionOpenings(null, parsed);
     if (Array.isArray(parsed.announcements)) {
       parsed.announcements.forEach(function (an) {
         if (an && an.category === 'Message from the CEO') {
@@ -2708,6 +2709,7 @@
       c.interviewStatus = 'Moved to ' + stage;
     }
 
+    syncRequisitionOpenings(c.reqId);
     emitAction('atsMove', c.name + ' -> ' + stage);
     markCandidateDirty(c);
     notifyListeners();
@@ -2891,7 +2893,16 @@
       reqId: payload.reqId,
       name: (payload.name || '').trim(),
       email: (payload.email || '').trim(),
+      phone: (payload.phone || '').trim(),
       address: (payload.address || '').trim(),
+      experienceYears: (payload.experienceYears || '').toString().trim(),
+      currentRole: (payload.currentRole || '').trim(),
+      expectedSalary: (payload.expectedSalary || '').toString().trim(),
+      availableStartDate: (payload.availableStartDate || '').trim(),
+      wfhSetup: (payload.wfhSetup || '').trim(),
+      linkedinUrl: (payload.linkedinUrl || '').trim(),
+      coverNote: (payload.coverNote || '').trim(),
+      source: (payload.source || '').trim(),
       stage: payload.stage || 'Applied',
       applicantStatus: payload.applicantStatus || 'Active',
       interviewStatus: payload.interviewStatus || 'Application Received',
@@ -2914,6 +2925,7 @@
     }
     markCandidateDirty(c);
     s.candidates.unshift(c);
+    syncRequisitionOpenings(c.reqId);
     emitAction('addCandidate', c.name);
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
@@ -2946,6 +2958,7 @@
 
   function deleteCandidate(candId) {
     var s = getState();
+    var targetCand = (s.candidates || []).find(function (c) { return c && c.id === candId; });
     var before = (s.candidates || []).length;
     s.candidates = (s.candidates || []).filter(function (c) { return c.id !== candId; });
     if (s.candidates.length === before) return false;
@@ -2954,6 +2967,7 @@
     if (s.deletedCandidateIds.indexOf(candId) === -1) s.deletedCandidateIds.push(candId);
     if (pendingDeletedCandidateIds.indexOf(candId) === -1) pendingDeletedCandidateIds.push(candId);
     delete dirtyCandidateIds[candId];
+    syncRequisitionOpenings(targetCand ? targetCand.reqId : null);
     emitAction('deleteCandidate', candId);
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
@@ -3050,6 +3064,7 @@
       cand.interviewStatus = 'Contractor Signed · Awaiting CEO Counter-Signature';
     }
     s.contracts = [contract].concat((s.contracts || []).filter(function (x) { return x.candidateId !== cand.id; }));
+    syncRequisitionOpenings(cand.reqId);
     markCandidateDirty(cand);
     emitAction('saveContract', cand.name + ' (' + contract.status + ')');
     notifyListeners();
@@ -3068,6 +3083,7 @@
     if (patch.emailDispatchedAt !== undefined) cand.contract.emailDispatchedAt = patch.emailDispatchedAt;
     var listIdx = (s.contracts || []).findIndex(function (x) { return x.candidateId === cand.id; });
     if (listIdx >= 0) s.contracts[listIdx] = cand.contract;
+    syncRequisitionOpenings(cand.reqId);
     markCandidateDirty(cand);
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
@@ -3087,6 +3103,7 @@
     }
     var listIdx = (s.contracts || []).findIndex(function (x) { return x.candidateId === cand.id; });
     if (listIdx >= 0) s.contracts[listIdx] = cand.contract;
+    syncRequisitionOpenings(cand.reqId);
     s.auditTrail = s.auditTrail || [];
     s.auditTrail.unshift({
       id: uid('aud'),
@@ -3341,6 +3358,26 @@
     });
   }
 
+  function syncRequisitionOpenings(reqId, stateOverride) {
+    var s = stateOverride || getState();
+    var reqs = Array.isArray(s.requisitions) ? s.requisitions : [];
+    var cands = Array.isArray(s.candidates) ? s.candidates : [];
+    reqs.forEach(function (r) {
+      if (!r || (reqId && r.id !== reqId)) return;
+      var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && c.stage === 'Hired'; }).length;
+      var totalOpenings = Math.max(1, Number(r.openings || 1));
+      var remainingOpenings = Math.max(0, totalOpenings - hiredCount);
+      r.hiredCount = hiredCount;
+      r.remainingOpenings = remainingOpenings;
+      if (remainingOpenings === 0 && r.status !== 'Closed') {
+        r.status = 'Filled';
+      } else if (remainingOpenings > 0 && r.status === 'Filled') {
+        r.status = 'Open';
+      }
+    });
+    return reqs;
+  }
+
   function addRequisition(payload) {
     var s = getState();
     s.requisitions = s.requisitions || [];
@@ -3370,6 +3407,7 @@
     }
     markRequisitionDirty(r);
     s.requisitions.unshift(r);
+    syncRequisitionOpenings(r.id);
     emitAction('addRequisition', r.title);
     notifyListeners();
     return r;
@@ -3392,6 +3430,7 @@
     if (patch.resumeAttachmentName !== undefined) r.resumeAttachmentName = String(patch.resumeAttachmentName || '').trim();
     if (patch.resumeAttachmentData !== undefined) r.resumeAttachmentData = patch.resumeAttachmentData || '';
     if (patch.status !== undefined) r.status = patch.status;
+    syncRequisitionOpenings(r.id);
     emitAction('updateRequisition', r.title);
     markRequisitionDirty(r);
     notifyListeners();
@@ -3472,6 +3511,57 @@
     return 'WO-' + dCode + '-' + sCode + '-' + nextSeq;
   }
 
+  function buildWorkorderDraftFromWorkflow(wfId) {
+    var s = getState();
+    var wf = getProjectById(wfId);
+    if (!wf) return null;
+    var clientList = getClients ? getClients() : (Solari.Data.CLIENTS || []);
+    var clientObj = clientList.find(function (c) { return c && c.name === wf.client; }) || {};
+    var assignedCount = (s.employees || []).filter(function (e) {
+      return e && e.status !== 'Terminated' && e.status !== 'Revoked' &&
+        Array.isArray(e.assignedWorkflows) && e.assignedWorkflows.indexOf(wf.id) !== -1;
+    }).length;
+    var ftes = Math.max(1, Number(wf.contractedFtes || 0) || assignedCount || 1);
+    var rate = wf.defaultBillable === false ? 0 : Number(wf.rate || clientObj.defaultRate || 11);
+    var wfKey = String((wf.id || '') + ' ' + (wf.name || '')).toLowerCase();
+    var kpis = [
+      { metric: 'Quality / QA Accuracy', target: '>= 95%', frequency: 'Monthly', weight: 40 },
+      { metric: 'SLA Production Target', target: '100% Daily Queue', frequency: 'Weekly', weight: 30 },
+      { metric: 'Schedule Adherence & Attendance', target: '>= 95%', frequency: 'Monthly', weight: 30 }
+    ];
+    if (wfKey.indexOf('invoic') !== -1) {
+      kpis = [
+        { metric: 'Invoice Accuracy Rate', target: '>= 99%', frequency: 'Weekly', weight: 40 },
+        { metric: 'Turnaround Time (TAT)', target: '<= 24 hrs', frequency: 'Daily', weight: 35 },
+        { metric: 'Daily EOD Reporting Compliance', target: '100%', frequency: 'Daily', weight: 25 }
+      ];
+    } else if (wfKey.indexOf('inspection') !== -1) {
+      kpis = [
+        { metric: 'Scheduling Accuracy', target: '>= 98%', frequency: 'Weekly', weight: 40 },
+        { metric: 'Queue Turnaround Time', target: '<= 24 hrs', frequency: 'Daily', weight: 35 },
+        { metric: 'QA Score', target: '>= 95%', frequency: 'Monthly', weight: 25 }
+      ];
+    } else if (wfKey.indexOf('permit') !== -1 || wfKey.indexOf('audit') !== -1 || wfKey.indexOf('mail') !== -1) {
+      kpis = [
+        { metric: 'Submission / Audit Accuracy', target: '>= 98%', frequency: 'Weekly', weight: 40 },
+        { metric: 'Cycle Time SLA', target: '<= 48 hrs', frequency: 'Weekly', weight: 30 },
+        { metric: 'QA Score', target: '>= 95%', frequency: 'Monthly', weight: 30 }
+      ];
+    }
+    return {
+      wfId: wf.id,
+      clientName: wf.client || 'iPermit',
+      workflowName: wf.name || 'Operations Workflow',
+      ftes: ftes,
+      rate: rate,
+      billingContact: clientObj.billingContact || '',
+      signatoryName: clientObj.accountOwner || 'Client Authorized Signatory',
+      signatoryTitle: 'VP of Operations',
+      deliveryCenter: 'Philippines (Iloilo Hub)',
+      kpis: kpis
+    };
+  }
+
   function addWorkorder(payload) {
     var s = getState();
     s.workorders = s.workorders || [];
@@ -3483,6 +3573,7 @@
       woNumber: woNum,
       dependability: dep,
       dependentOnWoId: payload.dependentOnWoId || '',
+      sourceWorkflowId: payload.sourceWorkflowId || '',
       headerTitle: 'Work Order # ' + woNum + '  |  ' + (payload.companyName || 'Solari Staffing') + ' & ' + (payload.clientName || 'Client'),
       date: payload.date || Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
       clientName: payload.clientName || 'Client',
@@ -6236,10 +6327,12 @@
     addRequisition: addRequisition,
     updateRequisition: updateRequisition,
     deleteRequisition: deleteRequisition,
+    syncRequisitionOpenings: syncRequisitionOpenings,
     moveCrmDealStage: moveCrmDealStage,
     addCrmDeal: addCrmDeal,
     addCrmStage: addCrmStage,
     generateNextWoNumber: generateNextWoNumber,
+    buildWorkorderDraftFromWorkflow: buildWorkorderDraftFromWorkflow,
     addWorkorder: addWorkorder,
     deleteWorkorder: deleteWorkorder,
     signWorkorderClient: signWorkorderClient,

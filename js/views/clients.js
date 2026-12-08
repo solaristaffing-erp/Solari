@@ -1238,6 +1238,7 @@
                 '<span class="status-pill ' + (wf.defaultBillable ? 'status-billable' : 'status-out') + '" style="font-size:11px; padding:2px 7px;">' +
                   (wf.defaultBillable ? ('$' + Number(wf.rate || 0).toFixed(2) + '/hr') : 'Internal') +
                 '</span>' +
+                (canManage ? '<button type="button" class="btn btn-primary btn-xs" data-action="generate-wo-from-wf" data-wf-id="' + esc(wf.id) + '" title="Generate a Work Order pre-filled from this Workflow Profile">Generate WO</button>' : '') +
                 (canManage ? '<button type="button" class="btn-ghost btn-xs" data-action="open-edit-client-wf-modal" data-wf-id="' + esc(wf.id) + '" title="Edit workflow name, contracted FTEs &amp; hourly rate">Edit</button>' : '') +
                 (canManage ? '<button type="button" class="btn-ghost btn-xs danger-text" data-action="delete-client-wf" data-wf-id="' + esc(wf.id) + '" title="Remove workflow">✕</button>' : '') +
               '</div>' +

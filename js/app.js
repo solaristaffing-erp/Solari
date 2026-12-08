@@ -3012,7 +3012,7 @@
     return '<span class="help-tip" tabindex="0" data-tip="' + String(text).replace(/"/g, '&quot;') + '">?</span>';
   }
 
-  function openWorkorderModal() {
+  function openWorkorderModal(preselectedWfId) {
     var state = Solari.Store.getState();
     var initialDep = 'Core Dedicated';
     var initialSt = 'Pending Approval';
@@ -3021,6 +3021,11 @@
     var crmDeals = state.crmDeals || [];
     var crmOpts = '<option value="">-- Autofill from Client CRM Record --</option>' + crmDeals.map(function (d) {
       return '<option value="' + d.id + '">' + d.client + ' — ' + d.title + '</option>';
+    }).join('');
+    var allWfProfiles = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : [];
+    var wfProfileOpts = '<option value="">-- Autofill from Workflow Profile --</option>' + allWfProfiles.map(function (wf) {
+      var rateTxt = wf.defaultBillable === false ? 'Internal' : ('$' + Number(wf.rate || 0).toFixed(2) + '/hr');
+      return '<option value="' + wf.id + '"' + (preselectedWfId === wf.id ? ' selected' : '') + '>' + String(wf.client || '').replace(/</g, '&lt;') + ' · ' + String(wf.name || '').replace(/</g, '&lt;') + ' (' + rateTxt + ')</option>';
     }).join('');
     var prevWoOpts = '<option value="">None (Standalone)</option>' + (state.workorders || []).map(function (w) {
       return '<option value="' + w.id + '">' + w.woNumber + ' · ' + w.clientName + '</option>';
@@ -3053,6 +3058,7 @@
       'Create Outsourced Services Work Order',
       '<form id="form-wo" style="display:flex; flex-direction:column; gap:14px;">' +
         '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding:10px 12px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:var(--radius-sm);">' +
+          '<select id="wo-wf-profile-fill" class="select" style="width:auto; flex:1; min-width:220px;">' + wfProfileOpts + '</select>' +
           '<select id="wo-crm-fill" class="select" style="width:auto; flex:1; min-width:210px;">' + crmOpts + '</select>' +
           '<button type="button" class="btn btn-secondary btn-sm" id="wo-quick-fill">Quick-Fill Sample Data</button>' +
         '</div>' +
@@ -3166,6 +3172,42 @@
       bindKpiDelete();
     });
 
+    var selectedSourceWfId = preselectedWfId || '';
+    function applyWorkflowProfileToModal(wfId) {
+      if (!wfId || !Solari.Store.buildWorkorderDraftFromWorkflow) return;
+      var draft = Solari.Store.buildWorkorderDraftFromWorkflow(wfId);
+      if (!draft) return;
+      selectedSourceWfId = draft.wfId || wfId;
+      if (document.getElementById('wo-client')) document.getElementById('wo-client').value = draft.clientName || '';
+      if (document.getElementById('wo-bill-contact')) document.getElementById('wo-bill-contact').value = draft.billingContact || '';
+      if (document.getElementById('wo-sig-name')) document.getElementById('wo-sig-name').value = draft.signatoryName || '';
+      if (document.getElementById('wo-sig-title')) document.getElementById('wo-sig-title').value = draft.signatoryTitle || '';
+      if (document.getElementById('wo-center')) document.getElementById('wo-center').value = draft.deliveryCenter || 'Philippines (Iloilo Hub)';
+      if (document.getElementById('wo-wf')) document.getElementById('wo-wf').value = draft.workflowName || '';
+      if (document.getElementById('wo-ftes')) document.getElementById('wo-ftes').value = String(draft.ftes || 1);
+      if (document.getElementById('wo-rate')) document.getElementById('wo-rate').value = String(draft.rate != null ? draft.rate : 11);
+      if (kpiListEl && Array.isArray(draft.kpis) && draft.kpis.length) {
+        kpiListEl.innerHTML = '';
+        draft.kpis.forEach(function (k) {
+          var kw = document.createElement('div');
+          kw.innerHTML = kpiRowHtml(k.metric, k.target, k.frequency, k.weight);
+          kpiListEl.appendChild(kw.firstChild);
+        });
+        bindKpiDelete();
+      }
+      Solari.UI.showToast('Autofilled Work Order from Workflow Profile: ' + draft.clientName + ' · ' + draft.workflowName);
+    }
+
+    var wfProfileFillSel = document.getElementById('wo-wf-profile-fill');
+    if (wfProfileFillSel) {
+      wfProfileFillSel.addEventListener('change', function (e) {
+        applyWorkflowProfileToModal(e.target.value);
+      });
+    }
+    if (preselectedWfId) {
+      applyWorkflowProfileToModal(preselectedWfId);
+    }
+
     document.getElementById('wo-crm-fill').addEventListener('change', function (e) {
       var deal = crmDeals.find(function (d) { return d.id === e.target.value; });
       if (!deal) return;
@@ -3247,6 +3289,7 @@
         dependability: depSel ? depSel.value : 'Core Dedicated',
         status: stSel ? stSel.value : 'Pending Approval',
         dependentOnWoId: document.getElementById('wo-prev') ? document.getElementById('wo-prev').value : '',
+        sourceWorkflowId: selectedSourceWfId || '',
         date: document.getElementById('wo-date').value,
         clientName: document.getElementById('wo-client').value,
         deliveryCenter: center,
@@ -3260,6 +3303,7 @@
       });
       Solari.UI.closeModal();
       if (wo) Solari.Views.Clients.selectWorkorder(wo.id);
+      Solari.UI.setView('client-workorders');
       Solari.UI.renderAll();
       Solari.UI.showToast('Generated Work Order ' + wo.woNumber + ' (' + wfEntries.length + ' workflow(s))');
     });
@@ -3724,8 +3768,20 @@
       }
     } else if (action === 'wo-print') {
       global.print();
+    } else if (action === 'copy-req-apply-link') {
+      var applyLink = target.dataset.applyUrl || '';
+      if (applyLink) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(applyLink);
+          Solari.UI.showToast('Copied applicant application link.');
+        } else {
+          global.prompt('Copy Applicant Application Link:', applyLink);
+        }
+      }
     } else if (action === 'open-wo-modal') {
       openWorkorderModal();
+    } else if (action === 'generate-wo-from-wf') {
+      openWorkorderModal(target.dataset.wfId);
     } else if (action === 'wo-sign-client') {
       Solari.Store.signWorkorderClient(target.dataset.woId);
       Solari.UI.showToast('Work Order executed with client signature.');
