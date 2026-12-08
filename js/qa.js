@@ -1055,13 +1055,14 @@
       Solari.Store.setIntegrationConfig('googleContractWebhookUrl', 'https://script.google.com/macros/s/demo/exec');
       Solari.UI.setView('emp-recruitment');
       var recHtml = document.getElementById('main-content').innerHTML;
+      var gCandModalHtml = Solari.Views.Employees.renderCandidateDetailsModalHtml(gCand.id, Solari.Store.getState());
       var wave6Ok = Boolean(
         hybridReq && hybridReq.skillset === 'Hybrid' && hybridReq.assignedWorkflow === 'Final Inspection' &&
         gCtr && gCtr.workflowName === 'Final Inspection' && gCtr.skillset === 'Hybrid' &&
         Solari.Store.getState().integrations.googleContractWebhookUrl === 'https://script.google.com/macros/s/demo/exec' &&
         recHtml.indexOf('Assigned Workflow: <strong>Final Inspection</strong>') !== -1 &&
         recHtml.indexOf('Hybrid') !== -1 &&
-        recHtml.indexOf('https://docs.google.com/document/d/demo-doc-id/edit') !== -1 &&
+        gCandModalHtml.indexOf('https://docs.google.com/document/d/demo-doc-id/edit') !== -1 &&
         recHtml.indexOf('open-contract-bridge-setup') !== -1
       );
       Solari.Store.deleteCandidate(gCand.id);
@@ -1090,6 +1091,7 @@
       var midCandSig = (signRes && signRes.contract && signRes.contract.signedSignatureData) || '';
       Solari.UI.setView('emp-recruitment');
       var recHtmlSign = document.getElementById('main-content').innerHTML;
+      var signCandModalHtml = Solari.Views.Employees.renderCandidateDetailsModalHtml(signCand.id, Solari.Store.getState());
       var ceoRes = Solari.Store.signContractByToken(signCtr.ceoSigningToken, {
         signerRole: 'ceo',
         ceoSignedBy: 'JP Zapanta',
@@ -1106,8 +1108,9 @@
         ceoRes && ceoRes.ok && ceoRes.contract.status === 'Signed' &&
         ceoRes.contract.ceoSignatureData.indexOf('data:image/png') === 0 &&
         signedCandAfter && signedCandAfter.stage === 'Hired' &&
-        recHtmlSign.indexOf('copy-signing-link') !== -1 &&
-        recHtmlSign.indexOf('open-ceo-sign-modal') !== -1 &&
+        recHtmlSign.indexOf('open-cand-details-modal') !== -1 &&
+        signCandModalHtml.indexOf('copy-signing-link') !== -1 &&
+        signCandModalHtml.indexOf('open-ceo-sign-modal') !== -1 &&
         Solari.App && typeof Solari.App.renderPublicSigningPortal === 'function'
       );
       Solari.Store.deleteCandidate(signCand.id);
@@ -1875,7 +1878,7 @@
       var hiredAutoOk = Boolean(w19LinkedEmp && w19LinkedEmp.email === 'wave19.hired@solaristaffing.net' && idemAutoRes && idemAutoRes.ok && idemAutoRes.created === false && (Solari.Store.getState().employees || []).length === empCountAfterAuto);
 
       Solari.UI.setView('emp-recruitment');
-      var atsBoardOk = Boolean(document.querySelector('.ats-board') && document.querySelector('.ats-stage-pills') && document.querySelector('.ats-card-details[hidden]'));
+      var atsBoardOk = Boolean(document.querySelector('.ats-board') && document.querySelector('.ats-stage-pills') && document.querySelector('[data-action="open-cand-details-modal"]'));
       Solari.Views.Employees.toggleAtsCard(w19Cand.id);
       Solari.UI.renderAll();
       var atsExpandOk = Boolean(Solari.Views.Employees.getAtsUiState().expandedCards[w19Cand.id] === true);
@@ -2260,6 +2263,112 @@
       check('Wave 22 QA (Final Inspection Embedded US Remote Browser + Geo IP Status + Per-Agent Seat Isolation) passes',
         Boolean(urlValidation22 && fiUsEmbedOk && geoNonUsOk && modalOk22 && seatIsolationOk22),
         'val=' + urlValidation22 + ',embed=' + fiUsEmbedOk + ',nonUs=' + geoNonUsOk + ',modal=' + modalOk22 + ',seats=' + seatIsolationOk22);
+
+      // Wave 23 checks: Recruitment Hub One-Window 5-Stage Pipeline + Details Pop-up Modal + Home Active-Only Presence Filter
+      Solari.Store.setRolePreview('CEO');
+      var w23Req = (Solari.Store.getState().requisitions || [])[0];
+      var w23Cand = Solari.Store.addCandidate({
+        name: 'Wave23 Modal Applicant',
+        email: 'wave23@solaristaffing.net',
+        phone: '+63 917 555 0123',
+        reqId: w23Req ? w23Req.id : '',
+        stage: 'Offer',
+        score: '95%'
+      });
+      Solari.UI.setView('emp-recruitment');
+      var atsColsCount23 = document.querySelectorAll('.ats-board .ats-col').length;
+      var atsDetailsBtn23 = w23Cand ? document.querySelector('.ats-details-link[data-action="open-cand-details-modal"][data-cand-id="' + w23Cand.id + '"]') : null;
+      var candModalHtml23 = w23Cand ? Solari.Views.Employees.renderCandidateDetailsModalHtml(w23Cand.id, Solari.Store.getState()) : '';
+      var recModalOk23 = Boolean(
+        atsColsCount23 === 5 &&
+        atsDetailsBtn23 &&
+        candModalHtml23.indexOf('data-ats-detail-modal-cand-id="' + w23Cand.id + '"') !== -1 &&
+        candModalHtml23.indexOf('+63 917 555 0123') !== -1
+      );
+      if (w23Cand) Solari.Store.deleteCandidate(w23Cand.id);
+
+      var st23 = Solari.Store.getState();
+      var w23TermEmp = {
+        id: 'emp-w23-term',
+        employeeId: 'SOL-T23',
+        name: 'Wave23 Terminated Staff',
+        roles: ['Agent'],
+        role: 'Agent',
+        status: 'Terminated',
+        location: 'Manila',
+        country: 'Philippines'
+      };
+      var w23SuspEmp = {
+        id: 'emp-w23-susp',
+        employeeId: 'SOL-S23',
+        name: 'Wave23 Suspended Staff',
+        roles: ['Agent'],
+        role: 'Agent',
+        status: 'Suspended',
+        location: 'Manila',
+        country: 'Philippines'
+      };
+      var w23OnlineEmp = {
+        id: 'emp-w23-online',
+        employeeId: 'SOL-ON23',
+        name: 'Wave23 Online Active',
+        roles: ['Agent'],
+        role: 'Agent',
+        status: 'Active',
+        location: 'Manila',
+        country: 'Philippines'
+      };
+      var w23OfflineEmp = {
+        id: 'emp-w23-offline',
+        employeeId: 'SOL-OF23',
+        name: 'Wave23 Offline Active',
+        roles: ['Agent'],
+        role: 'Agent',
+        status: 'Active',
+        location: 'Manila',
+        country: 'Philippines'
+      };
+      st23.employees.push(w23TermEmp, w23SuspEmp, w23OnlineEmp, w23OfflineEmp);
+      var w23OnlineProj = (st23.projects || [])[0];
+      Solari.Store.clockIn(w23OnlineEmp.id, { projectId: w23OnlineProj ? w23OnlineProj.id : '', billable: false });
+
+      Solari.Views.Home.setPresenceFilter('all');
+      var homeAllHtml23 = Solari.Views.Home.render(Solari.Store.getState());
+      var inactiveHiddenAll23 = (
+        homeAllHtml23.indexOf('Wave23 Terminated Staff') === -1 &&
+        homeAllHtml23.indexOf('Wave23 Suspended Staff') === -1 &&
+        homeAllHtml23.indexOf('Wave23 Online Active') !== -1 &&
+        homeAllHtml23.indexOf('Wave23 Offline Active') !== -1 &&
+        homeAllHtml23.indexOf('id="home-presence-filters"') !== -1
+      );
+      Solari.Views.Home.setPresenceFilter('online');
+      var homeOnlineHtml23 = Solari.Views.Home.render(Solari.Store.getState());
+      var onlineFilterOk23 = (
+        homeOnlineHtml23.indexOf('Wave23 Online Active') !== -1 &&
+        homeOnlineHtml23.indexOf('Wave23 Offline Active') === -1 &&
+        homeOnlineHtml23.indexOf('Wave23 Terminated Staff') === -1 &&
+        homeOnlineHtml23.indexOf('Wave23 Suspended Staff') === -1 &&
+        homeOnlineHtml23.indexOf('>Off Shift<') === -1
+      );
+      Solari.Views.Home.setPresenceFilter('offline');
+      var homeOfflineHtml23 = Solari.Views.Home.render(Solari.Store.getState());
+      var offlineFilterOk23 = (
+        homeOfflineHtml23.indexOf('Wave23 Offline Active') !== -1 &&
+        homeOfflineHtml23.indexOf('Wave23 Online Active') === -1 &&
+        homeOfflineHtml23.indexOf('Wave23 Terminated Staff') === -1 &&
+        homeOfflineHtml23.indexOf('Wave23 Suspended Staff') === -1
+      );
+
+      Solari.Store.clockOut(w23OnlineEmp.id);
+      st23.employees = st23.employees.filter(function (e) {
+        return e.id !== w23TermEmp.id && e.id !== w23SuspEmp.id && e.id !== w23OnlineEmp.id && e.id !== w23OfflineEmp.id;
+      });
+      Solari.Views.Home.setPresenceFilter('all');
+      Solari.Store.setRolePreview(null);
+
+      check('Wave 23 QA (Recruitment 5-Stage One-Window + Details Modal & Home Active-Only Presence Filter) passes',
+        Boolean(recModalOk23 && inactiveHiddenAll23 && onlineFilterOk23 && offlineFilterOk23),
+        'recModal=' + recModalOk23 + ',cols=' + atsColsCount23 + ',hideInactive=' + inactiveHiddenAll23 + ',online=' + onlineFilterOk23 + ',offline=' + offlineFilterOk23);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
