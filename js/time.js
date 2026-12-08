@@ -42,23 +42,31 @@
   }
 
   function formatTimeInZone(ms, timeZone, includeSeconds) {
+    if (ms === undefined || ms === null || ms === '') return '—';
+    var num = typeof ms === 'number' ? ms : Number(ms);
+    var d = new Date(Number.isFinite(num) ? num : ms);
+    if (!Number.isFinite(d.getTime())) return '—';
     return new Intl.DateTimeFormat('en-US', {
       timeZone: timeZone,
       hour: '2-digit',
       minute: '2-digit',
       second: includeSeconds ? '2-digit' : undefined,
       hour12: true
-    }).format(new Date(ms));
+    }).format(d);
   }
 
   function formatDateInZone(ms, timeZone) {
+    if (ms === undefined || ms === null || ms === '') return '—';
+    var num = typeof ms === 'number' ? ms : Number(ms);
+    var d = new Date(Number.isFinite(num) ? num : ms);
+    if (!Number.isFinite(d.getTime())) return '—';
     return new Intl.DateTimeFormat('en-US', {
       timeZone: timeZone,
       weekday: 'short',
       month: 'short',
       day: 'numeric',
       year: 'numeric'
-    }).format(new Date(ms));
+    }).format(d);
   }
 
   function formatDateKeyReadable(dateKey) {

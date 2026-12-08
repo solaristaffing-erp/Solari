@@ -2027,9 +2027,36 @@
         w20WoDraft.rate > 0 && Array.isArray(w20WoDraft.kpis) && w20WoDraft.kpis.length >= 3
       );
 
-      check('Wave 20 QA (EOD Mon-Fri/See Total, Stipend & Contract, Requisition Openings/Apply Portal, Workflow WO, ATS, 40h Cap, Docked RC & Branding) passes',
-        Boolean(relV6Ok && relV7Ok && relV8Ok && relV9Ok && sopV6Ok && invFormLayoutOk && eodWeeklyOk && topbarMenuPaidLunchOk && fiPaidLunchOk && tsWfSelOk && tsCustomDateOk && agentLeaveAllowedOk && appBillFiltersOk && atsStatusesOk && weekly40CapOk && rcSteadyOk && legacySuppressedOk && rcFloatStyleOk && modalWideOk && brandImgOnlyOk && w20EmpStipOk && w20ReqOpeningsOk && w20WoFromWfOk),
-        'relV9=' + relV9Ok + ',eodWk=' + eodWeeklyOk + ',empStip=' + w20EmpStipOk + ',reqOpen=' + w20ReqOpeningsOk + ',woWf=' + w20WoFromWfOk + ',atsSt=' + atsStatusesOk + ',wkCap=' + weekly40CapOk);
+      Solari.Store.setRolePreview('Admin');
+      var w20NotifEmpId = (Solari.Store.getActiveEmployee() && Solari.Store.getActiveEmployee().id) || 'emp-1';
+      Solari.Store.getState().notifications.unshift(
+        { id: 'notif-w20-legacy', employeeId: w20NotifEmpId, employeeName: 'Legacy Alert', channel: 'Rocket.Chat', title: 'Sentinel Watch', message: 'Legacy alert payload', dateKey: '2026-12-08', at: 1796354617203, read: false },
+        { id: 'notif-w20-notime', employeeId: w20NotifEmpId, employeeName: 'NoTime Alert', channel: 'Rocket.Chat', title: 'Sentinel Watch', message: 'Missing ts', dateKey: '2026-12-08', read: false }
+      );
+      var w20NotifHtml = (Solari.Views && Solari.Views.Admin && Solari.Views.Admin.renderNotifications)
+        ? Solari.Views.Admin.renderNotifications(Solari.Store.getState())
+        : '';
+      Solari.Store.setRolePreview(null);
+      Solari.Store.getState().notifications = (Solari.Store.getState().notifications || []).filter(function (n) {
+        return n && n.id !== 'notif-w20-legacy' && n.id !== 'notif-w20-notime';
+      });
+      var w20NotifSafeOk = Boolean(
+        Solari.Time.formatTimeInZone(undefined, 'America/New_York', true) === '—' &&
+        Solari.Time.formatTimeInZone('invalid', 'America/New_York', true) === '—' &&
+        w20NotifHtml.indexOf('Legacy Alert') !== -1 &&
+        w20NotifHtml.indexOf('NoTime Alert') !== -1
+      );
+      var w20EodCfg = Solari.Store.getEodReportConfig();
+      var w20EodRecipOk = Boolean(
+        w20EodCfg && Number(w20EodCfg.recipientsVersion || 0) >= 2 &&
+        Array.isArray(w20EodCfg.recipients) &&
+        w20EodCfg.recipients.indexOf('jjacoby@ipermitusa.com') !== -1 &&
+        w20EodCfg.recipients.indexOf('kjacoby@ipermitusa.com') !== -1
+      );
+
+      check('Wave 20 QA (EOD Mon-Fri/See Total/Recipients, Sentinel Safe Time, Stipend & Contract, Requisition Openings/Apply Portal, Workflow WO, ATS, 40h Cap, Docked RC & Branding) passes',
+        Boolean(relV6Ok && relV7Ok && relV8Ok && relV9Ok && sopV6Ok && invFormLayoutOk && eodWeeklyOk && topbarMenuPaidLunchOk && fiPaidLunchOk && tsWfSelOk && tsCustomDateOk && agentLeaveAllowedOk && appBillFiltersOk && atsStatusesOk && weekly40CapOk && rcSteadyOk && legacySuppressedOk && rcFloatStyleOk && modalWideOk && brandImgOnlyOk && w20EmpStipOk && w20ReqOpeningsOk && w20WoFromWfOk && w20NotifSafeOk && w20EodRecipOk),
+        'relV9=' + relV9Ok + ',eodWk=' + eodWeeklyOk + ',eodRecip=' + w20EodRecipOk + ',notifSafe=' + w20NotifSafeOk + ',empStip=' + w20EmpStipOk + ',reqOpen=' + w20ReqOpeningsOk + ',woWf=' + w20WoFromWfOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
