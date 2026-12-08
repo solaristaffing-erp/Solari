@@ -153,6 +153,9 @@
     arrayKeys.forEach(function (k) {
       if (!Array.isArray(parsed[k])) parsed[k] = seed[k] || [];
     });
+    if (isLegacyPlaceholderToolList(parsed.clientTools) && Solari.Data && Array.isArray(Solari.Data.DEFAULT_CLIENT_TOOLS)) {
+      parsed.clientTools = JSON.parse(JSON.stringify(Solari.Data.DEFAULT_CLIENT_TOOLS));
+    }
     parsed.notifications = parsed.notifications.filter(Boolean).map(function (n) {
       var ts = Number(n.dispatchedAt != null ? n.dispatchedAt : (n.at != null ? n.at : NaN));
       if (!Number.isFinite(ts)) ts = Date.now();
@@ -503,6 +506,123 @@
   function getState() {
     if (!state) load();
     return state;
+  }
+
+  function isLegacyPlaceholderToolList(list) {
+    if (!Array.isArray(list) || !list.length) return true;
+    return list.every(function (t) {
+      var u = String((t && t.url) || '').toLowerCase();
+      return !u || u.indexOf('.example.com') !== -1 || u.indexOf('.solari.work') !== -1;
+    });
+  }
+
+  function getClientTools() {
+    var s = getState();
+    if (isLegacyPlaceholderToolList(s.clientTools) && Solari.Data && Array.isArray(Solari.Data.DEFAULT_CLIENT_TOOLS)) {
+      return JSON.parse(JSON.stringify(Solari.Data.DEFAULT_CLIENT_TOOLS));
+    }
+    return (s.clientTools || []).filter(Boolean).slice();
+  }
+
+  function normalizeToolUrl(rawUrl) {
+    var raw = String(rawUrl || '').trim();
+    if (!raw) return '';
+    if (!/^https?:\/\//i.test(raw)) raw = 'https://' + raw;
+    try {
+      var u = new URL(raw);
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+      return u.toString();
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function recordClientToolAudit(s, actionLabel, detailText) {
+    var actor = getActiveEmployee();
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: actor ? actor.id : '',
+      action: actionLabel,
+      detail: detailText,
+      actor: actor ? actor.name : 'Manager',
+      at: nowMs()
+    });
+  }
+
+  function addClientTool(payload) {
+    var s = getState();
+    var p = payload || {};
+    var name = String(p.name || '').trim();
+    var url = normalizeToolUrl(p.url);
+    if (!name) return { ok: false, error: 'Tool name is required.' };
+    if (!url) return { ok: false, error: 'A valid http(s) URL is required.' };
+    if (isLegacyPlaceholderToolList(s.clientTools) && Solari.Data && Array.isArray(Solari.Data.DEFAULT_CLIENT_TOOLS)) {
+      s.clientTools = JSON.parse(JSON.stringify(Solari.Data.DEFAULT_CLIENT_TOOLS));
+    }
+    var tool = {
+      id: uid('ct'),
+      name: name,
+      client: String(p.client || 'iPermit').trim() || 'iPermit',
+      workflowId: String(p.workflowId || '').trim(),
+      workflow: String(p.workflow || 'Shared / Internal').trim() || 'Shared / Internal',
+      sopStep: String(p.sopStep || '').trim(),
+      tag: String(p.tag || 'Portal').trim() || 'Portal',
+      url: url,
+      desc: String(p.desc || '').trim(),
+      requiresUsIp: Boolean(p.requiresUsIp),
+      updatedAt: Date.now()
+    };
+    s.clientTools.push(tool);
+    recordClientToolAudit(s, 'Added Client Tool', tool.client + ' · ' + tool.workflow + ' → ' + tool.name);
+    emitAction('addClientTool', tool.name);
+    notifyListeners();
+    return { ok: true, tool: tool };
+  }
+
+  function updateClientTool(id, payload) {
+    var s = getState();
+    if (isLegacyPlaceholderToolList(s.clientTools) && Solari.Data && Array.isArray(Solari.Data.DEFAULT_CLIENT_TOOLS)) {
+      s.clientTools = JSON.parse(JSON.stringify(Solari.Data.DEFAULT_CLIENT_TOOLS));
+    }
+    var idx = (s.clientTools || []).findIndex(function (t) { return t && t.id === id; });
+    if (idx === -1) return { ok: false, error: 'Client tool not found.' };
+    var existing = s.clientTools[idx];
+    var p = payload || {};
+    var name = p.name !== undefined ? String(p.name || '').trim() : existing.name;
+    var url = p.url !== undefined ? normalizeToolUrl(p.url) : existing.url;
+    if (!name) return { ok: false, error: 'Tool name is required.' };
+    if (!url) return { ok: false, error: 'A valid http(s) URL is required.' };
+    s.clientTools[idx] = Object.assign({}, existing, {
+      name: name,
+      client: p.client !== undefined ? (String(p.client || 'iPermit').trim() || 'iPermit') : existing.client,
+      workflowId: p.workflowId !== undefined ? String(p.workflowId || '').trim() : (existing.workflowId || ''),
+      workflow: p.workflow !== undefined ? (String(p.workflow || 'Shared / Internal').trim() || 'Shared / Internal') : existing.workflow,
+      sopStep: p.sopStep !== undefined ? String(p.sopStep || '').trim() : (existing.sopStep || ''),
+      tag: p.tag !== undefined ? (String(p.tag || 'Portal').trim() || 'Portal') : existing.tag,
+      url: url,
+      desc: p.desc !== undefined ? String(p.desc || '').trim() : (existing.desc || ''),
+      requiresUsIp: p.requiresUsIp !== undefined ? Boolean(p.requiresUsIp) : Boolean(existing.requiresUsIp),
+      updatedAt: Date.now()
+    });
+    recordClientToolAudit(s, 'Updated Client Tool', s.clientTools[idx].client + ' · ' + s.clientTools[idx].workflow + ' → ' + s.clientTools[idx].name);
+    emitAction('updateClientTool', s.clientTools[idx].name);
+    notifyListeners();
+    return { ok: true, tool: s.clientTools[idx] };
+  }
+
+  function deleteClientTool(id) {
+    var s = getState();
+    if (isLegacyPlaceholderToolList(s.clientTools) && Solari.Data && Array.isArray(Solari.Data.DEFAULT_CLIENT_TOOLS)) {
+      s.clientTools = JSON.parse(JSON.stringify(Solari.Data.DEFAULT_CLIENT_TOOLS));
+    }
+    var idx = (s.clientTools || []).findIndex(function (t) { return t && t.id === id; });
+    if (idx === -1) return { ok: false, error: 'Client tool not found.' };
+    var removed = s.clientTools.splice(idx, 1)[0];
+    recordClientToolAudit(s, 'Removed Client Tool', (removed.client || '') + ' · ' + (removed.name || id));
+    emitAction('deleteClientTool', removed.name || id);
+    notifyListeners();
+    return { ok: true, removed: removed };
   }
 
   function getClients() {
@@ -6421,6 +6541,10 @@
     replaceState: replaceState,
     getState: getState,
     getClients: getClients,
+    getClientTools: getClientTools,
+    addClientTool: addClientTool,
+    updateClientTool: updateClientTool,
+    deleteClientTool: deleteClientTool,
     addClient: addClient,
     updateClient: updateClient,
     getAllProjects: getAllProjects,

@@ -198,13 +198,27 @@
       '</div>';
     }).join('') || '<div class="empty-state">' + (selectedAnnBoard === 'All' ? 'No announcements posted yet.' : ('No posts in "' + esc(selectedAnnBoard) + '" yet.')) + '</div>';
 
-    // Client Tools Quick-Links
-    var toolsHtml = (state.clientTools || []).map(function (t) {
-      return '<a class="tool-tile" href="' + esc(t.url) + '" target="_blank" rel="noopener noreferrer">' +
+    // Client Tools Quick-Links (prioritize pinned tools, show top 6)
+    var allClientTools = (Solari.Store && typeof Solari.Store.getClientTools === 'function')
+      ? Solari.Store.getClientTools()
+      : (state.clientTools || []);
+    var ctHelper = Solari.Views && Solari.Views.ClientTools;
+    var sortedHomeTools = allClientTools.slice().sort(function (a, b) {
+      var ap = ctHelper && typeof ctHelper.isPinned === 'function' && ctHelper.isPinned(a.id) ? 1 : 0;
+      var bp = ctHelper && typeof ctHelper.isPinned === 'function' && ctHelper.isPinned(b.id) ? 1 : 0;
+      return bp - ap;
+    }).slice(0, 6);
+    var toolsHtml = sortedHomeTools.map(function (t) {
+      var href = (ctHelper && typeof ctHelper.resolveToolUrl === 'function')
+        ? ctHelper.resolveToolUrl(t, emp)
+        : (t.url || '#');
+      var metaLabel = [t.client, t.workflow].filter(Boolean).join(' · ');
+      return '<a class="tool-tile" href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">' +
         '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">' +
           '<strong style="font-size:13px;">' + esc(t.name) + '</strong>' +
-          '<span class="status-pill status-billable" style="padding:1px 7px; font-size:10.5px;">' + esc(t.tag) + '</span>' +
+          '<span class="status-pill status-billable" style="padding:1px 7px; font-size:10.5px;">' + esc(t.tag || 'Portal') + '</span>' +
         '</div>' +
+        (metaLabel ? '<div style="font-size:11px; font-weight:600; color:var(--primary); margin-top:2px;">' + esc(metaLabel) + '</div>' : '') +
         '<div style="font-size:12px; color:var(--text-muted);">' + esc(t.desc) + '</div>' +
       '</a>';
     }).join('') || '<div class="empty-state" style="grid-column:1 / -1;">No client tools configured yet.</div>';
@@ -351,7 +365,7 @@
           '<div class="card">' +
             '<div class="card-header">' +
               '<h2 class="card-title">Client Tools Quick-Links</h2>' +
-              '<span style="font-size:12px; color:var(--text-muted);">Portals &amp; Playbooks</span>' +
+              '<button type="button" class="btn-ghost btn-xs" data-view-jump="client-tools">View All by Workflow →</button>' +
             '</div>' +
             '<div class="tools-grid">' + toolsHtml + '</div>' +
           '</div>' +
