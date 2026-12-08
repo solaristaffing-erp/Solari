@@ -1894,7 +1894,7 @@
       var relV6Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v6-ops-wfm-ats-rc'; }));
       var relV7Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v7-eod-rc-favicon'; }));
       var relV8Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v8-eod-monfri-stipend-rc'; }));
-      var relV9Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v9-sync500-apply-wo-layout' && a.pinned; }));
+      var relV9Ok = Boolean((Solari.Store.getState().announcements || []).find(function (a) { return a && a.releaseId === 'rel-v9-sync500-apply-wo-layout'; }));
       var sopV6Ok = Boolean(
         Array.isArray(Solari.Data.INVOICING_SOP) &&
         Solari.Data.INVOICING_SOP.some(function (s) { return s.indexOf('Company Price list') !== -1; }) &&
@@ -2437,6 +2437,40 @@
       check('Wave 24 QA (Client Tools Quick Links Left Panel under FI02 Simulation, By Client/Workflow SOP Grouping, Interactive Filters, Pin & CRUD) passes',
         Boolean(sidebarOrderOk24 && workflowsOk24 && interactiveFilterOk24 && pinOk24 && crudOk24 && homeJumpOk24),
         'nav=' + sidebarOrderOk24 + ',wfs=' + workflowsOk24 + ',filter=' + interactiveFilterOk24 + ',pin=' + pinOk24 + ',crud=' + crudOk24 + ',home=' + homeJumpOk24);
+
+      // Wave 25 checks: Automatic ERP Releases Sync (v12–v14 present, only latest release pinned, non-release pinned preserved, newest-first sort)
+      var anns25 = Solari.Store.getState().announcements || [];
+      var relEntries25 = anns25.filter(function (a) { return a && a.category === 'ERP Releases'; });
+      var pinnedRels25 = relEntries25.filter(function (a) { return Boolean(a.pinned); });
+      var hasV12_25 = relEntries25.some(function (a) { return a.releaseId === 'rel-v12-isolated-us-seats'; });
+      var hasV13_25 = relEntries25.some(function (a) { return a.releaseId === 'rel-v13-ats-modal-home-filter-rc-names'; });
+      var hasV14_25 = relEntries25.some(function (a) { return a.releaseId === 'rel-v14-client-tools-auto-releases'; });
+      var onlyLatestPinned25 = Boolean(pinnedRels25.length === 1 && pinnedRels25[0].id === 'ann-rel-v14');
+
+      anns25.unshift({
+        id: 'ann-gen-pin-w25',
+        category: 'General Announcement',
+        title: 'Wave25 General Pinned Memo',
+        body: 'General memo stays pinned',
+        dateKey: '2026-12-08',
+        pinned: true,
+        updatedAt: Date.UTC(2026, 11, 8, 5, 0, 0)
+      });
+      Solari.Store.replaceState(Solari.Store.getState());
+      var afterSync25 = Solari.Store.getState().announcements || [];
+      var genStillPinned25 = Boolean((afterSync25.find(function (a) { return a && a.id === 'ann-gen-pin-w25'; }) || {}).pinned);
+      Solari.Views.Home.setAnnouncementBoard('ERP Releases');
+      var homeRelHtml25 = Solari.Views.Home.render(Solari.Store.getState());
+      var i14_25 = homeRelHtml25.indexOf('Release v14');
+      var i13_25 = homeRelHtml25.indexOf('Release v13');
+      var i12_25 = homeRelHtml25.indexOf('Release v12');
+      var orderOk25 = Boolean(i14_25 !== -1 && i13_25 !== -1 && i12_25 !== -1 && i14_25 < i13_25 && i13_25 < i12_25);
+      Solari.Store.getState().announcements = afterSync25.filter(function (a) { return a && a.id !== 'ann-gen-pin-w25'; });
+      Solari.Views.Home.setAnnouncementBoard('All');
+
+      check('Wave 25 QA (ERP Releases Auto-Sync v12–v14, Single Latest Release Pin & Newest-First Sort) passes',
+        Boolean(hasV12_25 && hasV13_25 && hasV14_25 && onlyLatestPinned25 && genStillPinned25 && orderOk25),
+        'v12=' + hasV12_25 + ',v13=' + hasV13_25 + ',v14=' + hasV14_25 + ',onlyLatestPin=' + onlyLatestPinned25 + ',genPin=' + genStillPinned25 + ',order=' + orderOk25);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

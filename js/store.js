@@ -218,13 +218,32 @@
     var relCatalog = (Solari.Data && Array.isArray(Solari.Data.ERP_RELEASE_CATALOG)) ? Solari.Data.ERP_RELEASE_CATALOG : [];
     var delAnnSet = {};
     (parsed.deletedAnnouncementIds || []).forEach(function (id) { delAnnSet[id] = true; });
-    relCatalog.forEach(function (rel) {
+    var latestRel = relCatalog.length ? relCatalog[relCatalog.length - 1] : null;
+    if (latestRel && !delAnnSet[latestRel.id]) {
+      parsed.announcements.forEach(function (a) {
+        if (a && (a.category === 'ERP Releases' || a.releaseId) && a.pinned) {
+          a.pinned = false;
+        }
+      });
+    }
+    var baseRelTs = Date.UTC(2026, 11, 1, 8, 0, 0);
+    relCatalog.forEach(function (rel, idx) {
       if (!rel || delAnnSet[rel.id]) return;
-      var hasRel = parsed.announcements.some(function (a) {
+      var existingRel = parsed.announcements.find(function (a) {
         return a && (a.id === rel.id || (rel.releaseId && a.releaseId === rel.releaseId) || (a.title === rel.title && a.category === 'ERP Releases'));
       });
-      if (!hasRel) {
-        parsed.announcements.unshift(Object.assign({}, rel, { createdAt: Date.now() }));
+      var isLatestRel = Boolean(latestRel && rel.id === latestRel.id);
+      var monotonicTs = Number(rel.createdAt) || (baseRelTs + idx * 3600000);
+      if (!existingRel) {
+        parsed.announcements.unshift(Object.assign({}, rel, {
+          pinned: isLatestRel,
+          createdAt: monotonicTs,
+          updatedAt: Number(rel.updatedAt) || monotonicTs
+        }));
+      } else {
+        existingRel.pinned = isLatestRel;
+        if (!existingRel.createdAt) existingRel.createdAt = monotonicTs;
+        if (!existingRel.updatedAt) existingRel.updatedAt = existingRel.createdAt;
       }
     });
     if ((!Array.isArray(parsed.invoicingTracker) || parsed.invoicingTracker.length === 0) && !parsed.invoicingSeedCleared) {

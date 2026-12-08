@@ -145,7 +145,7 @@
       if (pinDiff !== 0) return pinDiff;
       var dkDiff = String(b.dateKey || '').localeCompare(String(a.dateKey || ''));
       if (dkDiff !== 0) return dkDiff;
-      return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+      return (Number(b.updatedAt || b.createdAt) || 0) - (Number(a.updatedAt || a.createdAt) || 0);
     });
     var boardCounts = { All: allAnns.length };
     ANNOUNCEMENT_BOARDS.forEach(function (b) { boardCounts[b] = 0; });
