@@ -4162,6 +4162,14 @@
     } else if (action === 'ws-inv-toggle-all') {
       Solari.Views.Workspace.toggleInvShowAll();
       Solari.UI.renderAll();
+    } else if (action === 'ws-biz-toggle-all' && Solari.Views.Workspace) {
+      Solari.Views.Workspace.toggleBizShowAll();
+      Solari.UI.renderAll();
+    } else if (action === 'ws-biz-toggle-collapse' && Solari.Views.Workspace) {
+      Solari.Views.Workspace.toggleBizCollapsed();
+      Solari.UI.renderAll();
+    } else if (action === 'open-business-summary') {
+      openBusinessInvoiceSummaryModal(target.dataset.business || '', target.dataset.scope || 'reporting');
     } else if (action === 'ws-inv-toggle-review') {
       var revTog = Solari.Store.toggleInvoicingReviewFlag(target.dataset.invId);
       if (revTog && revTog.ok && revTog.record) {
@@ -5586,6 +5594,9 @@
       } else if (t.id === 'rep-log-status' && Solari.Views.Reporting) {
         Solari.Views.Reporting.setFilter('logStatus', t.value);
         Solari.UI.renderAll();
+      } else if (t.id === 'rep-biz-sort' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('bizSort', t.value);
+        Solari.UI.renderAll();
       } else if (t.id === 'emp-dir-active') {
         Solari.Views.Employees.setShowActiveOnly(t.checked);
         Solari.UI.renderAll();
@@ -5816,6 +5827,16 @@
       } else if (t.id === 'ws-inv-search') {
         preserveInputFocus('ws-inv-search', function (v) {
           Solari.Views.Workspace.setInvSearch(v);
+          Solari.UI.renderAll();
+        });
+      } else if (t.id === 'ws-biz-search' && Solari.Views.Workspace) {
+        preserveInputFocus('ws-biz-search', function (v) {
+          Solari.Views.Workspace.setBizSearch(v);
+          Solari.UI.renderAll();
+        });
+      } else if (t.id === 'rep-biz-search' && Solari.Views.Reporting) {
+        preserveInputFocus('rep-biz-search', function (v) {
+          Solari.Views.Reporting.setFilter('bizSearch', v);
           Solari.UI.renderAll();
         });
       } else if (t.id === 'rep-log-search' && Solari.Views.Reporting) {
@@ -6183,7 +6204,7 @@
       var needsRev = Boolean(forceRev || (revChkEl && revChkEl.checked) || isFees);
       var isJen = Boolean((document.getElementById('ws-inv-chk-jen') || {}).checked || isFees || needsRev);
       var invEmpNow = Solari.Store.getActiveEmployee ? Solari.Store.getActiveEmployee() : null;
-      var invTzNow = Solari.Store.getState().selectedTimezone || (invEmpNow && invEmpNow.timezone) || 'America/New_York';
+      var invTzNow = Solari.Store.getState().selectedTimezone || (invEmpNow && invEmpNow.timezone) || 'America/Los_Angeles';
       var invDkNow = Solari.Time.getDateKeyInZone(Solari.Time.now(), invTzNow);
       var invPtsNow = invDkNow.split('-');
       var realTimeDateUs = invPtsNow.length === 3 ? (Number(invPtsNow[1]) + '/' + Number(invPtsNow[2]) + '/' + invPtsNow[0]) : invDkNow;
@@ -6308,14 +6329,21 @@
         '<div id="eod-preview-visual" class="eod-visual-preview-frame is-expanded">' + eod.htmlBody + '</div>' +
         '<textarea id="eod-preview-text" class="input tabular" rows="9" readonly hidden style="font-size:11.5px; font-family:monospace;">' + escE(eod.plainText) + '</textarea>' +
         '<form id="form-eod-cfg" style="display:flex; flex-direction:column; gap:9px; padding-top:6px; border-top:1px solid var(--border);">' +
-          '<div style="display:flex; gap:12px; flex-wrap:wrap;">' +
+          '<div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">' +
             '<label class="checkbox-pill"><input id="eod-cfg-enabled" type="checkbox"' + (cfg.enabled ? ' checked' : '') + ' /><span>Enable Auto-EOD Report</span></label>' +
-            '<label class="checkbox-pill"><input id="eod-cfg-clockout" type="checkbox"' + (cfg.sendOnClockOut ? ' checked' : '') + ' /><span>Auto-Send when Jeneza Clocks Out</span></label>' +
+            '<label class="checkbox-pill"><input id="eod-cfg-clockout" type="checkbox"' + (cfg.sendOnClockOut ? ' checked' : '') + ' /><span>Auto-Send Only When Jeneza Clocks Out</span></label>' +
+            '<span style="font-size:11.5px; color:var(--text-muted);">Auto-dispatch triggers strictly when Jeneza clocks out (no clock-in or hourly cron auto-send).</span>' +
           '</div>' +
           '<div class="grid-3">' +
             '<div class="form-group"><label class="form-label" for="eod-cfg-sender">Dedicated Sender Email</label><input id="eod-cfg-sender" class="input" type="email" value="' + escE(cfg.senderEmail || 'jp@solaristaffing.com') + '" required /></div>' +
             '<div class="form-group"><label class="form-label" for="eod-cfg-recipients">Recipients (comma-separated)</label><input id="eod-cfg-recipients" class="input" type="text" value="' + escE((cfg.recipients || []).join(', ')) + '" required /></div>' +
-            '<div class="form-group"><label class="form-label" for="eod-cfg-hour">Daily Auto-Send Hour (0-23 · ' + escE(cfg.timezone || 'America/New_York') + ')</label><input id="eod-cfg-hour" class="input tabular" type="number" min="0" max="23" value="' + escE(cfg.sendHour !== undefined ? cfg.sendHour : 17) + '" /></div>' +
+            '<div class="form-group"><label class="form-label" for="eod-cfg-timezone">Report Timezone</label><select id="eod-cfg-timezone" class="select">' +
+              ['America/Los_Angeles|Pacific Time (America/Los_Angeles)', 'America/New_York|Eastern Time (America/New_York)', 'America/Chicago|Central Time (America/Chicago)', 'America/Denver|Mountain Time (America/Denver)', 'Asia/Manila|Manila / PHT (Asia/Manila)'].map(function (pair) {
+                var parts = pair.split('|');
+                var curTz = cfg.timezone || 'America/Los_Angeles';
+                return '<option value="' + escE(parts[0]) + '"' + (curTz === parts[0] ? ' selected' : '') + '>' + escE(parts[1]) + '</option>';
+              }).join('') +
+            '</select></div>' +
           '</div>' +
           '<div class="form-group"><label class="form-label" for="eod-cfg-webhook">Dedicated Google Apps Script Reporting Mailer URL (Separate Project — Not Contract Bridge)</label><input id="eod-cfg-webhook" class="input" type="url" placeholder="https://script.google.com/macros/s/.../exec (from jp@solaristaffing.com script.new)" value="' + escE(cfg.eodEmailWebhookUrl || '') + '" /></div>' +
           '<div class="modal-actions">' +
@@ -6375,13 +6403,14 @@
         Solari.UI.showToast('Blocked: paste the NEW separate Reporting Mailer URL, not the Contractor Agreement Bridge URL.');
         return { ok: false, blocked: true };
       }
+      var tzInputEl = document.getElementById('eod-cfg-timezone');
       var resCfg = Solari.Store.setEodReportConfig({
         enabled: Boolean(document.getElementById('eod-cfg-enabled').checked),
         sendOnClockOut: Boolean(document.getElementById('eod-cfg-clockout').checked),
         useContractBridge: false,
         senderEmail: document.getElementById('eod-cfg-sender').value.trim() || 'jp@solaristaffing.com',
         recipients: document.getElementById('eod-cfg-recipients').value,
-        sendHour: Number(document.getElementById('eod-cfg-hour').value),
+        timezone: tzInputEl ? tzInputEl.value : 'America/Los_Angeles',
         eodEmailWebhookUrl: enteredHook
       });
       return { ok: !(resCfg && resCfg.rejectedContractBridgeUrl), cfg: resCfg };
@@ -6410,7 +6439,7 @@
     var tx = Solari.Views.Reporting.getTransactionById(state, txId);
     if (!tx) return Solari.UI.showToast('Transaction record not found.');
     var escM = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
-    var tz = state.selectedTimezone || 'America/New_York';
+    var tz = state.selectedTimezone || 'America/Los_Angeles';
     var stOpts = tx.sourceType === 'invoicing'
       ? ['Invoiced', 'On Hold', 'Fees in Ext — Needs Review', 'Pending']
       : ['Completed', 'Submitted', 'Exception / Hold', 'Escalated'];
@@ -6473,11 +6502,130 @@
     });
   }
 
+  function openBusinessInvoiceSummaryModal(businessName, scope) {
+    if (!Solari.Views.Reporting || !Solari.Views.Reporting.getBusinessInvoiceSummary) return;
+    var state = Solari.Store.getState();
+    var tz = 'America/Los_Angeles';
+    var sum = Solari.Views.Reporting.getBusinessInvoiceSummary(state, businessName, { scope: scope || 'reporting', timezone: tz });
+    var escB = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    var fmtDur = function (sec) {
+      var s = Math.max(0, Math.round(Number(sec) || 0));
+      return s ? (s + 's') : '—';
+    };
+    var statusPills = Object.keys(sum.statusCounts || {}).sort().map(function (st) {
+      var cls = (st === 'Invoiced' || st === 'Completed' || st === 'Submitted' || st === 'Approved') ? 'status-in' : (st === 'On Hold' || st.indexOf('Fees') !== -1 ? 'status-late' : 'status-break');
+      return '<span class="status-pill ' + cls + '" style="font-size:11px;">' + escB(st) + ': ' + sum.statusCounts[st] + '</span>';
+    }).join(' ');
+    var agentPills = Object.keys(sum.agentCounts || {}).sort().map(function (ag) {
+      return '<span class="status-pill status-billable" style="font-size:11px;">' + escB(ag) + ': ' + sum.agentCounts[ag] + '</span>';
+    }).join(' ');
+    var dateRangeTxt = (sum.firstDate && sum.lastDate)
+      ? (sum.firstDate === sum.lastDate ? sum.firstDate : (sum.firstDate + ' → ' + sum.lastDate))
+      : '—';
+    var tableRowsHtml = (sum.rows || []).map(function (tx) {
+      var st = tx.status || 'Invoiced';
+      var stCls = (st === 'Invoiced' || st === 'Completed') ? 'status-in' : (st === 'On Hold' || st.indexOf('Fees') !== -1 ? 'status-late' : 'status-break');
+      var datePt = tx.completedAt ? Solari.Time.getDateKeyInZone(tx.completedAt, tz) : (tx.isoCompletedDate || tx.isoTrackerDate || '—');
+      var timePt = tx.completedAt ? Solari.Time.formatTimeInZone(tx.completedAt, tz, true) : '—';
+      return '<tr' + (tx.needsReview ? ' style="background:rgba(245, 158, 11, 0.06);"' : '') + '>' +
+        '<td class="tabular"><strong>' + escB(tx.refNumber || '—') + '</strong></td>' +
+        '<td class="tabular">' + escB(tx.secondaryRef || '—') + '</td>' +
+        '<td class="tabular">' + escB(datePt) + '</td>' +
+        '<td class="tabular" style="white-space:nowrap;">' + escB(timePt) + '</td>' +
+        '<td>' + escB(tx.agentName || '—') + '</td>' +
+        '<td><span class="status-pill ' + stCls + '" style="font-size:10.5px;">' + escB(st) + '</span></td>' +
+        '<td>' + (tx.needsReview ? '<span class="status-pill status-break" style="font-size:10px;">&#128681; Review</span>' : '<span style="font-size:11px; color:var(--text-muted);">Standard</span>') + '</td>' +
+        '<td class="tabular">' + fmtDur(tx.handlingSec) + '</td>' +
+        '<td style="max-width:190px; font-size:11.5px;">' + escB(tx.reviewNote || tx.notes || '—') + '</td>' +
+        '<td><button type="button" class="rep-inspect-btn" data-action="rep-inspect-tx" data-tx-id="' + escB(tx.id) + '">Inspect</button></td>' +
+      '</tr>';
+    }).join('');
+
+    Solari.UI.openModal(
+      'Business Invoice Summary · ' + escB(sum.company),
+      '<div data-biz-summary-modal="1" data-business="' + escB(sum.company) + '" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div style="display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:8px;">' +
+          '<div style="background:#f8fafc; border:1px solid #e2e8f0; border-top:3px solid #312e81; border-radius:8px; padding:9px 11px;">' +
+            '<div style="font-size:10px; font-weight:800; color:#475569;">TOTAL FILED</div>' +
+            '<div class="tabular" style="font-size:20px; font-weight:800; color:#312e81;">' + sum.total + '</div>' +
+          '</div>' +
+          '<div style="background:#ecfdf5; border:1px solid #a7f3d0; border-top:3px solid #059669; border-radius:8px; padding:9px 11px;">' +
+            '<div style="font-size:10px; font-weight:800; color:#065f46;">INVOICED</div>' +
+            '<div class="tabular" style="font-size:20px; font-weight:800; color:#047857;">' + sum.completed + ' <span style="font-size:12px;">(' + sum.completionRate + '%)</span></div>' +
+          '</div>' +
+          '<div style="background:#fef2f2; border:1px solid #fecaca; border-top:3px solid #dc2626; border-radius:8px; padding:9px 11px;">' +
+            '<div style="font-size:10px; font-weight:800; color:#991b1b;">ON HOLD / PENDING</div>' +
+            '<div class="tabular" style="font-size:20px; font-weight:800; color:#b91c1c;">' + sum.pending + '</div>' +
+          '</div>' +
+          '<div style="background:#fffbeb; border:1px solid #fde68a; border-top:3px solid #d97706; border-radius:8px; padding:9px 11px;">' +
+            '<div style="font-size:10px; font-weight:800; color:#92400e;">FLAGGED REVIEW</div>' +
+            '<div class="tabular" style="font-size:20px; font-weight:800; color:#b45309;">' + sum.flagged + '</div>' +
+          '</div>' +
+          '<div style="background:#f8fafc; border:1px solid #e2e8f0; border-top:3px solid #0284c7; border-radius:8px; padding:9px 11px;">' +
+            '<div style="font-size:10px; font-weight:800; color:#0369a1;">AVG AHT · PT RANGE</div>' +
+            '<div class="tabular" style="font-size:18px; font-weight:800; color:#0f172a;">' + fmtDur(sum.avgAhtSec) + '</div>' +
+            '<div style="font-size:10px; color:#64748b;">' + escB(dateRangeTxt) + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex; flex-direction:column; gap:6px; font-size:12px;">' +
+          '<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;"><strong style="font-size:11.5px; color:var(--text-muted);">Status Mix:</strong> ' + (statusPills || '<span>None</span>') + '</div>' +
+          '<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;"><strong style="font-size:11.5px; color:var(--text-muted);">Specialists:</strong> ' + (agentPills || '<span>None</span>') + '</div>' +
+        '</div>' +
+        '<div class="table-wrap" style="max-height:360px; overflow-y:auto;">' +
+          '<table>' +
+            '<thead><tr><th>Job ID</th><th>QB Inv #</th><th>Date (PT)</th><th>Time (PT)</th><th>Agent</th><th>Status</th><th>Flags</th><th>AHT</th><th>Notes</th><th>Inspect</th></tr></thead>' +
+            '<tbody>' + (tableRowsHtml || '<tr><td colspan="10" class="empty-state">No invoices filed for this business yet.</td></tr>') + '</tbody>' +
+          '</table>' +
+        '</div>' +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-secondary btn-xs" id="biz-sum-filter-ledger">Filter Ledger to Business</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" id="biz-sum-export-csv">Export Business CSV</button>' +
+          '<button type="button" class="btn btn-primary btn-xs" id="biz-sum-close">Close</button>' +
+        '</div>' +
+      '</div>',
+      { wide: true }
+    );
+    document.getElementById('biz-sum-close').addEventListener('click', Solari.UI.closeModal);
+    document.getElementById('biz-sum-filter-ledger').addEventListener('click', function () {
+      if (Solari.Views.Workspace && Solari.Views.Workspace.setInvSearch) {
+        Solari.Views.Workspace.setInvSearch(sum.company);
+      }
+      if (Solari.Views.Reporting && Solari.Views.Reporting.setFilter) {
+        Solari.Views.Reporting.setFilter('logSearch', sum.company);
+      }
+      Solari.UI.closeModal();
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Filtered to business: ' + sum.company);
+    });
+    document.getElementById('biz-sum-export-csv').addEventListener('click', function () {
+      var headers = ['Business', 'Job ID', 'QB Invoice #', 'Date (PT)', 'Time (PT)', 'Agent', 'Status', 'Flagged', 'AHT (s)', 'Notes'];
+      var csvRows = [headers].concat((sum.rows || []).map(function (tx) {
+        var datePt = tx.completedAt ? Solari.Time.getDateKeyInZone(tx.completedAt, tz) : (tx.isoCompletedDate || tx.isoTrackerDate || '');
+        var timePt = tx.completedAt ? Solari.Time.formatTimeInZone(tx.completedAt, tz, true) : '';
+        return [sum.company, tx.refNumber || '', tx.secondaryRef || '', datePt, timePt, tx.agentName || '', tx.status || '', tx.needsReview ? 'Yes' : 'No', String(tx.handlingSec || 0), tx.reviewNote || tx.notes || ''];
+      }));
+      var csv = csvRows.map(function (row) {
+        return row.map(function (cell) { return '"' + String(cell == null ? '' : cell).replace(/"/g, '""') + '"'; }).join(',');
+      }).join('\n');
+      var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'solari-business-invoices-' + String(sum.company).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) + '.csv';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      Solari.UI.showToast('Exported ' + (sum.rows || []).length + ' invoice(s) for ' + sum.company + '.');
+    });
+  }
+
   Solari.App = {
     openClockInModal: openClockInModal,
     ensureContextGateOnLogin: ensureContextGateOnLogin,
     openClerkProvisionModal: openClerkProvisionModal,
     openScheduleDrillDownPopup: openScheduleDrillDownPopup,
+    openBusinessInvoiceSummaryModal: openBusinessInvoiceSummaryModal,
     buildBillablesInvoiceHtml: buildBillablesInvoiceHtml,
     renderPublicSigningPortal: renderPublicSigningPortal
   };

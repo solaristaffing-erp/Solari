@@ -33,6 +33,9 @@
     invFeesOnly: false,
     invReviewOnly: false,
     invShowAll: false,
+    bizSearch: '',
+    bizShowAll: false,
+    bizCollapsed: false,
     lastRecordedBanner: null,
     geoStatus: {
       loading: false,
@@ -317,7 +320,7 @@
   }
 
   function getUsTodayDate(tz) {
-    var dk = Solari.Time.getDateKeyInZone(Solari.Time.now(), tz || 'America/New_York');
+    var dk = Solari.Time.getDateKeyInZone(Solari.Time.now(), tz || 'America/Los_Angeles');
     var p = dk.split('-');
     return p.length === 3 ? (Number(p[1]) + '/' + Number(p[2]) + '/' + ptsYear(p[0])) : dk;
   }
@@ -349,7 +352,7 @@
   }
 
   function getTodayCompletedCount(state, emp, wfId, tz) {
-    var todayIso = Solari.Time.getDateKeyInZone(Solari.Time.now(), tz || state.selectedTimezone || 'America/New_York');
+    var todayIso = Solari.Time.getDateKeyInZone(Solari.Time.now(), tz || state.selectedTimezone || 'America/Los_Angeles');
     var todayUs = getUsTodayDate(tz || state.selectedTimezone);
     if (wfId === 'ipermit-invoice') {
       return (state.invoicingTracker || []).filter(function (r) {
@@ -366,7 +369,7 @@
 
   function renderQueueSelector(state, emp) {
     var workflows = getOperationalWorkflows();
-    var tz = (emp && emp.timezone) || state.selectedTimezone || 'America/New_York';
+    var tz = (emp && emp.timezone) || state.selectedTimezone || 'America/Los_Angeles';
     var rowsHtml = workflows.map(function (wf) {
       var count = wf.id === 'ipermit-invoice'
         ? (state.invoicingTracker || []).length
@@ -404,9 +407,74 @@
     '</div>';
   }
 
+  function buildLedgerBusinessSummary(records) {
+    var map = {};
+    (records || []).forEach(function (r) {
+      if (!r) return;
+      var comp = String(r.company || 'Unspecified').trim() || 'Unspecified';
+      if (!map[comp]) {
+        map[comp] = { company: comp, total: 0, invoiced: 0, onHold: 0, flagged: 0, ahtSum: 0, ahtCnt: 0, avgAhtSec: 0 };
+      }
+      var b = map[comp];
+      b.total++;
+      var st = (!r.status || r.status === 'Completed') ? 'Invoiced' : r.status;
+      if (st === 'Invoiced') b.invoiced++;
+      else if (st === 'On Hold') b.onHold++;
+      if (r.needsReview || r.heldForJenReview || r.feesInExt) b.flagged++;
+      if (Number(r.handlingSec) > 0) {
+        b.ahtSum += Number(r.handlingSec);
+        b.ahtCnt++;
+      }
+    });
+    return Object.keys(map).map(function (k) {
+      var b = map[k];
+      b.avgAhtSec = b.ahtCnt ? Math.round(b.ahtSum / b.ahtCnt) : 0;
+      return b;
+    }).sort(function (a, b) {
+      return b.total - a.total || a.company.localeCompare(b.company);
+    });
+  }
+
   function renderInvoicingLedger(state) {
     var filtered = getFilteredInvoicingRecords(state);
     var allInv = state.invoicingTracker || [];
+    var allBusinesses = buildLedgerBusinessSummary(filtered);
+    var bizQ = String(wsUi.bizSearch || '').trim().toLowerCase();
+    var bizMatches = bizQ
+      ? allBusinesses.filter(function (b) { return b.company.toLowerCase().indexOf(bizQ) !== -1; })
+      : allBusinesses;
+    var visibleBiz = wsUi.bizShowAll ? bizMatches : bizMatches.slice(0, 12);
+    var bizCardsHtml = visibleBiz.map(function (b) {
+      return '<button type="button" data-action="open-business-summary" data-business="' + esc(b.company) + '" data-scope="ledger" style="text-align:left; background:var(--surface, #fff); border:1px solid var(--border); border-radius:8px; padding:8px 10px; cursor:pointer; display:flex; flex-direction:column; gap:5px; transition:border-color 0.15s;" title="Click to summarize all invoices filed for ' + esc(b.company) + '">' +
+        '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">' +
+          '<strong style="font-size:11.5px; color:var(--primary, #2563eb); line-height:1.25; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;">' + esc(b.company) + '</strong>' +
+          '<span class="status-pill status-billable tabular" style="font-size:10.5px; flex-shrink:0;">' + b.total + '</span>' +
+        '</div>' +
+        '<div style="display:flex; gap:4px; flex-wrap:wrap; font-size:10px;">' +
+          '<span class="status-pill status-in" style="font-size:9.5px; padding:1px 6px;">' + b.invoiced + ' Inv</span>' +
+          (b.onHold ? '<span class="status-pill status-late" style="font-size:9.5px; padding:1px 6px;">' + b.onHold + ' Hold</span>' : '') +
+          (b.flagged ? '<span class="status-pill status-break" style="font-size:9.5px; padding:1px 6px;">&#128681; ' + b.flagged + '</span>' : '') +
+        '</div>' +
+      '</button>';
+    }).join('');
+    var bizReportHtml = '<div data-ws-biz-report="1" style="background:var(--surface-subtle); border:1px solid var(--border); border-radius:10px; padding:10px 12px; display:flex; flex-direction:column; gap:8px;">' +
+      '<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; justify-content:space-between;">' +
+        '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+          '<strong style="font-size:12.5px;">&#127970; Business Names Invoice Summary (' + allBusinesses.length + ' Businesses)</strong>' +
+          '<span style="font-size:11px; color:var(--text-muted);">Click any business to summarize filed invoices</span>' +
+        '</div>' +
+        '<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">' +
+          '<input id="ws-biz-search" class="input" type="search" value="' + esc(wsUi.bizSearch) + '" placeholder="Filter business names..." style="width:165px; padding:3px 8px; font-size:11.5px;" />' +
+          (bizMatches.length > 12 ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-biz-toggle-all">' + (wsUi.bizShowAll ? 'Show Top 12' : 'Show All ' + bizMatches.length) + '</button>' : '') +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-biz-toggle-collapse">' + (wsUi.bizCollapsed ? 'Expand' : 'Collapse') + '</button>' +
+        '</div>' +
+      '</div>' +
+      (!wsUi.bizCollapsed
+        ? '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(195px, 1fr)); gap:7px; max-height:210px; overflow-y:auto;">' +
+            (bizCardsHtml || '<div style="font-size:11.5px; color:var(--text-muted); padding:4px;">No matching business names.</div>') +
+          '</div>'
+        : '') +
+    '</div>';
     var uniqueDates = {};
     allInv.forEach(function (r) { if (r && r.date) uniqueDates[r.date] = true; });
     var dateOptions = Object.keys(uniqueDates).sort().reverse().map(function (d) {
@@ -428,7 +496,7 @@
       return '<tr' + (isRev ? ' style="background:rgba(245, 158, 11, 0.06);"' : '') + '>' +
         '<td class="tabular"><strong>' + esc(r.jobId || '—') + '</strong></td>' +
         '<td class="tabular">' + esc(r.date || '—') + '</td>' +
-        '<td style="max-width:190px;"><strong>' + esc(r.company || '—') + '</strong><div style="font-size:10.5px; color:var(--text-muted);">' + esc(r.agentName || 'Jeneza Gallego') + '</div></td>' +
+        '<td style="max-width:190px;"><button type="button" class="btn-ghost" data-action="open-business-summary" data-business="' + esc(r.company || 'Unspecified') + '" data-scope="ledger" style="padding:0; text-align:left; font-weight:700; color:var(--primary, #2563eb); text-decoration:underline; white-space:normal;" title="Click to summarize invoices filed for ' + esc(r.company || 'Unspecified') + '">' + esc(r.company || '—') + '</button><div style="font-size:10.5px; color:var(--text-muted);">' + esc(r.agentName || 'Jeneza Gallego') + '</div></td>' +
         '<td class="tabular">' + (r.qbInvoiceNumber ? '<strong>' + esc(r.qbInvoiceNumber) + '</strong>' : '<span style="color:var(--text-muted);">Pending</span>') + '</td>' +
         '<td>' +
           '<select class="select ws-inv-row-status" data-inv-id="' + esc(r.id) + '" style="padding:3px 6px; font-size:11.5px; min-width:126px;">' +
@@ -468,6 +536,7 @@
           '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-inv-export-csv">📤 CSV</button>' +
         '</div>' +
       '</div>' +
+      bizReportHtml +
       '<div class="table-wrap" style="flex:1 1 auto;">' +
         '<table>' +
           '<thead><tr><th>JOB ID</th><th>Date</th><th>Company</th><th>QB #</th><th>Status</th><th>Flags</th><th>AHT</th><th>Notes</th><th></th></tr></thead>' +
@@ -484,7 +553,7 @@
   }
 
   function renderStandardLedger(state, emp, currentProj) {
-    var tz = state.selectedTimezone || 'America/New_York';
+    var tz = state.selectedTimezone || 'America/Los_Angeles';
     var now = Solari.Time.now();
     var logs = (state.workspaceLogs || []).filter(function (l) {
       return l && l.workflowId === currentProj.id && (Solari.Store.isSupervisorOrUp() || l.employeeId === emp.id);
@@ -522,7 +591,7 @@
       : { url: usBrowserCfg.browserUrl, seatLabel: '', isDedicated: false };
     var effectiveUsUrl = (resolvedSeat && resolvedSeat.url) || usBrowserCfg.browserUrl;
     var usBrowserActive = Boolean(usBrowserCfg.enabled && effectiveUsUrl);
-    var tz = state.selectedTimezone || (emp && emp.timezone) || 'America/New_York';
+    var tz = state.selectedTimezone || (emp && emp.timezone) || 'America/Los_Angeles';
     var todayUs = getUsTodayDate(tz);
     var elapsedSec = getAhtElapsedSec();
     var shortInst = String(wsUi.instanceId || '').slice(-8).toUpperCase();
@@ -894,7 +963,7 @@
     toggleCapture: function () { wsUi.captureOpen = !wsUi.captureOpen; },
     resetBatch: function (state) {
       var emp = Solari.Store.getActiveEmployee();
-      var tz = (emp && emp.timezone) || state.selectedTimezone || 'America/New_York';
+      var tz = (emp && emp.timezone) || state.selectedTimezone || 'America/Los_Angeles';
       wsUi.batchBaseline = getTodayCompletedCount(state, emp, wsUi.selectedWfId, tz);
     },
     setInvSearch: function (q) { wsUi.invSearch = q || ''; },
@@ -902,6 +971,10 @@
     setInvDate: function (d) { wsUi.invDate = d || ''; },
     setInvFeesOnly: function (flag) { wsUi.invFeesOnly = Boolean(flag); },
     setInvReviewOnly: function (flag) { wsUi.invReviewOnly = Boolean(flag); },
+    setBizSearch: function (q) { wsUi.bizSearch = q || ''; },
+    toggleBizShowAll: function () { wsUi.bizShowAll = !wsUi.bizShowAll; },
+    toggleBizCollapsed: function () { wsUi.bizCollapsed = !wsUi.bizCollapsed; },
+    buildLedgerBusinessSummary: buildLedgerBusinessSummary,
     setLastRecorded: function (rec) {
       wsUi.lastRecordedBanner = rec ? {
         jobId: rec.jobId || '',

@@ -1092,7 +1092,7 @@
           selStart: (activeEl && typeof activeEl.selectionStart === 'number') ? activeEl.selectionStart : null,
           selEnd: (activeEl && typeof activeEl.selectionEnd === 'number') ? activeEl.selectionEnd : null
         };
-        ['ws-inv-job', 'ws-inv-company', 'ws-inv-date', 'ws-inv-qb', 'ws-inv-status', 'ws-inv-notes', 'ws-inv-review-note', 'ws-inv-search', 'ws-case-num', 'ws-muni', 'ws-status', 'ws-notes'].forEach(function (id) {
+        ['ws-inv-job', 'ws-inv-company', 'ws-inv-date', 'ws-inv-qb', 'ws-inv-status', 'ws-inv-notes', 'ws-inv-review-note', 'ws-inv-search', 'ws-biz-search', 'ws-case-num', 'ws-muni', 'ws-status', 'ws-notes'].forEach(function (id) {
           var el = document.getElementById(id);
           if (el) wsDraftSnap.values[id] = el.value;
         });

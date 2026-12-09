@@ -2,6 +2,7 @@
   'use strict';
 
   var Solari = (global.Solari = global.Solari || {});
+  var DEFAULT_REPORT_TZ = 'America/Los_Angeles';
 
   var repUi = {
     preset: 'all',
@@ -19,6 +20,8 @@
     pivotDim: 'company',
     matrixDim: 'company',
     hideInactiveHours: true,
+    bizSearch: '',
+    bizSort: 'total',
     logStatus: 'All',
     logSearch: '',
     logQuickTag: 'All',
@@ -48,8 +51,8 @@
 
   function formatStamp(ms, tz) {
     if (!ms) return '—';
-    var dk = Solari.Time.getDateKeyInZone(ms, tz || 'America/New_York');
-    var tm = Solari.Time.formatTimeInZone(ms, tz || 'America/New_York', true);
+    var dk = Solari.Time.getDateKeyInZone(ms, tz || DEFAULT_REPORT_TZ);
+    var tm = Solari.Time.formatTimeInZone(ms, tz || DEFAULT_REPORT_TZ, true);
     return dk + ', ' + tm;
   }
 
@@ -60,12 +63,12 @@
     if (m) {
       return m[3] + '-' + String(Number(m[1])).padStart(2, '0') + '-' + String(Number(m[2])).padStart(2, '0');
     }
-    return fallbackMs ? Solari.Time.getDateKeyInZone(fallbackMs, tz || 'America/New_York') : '';
+    return fallbackMs ? Solari.Time.getDateKeyInZone(fallbackMs, tz || DEFAULT_REPORT_TZ) : '';
   }
 
   function getHourInZone(ms, tz) {
     try {
-      var fmt = new Intl.DateTimeFormat('en-US', { timeZone: tz || 'America/New_York', hour: 'numeric', hour12: false });
+      var fmt = new Intl.DateTimeFormat('en-US', { timeZone: tz || DEFAULT_REPORT_TZ, hour: 'numeric', hour12: false });
       var val = Number(fmt.format(new Date(ms)));
       return isNaN(val) ? new Date(ms).getUTCHours() : (val === 24 ? 0 : val);
     } catch (e) {
@@ -100,8 +103,8 @@
     });
   }
 
-  function getUnifiedTransactions(state) {
-    var tz = state.selectedTimezone || 'America/New_York';
+  function getUnifiedTransactions(state, overrideTz) {
+    var tz = overrideTz || state.selectedTimezone || DEFAULT_REPORT_TZ;
     var empByName = {};
     var empById = {};
     (state.employees || []).forEach(function (e) {
@@ -200,7 +203,7 @@
   }
 
   function getDateBoundsForPreset(state) {
-    var tz = state.selectedTimezone || 'America/New_York';
+    var tz = state.selectedTimezone || DEFAULT_REPORT_TZ;
     var todayKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), tz);
     var p = repUi.preset || 'all';
     if (p === 'all') return { start: '', end: '' };
@@ -261,19 +264,199 @@
     return st === 'Invoiced' || st === 'Completed' || st === 'Submitted' || st === 'Approved';
   }
 
-  function buildCompanyBreakdown(rows) {
+  function buildCompanyBreakdown(rows, tz) {
+    var zone = tz || DEFAULT_REPORT_TZ;
     var map = {};
     (rows || []).forEach(function (tx) {
-      var c = tx.company || 'Unspecified';
-      if (!map[c]) map[c] = { company: c, total: 0, completed: 0, pending: 0, feesExt: 0 };
-      map[c].total++;
-      if (isCompletedDisposition(tx.status)) map[c].completed++;
-      else map[c].pending++;
-      if (tx.feeFlag !== 'Standard') map[c].feesExt++;
+      var c = String((tx && tx.company) || 'Unspecified').trim() || 'Unspecified';
+      if (!map[c]) {
+        map[c] = {
+          company: c,
+          total: 0,
+          invoiced: 0,
+          completed: 0,
+          onHold: 0,
+          pending: 0,
+          flagged: 0,
+          feesExt: 0,
+          ahtSum: 0,
+          ahtCnt: 0,
+          avgAhtSec: 0,
+          completionRate: 0,
+          firstDate: '',
+          lastDate: '',
+          agentsMap: {},
+          agents: [],
+          rows: []
+        };
+      }
+      var rec = map[c];
+      rec.total++;
+      rec.rows.push(tx);
+      if (isCompletedDisposition(tx.status)) {
+        rec.completed++;
+        if (tx.status === 'Invoiced' || tx.status === 'Completed') rec.invoiced++;
+      } else {
+        rec.pending++;
+        if (tx.status === 'On Hold') rec.onHold++;
+      }
+      if (tx.needsReview) rec.flagged++;
+      if (tx.feeFlag !== 'Standard') rec.feesExt++;
+      if (Number(tx.handlingSec) > 0) {
+        rec.ahtSum += Number(tx.handlingSec);
+        rec.ahtCnt++;
+      }
+      if (tx.agentName) rec.agentsMap[tx.agentName] = true;
+      var dIso = (tx.completedAt ? Solari.Time.getDateKeyInZone(tx.completedAt, zone) : '') || tx.isoCompletedDate || tx.isoTrackerDate || '';
+      if (dIso) {
+        if (!rec.firstDate || dIso < rec.firstDate) rec.firstDate = dIso;
+        if (!rec.lastDate || dIso > rec.lastDate) rec.lastDate = dIso;
+      }
     });
-    return Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) {
+    return Object.keys(map).map(function (k) {
+      var rec = map[k];
+      rec.rows.sort(function (a, b) { return (Number(b.completedAt) || 0) - (Number(a.completedAt) || 0); });
+      rec.avgAhtSec = rec.ahtCnt ? Math.round(rec.ahtSum / rec.ahtCnt) : 0;
+      rec.completionRate = rec.total ? Math.round((rec.completed / rec.total) * 100) : 0;
+      rec.agents = Object.keys(rec.agentsMap).sort();
+      return rec;
+    }).sort(function (a, b) {
       return b.total - a.total || a.company.localeCompare(b.company);
     });
+  }
+
+  function getBusinessInvoiceSummary(state, businessName, opts) {
+    var o = opts || {};
+    var tz = o.timezone || DEFAULT_REPORT_TZ;
+    var target = String(businessName || 'Unspecified').trim() || 'Unspecified';
+    var pool = o.scope === 'reporting'
+      ? getUnifiedTransactions(state, tz).filter(function (tx) {
+          var filtered = getFilteredTransactions(state);
+          return filtered.some(function (f) { return f && f.id === tx.id; });
+        })
+      : getUnifiedTransactions(state, tz).filter(function (tx) { return tx.sourceType === 'invoicing'; });
+    var matched = pool.filter(function (tx) {
+      return String((tx && tx.company) || 'Unspecified').trim() === target;
+    });
+    if (!matched.length) {
+      var lowTarget = target.toLowerCase();
+      matched = pool.filter(function (tx) {
+        return String((tx && tx.company) || 'Unspecified').trim().toLowerCase() === lowTarget;
+      });
+    }
+    var statusCounts = {};
+    var agentCounts = {};
+    matched.forEach(function (tx) {
+      var st = tx.status || 'Pending';
+      statusCounts[st] = (statusCounts[st] || 0) + 1;
+      var ag = tx.agentName || 'Team Member';
+      agentCounts[ag] = (agentCounts[ag] || 0) + 1;
+    });
+    var breakdown = buildCompanyBreakdown(matched, tz)[0] || {
+      company: target,
+      total: 0,
+      invoiced: 0,
+      completed: 0,
+      onHold: 0,
+      pending: 0,
+      flagged: 0,
+      feesExt: 0,
+      avgAhtSec: 0,
+      completionRate: 0,
+      firstDate: '',
+      lastDate: '',
+      agents: [],
+      rows: []
+    };
+    return Object.assign({}, breakdown, {
+      company: target,
+      timezone: tz,
+      statusCounts: statusCounts,
+      agentCounts: agentCounts
+    });
+  }
+
+  function renderBusinessSummaryTab(rows, state) {
+    var tz = state.selectedTimezone || DEFAULT_REPORT_TZ;
+    var bizListAll = buildCompanyBreakdown(rows, tz);
+    var q = String(repUi.bizSearch || '').trim().toLowerCase();
+    var filtered = q
+      ? bizListAll.filter(function (b) { return b.company.toLowerCase().indexOf(q) !== -1; })
+      : bizListAll.slice();
+    var sortBy = repUi.bizSort || 'total';
+    filtered.sort(function (a, b) {
+      if (sortBy === 'name') return a.company.localeCompare(b.company);
+      if (sortBy === 'flagged') return b.flagged - a.flagged || b.total - a.total || a.company.localeCompare(b.company);
+      if (sortBy === 'aht') return b.avgAhtSec - a.avgAhtSec || b.total - a.total || a.company.localeCompare(b.company);
+      return b.total - a.total || a.company.localeCompare(b.company);
+    });
+    var totalFiled = rows.length;
+    var topBiz = bizListAll[0] || null;
+    var totalFlagged = rows.filter(function (r) { return r && r.needsReview; }).length;
+    var tableRowsHtml = filtered.map(function (b, idx) {
+      var share = totalFiled ? ((b.total / totalFiled) * 100).toFixed(1) + '%' : '0%';
+      var rangeTxt = (b.firstDate && b.lastDate)
+        ? (b.firstDate === b.lastDate ? b.firstDate : (b.firstDate + ' → ' + b.lastDate))
+        : '—';
+      return '<tr>' +
+        '<td class="tabular" style="color:var(--text-muted); font-weight:700;">#' + (idx + 1) + '</td>' +
+        '<td><button type="button" class="btn-ghost" data-action="open-business-summary" data-business="' + esc(b.company) + '" data-scope="reporting" style="padding:0; text-align:left; font-weight:700; color:var(--primary, #2563eb); text-decoration:underline;">' + esc(b.company) + '</button></td>' +
+        '<td class="tabular"><strong>' + b.total + '</strong> <span style="font-size:11px; color:var(--text-muted);">(' + share + ')</span></td>' +
+        '<td class="tabular" style="color:#059669; font-weight:700;">' + b.completed + ' <span style="font-size:10.5px; color:var(--text-muted);">(' + b.completionRate + '%)</span></td>' +
+        '<td class="tabular">' + (b.onHold ? '<span class="status-pill status-late" style="font-size:10.5px;">' + b.onHold + '</span>' : '0') + '</td>' +
+        '<td class="tabular">' + (b.flagged ? '<span class="status-pill status-break" style="font-size:10.5px;">&#128681; ' + b.flagged + '</span>' : '0') + '</td>' +
+        '<td class="tabular">' + formatDurationSec(b.avgAhtSec) + '</td>' +
+        '<td class="tabular" style="font-size:11.5px; color:var(--text-muted);">' + esc(rangeTxt) + '</td>' +
+        '<td><button type="button" class="rep-inspect-btn" data-action="open-business-summary" data-business="' + esc(b.company) + '" data-scope="reporting">Summarize ↗</button></td>' +
+      '</tr>';
+    }).join('');
+
+    return '' +
+      '<div class="rep-kpi-5" style="margin-bottom:14px; grid-template-columns:repeat(4, minmax(0, 1fr));">' +
+        '<div class="rep-kpi-card accent-navy">' +
+          '<div class="rep-kpi-title">UNIQUE BUSINESSES</div>' +
+          '<div class="rep-kpi-num tabular" style="color:#312e81;">' + bizListAll.length + '</div>' +
+          '<div style="font-size:11.5px; color:var(--text-muted);">Click any business name to summarize invoices</div>' +
+        '</div>' +
+        '<div class="rep-kpi-card accent-emerald">' +
+          '<div class="rep-kpi-title">TOTAL INVOICES FILED</div>' +
+          '<div class="rep-kpi-num tabular" style="color:#059669;">' + totalFiled + '</div>' +
+          '<div style="font-size:11.5px; color:var(--text-muted);">Across ' + filtered.length + ' matching business account(s)</div>' +
+        '</div>' +
+        '<div class="rep-kpi-card accent-cyan">' +
+          '<div class="rep-kpi-title">TOP BUSINESS ACCOUNT</div>' +
+          '<div class="rep-kpi-num tabular" style="color:#0284c7; font-size:16px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="' + esc(topBiz ? topBiz.company : '—') + '">' + esc(topBiz ? topBiz.company : '—') + '</div>' +
+          '<div style="font-size:11.5px; color:var(--text-muted);">' + (topBiz ? (topBiz.total + ' filed (' + topBiz.completionRate + '% done)') : 'No filings') + '</div>' +
+        '</div>' +
+        '<div class="rep-kpi-card accent-amber">' +
+          '<div class="rep-kpi-title">FLAGGED ACROSS BUSINESSES</div>' +
+          '<div class="rep-kpi-num tabular" style="color:#d97706;">' + totalFlagged + '</div>' +
+          '<div style="font-size:11.5px; color:var(--text-muted);">Needs review / priority items</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
+          '<div>' +
+            '<h2 class="card-title">&#127970; Business Names &mdash; Filed Invoices Summary (' + filtered.length + ' of ' + bizListAll.length + ')</h2>' +
+            '<div style="font-size:11.5px; color:var(--text-muted);">Click any business name or <strong>Summarize ↗</strong> to inspect every invoice filed for that business.</div>' +
+          '</div>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+            '<input id="rep-biz-search" class="input" type="search" value="' + esc(repUi.bizSearch) + '" placeholder="Search business name..." style="width:220px; padding:5px 9px; font-size:12px;" />' +
+            '<select id="rep-biz-sort" class="select" style="width:auto; padding:5px 9px; font-size:12px;">' +
+              '<option value="total"' + (repUi.bizSort === 'total' ? ' selected' : '') + '>Sort: Most Filed</option>' +
+              '<option value="name"' + (repUi.bizSort === 'name' ? ' selected' : '') + '>Sort: Business Name (A-Z)</option>' +
+              '<option value="flagged"' + (repUi.bizSort === 'flagged' ? ' selected' : '') + '>Sort: Most Flagged</option>' +
+              '<option value="aht"' + (repUi.bizSort === 'aht' ? ' selected' : '') + '>Sort: Highest Avg AHT</option>' +
+            '</select>' +
+          '</div>' +
+        '</div>' +
+        '<div class="table-wrap" style="max-height:520px; overflow-y:auto;">' +
+          '<table>' +
+            '<thead><tr><th>Rank</th><th>Business Name</th><th>Total Filed</th><th>Invoiced / Done</th><th>On Hold</th><th>Flagged</th><th>Avg AHT</th><th>Filing Dates</th><th>Summary</th></tr></thead>' +
+            '<tbody>' + (tableRowsHtml || '<tr><td colspan="9" class="empty-state">No businesses match your search.</td></tr>') + '</tbody>' +
+          '</table>' +
+        '</div>' +
+      '</div>';
   }
 
   function renderOverviewTab(rows, state) {
@@ -342,11 +525,11 @@
       '</tr>';
     }).join('');
 
-    var compBreakdown = buildCompanyBreakdown(rows);
+    var compBreakdown = buildCompanyBreakdown(rows, state.selectedTimezone || DEFAULT_REPORT_TZ);
     var compRowsHtml = compBreakdown.slice(0, 12).map(function (c) {
       var share = total ? ((c.total / total) * 100).toFixed(1) + '%' : '0%';
       return '<tr>' +
-        '<td style="max-width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="' + esc(c.company) + '"><strong>' + esc(c.company) + '</strong></td>' +
+        '<td style="max-width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="' + esc(c.company) + '"><button type="button" class="btn-ghost" data-action="open-business-summary" data-business="' + esc(c.company) + '" data-scope="reporting" style="padding:0; font-weight:700; color:var(--primary, #2563eb); text-decoration:underline; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:inline-block;">' + esc(c.company) + '</button></td>' +
         '<td class="tabular">' + c.total + '</td>' +
         '<td class="tabular">' + share + '</td>' +
         '<td class="tabular">' + (c.pending ? '<span class="status-pill status-break" style="font-size:10.5px;">' + c.pending + '</span>' : '0') + '</td>' +
@@ -441,7 +624,7 @@
 
       '<div class="grid-3" style="margin-bottom:14px;">' +
         '<div class="card" style="border-top:3px solid #6366f1;">' +
-          '<div class="card-header"><div><h2 class="card-title" style="font-size:14px;">Company Breakdown (' + compBreakdown.length + ')</h2><div style="font-size:11px; color:var(--text-muted);">Client account volume &amp; pending count</div></div></div>' +
+          '<div class="card-header"><div><h2 class="card-title" style="font-size:14px;">Company Breakdown (' + compBreakdown.length + ')</h2><div style="font-size:11px; color:var(--text-muted);">Click a business to summarize invoices</div></div><button type="button" class="btn btn-secondary btn-xs" data-action="rep-subtab" data-tab="businesses">All Businesses &rarr;</button></div>' +
           '<div class="table-wrap" style="max-height:220px; overflow-y:auto;"><table><thead><tr><th>Company</th><th>Total</th><th>Share %</th><th>Pending</th></tr></thead><tbody>' +
             (compRowsHtml || '<tr><td colspan="4" class="empty-state">No company data.</td></tr>') +
           '</tbody></table></div>' +
@@ -655,7 +838,7 @@
 
     return '<div class="card">' +
       '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
-        '<div><h2 class="card-title">Hourly Velocity Matrix (Agent &times; Hour of Day &mdash; ' + esc(state.selectedTimezone || 'America/New_York') + ')</h2>' +
+        '<div><h2 class="card-title">Hourly Velocity Matrix (Agent &times; Hour of Day &mdash; ' + esc(state.selectedTimezone || DEFAULT_REPORT_TZ) + ')</h2>' +
         '<div style="font-size:11.5px; color:var(--text-muted);">Completed workflow steps bucketed by hour of day + Grand Total + Average per Active Hour</div></div>' +
         '<label class="checkbox-pill" style="font-size:12px;"><input id="rep-hide-inactive-hrs" type="checkbox"' + (repUi.hideInactiveHours ? ' checked' : '') + ' /><span>Hide inactive hours (0 completions)</span></label>' +
       '</div>' +
@@ -669,7 +852,7 @@
   }
 
   function renderLedgerTab(rows, state) {
-    var tz = state.selectedTimezone || 'America/New_York';
+    var tz = state.selectedTimezone || DEFAULT_REPORT_TZ;
     var q = String(repUi.logSearch || '').trim().toLowerCase();
     var stCounts = {};
     rows.forEach(function (r) {
@@ -722,7 +905,7 @@
         '<td class="tabular"><strong>' + esc(tx.refNumber) + '</strong></td>' +
         '<td><span class="status-pill ' + stCls + '">' + esc(tx.status) + '</span>' + (tx.needsReview ? ' <span class="status-pill status-late" style="font-size:10px; background:#fef3c7; color:#92400e; border-color:#f59e0b;">&#128681; Review</span>' : '') + '</td>' +
         '<td class="tabular">' + esc(tx.secondaryRef || '—') + '</td>' +
-        '<td style="max-width:200px;">' + esc(tx.company) + (tx.reviewNote ? '<div style="font-size:10.5px; color:#92400e;">Review: ' + esc(tx.reviewNote) + '</div>' : '') + '</td>' +
+        '<td style="max-width:200px;"><button type="button" class="btn-ghost" data-action="open-business-summary" data-business="' + esc(tx.company) + '" data-scope="reporting" style="padding:0; text-align:left; font-weight:600; color:var(--primary, #2563eb); text-decoration:underline;">' + esc(tx.company) + '</button>' + (tx.reviewNote ? '<div style="font-size:10.5px; color:#92400e;">Review: ' + esc(tx.reviewNote) + '</div>' : '') + '</td>' +
       '</tr>';
     }).join('');
 
@@ -783,9 +966,11 @@
       ? '<div style="display:flex; gap:6px; align-items:center;"><input id="rep-custom-start" class="input" type="date" value="' + esc(repUi.customStart) + '" style="padding:4px 8px; font-size:12px;" /><span>to</span><input id="rep-custom-end" class="input" type="date" value="' + esc(repUi.customEnd) + '" style="padding:4px 8px; font-size:12px;" /></div>'
       : '';
 
+    var bizCount = buildCompanyBreakdown(rows, state.selectedTimezone || DEFAULT_REPORT_TZ).length;
     var bodyHtml = '';
     if (repUi.subTab === 'pivot') bodyHtml = renderPivotTab(rows);
     else if (repUi.subTab === 'hourly') bodyHtml = renderHourlyTab(rows, state);
+    else if (repUi.subTab === 'businesses') bodyHtml = renderBusinessSummaryTab(rows, state);
     else if (repUi.subTab === 'ledger') bodyHtml = renderLedgerTab(rows, state);
     else bodyHtml = renderOverviewTab(rows, state);
 
@@ -813,7 +998,7 @@
         '<div style="display:flex; flex-direction:column; gap:3px;">' +
           '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
             '<strong style="font-size:13px; color:#1e3a8a;">&#128231; Automated End-of-Day Report (' + esc(eodPreview.dateKey) + ')</strong>' +
-            '<span class="status-pill ' + (eodCfg.enabled !== false ? 'status-in' : 'status-break') + '" style="font-size:10.5px;">' + (eodCfg.enabled !== false ? 'Auto-Send Active (On Clock-Out + ' + (eodCfg.sendHour !== undefined ? eodCfg.sendHour : 17) + ':00)' : 'Auto-Send Paused') + '</span>' +
+            '<span class="status-pill ' + (eodCfg.enabled !== false ? 'status-in' : 'status-break') + '" style="font-size:10.5px;">' + (eodCfg.enabled !== false ? 'Auto-Send Active (On Jeneza Clock-Out · Pacific Time)' : 'Auto-Send Paused') + '</span>' +
             (eodLastLog ? '<span style="font-size:11px; color:var(--text-muted);">Last dispatch: ' + esc(eodLastLog.dateKey) + (eodLastLog.emailSent ? ' ✓' : ' (Queued)') + '</span>' : '') +
           '</div>' +
           '<div style="font-size:12px; color:var(--text);">' +
@@ -858,6 +1043,7 @@
             '<button type="button" class="rep-subtab' + (repUi.subTab === 'overview' ? ' active' : '') + '" data-action="rep-subtab" data-tab="overview">&#9636; Overview &amp; Daily</button>' +
             '<button type="button" class="rep-subtab' + (repUi.subTab === 'pivot' ? ' active' : '') + '" data-action="rep-subtab" data-tab="pivot">&#9776; Disposition Pivot</button>' +
             '<button type="button" class="rep-subtab' + (repUi.subTab === 'hourly' ? ' active' : '') + '" data-action="rep-subtab" data-tab="hourly">&#9201; Hourly Matrix</button>' +
+            '<button type="button" class="rep-subtab' + (repUi.subTab === 'businesses' ? ' active' : '') + '" data-action="rep-subtab" data-tab="businesses">&#127970; Businesses (' + bizCount + ')</button>' +
             '<button type="button" class="rep-subtab' + (repUi.subTab === 'ledger' ? ' active' : '') + '" data-action="rep-subtab" data-tab="ledger">&#128221; Responses Log (' + rows.length + ')</button>' +
           '</div>' +
           '<div style="display:flex; gap:8px;">' +
@@ -873,7 +1059,7 @@
   function buildEodReport(state, opts) {
     var cfg = (state && state.integrations && state.integrations.eodReportConfig) || {};
     var o = opts || {};
-    var tz = o.timezone || cfg.timezone || state.selectedTimezone || 'America/New_York';
+    var tz = o.timezone || cfg.timezone || DEFAULT_REPORT_TZ;
     var nowMsVal = Solari.Time.now();
     var dateKey = o.dateKey || Solari.Time.getDateKeyInZone(nowMsVal, tz);
     var recipients = Array.isArray(o.recipients) && o.recipients.length
@@ -921,16 +1107,19 @@
       shiftNotes = 'No clock-in recorded for ' + dateKey;
     }
 
-    var allTx = getUnifiedTransactions(state).filter(function (tx) { return tx.sourceType === 'invoicing'; });
+    var allTx = getUnifiedTransactions(state, tz).filter(function (tx) { return tx.sourceType === 'invoicing'; });
+    function txEffectiveDk(tx) {
+      return (tx && tx.completedAt && tx.isoCompletedDate) ? tx.isoCompletedDate : ((tx && tx.isoTrackerDate) || '');
+    }
     var dayInvoices = allTx.filter(function (tx) {
-      return tx.isoCompletedDate === dateKey || tx.isoTrackerDate === dateKey;
+      return txEffectiveDk(tx) === dateKey;
     });
     var invoicedRows = dayInvoices.filter(function (r) { return r.status === 'Invoiced'; });
     var onHoldRows = dayInvoices.filter(function (r) { return r.status === 'On Hold'; });
     var otherRows = dayInvoices.filter(function (r) { return r.status !== 'Invoiced' && r.status !== 'On Hold'; });
     var flaggedRows = allTx.filter(function (r) {
       if (!r.needsReview) return false;
-      return r.isoCompletedDate === dateKey || r.isoTrackerDate === dateKey || r.status === 'On Hold' || r.status === 'Pending' || r.status.indexOf('Fees') !== -1;
+      return txEffectiveDk(r) === dateKey || r.status === 'On Hold' || r.status === 'Pending' || r.status.indexOf('Fees') !== -1;
     });
     var dayAvgAht = computeAhtAvg(dayInvoices);
     var hostOriginEod = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
@@ -972,10 +1161,7 @@
       weeklyDateMap[dk] = { dateKey: dk, rows: [] };
     });
     allTx.forEach(function (tx) {
-      var txDk = tx.isoCompletedDate || tx.isoTrackerDate || '';
-      if ((!txDk || txDk < wkStartKey || txDk > weekRangeEnd) && tx.isoTrackerDate && tx.isoTrackerDate >= wkStartKey && tx.isoTrackerDate <= weekRangeEnd) {
-        txDk = tx.isoTrackerDate;
-      }
+      var txDk = txEffectiveDk(tx);
       if (!txDk || txDk < wkStartKey || txDk > weekRangeEnd) return;
       if (!weeklyDateMap[txDk]) weeklyDateMap[txDk] = { dateKey: txDk, rows: [] };
       weeklyDateMap[txDk].rows.push(tx);
@@ -1006,10 +1192,7 @@
       return acc;
     }, { total: 0, invoiced: 0, onHold: 0, flagged: 0 });
     var weekAllRows = allTx.filter(function (tx) {
-      var txDk = tx.isoCompletedDate || tx.isoTrackerDate || '';
-      if ((!txDk || txDk < wkStartKey || txDk > weekRangeEnd) && tx.isoTrackerDate && tx.isoTrackerDate >= wkStartKey && tx.isoTrackerDate <= weekRangeEnd) {
-        txDk = tx.isoTrackerDate;
-      }
+      var txDk = txEffectiveDk(tx);
       return txDk && txDk >= wkStartKey && txDk <= weekRangeEnd;
     });
     var weekAvgAht = computeAhtAvg(weekAllRows);
@@ -1221,7 +1404,7 @@
     var flaggedRows = rows.filter(function (r) { return r.needsReview; });
     var breakdown = buildCompanyBreakdown(rows).slice(0, 12);
     var avgAht = computeAhtAvg(rows);
-    var todayKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone || 'America/New_York');
+    var todayKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone || DEFAULT_REPORT_TZ);
 
     var lines = [
       client + ' · ' + wfLabel + ' Client Production Report (' + todayKey + ')',
@@ -1384,12 +1567,18 @@
       repUi.pivotDate = 'All';
       repUi.pivotCompany = 'All';
       repUi.pivotFlag = 'All';
+      repUi.pivotDim = 'company';
+      repUi.matrixDim = 'company';
+      repUi.bizSearch = '';
+      repUi.bizSort = 'total';
       repUi.logStatus = 'All';
       repUi.logSearch = '';
       repUi.logQuickTag = 'All';
       repUi.logPage = 1;
     },
     getTransactionById: getTransactionById,
+    buildCompanyBreakdown: buildCompanyBreakdown,
+    getBusinessInvoiceSummary: getBusinessInvoiceSummary,
     buildEodReport: buildEodReport,
     buildEmailDigest: buildEmailDigest,
     getExportDataset: getExportDataset,

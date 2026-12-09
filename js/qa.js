@@ -2547,6 +2547,94 @@
       check('Wave 27 QA (Monotonic Status Timestamps Under Clock Skew, Persisted Dirty Shifts & Pending Mutation Sync State) passes',
         Boolean(monoLunchOk27 && monoReturnOk27 && pendingTrue27 && tokenApiOk27 && clearedAfterReplace27),
         'monoLunch=' + monoLunchOk27 + ',monoReturn=' + monoReturnOk27 + ',pending=' + pendingTrue27 + ',tokenApi=' + tokenApiOk27 + ',cleared=' + clearedAfterReplace27);
+
+      // Wave 28 checks: Pacific Time Default, EOD Pacific Bucketing Despite PH Session TZ, Clock-Out-Only Banner & Clickable Business Invoice Summaries in Ledger + Reporting
+      var cleanState28 = Solari.Data.createCleanState();
+      var cleanTzOk28 = cleanState28.selectedTimezone === 'America/Los_Angeles';
+      var eodCfg28 = Solari.Store.getEodReportConfig();
+      var eodTzOk28 = eodCfg28 && eodCfg28.timezone === 'America/Los_Angeles' && eodCfg28.sendOnClockOut === true;
+
+      var st28 = Solari.Store.getState();
+      var prevTz28 = st28.selectedTimezone;
+      st28.selectedTimezone = 'Asia/Manila';
+      var ptLateMs28 = Solari.Time.zonedDateTimeToMs('2026-12-08', '23:15', 'America/Los_Angeles');
+      var w28Inv1 = Solari.Store.addInvoicingRecord({
+        jobId: '8828001',
+        company: 'ACME SOLAR & ROOFING LLC',
+        qbInvoiceNumber: '750001',
+        date: '12/9/2026',
+        status: 'Invoiced',
+        completedAt: ptLateMs28,
+        startedAt: ptLateMs28 - 120000,
+        handlingSec: 120
+      });
+      var w28Inv2 = Solari.Store.addInvoicingRecord({
+        jobId: '8828002',
+        company: 'ACME SOLAR & ROOFING LLC',
+        qbInvoiceNumber: '750002',
+        date: '12/9/2026',
+        status: 'On Hold',
+        needsReview: true,
+        reviewNote: 'Wave28 fee check',
+        completedAt: ptLateMs28 + 300000,
+        startedAt: ptLateMs28 + 180000,
+        handlingSec: 120
+      });
+      var eodPt28 = Solari.Views.Reporting.buildEodReport(st28, { dateKey: '2026-12-08' });
+      var eodPhNext28 = Solari.Views.Reporting.buildEodReport(st28, { dateKey: '2026-12-09' });
+      var ptBucketingOk28 = Boolean(
+        eodPt28.timezone === 'America/Los_Angeles' &&
+        eodPt28.dayInvoices.some(function (r) { return r && r.refNumber === '8828001'; }) &&
+        !eodPhNext28.dayInvoices.some(function (r) { return r && r.refNumber === '8828001'; })
+      );
+
+      Solari.Views.Workspace.selectWorkflow('ipermit-invoice');
+      Solari.Views.Workspace.setRightMode('ledger');
+      Solari.Views.Workspace.setBizSearch('ACME SOLAR');
+      Solari.UI.setView('agent-workspace');
+      Solari.UI.renderAll();
+      var wsBizEl28 = document.querySelector('[data-ws-biz-report="1"]');
+      var wsBizClickEl28 = wsBizEl28 ? wsBizEl28.querySelector('[data-action="open-business-summary"][data-business="ACME SOLAR & ROOFING LLC"]') : null;
+      var wsLedgerOk28 = Boolean(wsBizEl28 && wsBizClickEl28);
+      Solari.Views.Workspace.setBizSearch('');
+      Solari.Views.Workspace.setRightMode('docked');
+      Solari.Views.Workspace.exitMission();
+
+      Solari.Views.Reporting.setSubTab('overview');
+      Solari.UI.setView('client-reporting');
+      Solari.UI.renderAll();
+      var repOvHtml28 = document.getElementById('main-content').innerHTML;
+      Solari.Views.Reporting.setSubTab('businesses');
+      Solari.UI.renderAll();
+      var repBizHtml28 = document.getElementById('main-content').innerHTML;
+      Solari.Views.Reporting.setSubTab('ledger');
+      Solari.UI.renderAll();
+      var repLogHtml28 = document.getElementById('main-content').innerHTML;
+      Solari.Views.Reporting.setSubTab('overview');
+
+      var bizSum28 = Solari.Views.Reporting.getBusinessInvoiceSummary(st28, 'ACME SOLAR & ROOFING LLC', { scope: 'ledger', timezone: 'America/Los_Angeles' });
+      Solari.App.openBusinessInvoiceSummaryModal('ACME SOLAR & ROOFING LLC', 'ledger');
+      var modalBizEl28 = document.querySelector('#modal-backdrop [data-biz-summary-modal="1"]');
+      var modalHtml28 = modalBizEl28 ? modalBizEl28.innerHTML : '';
+      Solari.UI.closeModal();
+
+      var bizViewsOk28 = Boolean(
+        repOvHtml28.indexOf('On Jeneza Clock-Out · Pacific Time') !== -1 &&
+        repOvHtml28.indexOf('data-action="open-business-summary"') !== -1 &&
+        repBizHtml28.indexOf('id="rep-biz-search"') !== -1 &&
+        repBizHtml28.indexOf('ACME SOLAR &amp; ROOFING LLC') !== -1 &&
+        repLogHtml28.indexOf('ACME SOLAR &amp; ROOFING LLC') !== -1 &&
+        bizSum28 && bizSum28.total === 2 && bizSum28.completed === 1 && bizSum28.pending === 1 && bizSum28.flagged === 1 &&
+        modalBizEl28 && modalHtml28.indexOf('8828001') !== -1 && modalHtml28.indexOf('8828002') !== -1
+      );
+
+      if (w28Inv1 && w28Inv1.ok) Solari.Store.deleteInvoicingRecord(w28Inv1.record.id);
+      if (w28Inv2 && w28Inv2.ok) Solari.Store.deleteInvoicingRecord(w28Inv2.record.id);
+      st28.selectedTimezone = prevTz28 || 'America/Los_Angeles';
+
+      check('Wave 28 QA (Pacific Time Default, EOD Pacific Isolation & Clickable Business Invoice Summaries in Ledger + Reporting) passes',
+        Boolean(cleanTzOk28 && eodTzOk28 && ptBucketingOk28 && wsLedgerOk28 && bizViewsOk28),
+        'cleanTz=' + cleanTzOk28 + ',eodTz=' + eodTzOk28 + ',ptBucket=' + ptBucketingOk28 + ',wsLedger=' + wsLedgerOk28 + ',bizViews=' + bizViewsOk28);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
