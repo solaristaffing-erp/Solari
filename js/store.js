@@ -4,12 +4,16 @@
   var Solari = (global.Solari = global.Solari || {});
   var STORAGE_KEY = global.SOLARI_STORAGE_KEY || 'solari_workforce_state_v1';
 
+  var DIRTY_SHIFTS_STORAGE_KEY = STORAGE_KEY + ':dirty_shifts';
   var state = null;
   var listeners = [];
   var actionListeners = [];
   var cloudTokenProvider = null;
   var cloudProfile = null;
   var cloudPushTimer = null;
+  var cloudPushRetryTimer = null;
+  var cloudPushRetryCount = 0;
+  var cloudPushNeedsRetry = false;
   var cloudPushInFlight = false;
   var cloudPushQueued = false;
   var cloudFetchInFlight = false;
@@ -32,10 +36,39 @@
   var userInitiatedClockOutMap = {};
   var lastLocalStatusActionMs = 0;
   var lastRemoteStatusAlertStamp = {};
+  function savePersistedDirtyShifts() {
+    try {
+      if (!global.localStorage) return;
+      var keys = Object.keys(dirtyShiftIds || {});
+      if (!keys.length) {
+        global.localStorage.removeItem(DIRTY_SHIFTS_STORAGE_KEY);
+      } else {
+        global.localStorage.setItem(DIRTY_SHIFTS_STORAGE_KEY, JSON.stringify(dirtyShiftIds));
+      }
+    } catch (e) {}
+  }
+  function loadPersistedDirtyShifts() {
+    try {
+      if (!global.localStorage) return;
+      var raw = global.localStorage.getItem(DIRTY_SHIFTS_STORAGE_KEY);
+      if (!raw) return;
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return;
+      var cutoff = Date.now() - 24 * 3600000;
+      Object.keys(parsed).forEach(function (sid) {
+        var ts = Number(parsed[sid]) || 0;
+        if (sid && ts > cutoff) {
+          dirtyShiftIds[sid] = Math.max(Number(dirtyShiftIds[sid]) || 0, ts);
+        }
+      });
+    } catch (e) {}
+  }
   function markShiftDirty(sh) {
     if (!sh || !sh.id) return sh;
-    sh.updatedAt = nowMs();
+    var prevTs = Number(sh.updatedAt) || 0;
+    sh.updatedAt = Math.max(nowMs(), prevTs + 1);
     dirtyShiftIds[sh.id] = sh.updatedAt;
+    savePersistedDirtyShifts();
     recentLocalShifts[sh.id] = { expiresAt: Date.now() + 90000, updatedAt: sh.updatedAt };
     localStateMutationSeq++;
     return sh;
@@ -464,6 +497,7 @@
   }
 
   function load() {
+    loadPersistedDirtyShifts();
     try {
       var raw = global.localStorage && global.localStorage.getItem(STORAGE_KEY);
       if (raw) {
@@ -505,8 +539,30 @@
     });
   }
 
+  function clearPendingCloudDeltas() {
+    dirtyShiftIds = {};
+    dirtyInvoicingIds = {};
+    dirtyWorkspaceLogIds = {};
+    dirtyCandidateIds = {};
+    dirtyRequisitionIds = {};
+    pendingDeletedEmployeeIds = [];
+    pendingDeletedShiftIds = [];
+    pendingDeletedScheduleIds = [];
+    pendingDeletedInvoicingIds = [];
+    pendingDeletedCandidateIds = [];
+    pendingDeletedRequisitionIds = [];
+    cloudPushNeedsRetry = false;
+    cloudPushRetryCount = 0;
+    if (cloudPushRetryTimer) {
+      global.clearTimeout(cloudPushRetryTimer);
+      cloudPushRetryTimer = null;
+    }
+    savePersistedDirtyShifts();
+  }
+
   function replaceState(nextState) {
     state = nextState;
+    clearPendingCloudDeltas();
     emitAction('replaceState', 'Replaced full workspace state');
     notifyListeners();
     return state;
@@ -1508,6 +1564,7 @@
       pendingDeletedShiftIds.push(shiftId);
     }
     delete dirtyShiftIds[shiftId];
+    savePersistedDirtyShifts();
     delete recentLocalShifts[shiftId];
     localStateMutationSeq++;
     emitAction('deleteShift', shiftId);
@@ -1886,6 +1943,7 @@
 
   function resetDemo(withDemo) {
     state = withDemo ? Solari.Data.createSeedState({ withDemo: true }) : Solari.Data.createCleanState();
+    clearPendingCloudDeltas();
     ensurePreviousDayNotificationForEmployee(state.activeEmployeeId, false);
     notifyListeners();
     return state;
@@ -6151,6 +6209,34 @@
     return state;
   }
 
+  function hasPendingCloudMutations() {
+    return Boolean(
+      cloudPushNeedsRetry ||
+      Object.keys(dirtyShiftIds).length > 0 ||
+      Object.keys(dirtyInvoicingIds).length > 0 ||
+      Object.keys(dirtyWorkspaceLogIds).length > 0 ||
+      Object.keys(dirtyCandidateIds).length > 0 ||
+      Object.keys(dirtyRequisitionIds).length > 0 ||
+      pendingDeletedEmployeeIds.length > 0 ||
+      pendingDeletedShiftIds.length > 0 ||
+      pendingDeletedScheduleIds.length > 0 ||
+      pendingDeletedInvoicingIds.length > 0 ||
+      pendingDeletedCandidateIds.length > 0 ||
+      pendingDeletedRequisitionIds.length > 0
+    );
+  }
+
+  function scheduleCloudPushRetry() {
+    if (!isCloudSyncEnabled() || cloudPushRetryTimer) return;
+    var delay = Math.min(2000 * Math.pow(2, Math.max(0, cloudPushRetryCount - 1)), 30000);
+    cloudPushRetryTimer = global.setTimeout(function () {
+      cloudPushRetryTimer = null;
+      if (hasPendingCloudMutations() && isCloudSyncEnabled()) {
+        pushStateToCloud();
+      }
+    }, delay);
+  }
+
   function cloudFetchJson(path, method, payload) {
     var base = getApiBaseUrl();
     if (typeof global.SOLARI_API_BASE_URL !== 'string' && !base) {
@@ -6159,36 +6245,51 @@
     if (typeof cloudTokenProvider !== 'function') {
       return Promise.reject(new Error('Cloud sync is not configured'));
     }
-    return Promise.resolve(cloudTokenProvider()).then(function (token) {
-      if (!token) throw new Error('Missing authentication session');
-      var headers = {
-        'Content-Type': 'application/json'
-      };
-      if (token !== 'cf-access-cookie') {
-        headers['Authorization'] = 'Bearer ' + token;
-      }
-      var upperMethod = String(method || 'GET').toUpperCase();
-      var reqUrl = base + path;
-      if (upperMethod === 'GET') {
-        reqUrl += (reqUrl.indexOf('?') === -1 ? '?_t=' : '&_t=') + Date.now();
-      }
-      var reqOpts = {
-        method: upperMethod,
-        cache: 'no-store',
-        credentials: 'same-origin',
-        headers: headers
-      };
-      if (payload !== undefined) {
-        reqOpts.body = JSON.stringify(payload);
-      }
-      return fetch(reqUrl, reqOpts).then(function (res) {
-        return res.json().catch(function () { return {}; }).then(function (data) {
-          if (!res.ok) {
-            throw new Error(data.error || ('Cloud sync HTTP ' + res.status));
-          }
-          return data;
+    function doRequest(forceRefresh) {
+      var tokenPromise = forceRefresh ? cloudTokenProvider({ forceRefresh: true }) : cloudTokenProvider();
+      return Promise.resolve(tokenPromise).then(function (token) {
+        if (!token) {
+          var noTokErr = new Error('Missing authentication session');
+          noTokErr.status = 401;
+          throw noTokErr;
+        }
+        var headers = {
+          'Content-Type': 'application/json'
+        };
+        if (token !== 'cf-access-cookie') {
+          headers['Authorization'] = 'Bearer ' + token;
+        }
+        var upperMethod = String(method || 'GET').toUpperCase();
+        var reqUrl = base + path;
+        if (upperMethod === 'GET') {
+          reqUrl += (reqUrl.indexOf('?') === -1 ? '?_t=' : '&_t=') + Date.now();
+        }
+        var reqOpts = {
+          method: upperMethod,
+          cache: 'no-store',
+          credentials: 'same-origin',
+          headers: headers
+        };
+        if (payload !== undefined) {
+          reqOpts.body = JSON.stringify(payload);
+        }
+        return fetch(reqUrl, reqOpts).then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (data) {
+            if (!res.ok) {
+              var httpErr = new Error(data.error || ('Cloud sync HTTP ' + res.status));
+              httpErr.status = res.status;
+              throw httpErr;
+            }
+            return data;
+          });
         });
       });
+    }
+    return doRequest(false).catch(function (err) {
+      if (err && err.status === 401) {
+        return doRequest(true);
+      }
+      throw err;
     });
   }
 
@@ -6208,6 +6309,10 @@
     if (cloudPushTimer) {
       global.clearTimeout(cloudPushTimer);
       cloudPushTimer = null;
+    }
+    if (cloudPushRetryTimer) {
+      global.clearTimeout(cloudPushRetryTimer);
+      cloudPushRetryTimer = null;
     }
     if (cloudPushInFlight) {
       cloudPushQueued = true;
@@ -6245,6 +6350,7 @@
           delete dirtyShiftIds[sid];
         }
       });
+      savePersistedDirtyShifts();
       Object.keys(dirtyInvSnapshot).forEach(function (iid) {
         if (dirtyInvoicingIds[iid] === dirtyInvSnapshot[iid]) {
           delete dirtyInvoicingIds[iid];
@@ -6295,13 +6401,18 @@
           return deletedReqCopy.indexOf(id) === -1;
         });
       }
+      cloudPushNeedsRetry = false;
+      cloudPushRetryCount = 0;
       cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
       if (res && res.state) {
         lastRemoteSignature = buildRemoteSignature(normalizeState(JSON.parse(JSON.stringify(res.state))));
       }
       return res;
     }).catch(function (err) {
+      cloudPushNeedsRetry = true;
+      cloudPushRetryCount++;
       cloudSyncStatus = { state: 'error', lastSyncedAt: cloudSyncStatus.lastSyncedAt, error: err && err.message };
+      scheduleCloudPushRetry();
       return { ok: false, error: err && err.message };
     }).finally(function () {
       cloudPushInFlight = false;
@@ -6316,6 +6427,14 @@
     if (!isCloudSyncEnabled()) return Promise.resolve({ skipped: true });
     if (cloudPushInFlight || cloudPushTimer || cloudFetchInFlight) {
       return Promise.resolve({ skipped: 'sync-busy' });
+    }
+    if (hasPendingCloudMutations()) {
+      return pushStateToCloud().then(function (pushRes) {
+        if (pushRes && pushRes.ok && pushRes.state && options && options.forceRender) {
+          applyRemoteState(pushRes.state, options);
+        }
+        return pushRes;
+      });
     }
     cloudFetchInFlight = true;
     var seqAtStart = localStateMutationSeq;
@@ -6388,14 +6507,29 @@
       if (syncedEmp && syncedEmp.id && preSyncLocal && Array.isArray(preSyncLocal.shifts)) {
         var delShLookup = {};
         (serverState.deletedShiftIds || []).forEach(function (id) { delShLookup[id] = true; });
+        serverState.shifts = Array.isArray(serverState.shifts) ? serverState.shifts : [];
         preSyncLocal.shifts.forEach(function (locSh) {
-          if (!locSh || !locSh.id || locSh.employeeId !== syncedEmp.id || locSh.clockOutMs || delShLookup[locSh.id]) return;
+          if (!locSh || !locSh.id || locSh.employeeId !== syncedEmp.id || delShLookup[locSh.id]) return;
           var ageMs = Date.now() - (Number(locSh.updatedAt || locSh.clockInMs) || 0);
-          if (ageMs <= 90000 && !(serverState.shifts || []).some(function (srvSh) { return srvSh && srvSh.id === locSh.id; })) {
-            markShiftDirty(locSh);
-            serverState.shifts = Array.isArray(serverState.shifts) ? serverState.shifts : [];
-            serverState.shifts.unshift(locSh);
-            pushedLocalCarryover = true;
+          var srvIdx = serverState.shifts.findIndex(function (srvSh) { return srvSh && srvSh.id === locSh.id; });
+          if (srvIdx === -1) {
+            if (!locSh.clockOutMs && ageMs <= 90000) {
+              markShiftDirty(locSh);
+              serverState.shifts.unshift(locSh);
+              pushedLocalCarryover = true;
+            }
+          } else if (ageMs <= 12 * 3600000 && ((Number(locSh.updatedAt) || 0) > (Number(serverState.shifts[srvIdx].updatedAt) || 0) || dirtyShiftIds[locSh.id])) {
+            var srvSh = serverState.shifts[srvIdx];
+            var locOpenBrk = (locSh.breaks || []).find(function (b) { return b && !b.endMs; });
+            var srvOpenBrk = (srvSh.breaks || []).find(function (b) { return b && !b.endMs; });
+            var differs = (locSh.loginStatus || 'Work') !== (srvSh.loginStatus || 'Work') ||
+              Boolean(locSh.clockOutMs) !== Boolean(srvSh.clockOutMs) ||
+              (locOpenBrk ? locOpenBrk.id : '') !== (srvOpenBrk ? srvOpenBrk.id : '');
+            if (differs) {
+              markShiftDirty(locSh);
+              serverState.shifts[srvIdx] = locSh;
+              pushedLocalCarryover = true;
+            }
           }
         });
       }
@@ -6750,6 +6884,7 @@
     pushStateToCloud: pushStateToCloud,
     syncUserWithCloud: syncUserWithCloud,
     getCloudSyncStatus: getCloudSyncStatus,
+    hasPendingCloudMutations: hasPendingCloudMutations,
     provisionClerkUser: provisionClerkUser
   };
 })(window);

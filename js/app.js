@@ -6138,6 +6138,11 @@
         Solari.Store.fetchCloudState();
       }
     });
+    global.addEventListener('online', function () {
+      if (Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
+        Solari.Store.fetchCloudState();
+      }
+    });
   }
 
   function submitMissionControlDisposition(overrideStatus, opts) {

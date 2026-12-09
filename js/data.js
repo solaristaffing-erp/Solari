@@ -1733,12 +1733,23 @@
       id: 'ann-rel-v15',
       releaseId: 'rel-v15-timeclock-edit-sync-fix',
       dateKey: '2026-12-09',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v15 — Timeclock Edit Cloud Persistence Fix',
       body: 'Timeclock & WFM Edit Reliability:\n• Fixed an issue where manager timeclock edits (including edits from WFM Schedules user drill-down), billable toggles, approvals, and workflow hour overrides reverted on hard refresh.\n• Shift-mutating actions now mark shifts dirty (`updatedAt` + `dirtyShiftIds`) and flush immediately to Cloudflare D1 so changes persist cleanly across refreshes.',
       author: 'Solari ERP Team · Release Notes',
       createdAt: Date.UTC(2026, 11, 9, 7, 0, 0)
+    },
+    {
+      id: 'ann-rel-v16',
+      releaseId: 'rel-v16-live-status-sync-retry',
+      dateKey: '2026-12-09',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v16 — Automatic Live Status & Break Cloud Sync Recovery',
+      body: 'Live Status & Break Sync Reliability:\n• Added automatic Clerk session token refresh (`skipCache: true`) and retry on HTTP 401 responses so long shifts or idle breaks never drop status updates.\n• Added exponential-backoff retry and `localStorage` persistence for pending dirty shifts so failed Live Status / Break updates automatically recover on poll, window focus, reconnect, or page reload.\n• Enforced strictly monotonic shift timestamps (`updatedAt`) to prevent local clock skew from masking or dropping recent status updates.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 9, 19, 30, 0)
     }
   ];
 
