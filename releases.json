@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "latestReleaseId": "rel-v15-timeclock-edit-sync-fix",
-  "updatedAt": "2026-12-08T22:55:07.215Z",
+  "latestReleaseId": "rel-v16-live-status-sync-retry",
+  "updatedAt": "2026-12-09T19:30:14.195Z",
   "releases": [
     {
       "id": "ann-rel-day1",
@@ -11,9 +11,7 @@
       "category": "ERP Releases",
       "title": "Day 1 Launch — Core Solari Staffing ERP, Clerk Auth & Cloud Sync",
       "body": "Foundation deployed:\n• Secure Clerk sign-in with Cloudflare KV real-time cloud sync across all users.\n• Multi-timezone Home clocks, Timeclock (Clock In/Out, Paid/Unpaid Breaks, Workflow switching), and post-login Active Context prompt.\n• 9-tier Role-Based Access Control (Agent through Executive/CEO), Employee Onboarding, Client Profiles with billable FTE estimates, and Salary + PTO/SL accrual tracking.",
-      "author": "Solari ERP Team · Release Notes",
-      "createdAt": 1796112000000,
-      "updatedAt": 1796112000000
+      "author": "Solari ERP Team · Release Notes"
     },
     {
       "id": "ann-rel-day2",
@@ -23,9 +21,7 @@
       "category": "ERP Releases",
       "title": "Release v2 — Workspace, Team Chat, Approval Center & Running Payroll",
       "body": "Operations & HRIS additions:\n• Agent Workspace, Team Chat, Mon–Fri Weekly Schedules with popup drill-down, and swap tracking.\n• Approval Center (Timesheet Cadence, Timeclock Modifications, Payroll Disputes, PTO & Billable Sign-Offs) and 5th/20th Running Payroll cutoffs.\n• Non-billable internal Admin Tasks, auto clock-out watchdog, Clerk auto-provisioning, and ATS Offer → Exam → Hired flow.",
-      "author": "Solari ERP Team · Release Notes",
-      "createdAt": 1796115600000,
-      "updatedAt": 1796115600000
+      "author": "Solari ERP Team · Release Notes"
     },
     {
       "id": "ann-rel-day3",
@@ -35,9 +31,7 @@
       "category": "ERP Releases",
       "title": "Release v3 — Interactive Schedules, Client Profiles, FI02 Simulator & Monthly Review",
       "body": "Workflow & Billing upgrades:\n• Interactive Weekly/Monthly Schedules with drag-and-drop, Copy/Paste (ESC to clear), and US Holidays.\n• Final Inspection (FI02) Simulation with Suggested Script & AI Coach Bot.\n• Billables per-workflow Review Hours with Manager Override, Coverage Date Range on Invoice PDFs, Timesheet Billable/Non-Billable tabs, and multi-workflow Work Orders.",
-      "author": "Solari ERP Team · Release Notes",
-      "createdAt": 1796119200000,
-      "updatedAt": 1796119200000
+      "author": "Solari ERP Team · Release Notes"
     },
     {
       "id": "ann-rel-day4",
@@ -47,9 +41,7 @@
       "category": "ERP Releases",
       "title": "Release v4 — Solari Chat Mobile App (/chat), Floating Mentions, Schedule Auto Clock-Out & Holiday Block",
       "body": "Previous ERP improvements:\n• Installable Solari Chat PWA at /chat (Android, iPhone & Desktop) with strict Private Channels, live @mention floats across all views, ON/OFF notification switch, auto-scroll, and instant sync.\n• Live Work Status dropdown visibility & topbar Break Timer; standardized Breaks to 10m Break (Paid), 1h Lunch (Unpaid), and 5m Bio Break (Paid).",
-      "author": "Solari ERP Team · Release Notes",
-      "createdAt": 1796122800000,
-      "updatedAt": 1796122800000
+      "author": "Solari ERP Team · Release Notes"
     },
     {
       "id": "ann-rel-v5",
@@ -59,9 +51,7 @@
       "category": "ERP Releases",
       "title": "Release v5 — Live Rocket.Chat Pop-Up & Video Calls, Sentinel Bot Alerts, Real-Time Releases & ATS Auto-Onboarding",
       "body": "Live now across Solari Staffing ERP:\n• Real-time Rocket.Chat Floating Pop-Up & Unread Counter across every ERP screen, plus 1-click Video Conferencing inside Team Chat.\n• Auto clock-out permanently removed & Timeclock Live Status protected with Sentinel Bot real-time Admin alerts (unexpected sign-out or status change).\n• Recruitment Hub redesigned with uncrowded phase cards & filters, plus automatic Employee Directory + Clerk user creation when an applicant is marked Hired.\n• ERP Releases announcement board now auto-publishes in real time whenever a new release goes live.",
-      "author": "Solari ERP Team · Release Notes",
-      "createdAt": 1796126400000,
-      "updatedAt": 1796126400000
+      "author": "Solari ERP Team · Release Notes"
     },
     {
       "id": "ann-rel-v6",
@@ -71,9 +61,7 @@
       "category": "ERP Releases",
       "title": "Release v6 — Invoicing SOP & EOD Running Weekly Link, Paid FI Lunch, WFM/Approval Filters, ATS Statuses & 40h/Wk Cap",
       "body": "What is new in Solari Staffing ERP:\n• Operations Hub > Invoices: Updated Zoho/QB SOP, real-time locked Date Tracker, and Invoice # input beside Job ID.\n• Client Reporting EOD: Invoiced, On Hold, Flagged, and AHT summary + Attendance gap + Running Weekly Summary + live \"See Total\" daily itemized browser link.\n• Timeclock & Billables: Added 1h Billable Lunch; Final Inspection Training lunches auto-paid; weekly 40h per-employee cap (not monthly).\n• WFM & Approvals: Per Workflow + Custom Date Picker in Timesheets; Per User/Workflow filters in Billables; Agents can view Filed Time-Off status.\n• Recruitment & Team Chat: Added Rejected/No Show/Accepted/Reprofiled statuses; Hired allowed without CEO signature; steady full-screen Rocket.Chat & RC-styled notification floats.",
-      "author": "Solari ERP Team · Release Notes",
-      "createdAt": 1796130000000,
-      "updatedAt": 1796130000000
+      "author": "Solari ERP Team · Release Notes"
     },
     {
       "id": "ann-rel-v7",
@@ -83,9 +71,7 @@
       "category": "ERP Releases",
       "title": "Release v7 — Expanded EOD Details + Per-Day See Total, Topbar Billable Lunch, Optional Exam, Docked Rocket.Chat & New Favicon",
       "body": "Refinements live in Solari Staffing ERP:\n• Executive Client EOD Modal: Wide preview + Expand Details toggle; Running Weekly Summary now shows every weekday with a per-day \"See Total Itemized ↗\" button.\n• Topbar Status Menu: Added Lunch Break (1 hr · Billable) option directly in the header dropdown.\n• Recruitment Hub: Interview Exam attachment is now optional before moving applicants to Hired.\n• Team Chat & Branding: Fixed docked Rocket.Chat full-screen visibility inside the page, suppressed legacy Slack chat floats, enlarged the Home sidebar logo, and updated the Solari browser favicon.",
-      "author": "Solari ERP Team · Release Notes",
-      "createdAt": 1796133600000,
-      "updatedAt": 1796133600000
+      "author": "Solari ERP Team · Release Notes"
     },
     {
       "id": "ann-rel-v8",
@@ -95,9 +81,7 @@
       "category": "ERP Releases",
       "title": "Release v8 — Mon–Fri EOD Running Weekly & Daily Itemized Fixes, Hired Internet Stipend & Clickable Signed Contract, Rocket.Chat Spacing & New Logo",
       "body": "Latest improvements now live:\n• Client Reporting EOD: \"Week of\" running summary runs Monday through Friday; replaced \"All Days ↗\" with \"See Total Daily Itemized Invoices ↗\"; fixed timezone and date matching so per-day \"See Total Itemized ↗\" displays all daily invoiced/on-hold/flagged records accurately.\n• Employee Directory & Onboarding: Fixed hired employees missing monthly Internet Stipend in Compensation (now editable alongside Monthly Salary) and made Signed Independent Contractor Agreement attachments clickable to open the full executed contract.\n• Team Chat (Rocket.Chat): Added message block & reaction spacing CSS so chat lines and emoji reactions never overlap.\n• Branding: Updated the Solari Staffing ERP sidebar and login logo.",
-      "author": "Solari ERP Team · Release Notes",
-      "createdAt": 1796137200000,
-      "updatedAt": 1796137200000
+      "author": "Solari ERP Team · Release Notes"
     },
     {
       "id": "ann-rel-v9",
@@ -175,13 +159,25 @@
       "id": "ann-rel-v15",
       "releaseId": "rel-v15-timeclock-edit-sync-fix",
       "dateKey": "2026-12-09",
-      "pinned": true,
+      "pinned": false,
       "category": "ERP Releases",
       "title": "Release v15 — Timeclock Edit Cloud Persistence Fix",
       "body": "Timeclock & WFM Edit Reliability:\n• Fixed an issue where manager timeclock edits (including edits from WFM Schedules user drill-down), billable toggles, approvals, and workflow hour overrides reverted on hard refresh.\n• Shift-mutating actions now mark shifts dirty (`updatedAt` + `dirtyShiftIds`) and flush immediately to Cloudflare D1 so changes persist cleanly across refreshes.",
       "author": "Solari ERP Team · Release Notes",
       "createdAt": 1796799600000,
       "updatedAt": 1796799600000
+    },
+    {
+      "id": "ann-rel-v16",
+      "releaseId": "rel-v16-live-status-sync-retry",
+      "dateKey": "2026-12-09",
+      "pinned": true,
+      "category": "ERP Releases",
+      "title": "Release v16 — Automatic Live Status & Break Cloud Sync Recovery",
+      "body": "Live Status & Break Sync Reliability:\n• Added automatic Clerk session token refresh (`skipCache: true`) and retry on HTTP 401 responses so long shifts or idle breaks never drop status updates.\n• Added exponential-backoff retry and `localStorage` persistence for pending dirty shifts so failed Live Status / Break updates automatically recover on poll, window focus, reconnect, or page reload.\n• Enforced strictly monotonic shift timestamps (`updatedAt`) to prevent local clock skew from masking or dropping recent status updates.",
+      "author": "Solari ERP Team · Release Notes",
+      "createdAt": 1796844600000,
+      "updatedAt": 1796844600000
     }
   ]
 }

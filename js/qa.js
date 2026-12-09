@@ -2517,6 +2517,36 @@
       check('Wave 26 QA (Shift Edit, Billable Toggle, Approval & Workflow Override Mark Shift Dirty for Cloud Sync) passes',
         Boolean(updDirty26 && billDirty26 && appDirty26 && ovDirty26),
         'update=' + updDirty26 + ',bill=' + billDirty26 + ',approval=' + appDirty26 + ',override=' + ovDirty26);
+
+      // Wave 27 checks: Live Status & Break monotonic updatedAt under clock skew + persisted dirty shifts + pending mutation tracking
+      var w27Emp = Solari.Store.getState().employees.find(function (e) { return e && e.id === 'emp-maya'; }) || emp;
+      if (Solari.Store.getOpenShift(w27Emp.id)) Solari.Store.clockOut(w27Emp.id);
+      var w27Sh = Solari.Store.clockIn(w27Emp.id, { projectId: 'ipermit-final-inspection', loginStatus: 'Training' });
+      var skewedTs27 = Date.now() + 60000;
+      w27Sh.updatedAt = skewedTs27;
+      Solari.Store.setShiftAuxState(w27Emp.id, 'lunch-60-paid', 'topbar-menu');
+      var monoLunchOk27 = Boolean(w27Sh.updatedAt > skewedTs27);
+      w27Sh.updatedAt = w27Sh.updatedAt + 60000;
+      var skewedBeforeEnd27 = w27Sh.updatedAt;
+      Solari.Store.setShiftAuxState(w27Emp.id, 'Training', 'topbar-menu');
+      var monoReturnOk27 = Boolean(
+        w27Sh.updatedAt > skewedBeforeEnd27 &&
+        w27Sh.loginStatus === 'Training' &&
+        (w27Sh.breaks || []).every(function (b) { return Boolean(b.endMs); })
+      );
+      var dirtyKey27 = (global.SOLARI_STORAGE_KEY || 'solari_workforce_state_v1') + ':dirty_shifts';
+      var persistedRaw27 = global.localStorage ? global.localStorage.getItem(dirtyKey27) : '';
+      var persistedMap27 = persistedRaw27 ? JSON.parse(persistedRaw27) : {};
+      var pendingTrue27 = Boolean(Solari.Store.hasPendingCloudMutations() && Number(persistedMap27[w27Sh.id]) === w27Sh.updatedAt);
+      Solari.Store.clockOut(w27Emp.id);
+      Solari.Store.deleteShift(w27Sh.id);
+      var tokenApiOk27 = Boolean(Solari.Auth && typeof Solari.Auth.getSessionToken === 'function' && Solari.Auth.getSessionToken({ forceRefresh: true }) && typeof Solari.Auth.getSessionToken({ forceRefresh: true }).then === 'function');
+      Solari.Store.replaceState(Solari.Store.getState());
+      var clearedAfterReplace27 = Boolean(!Solari.Store.hasPendingCloudMutations() && (!global.localStorage || !global.localStorage.getItem(dirtyKey27)));
+
+      check('Wave 27 QA (Monotonic Status Timestamps Under Clock Skew, Persisted Dirty Shifts & Pending Mutation Sync State) passes',
+        Boolean(monoLunchOk27 && monoReturnOk27 && pendingTrue27 && tokenApiOk27 && clearedAfterReplace27),
+        'monoLunch=' + monoLunchOk27 + ',monoReturn=' + monoReturnOk27 + ',pending=' + pendingTrue27 + ',tokenApi=' + tokenApiOk27 + ',cleared=' + clearedAfterReplace27);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

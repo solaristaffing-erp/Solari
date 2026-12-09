@@ -23,12 +23,13 @@
     return raw === 'cloudflare' ? 'cloudflare' : 'clerk';
   }
 
-  function getSessionToken() {
+  function getSessionToken(options) {
     if (getAuthProvider() === 'cloudflare') {
       return Promise.resolve(cfCurrentUser ? 'cf-access-cookie' : null);
     }
     if (clerkInstance && clerkInstance.session && typeof clerkInstance.session.getToken === 'function') {
-      return clerkInstance.session.getToken();
+      var opts = (options && options.forceRefresh) ? { skipCache: true } : undefined;
+      return opts ? clerkInstance.session.getToken(opts) : clerkInstance.session.getToken();
     }
     return Promise.resolve(null);
   }
