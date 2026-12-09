@@ -5,6 +5,7 @@
   var STORAGE_KEY = global.SOLARI_STORAGE_KEY || 'solari_workforce_state_v1';
 
   var DIRTY_SHIFTS_STORAGE_KEY = STORAGE_KEY + ':dirty_shifts';
+  var DEFAULT_PLATFORM_TZ = 'America/Los_Angeles';
   var state = null;
   var listeners = [];
   var actionListeners = [];
@@ -343,6 +344,9 @@
         }
       };
     }
+    if (!parsed.selectedTimezone) {
+      parsed.selectedTimezone = DEFAULT_PLATFORM_TZ;
+    }
     if (!parsed.integrations || typeof parsed.integrations !== 'object' || Array.isArray(parsed.integrations)) {
       parsed.integrations = {};
     }
@@ -365,14 +369,20 @@
         if (!rawRecips.some(function (x) { return x.toLowerCase() === em; })) rawRecips.push(em);
       });
     }
+    var tzVer = Number(rawEod.tzVersion || 0);
+    var resolvedEodTz = String(rawEod.timezone || DEFAULT_PLATFORM_TZ).trim() || DEFAULT_PLATFORM_TZ;
+    if (tzVer < 2 && (resolvedEodTz === 'America/New_York' || resolvedEodTz === 'Asia/Manila')) {
+      resolvedEodTz = DEFAULT_PLATFORM_TZ;
+    }
     parsed.integrations.eodReportConfig = {
       enabled: rawEod.enabled !== false,
       senderEmail: String(rawEod.senderEmail || 'jp@solaristaffing.com').trim() || 'jp@solaristaffing.com',
       recipients: rawRecips.length ? rawRecips : defaultEodRecips.slice(),
       recipientsVersion: Math.max(2, recipsVer || 2),
+      tzVersion: 2,
       agentMatch: String(rawEod.agentMatch || 'Jeneza').trim() || 'Jeneza',
       sendHour: rawEod.sendHour !== undefined ? Number(rawEod.sendHour) : 17,
-      timezone: String(rawEod.timezone || 'America/New_York').trim() || 'America/New_York',
+      timezone: resolvedEodTz,
       sendOnClockOut: rawEod.sendOnClockOut !== false,
       eodEmailWebhookUrl: rawEodHookNorm,
       useContractBridge: false,
@@ -1318,11 +1328,27 @@
         String(outEmp.name || '').toLowerCase().indexOf(agentMatchLow) !== -1 &&
         Solari.Views && Solari.Views.Reporting && typeof Solari.Views.Reporting.buildEodReport === 'function'
       ) {
-        var eodTz = eodCfg.timezone || sOut.selectedTimezone || 'America/New_York';
-        var todayDkEod = Solari.Time.getDateKeyInZone(now, eodTz);
-        if (eodCfg.lastSentDateKey !== todayDkEod) {
-          var builtEod = Solari.Views.Reporting.buildEodReport(getState(), { dateKey: todayDkEod, timezone: eodTz });
-          sendEodReportEmail(Object.assign({}, builtEod, { autoTriggered: true, trigger: 'clock-out' })).catch(function () {});
+        var eodTz = eodCfg.timezone || DEFAULT_PLATFORM_TZ;
+        var shiftDkEod = Solari.Time.getDateKeyInZone(shift.clockInMs || now, eodTz);
+        if (eodCfg.lastSentDateKey !== shiftDkEod) {
+          var prevSentDkEod = eodCfg.lastSentDateKey || '';
+          eodCfg.lastSentDateKey = shiftDkEod;
+          var builtEod = Solari.Views.Reporting.buildEodReport(getState(), { dateKey: shiftDkEod, timezone: eodTz });
+          sendEodReportEmail(Object.assign({}, builtEod, { autoTriggered: true, trigger: 'clock-out' })).then(function (eodRes) {
+            if (!eodRes || !eodRes.emailSent) {
+              var stNow = getState();
+              var curCfg = stNow.integrations && stNow.integrations.eodReportConfig;
+              if (curCfg && curCfg.lastSentDateKey === shiftDkEod) {
+                curCfg.lastSentDateKey = prevSentDkEod;
+              }
+            }
+          }).catch(function () {
+            var stErr = getState();
+            var curCfgErr = stErr.integrations && stErr.integrations.eodReportConfig;
+            if (curCfgErr && curCfgErr.lastSentDateKey === shiftDkEod) {
+              curCfgErr.lastSentDateKey = prevSentDkEod;
+            }
+          });
         }
       }
     } catch (eodErr) {}
@@ -4304,9 +4330,10 @@
       senderEmail: 'jp@solaristaffing.com',
       recipients: ['jp@solaristaffing.com', 'jgallego@ipermitusa.com', 'jjacoby@ipermitusa.com', 'kjacoby@ipermitusa.com'],
       recipientsVersion: 2,
+      tzVersion: 2,
       agentMatch: 'Jeneza',
       sendHour: 17,
-      timezone: 'America/New_York',
+      timezone: DEFAULT_PLATFORM_TZ,
       sendOnClockOut: true,
       eodEmailWebhookUrl: '',
       useContractBridge: false,
@@ -4338,9 +4365,10 @@
       senderEmail: nextSender,
       recipients: nextRecips,
       recipientsVersion: 2,
+      tzVersion: 2,
       agentMatch: p.agentMatch !== undefined ? (String(p.agentMatch || 'Jeneza').trim() || 'Jeneza') : prev.agentMatch,
       sendHour: p.sendHour !== undefined ? Math.max(0, Math.min(23, Number(p.sendHour) || 0)) : prev.sendHour,
-      timezone: p.timezone !== undefined ? (String(p.timezone || 'America/New_York').trim() || 'America/New_York') : prev.timezone,
+      timezone: p.timezone !== undefined ? (String(p.timezone || DEFAULT_PLATFORM_TZ).trim() || DEFAULT_PLATFORM_TZ) : (prev.timezone || DEFAULT_PLATFORM_TZ),
       sendOnClockOut: p.sendOnClockOut !== undefined ? Boolean(p.sendOnClockOut) : prev.sendOnClockOut,
       eodEmailWebhookUrl: requestedHook,
       useContractBridge: false,
@@ -4363,7 +4391,7 @@
       recipients: cfg.recipients,
       webhookUrl: dedicatedHook,
       useContractBridge: false,
-      dateKey: (payload && payload.dateKey) || Solari.Time.getDateKeyInZone(nowMs(), cfg.timezone || 'America/New_York')
+      dateKey: (payload && payload.dateKey) || Solari.Time.getDateKeyInZone(nowMs(), cfg.timezone || DEFAULT_PLATFORM_TZ)
     }, payload || {});
     if (!isCloudSyncEnabled() && !global.SOLARI_API_BASE_URL) {
       return Promise.resolve({
@@ -4376,16 +4404,19 @@
     return callBackendApi('/api/reporting/send-eod-email', 'POST', body).then(function (res) {
       if (res && res.ok) {
         s.eodEmailLogs = s.eodEmailLogs || [];
-        s.eodEmailLogs.unshift({
-          id: uid('eod'),
-          dateKey: body.dateKey,
-          recipients: res.recipients || body.recipients,
-          subject: body.subject || 'iPermit EOD Report',
-          provider: res.provider || 'worker',
-          emailSent: Boolean(res.emailSent),
-          trigger: body.trigger || 'manual',
-          sentAt: nowMs()
-        });
+        var logId = (res && res.logId) || uid('eod');
+        if (!s.eodEmailLogs.some(function (l) { return l && l.id === logId; })) {
+          s.eodEmailLogs.unshift({
+            id: logId,
+            dateKey: body.dateKey,
+            recipients: res.recipients || body.recipients,
+            subject: body.subject || 'iPermit EOD Report',
+            provider: res.provider || 'worker',
+            emailSent: Boolean(res.emailSent),
+            trigger: body.trigger || 'manual',
+            sentAt: nowMs()
+          });
+        }
         s.eodEmailLogs = s.eodEmailLogs.slice(0, 50);
         if (res.emailSent && s.integrations && s.integrations.eodReportConfig) {
           s.integrations.eodReportConfig.lastSentDateKey = body.dateKey;

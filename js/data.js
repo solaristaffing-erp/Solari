@@ -400,7 +400,7 @@
   }
 
   function createCleanState() {
-    var defaultTz = 'Asia/Manila';
+    var defaultTz = 'America/Los_Angeles';
     return {
       version: 3,
       activeEmployeeId: 'emp-admin',
@@ -559,7 +559,7 @@
     if (!options || !options.withDemo) {
       return createCleanState();
     }
-    var defaultTz = 'Asia/Manila';
+    var defaultTz = 'America/Los_Angeles';
 
     var employees = [
       {
@@ -1744,12 +1744,23 @@
       id: 'ann-rel-v16',
       releaseId: 'rel-v16-live-status-sync-retry',
       dateKey: '2026-12-09',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v16 — Automatic Live Status & Break Cloud Sync Recovery',
       body: 'Live Status & Break Sync Reliability:\n• Added automatic Clerk session token refresh (`skipCache: true`) and retry on HTTP 401 responses so long shifts or idle breaks never drop status updates.\n• Added exponential-backoff retry and `localStorage` persistence for pending dirty shifts so failed Live Status / Break updates automatically recover on poll, window focus, reconnect, or page reload.\n• Enforced strictly monotonic shift timestamps (`updatedAt`) to prevent local clock skew from masking or dropping recent status updates.',
       author: 'Solari ERP Team · Release Notes',
       createdAt: Date.UTC(2026, 11, 9, 19, 30, 0)
+    },
+    {
+      id: 'ann-rel-v17',
+      releaseId: 'rel-v17-eod-clockout-pacific-business-summary',
+      dateKey: '2026-12-09',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v17 — EOD Clock-Out-Only Trigger, Pacific Time Default & Clickable Business Invoice Summaries',
+      body: 'Invoicing EOD, Timezone & Business Summary Upgrades:\n• EOD auto-generation now triggers strictly when Jeneza clocks out (removed hourly cron auto-send on clock-in and eliminated duplicate dispatch log entries).\n• Standardized platform default timezone and EOD report bucketing/timestamps to Pacific Time (`America/Los_Angeles`), preventing PH time (`Asia/Manila`) leakage onto EOD reports.\n• Added interactive clickable Business Names Invoice Summary sections in both Operations Hub Invoice Ledger and Client Reporting (plus a dedicated Businesses tab & drill-down modal summarizing all invoices filed per business).',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 9, 21, 30, 0)
     }
   ];
 
