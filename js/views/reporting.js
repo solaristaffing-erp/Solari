@@ -1321,8 +1321,8 @@
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#047857;">' + wd.invoiced + '</td>' +
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#b91c1c;">' + wd.onHold + '</td>' +
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#b45309;">' + wd.flagged + '</td>' +
-        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;color:#0f172a;"><strong style="font-size:13px;color:#1e3a8a;">' + (wd.avgPerHr ? (wd.avgPerHr + ' / hr') : '—') + '</strong>' + (wd.avgAhtSec ? ('<div style="font-size:10px;color:#64748b;">AHT: ' + wd.avgAhtSec + 's</div>') : '') + '</td>' +
-        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;color:#475569;font-size:11px;">' + (wd.avgAhtSec ? (wd.avgAhtSec + 's') : '—') + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;color:#0f172a;white-space:nowrap;"><strong style="font-size:13px;color:#1e3a8a;">' + (wd.avgPerHr ? (wd.avgPerHr + ' / hr') : '—') + '</strong></td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;color:#475569;font-size:11px;white-space:nowrap;">' + (wd.avgAhtSec ? (wd.avgAhtSec + 's') : '—') + '</td>' +
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;white-space:nowrap;">' +
           '<a href="' + esc(wd.seeTotalDayUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:4px 9px;border-radius:6px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-weight:700;font-size:11px;text-decoration:none;">See Total Itemized ↗</a>' +
         '</td>' +
@@ -1334,8 +1334,8 @@
       '<td style="padding:8px 10px;">' + weekTotals.invoiced + '</td>' +
       '<td style="padding:8px 10px;">' + weekTotals.onHold + '</td>' +
       '<td style="padding:8px 10px;">' + weekTotals.flagged + '</td>' +
-      '<td style="padding:8px 10px;"><strong>' + (weekAvgPerHr ? (weekAvgPerHr + ' / hr') : '—') + '</strong>' + (weekAvgAht ? ('<div style="font-size:10px;font-weight:600;color:#475569;">AHT: ' + weekAvgAht + 's</div>') : '') + '</td>' +
-      '<td style="padding:8px 10px;font-size:11px;">' + (weekAvgAht ? (weekAvgAht + 's') : '—') + '</td>' +
+      '<td style="padding:8px 10px;white-space:nowrap;"><strong>' + (weekAvgPerHr ? (weekAvgPerHr + ' / hr') : '—') + '</strong></td>' +
+      '<td style="padding:8px 10px;font-size:11px;white-space:nowrap;">' + (weekAvgAht ? (weekAvgAht + 's') : '—') + '</td>' +
       '<td style="padding:8px 10px;white-space:nowrap;"><a href="' + esc(seeTotalUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:5px 10px;border-radius:6px;background:#1e3a8a;color:#ffffff;font-weight:700;font-size:11px;text-decoration:none;white-space:nowrap;">See Total Daily Itemized Invoices ↗</a></td>' +
     '</tr>';
 

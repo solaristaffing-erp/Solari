@@ -6463,7 +6463,10 @@
       '<div style="display:flex; flex-direction:column; gap:12px;">' +
         statusBanner +
         '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
-          '<div style="font-size:12px;"><strong>Sender:</strong> ' + escE(cfg.senderEmail || 'jp@solaristaffing.com') + ' &nbsp;·&nbsp; <strong>Recipients:</strong> ' + escE(eod.recipients.join(', ')) + '</div>' +
+          '<div style="display:flex; flex-direction:column; gap:4px; font-size:12px;">' +
+            '<div><strong>Subject:</strong> <span data-eod-subject="1">' + escE(eod.subject) + '</span></div>' +
+            '<div><strong>Sender:</strong> ' + escE(cfg.senderEmail || 'jp@solaristaffing.com') + ' &nbsp;·&nbsp; <strong>Recipients:</strong> ' + escE(eod.recipients.join(', ')) + '</div>' +
+          '</div>' +
           '<div style="display:flex; gap:6px; align-items:center;">' +
             '<button type="button" class="btn btn-secondary btn-xs" id="eod-expand-preview">⤢ Expand Details</button>' +
             '<button type="button" class="btn btn-secondary btn-xs" id="eod-toggle-preview-mode">View Plain Text</button>' +

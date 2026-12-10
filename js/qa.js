@@ -2747,6 +2747,8 @@
       var repOvHtml30 = document.getElementById('main-content').innerHTML;
       if (inv30 && inv30.ok) Solari.Store.deleteInvoicingRecord(inv30.record.id);
 
+      var weeklyIdx30 = eod30 && eod30.htmlBody ? eod30.htmlBody.indexOf('Itemized Running Weekly Summary') : -1;
+      var weeklyPart30 = weeklyIdx30 !== -1 ? eod30.htmlBody.slice(weeklyIdx30) : '';
       var reportingOk30 = Boolean(
         bizSum30 && bizSum30.company === 'FAST SUMMARY CORP' && bizSum30.total >= 1 && bizElapsed30 < 500 &&
         eod30 && eod30.subject === ('iPermit Invoice - End of Day Report - ' + eod30.dateKey) &&
@@ -2755,6 +2757,10 @@
         eod30.htmlBody.indexOf('AVG INVOICES / HR') !== -1 &&
         eod30.htmlBody.indexOf('Avg Inv / Hr') !== -1 &&
         eod30.htmlBody.indexOf('AHT:') !== -1 &&
+        weeklyIdx30 !== -1 &&
+        weeklyPart30.indexOf('Avg Inv / Hr') !== -1 &&
+        weeklyPart30.indexOf('>AHT<') !== -1 &&
+        weeklyPart30.indexOf('AHT:') === -1 &&
         repOvHtml30.indexOf('AVG INVOICES PROCESSED / HR') !== -1 &&
         repOvHtml30.indexOf('Avg Inv / Hr (AHT)') !== -1
       );
