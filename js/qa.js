@@ -2635,6 +2635,43 @@
       check('Wave 28 QA (Pacific Time Default, EOD Pacific Isolation & Clickable Business Invoice Summaries in Ledger + Reporting) passes',
         Boolean(cleanTzOk28 && eodTzOk28 && ptBucketingOk28 && wsLedgerOk28 && bizViewsOk28),
         'cleanTz=' + cleanTzOk28 + ',eodTz=' + eodTzOk28 + ',ptBucket=' + ptBucketingOk28 + ',wsLedger=' + wsLedgerOk28 + ',bizViews=' + bizViewsOk28);
+
+      // Wave 29 QA: Separate Sign-In/Sign-Up mount nodes & pre-sync 403 guard
+      var signInMountEl29 = document.getElementById('clerk-signin-mount');
+      var signUpMountEl29 = document.getElementById('clerk-signup-mount');
+      var mountsOk29 = Boolean(signInMountEl29 && signUpMountEl29 && signInMountEl29 !== signUpMountEl29);
+
+      var syncGateOk29 = false;
+      if (Solari.Store && typeof Solari.Store.configureCloudSync === 'function' &&
+          typeof Solari.Store.isCloudUserSynced === 'function' &&
+          typeof Solari.Store.resetCloudSyncSession === 'function') {
+        Solari.Store.configureCloudSync({
+          getToken: function () { return Promise.resolve('qa-tok'); },
+          profile: { email: 'qa-new@solaristaffing.com' },
+          deferRealtime: true
+        });
+        var deferredBeforeSync = !Solari.Store.isCloudUserSynced();
+        var prevReqAuth29 = global.SOLARI_REQUIRE_AUTH;
+        global.SOLARI_REQUIRE_AUTH = true;
+        var rtAllowedPreSync = Solari.ChatRealtime && Solari.ChatRealtime.isRealtimeAllowed
+          ? Solari.ChatRealtime.isRealtimeAllowed()
+          : true;
+        var prevClerkCfg29 = global.SOLARI_CLERK_CONFIG;
+        var prevApiBase29 = global.SOLARI_API_BASE_URL;
+        global.SOLARI_API_BASE_URL = '';
+        global.SOLARI_CLERK_CONFIG = { apiBaseUrl: 'https://api.solaristaffing.net/' };
+        var apiBaseOk29 = Solari.ChatRealtime && Solari.ChatRealtime.getApiBase &&
+          Solari.ChatRealtime.getApiBase() === 'https://api.solaristaffing.net';
+        global.SOLARI_API_BASE_URL = prevApiBase29;
+        global.SOLARI_CLERK_CONFIG = prevClerkCfg29;
+        global.SOLARI_REQUIRE_AUTH = prevReqAuth29;
+        Solari.Store.resetCloudSyncSession();
+        syncGateOk29 = Boolean(deferredBeforeSync && !rtAllowedPreSync && apiBaseOk29 && !Solari.Store.isCloudUserSynced());
+      }
+
+      check('Wave 29 QA (Separate Clerk Sign-Up Mount & Pre-Sync ChatRealtime 403 Guard) passes',
+        Boolean(mountsOk29 && syncGateOk29),
+        'mounts=' + mountsOk29 + ',syncGate=' + syncGateOk29);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

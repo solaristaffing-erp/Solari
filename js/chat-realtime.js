@@ -23,6 +23,9 @@
 
   function getApiBase() {
     if (global.SOLARI_API_BASE_URL) return String(global.SOLARI_API_BASE_URL).replace(/\/+$/, '');
+    if (global.SOLARI_CLERK_CONFIG && global.SOLARI_CLERK_CONFIG.apiBaseUrl) {
+      return String(global.SOLARI_CLERK_CONFIG.apiBaseUrl).replace(/\/+$/, '');
+    }
     if (global.location && /^https?:/.test(global.location.protocol) && global.location.hostname === 'qa.solaristaffing.net') {
       return global.location.origin;
     }
@@ -31,6 +34,9 @@
 
   function isRealtimeAllowed() {
     if (Solari.Store && typeof Solari.Store.isRocketChatActive === 'function' && Solari.Store.isRocketChatActive()) {
+      return false;
+    }
+    if (global.SOLARI_REQUIRE_AUTH === true && Solari.Store && typeof Solari.Store.isCloudUserSynced === 'function' && !Solari.Store.isCloudUserSynced()) {
       return false;
     }
     return Boolean(getApiBase() && global.WebSocket && global.SOLARI_REQUIRE_AUTH);
@@ -380,6 +386,8 @@
   Solari.ChatRealtime = {
     connect: connect,
     disconnect: disconnect,
+    isRealtimeAllowed: isRealtimeAllowed,
+    getApiBase: getApiBase,
     isConnected: function () { return rtState.status === 'connected'; },
     getStatus: function () { return rtState.status; },
     isOnlineUser: function (empId) { return Boolean(rtState.onlineUserIds[empId]); },

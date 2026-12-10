@@ -1766,12 +1766,23 @@
       id: 'ann-rel-v18',
       releaseId: 'rel-v18-sw-offline-503-fix',
       dateKey: '2026-12-09',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v18 — Service Worker 503 (Offline) Resource Loading Fix',
       body: 'Service Worker & Static Asset Reliability:\n• Hardened `sw.js` with `only-if-cached` guard, `/cdn-cgi/` bypass, single automatic retry, and `{ ignoreSearch: true }` cache matching for `?v=` versioned static assets.\n• Removed synthetic `503 (Offline)` subresource responses and mapped `/favicon.ico` on the Worker edge to `/assets/favicon.png`.',
       author: 'Solari ERP Team · Release Notes',
       createdAt: Date.UTC(2026, 11, 9, 22, 20, 0)
+    },
+    {
+      id: 'ann-rel-v19',
+      releaseId: 'rel-v19-auth-signup-sync-fix',
+      dateKey: '2026-12-10',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v19 — Activate / Sign Up Tab Fix & Pre-Sync 403 Prevention',
+      body: 'Onboarding, Clerk Sign-Up & Cloud Sync Reliability:\n• Fixed `@clerk/ui` DOM crash (`NotFoundError: removeChild`) when switching to the Activate / Sign Up tab by using dedicated Sign-In and Sign-Up containers without synchronous node clearing.\n• Prevented pre-sync `HTTP 403 (Caller not synced in directory)` errors on `/api/chat/ws` and `/api/state` by deferring WebSocket connection and state polling until `/api/sync-user` persists the new user\'s `clerkUserId`.\n• Updated `ChatRealtime` to honor `SOLARI_CLERK_CONFIG.apiBaseUrl` (`api.solaristaffing.net`) automatically.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 10, 17, 0, 0)
     }
   ];
 

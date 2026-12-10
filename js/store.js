@@ -18,6 +18,8 @@
   var cloudPushInFlight = false;
   var cloudPushQueued = false;
   var cloudFetchInFlight = false;
+  var cloudUserSynced = false;
+  var cloudUserSyncInFlight = false;
   var suppressCloudPush = false;
   var pendingDeletedEmployeeIds = [];
   var pendingDeletedShiftIds = [];
@@ -5770,6 +5772,20 @@
     }
   }
 
+  function isCloudUserSynced() {
+    return Boolean(cloudUserSynced);
+  }
+
+  function resetCloudSyncSession() {
+    cloudUserSynced = false;
+    cloudUserSyncInFlight = false;
+    cloudTokenProvider = null;
+    cloudProfile = null;
+    if (Solari.ChatRealtime && typeof Solari.ChatRealtime.disconnect === 'function') {
+      Solari.ChatRealtime.disconnect();
+    }
+  }
+
   function configureCloudSync(options) {
     var opts = options || {};
     if (typeof opts.getToken === 'function') {
@@ -5778,7 +5794,11 @@
     if (opts.profile) {
       cloudProfile = opts.profile;
     }
-    if (isCloudSyncEnabled() && Solari.ChatRealtime && Solari.ChatRealtime.connect) {
+    if (opts.deferRealtime) {
+      cloudUserSynced = false;
+      return;
+    }
+    if (cloudUserSynced && isCloudSyncEnabled() && Solari.ChatRealtime && Solari.ChatRealtime.connect) {
       Solari.ChatRealtime.connect();
     }
   }
@@ -6337,6 +6357,9 @@
 
   function pushStateToCloud() {
     if (!isCloudSyncEnabled()) return Promise.resolve({ skipped: true });
+    if (global.SOLARI_REQUIRE_AUTH === true && !cloudUserSynced) {
+      return Promise.resolve({ skipped: 'awaiting-user-sync' });
+    }
     if (cloudPushTimer) {
       global.clearTimeout(cloudPushTimer);
       cloudPushTimer = null;
@@ -6456,6 +6479,12 @@
 
   function fetchCloudState(options) {
     if (!isCloudSyncEnabled()) return Promise.resolve({ skipped: true });
+    if (global.SOLARI_REQUIRE_AUTH === true && !cloudUserSynced) {
+      if (cloudProfile && !cloudUserSyncInFlight) {
+        return syncUserWithCloud(cloudProfile);
+      }
+      return Promise.resolve({ skipped: 'awaiting-user-sync' });
+    }
     if (cloudPushInFlight || cloudPushTimer || cloudFetchInFlight) {
       return Promise.resolve({ skipped: 'sync-busy' });
     }
@@ -6489,6 +6518,8 @@
     if (!isCloudSyncEnabled()) {
       return Promise.resolve(syncAuthenticatedUser(profile));
     }
+    cloudUserSynced = false;
+    cloudUserSyncInFlight = true;
     var preSyncLocal = getState();
     return cloudFetchJson('/api/sync-user', 'POST', {
       email: profile.email || '',
@@ -6566,11 +6597,17 @@
       }
 
       applyRemoteState(serverState, { syncedEmployee: syncedEmp, forceRender: true });
-      if (pushedLocalCarryover) {
+      cloudUserSynced = true;
+      cloudUserSyncInFlight = false;
+      if (pushedLocalCarryover || hasPendingCloudMutations()) {
         pushStateToCloud();
+      }
+      if (isCloudSyncEnabled() && Solari.ChatRealtime && Solari.ChatRealtime.connect) {
+        Solari.ChatRealtime.connect();
       }
       return getActiveEmployee();
     }).catch(function () {
+      cloudUserSyncInFlight = false;
       return syncAuthenticatedUser(profile);
     });
   }
@@ -6910,6 +6947,8 @@
     callBackendApi: callBackendApi,
     syncAuthenticatedUser: syncAuthenticatedUser,
     configureCloudSync: configureCloudSync,
+    isCloudUserSynced: isCloudUserSynced,
+    resetCloudSyncSession: resetCloudSyncSession,
     applyRemoteState: applyRemoteState,
     fetchCloudState: fetchCloudState,
     pushStateToCloud: pushStateToCloud,
