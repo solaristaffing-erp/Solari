@@ -8,6 +8,7 @@
   var scriptLoadPromise = null;
   var userButtonMounted = false;
   var signInMounted = false;
+  var signUpMounted = false;
   var authMode = (global.location && global.location.search && global.location.search.indexOf('__clerk_ticket=') !== -1)
     ? 'signup'
     : 'signin';
@@ -127,9 +128,13 @@
     clerkInstance = null;
     scriptLoadPromise = null;
     signInMounted = false;
+    signUpMounted = false;
     userButtonMounted = false;
     lastSyncedClerkUserId = null;
     listenerBound = false;
+    if (Solari.Store && typeof Solari.Store.resetCloudSyncSession === 'function') {
+      Solari.Store.resetCloudSyncSession();
+    }
     var existingScript = document.getElementById('clerk-browser-sdk');
     if (existingScript && existingScript.parentNode) {
       existingScript.parentNode.removeChild(existingScript);
@@ -213,10 +218,12 @@
       return;
     }
 
+    var isInitialOrSwitchedUser = lastSyncedClerkUserId !== profile.clerkUserId;
     if (Solari.Store && typeof Solari.Store.configureCloudSync === 'function') {
       Solari.Store.configureCloudSync({
         getToken: getSessionToken,
-        profile: profile
+        profile: profile,
+        deferRealtime: isInitialOrSwitchedUser
       });
     }
 
@@ -267,19 +274,31 @@
     if (signInTab) signInTab.classList.toggle('active', authMode === 'signin');
     if (signUpTab) signUpTab.classList.toggle('active', authMode === 'signup');
 
-    var mountEl = document.getElementById('clerk-signin-mount');
-    if (!mountEl || !clerkInstance) return;
-    try { if (typeof clerkInstance.unmountSignIn === 'function') clerkInstance.unmountSignIn(mountEl); } catch (e) {}
-    try { if (typeof clerkInstance.unmountSignUp === 'function') clerkInstance.unmountSignUp(mountEl); } catch (e) {}
-    mountEl.innerHTML = '';
+    var signInEl = document.getElementById('clerk-signin-mount');
+    if (!signInEl || !clerkInstance) return;
+    var signUpEl = document.getElementById('clerk-signup-mount');
+    if (!signUpEl && signInEl.parentNode) {
+      signUpEl = document.createElement('div');
+      signUpEl.id = 'clerk-signup-mount';
+      signUpEl.hidden = true;
+      signInEl.parentNode.insertBefore(signUpEl, signInEl.nextSibling);
+    }
+
+    signInEl.hidden = authMode !== 'signin';
+    if (signUpEl) signUpEl.hidden = authMode !== 'signup';
 
     var redirectUrl = global.location.href.split('#')[0];
-    if (authMode === 'signup' && typeof clerkInstance.mountSignUp === 'function') {
-      clerkInstance.mountSignUp(mountEl, { fallbackRedirectUrl: redirectUrl });
+    if (authMode === 'signup' && signUpEl && typeof clerkInstance.mountSignUp === 'function') {
+      if (!signUpMounted) {
+        clerkInstance.mountSignUp(signUpEl, { fallbackRedirectUrl: redirectUrl });
+        signUpMounted = true;
+      }
     } else if (typeof clerkInstance.mountSignIn === 'function') {
-      clerkInstance.mountSignIn(mountEl, { fallbackRedirectUrl: redirectUrl });
+      if (!signInMounted) {
+        clerkInstance.mountSignIn(signInEl, { fallbackRedirectUrl: redirectUrl });
+        signInMounted = true;
+      }
     }
-    signInMounted = true;
   }
 
   function handleSignedOutState(keySource) {
@@ -299,6 +318,9 @@
     userInitiatedSignOut = false;
     lastSyncedClerkUserId = null;
     stopCloudSyncPolling();
+    if (Solari.Store && typeof Solari.Store.resetCloudSyncSession === 'function') {
+      Solari.Store.resetCloudSyncSession();
+    }
     if (Solari.UI && typeof Solari.UI.closeModal === 'function') {
       Solari.UI.closeModal();
     }
@@ -316,7 +338,8 @@
     var resetKeyBtn = document.getElementById('btn-auth-reset-key');
     if (resetKeyBtn) resetKeyBtn.hidden = keySource !== 'storage';
 
-    if (!signInMounted) {
+    var needsMount = authMode === 'signup' ? !signUpMounted : !signInMounted;
+    if (needsMount) {
       mountClerkAuthView(authMode);
     }
   }
