@@ -1755,12 +1755,23 @@
       id: 'ann-rel-v17',
       releaseId: 'rel-v17-eod-clockout-pacific-business-summary',
       dateKey: '2026-12-09',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v17 — EOD Clock-Out-Only Trigger, Pacific Time Default & Clickable Business Invoice Summaries',
       body: 'Invoicing EOD, Timezone & Business Summary Upgrades:\n• EOD auto-generation now triggers strictly when Jeneza clocks out (removed hourly cron auto-send on clock-in and eliminated duplicate dispatch log entries).\n• Standardized platform default timezone and EOD report bucketing/timestamps to Pacific Time (`America/Los_Angeles`), preventing PH time (`Asia/Manila`) leakage onto EOD reports.\n• Added interactive clickable Business Names Invoice Summary sections in both Operations Hub Invoice Ledger and Client Reporting (plus a dedicated Businesses tab & drill-down modal summarizing all invoices filed per business).',
       author: 'Solari ERP Team · Release Notes',
       createdAt: Date.UTC(2026, 11, 9, 21, 30, 0)
+    },
+    {
+      id: 'ann-rel-v18',
+      releaseId: 'rel-v18-sw-offline-503-fix',
+      dateKey: '2026-12-09',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v18 — Service Worker 503 (Offline) Resource Loading Fix',
+      body: 'Service Worker & Static Asset Reliability:\n• Hardened `sw.js` with `only-if-cached` guard, `/cdn-cgi/` bypass, single automatic retry, and `{ ignoreSearch: true }` cache matching for `?v=` versioned static assets.\n• Removed synthetic `503 (Offline)` subresource responses and mapped `/favicon.ico` on the Worker edge to `/assets/favicon.png`.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 9, 22, 20, 0)
     }
   ];
 

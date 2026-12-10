@@ -1,20 +1,56 @@
-/* Solari Team Chat Service Worker (PWA Offline Shell + Fast Updates) */
-var CACHE_NAME = 'solari-chat-pwa-v19';
+/* Solari ERP & Team Chat Service Worker (PWA Offline Shell + Fast Updates) */
+var CACHE_NAME = 'solari-chat-pwa-v20';
 var SHELL_ASSETS = [
+  '/',
   '/chat',
   '/styles.css',
   '/js/data.js',
+  '/js/data/invoicing-seed.js',
+  '/js/data/fi02-data.js',
   '/js/time.js',
   '/js/store.js',
+  '/js/chat-realtime.js',
+  '/js/xlsx.js',
   '/js/auth-config.js',
   '/js/auth.js',
+  '/js/views/home.js',
+  '/js/views/wfm.js',
+  '/js/views/approvals.js',
   '/js/views/employees.js',
+  '/js/views/clients.js',
+  '/js/views/admin.js',
+  '/js/views/workspace.js',
+  '/js/views/fi-simulator-engine.js',
+  '/js/views/fi-simulator.js',
   '/js/views/client-tools.js',
+  '/js/views/reporting.js',
   '/js/ui.js',
   '/js/app.js',
+  '/assets/favicon.png',
+  '/assets/solari-logo.png',
   '/assets/chat-icon-192.png',
   '/assets/chat-icon-512.png'
 ];
+
+function isCacheableStaticPath(pathname) {
+  return pathname === '/' ||
+    pathname === '/chat' ||
+    pathname === '/styles.css' ||
+    pathname.indexOf('/js/') === 0 ||
+    pathname.indexOf('/assets/') === 0 ||
+    pathname.indexOf('/chat-manifest-') === 0;
+}
+
+function storeInCache(req, url, networkRes) {
+  if (!networkRes || networkRes.status !== 200 || networkRes.type !== 'basic') return;
+  var copy = networkRes.clone();
+  caches.open(CACHE_NAME).then(function (cache) {
+    cache.put(req, copy).catch(function () {});
+    if (url.search && (url.pathname.indexOf('/js/') === 0 || url.pathname === '/styles.css')) {
+      cache.put(url.pathname, networkRes.clone()).catch(function () {});
+    }
+  }).catch(function () {});
+}
 
 self.addEventListener('install', function (event) {
   self.skipWaiting();
@@ -42,25 +78,54 @@ self.addEventListener('activate', function (event) {
 self.addEventListener('fetch', function (event) {
   var req = event.request;
   if (!req || req.method !== 'GET') return;
-  var url = new URL(req.url);
+  if (req.cache === 'only-if-cached' && req.mode !== 'same-origin') return;
+  var url;
+  try {
+    url = new URL(req.url);
+  } catch (e) {
+    return;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.indexOf('/api/') === 0) return;
+  if (
+    url.pathname.indexOf('/api/') === 0 ||
+    url.pathname.indexOf('/cdn-cgi/') === 0 ||
+    url.pathname === '/sw.js' ||
+    url.pathname === '/releases.json'
+  ) {
+    return;
+  }
+  if (req.mode !== 'navigate' && !isCacheableStaticPath(url.pathname)) {
+    return;
+  }
 
-  // Network-first so pushed updates go live immediately; fallback to cache if offline
+  // Network-first with single clean retry and cache fallback; never emit synthetic 503 Offline
   event.respondWith(
     fetch(req).then(function (networkRes) {
-      if (networkRes && networkRes.status === 200 && networkRes.type === 'basic') {
-        var copy = networkRes.clone();
-        caches.open(CACHE_NAME).then(function (cache) {
-          cache.put(req, copy).catch(function () {});
-        });
-      }
+      storeInCache(req, url, networkRes);
       return networkRes;
-    }).catch(function () {
-      return caches.match(req).then(function (cached) {
-        if (cached) return cached;
-        if (req.mode === 'navigate') return caches.match('/chat');
-        return new Response('Offline', { status: 503, statusText: 'Offline' });
+    }).catch(function (err) {
+      if (err && err.name === 'AbortError') {
+        throw err;
+      }
+      return fetch(req.url, { cache: 'no-store', credentials: 'same-origin' }).then(function (retryRes) {
+        storeInCache(req, url, retryRes);
+        return retryRes;
+      }).catch(function () {
+        return caches.match(req).then(function (cached) {
+          if (cached) return cached;
+          return caches.match(req, { ignoreSearch: true });
+        }).then(function (matched) {
+          if (matched) return matched;
+          if (req.mode === 'navigate') {
+            return caches.match('/').then(function (rootCached) {
+              return rootCached || caches.match('/chat');
+            });
+          }
+          return undefined;
+        }).then(function (finalRes) {
+          return finalRes || Response.error();
+        });
       });
     })
   );
