@@ -561,14 +561,18 @@
           tcStatus.textContent = 'Coaching';
           tcStatus.className = 'status-pill status-billable';
           tcWidget.classList.remove('on-break');
+          tcWidget.classList.remove('overbreak');
           if (tcBreakTimer) tcBreakTimer.hidden = true;
         } else if (activeBrk) {
-          tcStatus.textContent = 'On Break · ' + activeBrk.name;
-          tcStatus.className = 'status-pill status-break';
+          var brkOverTop = Solari.Time.getBreakOvertimeInfo ? Solari.Time.getBreakOvertimeInfo(activeBrk, Solari.Time.now()) : null;
+          var isOverTop = Boolean(brkOverTop && brkOverTop.isOver);
+          tcStatus.textContent = (isOverTop ? (brkOverTop.label + ' · ') : 'On Break · ') + activeBrk.name;
+          tcStatus.className = isOverTop ? 'status-pill status-late status-overbreak' : 'status-pill status-break';
           tcWidget.classList.add('on-break');
+          tcWidget.classList.toggle('overbreak', isOverTop);
           if (tcBreakTimer) {
             var brkElapsed = Math.max(0, Solari.Time.now() - activeBrk.startMs);
-            var expMins = Number(activeBrk.expectedMinutes) || 0;
+            var expMins = (brkOverTop && brkOverTop.expectedMinutes) || Number(activeBrk.expectedMinutes) || 0;
             tcBreakTimer.hidden = false;
             tcBreakTimer.textContent = '⏱ ' + Solari.Time.formatDuration(brkElapsed, true) + (expMins ? (' / ' + expMins + 'm') : '');
             tcBreakTimer.classList.toggle('overtime', expMins > 0 && brkElapsed > expMins * 60000);
@@ -578,11 +582,13 @@
           tcStatus.textContent = lStatus;
           tcStatus.className = 'status-pill ' + (lStatus === 'Coaching' ? 'status-billable' : (lStatus === 'Training' || lStatus === 'Huddle' ? 'status-pto' : 'status-in'));
           tcWidget.classList.remove('on-break');
+          tcWidget.classList.remove('overbreak');
           if (tcBreakTimer) tcBreakTimer.hidden = true;
         }
       } else {
         tcWidget.hidden = true;
         tcWidget.classList.remove('on-break');
+        tcWidget.classList.remove('overbreak');
         if (tcBreakTimer) tcBreakTimer.hidden = true;
       }
     }
@@ -1239,15 +1245,26 @@
     if (liveDate) liveDate.textContent = Solari.Time.formatDateInZone(now, tz) + ' · ' + tz;
 
     var openShift = Solari.Store.getOpenShift(emp.id);
+    var tcWidgetTick = document.getElementById('topbar-timeclock-widget');
+    var tcStatusTick = document.getElementById('topbar-tc-status');
     var tcBreakTimer = document.getElementById('topbar-tc-break-timer');
     if (openShift) {
       var m = Solari.Time.getShiftMetrics(openShift, now);
       var tcTimer = document.getElementById('topbar-tc-timer');
       if (tcTimer) tcTimer.textContent = Solari.Time.formatDuration(now - openShift.clockInMs, true);
+      var tickOver = (m.activeBreak && !m.activeBreak.isCoaching && Solari.Time.getBreakOvertimeInfo)
+        ? Solari.Time.getBreakOvertimeInfo(m.activeBreak, now)
+        : null;
+      var isTickOver = Boolean(tickOver && tickOver.isOver);
+      if (tcWidgetTick) tcWidgetTick.classList.toggle('overbreak', isTickOver);
+      if (tcStatusTick && m.activeBreak && !m.activeBreak.isCoaching && isTickOver) {
+        tcStatusTick.className = 'status-pill status-late status-overbreak';
+        tcStatusTick.textContent = tickOver.label + ' · ' + m.activeBreak.name;
+      }
       if (tcBreakTimer) {
         if (m.activeBreak && !m.activeBreak.isCoaching) {
           var brkMs = Math.max(0, now - m.activeBreak.startMs);
-          var expMin = Number(m.activeBreak.expectedMinutes) || 0;
+          var expMin = (tickOver && tickOver.expectedMinutes) || Number(m.activeBreak.expectedMinutes) || 0;
           tcBreakTimer.hidden = false;
           tcBreakTimer.textContent = '⏱ ' + Solari.Time.formatDuration(brkMs, true) + (expMin ? (' / ' + expMin + 'm') : '');
           tcBreakTimer.classList.toggle('overtime', expMin > 0 && brkMs > expMin * 60000);
@@ -1285,6 +1302,17 @@
       if (!empId) return;
       var osh = Solari.Store.getOpenShift(empId);
       el.textContent = osh ? Solari.Time.formatDuration(now - osh.clockInMs, false) : '—';
+      var liveBrk = osh && osh.breaks ? osh.breaks.find(function (b) { return !b.endMs; }) : null;
+      var liveOver = (liveBrk && !liveBrk.isCoaching && Solari.Time.getBreakOvertimeInfo)
+        ? Solari.Time.getBreakOvertimeInfo(liveBrk, now)
+        : null;
+      var isLiveOver = Boolean(liveOver && liveOver.isOver);
+      var rowEl = document.querySelector('[data-tc-live-row="' + empId + '"]');
+      if (rowEl) rowEl.classList.toggle('row-overbreak', isLiveOver);
+      var stEl = document.querySelector('[data-tc-live-status="' + empId + '"]');
+      if (stEl && osh && liveBrk && isLiveOver) {
+        stEl.innerHTML = '<span class="status-pill status-late status-overbreak"><span class="dot"></span>' + esc(liveOver.label + ' · ' + liveBrk.name + ' (+' + Solari.Time.formatDuration(liveOver.overMs, false) + ')') + '</span>';
+      }
     });
   }
 

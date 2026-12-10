@@ -1124,6 +1124,148 @@
     });
   }
 
+  function openShiftDetailsModal(shiftId) {
+    var state = Solari.Store.getState();
+    var tz = state.selectedTimezone || 'America/Los_Angeles';
+    var targetSh = (state.shifts || []).find(function (s) { return s && s.id === shiftId; });
+    if (!targetSh) return Solari.UI.showToast('Shift not found.');
+    var emp = (state.employees || []).find(function (e) { return e && e.id === targetSh.employeeId; }) || { id: targetSh.employeeId, name: targetSh.employeeId };
+    var dk = Solari.Time.getDateKeyInZone(targetSh.clockInMs, tz);
+    var now = Solari.Time.now();
+    var escD = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+
+    var dayShifts = (state.shifts || []).filter(function (s) {
+      return s && s.employeeId === targetSh.employeeId && Solari.Time.getDateKeyInZone(s.clockInMs, tz) === dk;
+    }).slice().sort(function (a, b) { return a.clockInMs - b.clockInMs; });
+    var daySummary = Solari.Time.summarizeShifts(dayShifts, now);
+
+    var events = [];
+    var seenKeys = {};
+    function pushEvt(atMs, badgeCls, eventName, detail, actor) {
+      var ts = Number(atMs) || 0;
+      if (!ts) return;
+      var k = String(Math.floor(ts / 1000)) + '|' + eventName + '|' + detail;
+      if (seenKeys[k]) return;
+      seenKeys[k] = true;
+      events.push({ at: ts, badgeCls: badgeCls || 'status-out', eventName: eventName, detail: detail || '—', actor: actor || emp.name });
+    }
+
+    dayShifts.forEach(function (sh, idx) {
+      var shTag = dayShifts.length > 1 ? (' [Shift #' + (idx + 1) + ']') : '';
+      var hasExplicitEvents = Array.isArray(sh.statusEvents) && sh.statusEvents.length > 0;
+      var segs = Array.isArray(sh.segments) ? sh.segments : [];
+      var firstProj = segs[0] ? Solari.Store.getProjectById(segs[0].projectId) : null;
+      var inDesc = (firstProj ? (firstProj.client + ' · ' + firstProj.name + (segs[0].billable ? ' (Billable)' : ' (Non-Billable)')) : 'Shift Started') +
+        (sh.loginStatus ? (' · Mode: ' + sh.loginStatus) : '') + shTag;
+      pushEvt(sh.clockInMs, 'status-in', 'Clock In', inDesc, emp.name);
+
+      segs.forEach(function (seg, sIdx) {
+        if (!seg || !seg.startMs) return;
+        var sProj = Solari.Store.getProjectById(seg.projectId);
+        var sEnd = seg.endMs || sh.clockOutMs || now;
+        var sDur = Solari.Time.formatDuration(Math.max(0, sEnd - seg.startMs), false);
+        var sDesc = (sProj ? (sProj.client + ' · ' + sProj.name) : seg.projectId) +
+          ' (' + (seg.billable ? 'Billable' : 'Non-Billable') + ' · ' + sDur + (seg.endMs ? '' : ' ongoing') + ')' +
+          (seg.note ? (' — ' + seg.note) : '') + shTag;
+        if (sIdx > 0 || Math.abs(seg.startMs - sh.clockInMs) > 2000) {
+          pushEvt(seg.startMs, 'status-billable', 'Workflow Switched', sDesc, emp.name);
+        }
+      });
+
+      (sh.breaks || []).forEach(function (b) {
+        if (!b || !b.startMs) return;
+        var bEnd = b.endMs || now;
+        var bDurStr = Solari.Time.formatDuration(Math.max(0, bEnd - b.startMs), false);
+        var bOver = Solari.Time.getBreakOvertimeInfo ? Solari.Time.getBreakOvertimeInfo(b, now) : null;
+        var isOver = Boolean(bOver && bOver.isOver);
+        pushEvt(
+          b.startMs,
+          isOver ? 'status-late status-overbreak' : 'status-break',
+          isOver ? (bOver.label + ' Started') : 'Break Started',
+          (b.name || 'Break') + ' (' + (b.paid ? 'Paid' : 'Unpaid') + ' · ' + bDurStr +
+            (isOver ? (' · Exceeded by ' + Solari.Time.formatDuration(bOver.overMs, false)) : '') + ')' + shTag,
+          emp.name
+        );
+        if (b.endMs) {
+          pushEvt(
+            b.endMs,
+            isOver ? 'status-late' : 'status-in',
+            isOver ? (bOver.label + ' Ended') : 'Break Ended',
+            (b.name || 'Break') + ' completed (' + bDurStr + ')' + shTag,
+            emp.name
+          );
+        }
+      });
+
+      if (hasExplicitEvents) {
+        sh.statusEvents.forEach(function (se) {
+          if (!se || !se.at) return;
+          var cls = se.type === 'clock_in' || se.type === 'break_end'
+            ? 'status-in'
+            : (se.type === 'workflow_switch' ? 'status-billable' : (se.type === 'break_start' ? 'status-break' : (se.type === 'clock_out' ? 'status-out' : 'status-pto')));
+          pushEvt(se.at, cls, se.label || 'Status Event', (se.detail || '') + shTag, se.actor || emp.name);
+        });
+      }
+
+      if (sh.clockOutMs) {
+        var mSh = Solari.Time.getShiftMetrics(sh, now);
+        pushEvt(sh.clockOutMs, 'status-out', 'Clock Out', 'Shift completed · Net ' + Solari.Time.formatDuration(mSh.netWorkedMs, false) + shTag, emp.name);
+      }
+    });
+
+    (state.auditTrail || []).forEach(function (a) {
+      if (!a || !a.at) return;
+      if (a.employeeId !== targetSh.employeeId) return;
+      if (Solari.Time.getDateKeyInZone(a.at, tz) !== dk) return;
+      var actLow = String(a.action || '').toLowerCase();
+      var isFail = actLow.indexOf('fail') !== -1 || actLow.indexOf('sentinel') !== -1;
+      var badge = isFail ? 'status-late' : (actLow.indexOf('status') !== -1 || actLow.indexOf('break') !== -1 ? 'status-pto' : 'status-out');
+      pushEvt(a.at, badge, a.action || 'Audit Event', a.detail || '', a.actor || 'System');
+    });
+
+    events.sort(function (a, b) { return a.at - b.at; });
+
+    var timelineRows = events.map(function (ev) {
+      var timeStr = Solari.Time.formatTimeInZone(ev.at, tz, true);
+      var isErr = String(ev.badgeCls || '').indexOf('status-late') !== -1;
+      return '<tr' + (isErr ? ' class="row-overbreak"' : '') + '>' +
+        '<td class="tabular" style="white-space:nowrap; font-weight:600;">' + escD(timeStr) + '</td>' +
+        '<td><span class="status-pill ' + escD(ev.badgeCls) + '" style="font-size:10.5px;">' + escD(ev.eventName) + '</span></td>' +
+        '<td style="font-size:12px;">' + escD(ev.detail) + '</td>' +
+        '<td style="font-size:11.5px; color:var(--text-muted);">' + escD(ev.actor) + '</td>' +
+      '</tr>';
+    }).join('');
+
+    var firstIn = dayShifts.length ? Math.min.apply(null, dayShifts.map(function (s) { return s.clockInMs; })) : targetSh.clockInMs;
+    var anyOpen = dayShifts.some(function (s) { return !s.clockOutMs; });
+    var lastOut = (!anyOpen && dayShifts.length) ? Math.max.apply(null, dayShifts.map(function (s) { return s.clockOutMs || 0; })) : 0;
+
+    Solari.UI.openModal(
+      'Daily Timeclock Logs · ' + escD(emp.name) + ' (' + escD(dk) + ')',
+      '<div data-shift-details-modal="1" data-shift-id="' + escD(targetSh.id) + '" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div style="display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:8px;">' +
+          '<div style="background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px; padding:8px 10px;"><div style="font-size:10px; font-weight:700; color:var(--text-muted);">CLOCK IN</div><div class="tabular" style="font-size:14px; font-weight:700;">' + escD(Solari.Time.formatTimeInZone(firstIn, tz, false)) + '</div></div>' +
+          '<div style="background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px; padding:8px 10px;"><div style="font-size:10px; font-weight:700; color:var(--text-muted);">CLOCK OUT</div><div class="tabular" style="font-size:14px; font-weight:700;">' + (anyOpen ? '<span class="status-pill status-in" style="font-size:10.5px;">Active</span>' : escD(Solari.Time.formatTimeInZone(lastOut, tz, false))) + '</div></div>' +
+          '<div style="background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px; padding:8px 10px;"><div style="font-size:10px; font-weight:700; color:var(--text-muted);">UNPAID BREAKS</div><div class="tabular" style="font-size:14px; font-weight:700;">' + escD(Solari.Time.formatDuration(daySummary.unpaidBreakMs, false)) + '</div></div>' +
+          '<div style="background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px; padding:8px 10px;"><div style="font-size:10px; font-weight:700; color:var(--text-muted);">NET WORKED</div><div class="tabular" style="font-size:14px; font-weight:700;">' + escD(Solari.Time.formatDuration(daySummary.netWorkedMs, false)) + '</div></div>' +
+          '<div style="background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px; padding:8px 10px;"><div style="font-size:10px; font-weight:700; color:var(--text-muted);">BILLABLE</div><div class="tabular" style="font-size:14px; font-weight:700;">' + escD(Solari.Time.formatDuration(daySummary.billableMs, false)) + '</div></div>' +
+        '</div>' +
+        '<div style="font-size:12px; color:var(--text-secondary);">Showing all recorded clock punches, breaks, workflow switches, live status updates, and system logs for <strong>' + escD(dk) + '</strong> (' + escD(tz) + ').</div>' +
+        '<div class="table-wrap" style="max-height:380px; overflow-y:auto;">' +
+          '<table>' +
+            '<thead><tr><th>Time (' + escD(tz) + ')</th><th>Event</th><th>Details</th><th>Actor / Source</th></tr></thead>' +
+            '<tbody>' + (timelineRows || '<tr><td colspan="4" class="empty-state">No timeline logs recorded for this date.</td></tr>') + '</tbody>' +
+          '</table>' +
+        '</div>' +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-primary btn-xs" id="sd-close-btn">Close</button>' +
+        '</div>' +
+      '</div>',
+      { wide: true }
+    );
+    document.getElementById('sd-close-btn').addEventListener('click', Solari.UI.closeModal);
+  }
+
   function openTimeclockModModal(shiftId) {
     var state = Solari.Store.getState();
     var tz = state.selectedTimezone;
@@ -3616,6 +3758,8 @@
       if (!Solari.Store.isManagerOrUp()) return Solari.UI.showToast('Only Managers and up can delete schedules.');
       Solari.Store.deleteScheduleShift(target.dataset.schedId);
       Solari.UI.showToast('Schedule deleted.');
+    } else if (action === 'open-shift-details-modal') {
+      openShiftDetailsModal(target.dataset.shiftId);
     } else if (action === 'open-edit-shift-modal') {
       openEditShiftModal(target.dataset.shiftId);
     } else if (action === 'open-timeclock-mod-modal') {
@@ -6522,7 +6666,9 @@
     var dateRangeTxt = (sum.firstDate && sum.lastDate)
       ? (sum.firstDate === sum.lastDate ? sum.firstDate : (sum.firstDate + ' → ' + sum.lastDate))
       : '—';
-    var tableRowsHtml = (sum.rows || []).map(function (tx) {
+    var allBizRows = sum.rows || [];
+    var displayBizRows = allBizRows.slice(0, 200);
+    var tableRowsHtml = displayBizRows.map(function (tx) {
       var st = tx.status || 'Invoiced';
       var stCls = (st === 'Invoiced' || st === 'Completed') ? 'status-in' : (st === 'On Hold' || st.indexOf('Fees') !== -1 ? 'status-late' : 'status-break');
       var datePt = tx.completedAt ? Solari.Time.getDateKeyInZone(tx.completedAt, tz) : (tx.isoCompletedDate || tx.isoTrackerDate || '—');
@@ -6625,6 +6771,7 @@
     ensureContextGateOnLogin: ensureContextGateOnLogin,
     openClerkProvisionModal: openClerkProvisionModal,
     openScheduleDrillDownPopup: openScheduleDrillDownPopup,
+    openShiftDetailsModal: openShiftDetailsModal,
     openBusinessInvoiceSummaryModal: openBusinessInvoiceSummaryModal,
     buildBillablesInvoiceHtml: buildBillablesInvoiceHtml,
     renderPublicSigningPortal: renderPublicSigningPortal

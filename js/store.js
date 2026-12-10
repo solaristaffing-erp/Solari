@@ -39,6 +39,65 @@
   var userInitiatedClockOutMap = {};
   var lastLocalStatusActionMs = 0;
   var lastRemoteStatusAlertStamp = {};
+  var lastTimeclockAttempt = null;
+  var lastSyncFailureAlertAt = 0;
+
+  function recordTimeclockAttempt(employeeId, actionLabel, detail, shiftId) {
+    var s = state || null;
+    var emp = s && Array.isArray(s.employees) ? s.employees.find(function (e) { return e && e.id === employeeId; }) : null;
+    lastTimeclockAttempt = {
+      employeeId: employeeId || '',
+      employeeName: (emp && emp.name) || employeeId || 'Team Member',
+      actionLabel: String(actionLabel || 'Status / Punch Update'),
+      detail: String(detail || ''),
+      shiftId: shiftId || '',
+      at: nowMs()
+    };
+  }
+
+  function appendShiftStatusEvent(shift, type, label, detail, actorName) {
+    if (!shift) return;
+    shift.statusEvents = Array.isArray(shift.statusEvents) ? shift.statusEvents : [];
+    shift.statusEvents.push({
+      id: uid('sevt'),
+      type: String(type || 'status'),
+      label: String(label || 'Update'),
+      detail: String(detail || ''),
+      actor: String(actorName || ''),
+      at: nowMs()
+    });
+    if (shift.statusEvents.length > 200) {
+      shift.statusEvents = shift.statusEvents.slice(-200);
+    }
+  }
+
+  function logFailedTimeclockAction(employeeId, reason, contextDetail) {
+    var s = getState();
+    var emp = (s.employees || []).find(function (e) { return e && e.id === employeeId; }) || getActiveEmployee();
+    var empName = (emp && emp.name) || employeeId || 'Team Member';
+    var msg = empName + ': ' + reason + (contextDetail ? (' (' + contextDetail + ')') : '');
+    s.auditTrail = Array.isArray(s.auditTrail) ? s.auditTrail : [];
+    s.auditTrail.unshift({
+      id: uid('aud-fail'),
+      employeeId: (emp && emp.id) || employeeId || '',
+      action: 'Timeclock / Status Change Failed',
+      detail: msg,
+      actor: 'Solari System Monitor',
+      at: nowMs()
+    });
+    if (s.auditTrail.length > 250) s.auditTrail.length = 250;
+    save();
+    reportSentinelAlert({
+      type: 'failed_status_change',
+      employeeId: (emp && emp.id) || employeeId || '',
+      employeeName: empName,
+      employeeEmail: (emp && emp.email) || '',
+      title: 'Failed Timeclock / Status Change · ' + empName,
+      message: msg,
+      detail: msg
+    });
+    notifyListeners();
+  }
   function savePersistedDirtyShifts() {
     try {
       if (!global.localStorage) return;
@@ -436,6 +495,7 @@
     (parsed.shifts || []).forEach(function (sh) {
       if (!sh.approvalStatus) sh.approvalStatus = sh.clockOutMs ? 'Approved' : 'Pending';
       if (!sh.loginStatus) sh.loginStatus = 'Work';
+      if (!Array.isArray(sh.statusEvents)) sh.statusEvents = [];
       (sh.segments || []).forEach(function (seg) {
         if (String(seg.projectId || '').indexOf('solari-mgmt-') === 0) {
           seg.billable = false;
@@ -1181,6 +1241,11 @@
       ]
     };
 
+    var actorEmp = getActiveEmployee();
+    var targetEmpObj = (s.employees || []).find(function (e) { return e && e.id === employeeId; });
+    var actorLabel = (actorEmp && actorEmp.name) || (targetEmpObj && targetEmpObj.name) || 'User';
+    appendShiftStatusEvent(shift, 'clock_in', 'Clock In (' + loginStatus + ')', project.client + ' · ' + project.name + (billable ? ' (Billable)' : ' (Non-Billable)') + (shift.segments[0].note ? ' — ' + shift.segments[0].note : ''), actorLabel);
+    recordTimeclockAttempt(employeeId, 'Clock In (' + loginStatus + ')', project.client + ' · ' + project.name, shift.id);
     s.shifts.unshift(shift);
     markShiftDirty(shift);
     emitAction('clockIn', employeeId + ' (' + project.client + ' · ' + project.name + ' · ' + loginStatus + ')');
@@ -1191,7 +1256,10 @@
 
   function switchSegment(employeeId, options) {
     var shift = getOpenShift(employeeId);
-    if (!shift) return null;
+    if (!shift) {
+      logFailedTimeclockAction(employeeId, 'Workflow switch failed (no active clock-in)', (options && options.projectId) || '');
+      return null;
+    }
 
     var now = nowMs();
     var opts = options || {};
@@ -1217,6 +1285,9 @@
       note: (opts.note || '').trim()
     };
     shift.segments.push(nextSeg);
+    var swActor = getActiveEmployee();
+    appendShiftStatusEvent(shift, 'workflow_switch', 'Switched Workflow', project.client + ' · ' + project.name + (billable ? ' (Billable)' : ' (Non-Billable)') + (nextSeg.note ? ' — ' + nextSeg.note : ''), swActor ? swActor.name : '');
+    recordTimeclockAttempt(employeeId, 'Workflow Switch', project.client + ' · ' + project.name, shift.id);
     markShiftDirty(shift);
     emitAction('switchSegment', employeeId + ' -> ' + project.client + ' · ' + project.name + ' (' + (shift.loginStatus || 'Work') + ')');
     notifyListeners();
@@ -1226,20 +1297,31 @@
 
   function setShiftAuxState(employeeId, mode, source) {
     var shift = getOpenShift(employeeId);
-    if (!shift) return null;
+    if (!shift) {
+      logFailedTimeclockAction(employeeId, 'Status / break change failed (no active clock-in)', 'mode=' + String(mode || '') + ' via ' + String(source || 'ui'));
+      return null;
+    }
     var now = nowMs();
     shift.lastActivityMs = now;
     (shift.breaks || []).forEach(function (b) {
-      if (!b.endMs) b.endMs = now;
+      if (!b.endMs) {
+        b.endMs = now;
+        var actEnd = getActiveEmployee();
+        appendShiftStatusEvent(shift, 'break_end', 'Break Ended', b.name, actEnd ? actEnd.name : '');
+      }
     });
     var loginModes = ['Work', 'Training', 'Coaching', 'Huddle'];
     var normalized = mode === 'active' || mode === 'work' ? 'Work' : (loginModes.find(function (m) {
       return m.toLowerCase() === String(mode || '').toLowerCase();
     }) || '');
+    var actAux = getActiveEmployee();
     if (normalized) {
+      var prevSt = shift.loginStatus || 'Work';
       lastLocalStatusActionMs = Date.now();
       shift.loginStatus = normalized;
       shift.lastStatusChangeSource = String(source || 'aux-state');
+      appendShiftStatusEvent(shift, 'status_change', 'Status: ' + normalized, prevSt + ' → ' + normalized + ' (' + String(source || 'aux-state') + ')', actAux ? actAux.name : '');
+      recordTimeclockAttempt(employeeId, 'Live Status -> ' + normalized, prevSt + ' → ' + normalized, shift.id);
       markShiftDirty(shift);
       emitAction('shiftState', employeeId + ' -> ' + normalized);
       notifyListeners();
@@ -1273,6 +1355,8 @@
     shift.breaks.push(brk);
     lastLocalStatusActionMs = Date.now();
     shift.lastStatusChangeSource = String(source || 'aux-state');
+    appendShiftStatusEvent(shift, 'break_start', 'Break Started', def.name + ' (' + (def.paid ? 'Paid' : 'Unpaid') + ' · via ' + String(source || 'aux-state') + ')', actAux ? actAux.name : '');
+    recordTimeclockAttempt(employeeId, 'Break Started -> ' + def.name, def.name + ' (' + String(source || 'aux-state') + ')', shift.id);
     markShiftDirty(shift);
     emitAction('shiftState', employeeId + ' -> ' + def.name);
     notifyListeners();
@@ -1286,12 +1370,21 @@
 
   function endBreak(employeeId) {
     var shift = getOpenShift(employeeId);
-    if (!shift) return null;
+    if (!shift) {
+      logFailedTimeclockAction(employeeId, 'End break failed (no active shift)', '');
+      return null;
+    }
     var activeBreak = (shift.breaks || []).find(function (b) { return !b.endMs; });
-    if (!activeBreak) return null;
+    if (!activeBreak) {
+      logFailedTimeclockAction(employeeId, 'End break failed (no active break open)', shift.id);
+      return null;
+    }
     activeBreak.endMs = nowMs();
     lastLocalStatusActionMs = Date.now();
     shift.lastStatusChangeSource = 'end-break-btn';
+    var actEndBrk = getActiveEmployee();
+    appendShiftStatusEvent(shift, 'break_end', 'Break Ended', activeBreak.name + ' (Resumed ' + (shift.loginStatus || 'Work') + ')', actEndBrk ? actEndBrk.name : '');
+    recordTimeclockAttempt(employeeId, 'End Break -> ' + (shift.loginStatus || 'Work'), activeBreak.name, shift.id);
     markShiftDirty(shift);
     emitAction('endBreak', employeeId + ' · ' + activeBreak.name);
     notifyListeners();
@@ -1301,11 +1394,18 @@
 
   function clockOut(employeeId) {
     var shift = getOpenShift(employeeId);
-    if (!shift) return null;
+    if (!shift) {
+      logFailedTimeclockAction(employeeId, 'Clock Out failed (no active clock-in)', '');
+      return null;
+    }
 
     var now = nowMs();
+    var actOut = getActiveEmployee();
     (shift.breaks || []).forEach(function (b) {
-      if (!b.endMs) b.endMs = now;
+      if (!b.endMs) {
+        b.endMs = now;
+        appendShiftStatusEvent(shift, 'break_end', 'Break Auto-Closed on Clock Out', b.name, actOut ? actOut.name : '');
+      }
     });
     (shift.segments || []).forEach(function (seg) {
       if (!seg.endMs) seg.endMs = now;
@@ -1313,6 +1413,8 @@
     shift.clockOutMs = now;
     userInitiatedClockOutMap[shift.id] = Date.now();
     lastLocalStatusActionMs = Date.now();
+    appendShiftStatusEvent(shift, 'clock_out', 'Clock Out', 'Shift completed', actOut ? actOut.name : '');
+    recordTimeclockAttempt(employeeId, 'Clock Out', 'Shift completed', shift.id);
     markShiftDirty(shift);
     emitAction('clockOut', employeeId);
     notifyListeners();
@@ -6455,9 +6557,35 @@
           return deletedReqCopy.indexOf(id) === -1;
         });
       }
+      var wasFailedShiftPush = Boolean(cloudPushNeedsRetry && Object.keys(dirtyStampSnapshot).length > 0);
       cloudPushNeedsRetry = false;
       cloudPushRetryCount = 0;
       cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
+      if (wasFailedShiftPush) {
+        var stOk = getState();
+        var recName = (lastTimeclockAttempt && lastTimeclockAttempt.employeeName) || (activeEmp && activeEmp.name) || 'Team Member';
+        var recDetail = recName + ': Deferred timeclock / status update synced successfully to cloud (' + Object.keys(dirtyStampSnapshot).length + ' shift record(s)).';
+        stOk.auditTrail = Array.isArray(stOk.auditTrail) ? stOk.auditTrail : [];
+        stOk.auditTrail.unshift({
+          id: uid('aud-rec'),
+          employeeId: (lastTimeclockAttempt && lastTimeclockAttempt.employeeId) || (activeEmp && activeEmp.id) || '',
+          action: 'Timeclock / Status Sync Recovered',
+          detail: recDetail,
+          actor: 'Solari System Monitor',
+          at: nowMs()
+        });
+        if (stOk.auditTrail.length > 250) stOk.auditTrail.length = 250;
+        save();
+        reportSentinelAlert({
+          type: 'status_sync_recovered',
+          employeeId: (lastTimeclockAttempt && lastTimeclockAttempt.employeeId) || (activeEmp && activeEmp.id) || '',
+          employeeName: recName,
+          employeeEmail: (activeEmp && activeEmp.email) || '',
+          title: 'Recovered Timeclock / Status Sync · ' + recName,
+          message: recDetail,
+          detail: recDetail
+        });
+      }
       if (res && res.state) {
         lastRemoteSignature = buildRemoteSignature(normalizeState(JSON.parse(JSON.stringify(res.state))));
       }
@@ -6466,6 +6594,37 @@
       cloudPushNeedsRetry = true;
       cloudPushRetryCount++;
       cloudSyncStatus = { state: 'error', lastSyncedAt: cloudSyncStatus.lastSyncedAt, error: err && err.message };
+      if (Object.keys(dirtyStampSnapshot).length > 0 && (Date.now() - lastSyncFailureAlertAt > 30000)) {
+        lastSyncFailureAlertAt = Date.now();
+        var errStr = (err && err.message) || 'Network / sync error';
+        var att = lastTimeclockAttempt || {
+          employeeId: activeEmp ? activeEmp.id : '',
+          employeeName: activeEmp ? activeEmp.name : 'Team Member',
+          actionLabel: 'Timeclock / Status Update'
+        };
+        var failMsg = att.employeeName + ': Failed to sync ' + att.actionLabel + ' (' + errStr + ') — retry #' + cloudPushRetryCount + ' queued.';
+        var stFail = getState();
+        stFail.auditTrail = Array.isArray(stFail.auditTrail) ? stFail.auditTrail : [];
+        stFail.auditTrail.unshift({
+          id: uid('aud-syncfail'),
+          employeeId: att.employeeId || '',
+          action: 'Timeclock / Status Sync Failed',
+          detail: failMsg,
+          actor: 'Solari System Monitor',
+          at: nowMs()
+        });
+        if (stFail.auditTrail.length > 250) stFail.auditTrail.length = 250;
+        save();
+        reportSentinelAlert({
+          type: 'status_sync_failed',
+          employeeId: att.employeeId || '',
+          employeeName: att.employeeName || 'Team Member',
+          employeeEmail: (activeEmp && activeEmp.email) || '',
+          title: 'Failed Timeclock / Status Sync · ' + (att.employeeName || 'Team Member'),
+          message: failMsg,
+          detail: failMsg
+        });
+      }
       scheduleCloudPushRetry();
       return { ok: false, error: err && err.message };
     }).finally(function () {
@@ -6955,6 +7114,8 @@
     syncUserWithCloud: syncUserWithCloud,
     getCloudSyncStatus: getCloudSyncStatus,
     hasPendingCloudMutations: hasPendingCloudMutations,
-    provisionClerkUser: provisionClerkUser
+    provisionClerkUser: provisionClerkUser,
+    reportSentinelAlert: reportSentinelAlert,
+    logFailedTimeclockAction: logFailedTimeclockAction
   };
 })(window);

@@ -2672,6 +2672,96 @@
       check('Wave 29 QA (Separate Clerk Sign-Up Mount & Pre-Sync ChatRealtime 403 Guard) passes',
         Boolean(mountsOk29 && syncGateOk29),
         'mounts=' + mountsOk29 + ',syncGate=' + syncGateOk29);
+
+      // Wave 30 QA: Overbreak/Overlunch Red Highlight, Failed Status #systemlogs Audit, Timesheet Details Modal, Company Breakdown Perf, EOD Subject & Weekly Filter, Avg Invoices/Hr + AHT
+      var st30 = Solari.Store.getState();
+      var emp30 = Solari.Store.getActiveEmployee() || st30.employees[0];
+      if (Solari.Store.getOpenShift(emp30.id)) {
+        Solari.Store.clockOut(emp30.id);
+      }
+      Solari.Store.clockIn(emp30.id, { projectId: 'ipermit-permit-application', billable: true, loginStatus: 'Work' });
+      var sh30 = Solari.Store.getOpenShift(emp30.id);
+      var brk30 = Solari.Store.startBreak(emp30.id, 'lunch-60', 'topbar-menu');
+      if (brk30) {
+        brk30.startMs = Solari.Time.now() - (75 * 60000);
+      }
+      var overInfo30 = brk30 && Solari.Time.getBreakOvertimeInfo ? Solari.Time.getBreakOvertimeInfo(brk30, Solari.Time.now()) : null;
+      Solari.Store.switchSegment(emp30.id, { projectId: 'ipermit-auditing', billable: true, note: 'Wave 30 segment switch' });
+      Solari.Views.Home.setPresenceFilter('all');
+      Solari.UI.setView('home');
+      Solari.UI.renderAll();
+      var homeHtml30 = document.getElementById('main-content').innerHTML;
+      Solari.UI.setView('wfm-timeclock');
+      Solari.UI.renderAll();
+      var wfmTcHtml30 = document.getElementById('main-content').innerHTML;
+      var overBreakOk30 = Boolean(
+        overInfo30 && overInfo30.isOver && overInfo30.label === 'Overlunch' &&
+        homeHtml30.indexOf('row-overbreak') !== -1 && homeHtml30.indexOf('Overlunch') !== -1 &&
+        wfmTcHtml30.indexOf('row-overbreak') !== -1 && wfmTcHtml30.indexOf('status-overbreak') !== -1
+      );
+      Solari.Store.endBreak(emp30.id);
+      Solari.Store.clockOut(emp30.id);
+
+      // Trigger a failed status update (no open shift) and check auditTrail + Recent Activity Feed
+      if (Solari.Store.logFailedTimeclockAction) {
+        Solari.Store.logFailedTimeclockAction(emp30.id, 'Simulated live status sync failure', 'QA verification');
+      }
+      Solari.UI.setView('home');
+      Solari.UI.renderAll();
+      var homeFailFeed30 = document.getElementById('main-content').innerHTML;
+      var failMonitorOk30 = Boolean(
+        (Solari.Store.getState().auditTrail || []).some(function (a) { return a && String(a.action || '').indexOf('Failed') !== -1; }) &&
+        homeFailFeed30.indexOf('FAILED') !== -1
+      );
+
+      // Timesheet Details button + modal
+      Solari.UI.setView('wfm-timesheets');
+      Solari.UI.renderAll();
+      var tsHtml30 = document.getElementById('main-content').innerHTML;
+      var tsHasDetailsBtn30 = tsHtml30.indexOf('data-action="open-shift-details-modal"') !== -1;
+      if (Solari.App && Solari.App.openShiftDetailsModal && sh30) {
+        Solari.App.openShiftDetailsModal(sh30.id);
+      }
+      var sdModalEl30 = document.querySelector('#modal-backdrop [data-shift-details-modal="1"]');
+      var sdHtml30 = sdModalEl30 ? sdModalEl30.innerHTML : '';
+      Solari.UI.closeModal();
+      var timesheetDetailsOk30 = Boolean(tsHasDetailsBtn30 && sdModalEl30 && sdHtml30.indexOf('Clock In') !== -1 && sdHtml30.indexOf('Workflow Switched') !== -1 && sdHtml30.indexOf('Clock Out') !== -1);
+
+      // Invoice Reporting: O(N) fast Company Breakdown summary + EOD Subject + Weekly URL + Avg Invoices/Hr with AHT below
+      var inv30 = Solari.Store.addInvoicingRecord({
+        jobId: '3099001',
+        company: 'FAST SUMMARY CORP',
+        qbInvoiceNumber: '740001',
+        status: 'Invoiced',
+        handlingSec: 120
+      });
+      var bizT0 = (global.performance && global.performance.now) ? global.performance.now() : Date.now();
+      var bizSum30 = Solari.Views.Reporting.getBusinessInvoiceSummary(Solari.Store.getState(), 'FAST SUMMARY CORP', { scope: 'reporting', timezone: 'America/Los_Angeles' });
+      var bizElapsed30 = ((global.performance && global.performance.now) ? global.performance.now() : Date.now()) - bizT0;
+      var eod30 = Solari.Views.Reporting.buildEodReport(Solari.Store.getState(), { timezone: 'America/Los_Angeles' });
+      Solari.Views.Reporting.selectClient('All');
+      Solari.Views.Reporting.selectWorkflow('All');
+      Solari.Views.Reporting.setSubTab('overview');
+      Solari.UI.setView('client-reporting');
+      Solari.UI.renderAll();
+      var repOvHtml30 = document.getElementById('main-content').innerHTML;
+      if (inv30 && inv30.ok) Solari.Store.deleteInvoicingRecord(inv30.record.id);
+
+      var reportingOk30 = Boolean(
+        bizSum30 && bizSum30.company === 'FAST SUMMARY CORP' && bizSum30.total >= 1 && bizElapsed30 < 500 &&
+        eod30 && eod30.subject === ('iPermit Invoice - End of Day Report - ' + eod30.dateKey) &&
+        eod30.seeTotalUrl.indexOf('start=' + eod30.weekStartKey) !== -1 &&
+        eod30.seeTotalUrl.indexOf('end=') !== -1 &&
+        eod30.htmlBody.indexOf('AVG INVOICES / HR') !== -1 &&
+        eod30.htmlBody.indexOf('Avg Inv / Hr') !== -1 &&
+        eod30.htmlBody.indexOf('AHT:') !== -1 &&
+        repOvHtml30.indexOf('AVG INVOICES PROCESSED / HR') !== -1 &&
+        repOvHtml30.indexOf('Avg Inv / Hr (AHT)') !== -1
+      );
+
+      check('Wave 30 QA (Overbreak/Overlunch Red, #systemlogs Failure Monitor, Timesheet Details Modal, Company Breakdown Speed & EOD Subject/Week/Inv-Per-Hr) passes',
+        Boolean(overBreakOk30 && failMonitorOk30 && timesheetDetailsOk30 && reportingOk30),
+        'overBreak=' + overBreakOk30 + ',failMon=' + failMonitorOk30 + ',tsDetails=' + timesheetDetailsOk30 + ',reporting=' + reportingOk30);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
