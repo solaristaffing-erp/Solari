@@ -570,6 +570,37 @@
     return map;
   }
 
+  function getBreakOvertimeInfo(brk, nowMs) {
+    if (!brk || brk.isCoaching) {
+      return { isOver: false, isLunch: false, elapsedMs: 0, expectedMinutes: 0, overMs: 0, label: '' };
+    }
+    var typeLow = String(brk.typeId || '').toLowerCase();
+    var nameLow = String(brk.name || '').toLowerCase();
+    var isLunch = typeLow.indexOf('lunch') !== -1 || nameLow.indexOf('lunch') !== -1;
+    var expectedMinutes = Number(brk.expectedMinutes) || 0;
+    if (!expectedMinutes) {
+      if (isLunch) expectedMinutes = 60;
+      else if (typeLow.indexOf('bio') !== -1 || nameLow.indexOf('bio') !== -1) expectedMinutes = 5;
+      else if (typeLow.indexOf('break') !== -1 || typeLow.indexOf('short') !== -1 || nameLow.indexOf('break') !== -1) expectedMinutes = 10;
+    }
+    var refNow = typeof nowMs === 'number' ? nowMs : now();
+    var endMs = brk.endMs ? Number(brk.endMs) : refNow;
+    var startMs = Number(brk.startMs || 0);
+    var elapsedMs = startMs > 0 ? Math.max(0, endMs - startMs) : 0;
+    var limitMs = expectedMinutes * 60000;
+    var isOver = expectedMinutes > 0 && elapsedMs > limitMs;
+    var overMs = isOver ? (elapsedMs - limitMs) : 0;
+    var label = isOver ? (isLunch ? 'Overlunch' : 'Overbreak') : '';
+    return {
+      isOver: isOver,
+      isLunch: isLunch,
+      elapsedMs: elapsedMs,
+      expectedMinutes: expectedMinutes,
+      overMs: overMs,
+      label: label
+    };
+  }
+
   Solari.Time = {
     now: now,
     setClockOffsetMs: setClockOffsetMs,
@@ -596,6 +627,7 @@
     computeCutoffPayroll: computeCutoffPayroll,
     computeScheduleCellStatus: computeScheduleCellStatus,
     getUsHolidaysMap: getUsHolidaysMap,
-    zonedDateTimeToMs: zonedDateTimeToMs
+    zonedDateTimeToMs: zonedDateTimeToMs,
+    getBreakOvertimeInfo: getBreakOvertimeInfo
   };
 })(window);

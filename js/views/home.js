@@ -269,11 +269,17 @@
       var sh = entry.shift;
       var activeSeg = sh && sh.segments && sh.segments.length ? sh.segments[sh.segments.length - 1] : null;
       var activeBrk = sh && sh.breaks ? sh.breaks.find(function (b) { return !b.endMs; }) : null;
+      var brkOver = activeBrk && Solari.Time.getBreakOvertimeInfo ? Solari.Time.getBreakOvertimeInfo(activeBrk, now) : null;
+      var isOverBrk = Boolean(brkOver && brkOver.isOver);
       var proj = activeSeg ? Solari.Store.getProjectById(activeSeg.projectId) : null;
       var statusHtml = '<span class="status-pill status-out"><span class="dot"></span>Off Shift</span>';
       if (sh) {
         if (activeBrk) {
-          statusHtml = '<span class="status-pill status-break"><span class="dot"></span>On Break · ' + esc(activeBrk.name) + '</span>';
+          if (isOverBrk) {
+            statusHtml = '<span class="status-pill status-late status-overbreak"><span class="dot"></span>' + esc(brkOver.label) + ' · ' + esc(activeBrk.name) + ' (+' + esc(Solari.Time.formatDuration(brkOver.overMs, false)) + ')</span>';
+          } else {
+            statusHtml = '<span class="status-pill status-break"><span class="dot"></span>On Break · ' + esc(activeBrk.name) + '</span>';
+          }
         } else {
           var ls = sh.loginStatus || 'Work';
           var cls = ls === 'Coaching' ? 'status-billable' : (ls === 'Training' || ls === 'Huddle' ? 'status-pto' : 'status-in');
@@ -281,8 +287,8 @@
         }
       }
       var elapsedStr = sh ? Solari.Time.formatDuration(now - sh.clockInMs, false) : '—';
-      return '<tr>' +
-        '<td><strong>' + esc(e.name) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(e.employeeId) + ' · ' + esc((e.roles || []).join(', ')) + '</div></td>' +
+      return '<tr' + (isOverBrk ? ' class="row-overbreak"' : '') + ' data-home-emp-row="' + esc(e.id) + '">' +
+        '<td><strong>' + esc(e.name) + '</strong>' + (isOverBrk ? ' <span class="status-pill status-late" style="font-size:10px; padding:1px 6px;">' + esc(brkOver.label.toUpperCase()) + '</span>' : '') + '<div style="font-size:11px; color:var(--text-muted);">' + esc(e.employeeId) + ' · ' + esc((e.roles || []).join(', ')) + '</div></td>' +
         '<td data-home-emp-status="' + esc(e.id) + '">' + statusHtml + '</td>' +
         '<td>' + (proj ? esc(proj.client + ' · ' + proj.name) : '<span style="color:var(--text-muted);">—</span>') + '</td>' +
         '<td class="tabular" data-home-emp-elapsed="' + esc(e.id) + '">' + esc(elapsedStr) + '</td>' +
@@ -301,9 +307,14 @@
       if (isHomeExempt) return true;
       return Boolean((a.employeeId && visibleIdSet[a.employeeId]) || a.actor === emp.name);
     });
-    var recentActivities = filteredAudits.slice(0, 8).map(function (a) {
-      return '<div style="display:flex; justify-content:space-between; gap:8px; padding:7px 0; border-bottom:1px solid var(--border); font-size:12px;">' +
-        '<div><strong>' + esc(a.action) + '</strong> · ' + esc(a.detail) + '<div style="font-size:11px; color:var(--text-muted);">Actor: ' + esc(a.actor) + '</div></div>' +
+    var recentActivities = filteredAudits.slice(0, 12).map(function (a) {
+      var actStr = String(a.action || '');
+      var isFail = actStr.toLowerCase().indexOf('fail') !== -1 || actStr.indexOf('Sentinel') !== -1;
+      var pillBadge = isFail
+        ? ' <span class="status-pill status-late" style="font-size:9.5px; padding:1px 6px;">' + (actStr.toLowerCase().indexOf('fail') !== -1 ? 'FAILED' : 'SYSTEM LOG') + '</span>'
+        : '';
+      return '<div style="display:flex; justify-content:space-between; gap:8px; padding:7px 8px; border-bottom:1px solid var(--border); font-size:12px;' + (isFail ? ' background:rgba(239,68,68,0.06); border-left:3px solid #dc2626; border-radius:4px;' : '') + '">' +
+        '<div><strong' + (isFail ? ' style="color:#b91c1c;"' : '') + '>' + esc(a.action) + '</strong>' + pillBadge + ' · ' + esc(a.detail) + '<div style="font-size:11px; color:var(--text-muted);">Actor: ' + esc(a.actor) + '</div></div>' +
         '<span class="tabular" style="color:var(--text-muted); white-space:nowrap;">' + esc(Solari.Time.formatTimeInZone(a.at, tz, false)) + '</span>' +
       '</div>';
     }).join('');
@@ -327,7 +338,7 @@
       '<div class="card" id="home-recent-activity-section">' +
         '<div class="card-header">' +
           '<h2 class="card-title">Recent Activity Feed</h2>' +
-          '<span class="status-pill status-out tabular">' + Math.min(filteredAudits.length, 8) + ' recent</span>' +
+          '<span class="status-pill status-out tabular">' + Math.min(filteredAudits.length, 12) + ' recent</span>' +
         '</div>' +
         (recentActivities
           ? '<div>' + recentActivities + '</div>'
@@ -411,6 +422,15 @@
       if (!empId) return;
       var sh = Solari.Store.getOpenShift(empId);
       el.textContent = sh ? Solari.Time.formatDuration(now - sh.clockInMs, false) : '—';
+      var activeBrk = sh && sh.breaks ? sh.breaks.find(function (b) { return !b.endMs; }) : null;
+      var brkOver = activeBrk && Solari.Time.getBreakOvertimeInfo ? Solari.Time.getBreakOvertimeInfo(activeBrk, now) : null;
+      var isOverBrk = Boolean(brkOver && brkOver.isOver);
+      var rowEl = document.querySelector('[data-home-emp-row="' + empId + '"]');
+      if (rowEl) rowEl.classList.toggle('row-overbreak', isOverBrk);
+      var stCell = document.querySelector('[data-home-emp-status="' + empId + '"]');
+      if (stCell && sh && activeBrk && isOverBrk) {
+        stCell.innerHTML = '<span class="status-pill status-late status-overbreak"><span class="dot"></span>' + esc(brkOver.label) + ' · ' + esc(activeBrk.name) + ' (+' + esc(Solari.Time.formatDuration(brkOver.overMs, false)) + ')</span>';
+      }
     });
   }
 

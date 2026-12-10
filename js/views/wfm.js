@@ -60,11 +60,19 @@
     var prevDaySummary = Solari.Time.getPreviousDaySummary(state, emp.id, tz, now);
     var ptoBalance = Solari.Time.computePtoBalance(emp, state.ptoRequests);
 
+    var activeBrkOver = (openShift && activeBreak && Solari.Time.getBreakOvertimeInfo)
+      ? Solari.Time.getBreakOvertimeInfo(activeBreak, now)
+      : null;
+    var isActiveBrkOver = Boolean(activeBrkOver && activeBrkOver.isOver);
     var statusPillHtml = '<span class="status-pill status-out"><span class="dot"></span>Clocked Out</span>';
     if (openShift && activeBreak) {
-      statusPillHtml = (activeBreak.isCoaching
-        ? '<span class="status-pill status-pto"><span class="dot"></span>Coaching</span>'
-        : '<span class="status-pill status-break"><span class="dot"></span>On Break · ' + esc(activeBreak.name) + '</span>');
+      if (activeBreak.isCoaching) {
+        statusPillHtml = '<span class="status-pill status-pto"><span class="dot"></span>Coaching</span>';
+      } else if (isActiveBrkOver) {
+        statusPillHtml = '<span class="status-pill status-late status-overbreak"><span class="dot"></span>' + esc(activeBrkOver.label) + ' · ' + esc(activeBreak.name) + ' (+' + esc(Solari.Time.formatDuration(activeBrkOver.overMs, false)) + ')</span>';
+      } else {
+        statusPillHtml = '<span class="status-pill status-break"><span class="dot"></span>On Break · ' + esc(activeBreak.name) + '</span>';
+      }
     } else if (openShift) {
       statusPillHtml = '<span class="status-pill status-in"><span class="dot"></span>Clocked In · Active</span>';
     }
@@ -122,14 +130,14 @@
     } else if (activeBreak) {
       var brkElapsed = now - activeBreak.startMs;
       clockControlsHtml =
-        '<div class="card" style="background: var(--amber-soft); border-color: var(--amber-border); padding: 16px;">' +
+        '<div class="card' + (isActiveBrkOver ? ' break-card-overbreak' : '') + '" data-live-break-card="1" style="background: ' + (isActiveBrkOver ? 'var(--rose-soft)' : 'var(--amber-soft)') + '; border-color: ' + (isActiveBrkOver ? '#ef4444' : 'var(--amber-border)') + '; padding: 16px;">' +
           '<div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">' +
             '<div>' +
-              '<div style="font-weight:700; color:#92400e;">Active Break: ' + esc(activeBreak.name) + ' (' + (activeBreak.paid ? 'Paid' : 'Unpaid') + ')</div>' +
-              '<div style="font-size:12.5px; color:#b45309;">Started at ' + esc(Solari.Time.formatTimeInZone(activeBreak.startMs, tz, false)) +
+              '<div style="font-weight:700; color:' + (isActiveBrkOver ? '#991b1b' : '#92400e') + ';">' + (isActiveBrkOver ? (esc(activeBrkOver.label.toUpperCase()) + ' (+' + esc(Solari.Time.formatDuration(activeBrkOver.overMs, false)) + '): ') : 'Active Break: ') + esc(activeBreak.name) + ' (' + (activeBreak.paid ? 'Paid' : 'Unpaid') + ')</div>' +
+              '<div style="font-size:12.5px; color:' + (isActiveBrkOver ? '#b91c1c' : '#b45309') + ';">Started at ' + esc(Solari.Time.formatTimeInZone(activeBreak.startMs, tz, false)) +
               (activeBreak.expectedMinutes ? ' · Target ' + activeBreak.expectedMinutes + 'm' : '') + '</div>' +
             '</div>' +
-            '<div class="tabular" data-live-break-timer style="font-size:24px; font-weight:700; color:#92400e;">' +
+            '<div class="tabular" data-live-break-timer style="font-size:24px; font-weight:700; color:' + (isActiveBrkOver ? '#991b1b' : '#92400e') + ';">' +
               esc(Solari.Time.formatDuration(brkElapsed, true)) +
             '</div>' +
           '</div>' +
@@ -214,8 +222,11 @@
 
         var brkRows = (sh.breaks || []).map(function (b) {
           var dur = (b.endMs || now) - b.startMs;
-          return '<span class="status-pill status-break" style="font-size:11px;">' +
-            esc(b.name) + ' (' + esc(Solari.Time.formatDuration(dur, false)) + ' · ' + (b.paid ? 'Paid' : 'Unpaid') + ')' +
+          var bOver = Solari.Time.getBreakOvertimeInfo ? Solari.Time.getBreakOvertimeInfo(b, now) : null;
+          var isBOver = Boolean(bOver && bOver.isOver);
+          return '<span class="status-pill ' + (isBOver ? 'status-late status-overbreak' : 'status-break') + '" style="font-size:11px;">' +
+            (isBOver ? (esc(bOver.label) + ' · ') : '') + esc(b.name) + ' (' + esc(Solari.Time.formatDuration(dur, false)) +
+            (isBOver ? (' · +' + esc(Solari.Time.formatDuration(bOver.overMs, false))) : '') + ' · ' + (b.paid ? 'Paid' : 'Unpaid') + ')' +
           '</span>';
         }).join(' ');
 
@@ -248,16 +259,22 @@
       var wfText = '—';
       var durText = '—';
       var curLiveMode = 'ClockOut';
+      var tOver = null;
+      var isTOver = false;
       if (tOpen) {
         liveActiveCount++;
         var tBrk = (tOpen.breaks || []).find(function (b) { return !b.endMs; });
+        tOver = tBrk && Solari.Time.getBreakOvertimeInfo ? Solari.Time.getBreakOvertimeInfo(tBrk, now) : null;
+        isTOver = Boolean(tOver && tOver.isOver);
         var tSeg = tOpen.segments && tOpen.segments.length ? tOpen.segments[tOpen.segments.length - 1] : null;
         var tProj = tSeg ? getProject(tSeg.projectId) : null;
         wfText = tProj ? (tProj.client + ' · ' + tProj.name) : 'Assigned Workflow';
         durText = Solari.Time.formatDuration(now - tOpen.clockInMs, false);
         curLiveMode = tBrk ? tBrk.typeId : (tOpen.loginStatus || 'Work');
         badge = tBrk
-          ? '<span class="status-pill status-break"><span class="dot"></span>On Break · ' + esc(tBrk.name) + '</span>'
+          ? (isTOver
+              ? '<span class="status-pill status-late status-overbreak"><span class="dot"></span>' + esc(tOver.label) + ' · ' + esc(tBrk.name) + ' (+' + esc(Solari.Time.formatDuration(tOver.overMs, false)) + ')</span>'
+              : '<span class="status-pill status-break"><span class="dot"></span>On Break · ' + esc(tBrk.name) + '</span>')
           : '<span class="status-pill status-in"><span class="dot"></span>' + esc(tOpen.loginStatus || 'Work') + '</span>';
       } else if (onPto) {
         badge = '<span class="status-pill status-pto"><span class="dot"></span>Approved PTO</span>';
@@ -275,9 +292,9 @@
             '<option value="ClockOut"' + (curLiveMode === 'ClockOut' ? ' selected' : '') + '>Off Shift (Clock Out)</option>' +
           '</select>'
         : '';
-      return '<tr>' +
-        '<td><strong>' + esc(te.name) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(te.location) + ' · ' + esc(te.timezone) + '</div></td>' +
-        '<td>' + badge + (statusControlHtml ? '<div style="margin-top:4px;">' + statusControlHtml + '</div>' : '') + '</td>' +
+      return '<tr' + (isTOver ? ' class="row-overbreak"' : '') + ' data-tc-live-row="' + esc(te.id) + '">' +
+        '<td><strong>' + esc(te.name) + '</strong>' + (isTOver ? ' <span class="status-pill status-late" style="font-size:10px; padding:1px 6px;">' + esc(tOver.label.toUpperCase()) + '</span>' : '') + '<div style="font-size:11px; color:var(--text-muted);">' + esc(te.location) + ' · ' + esc(te.timezone) + '</div></td>' +
+        '<td><div data-tc-live-status="' + esc(te.id) + '">' + badge + '</div>' + (statusControlHtml ? '<div style="margin-top:4px;">' + statusControlHtml + '</div>' : '') + '</td>' +
         '<td>' + esc(wfText) + '</td>' +
         '<td class="tabular" data-tc-live-elapsed="' + esc(te.id) + '">' + esc(durText) + '</td>' +
       '</tr>';
@@ -699,6 +716,7 @@
         '<td class="tabular">' + esc(Solari.Time.formatDuration(m.billableMs, false)) + '</td>' +
         '<td><span class="status-pill ' + statusBadge + '">' + esc(status) + '</span>' + signOffNote + '</td>' +
         '<td style="white-space:nowrap;">' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="open-shift-details-modal" data-shift-id="' + esc(sh.id) + '">Details</button> ' +
           (canEditShift ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-edit-shift-modal" data-shift-id="' + esc(sh.id) + '">Edit</button> ' : '') +
           '<button type="button" class="btn-ghost btn-xs" data-action="open-timeclock-mod-modal" data-shift-id="' + esc(sh.id) + '">Request Mod</button> ' +
           (canEditBillable && (!primaryProj || primaryProj.client !== 'Solari Management') ? '<button type="button" class="btn-ghost btn-xs" data-action="toggle-billable" data-shift-id="' + esc(sh.id) + '">Billable</button> ' : '') +

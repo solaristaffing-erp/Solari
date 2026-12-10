@@ -716,6 +716,34 @@ html, body {
   border-color: var(--rose-border);
 }
 
+.status-overbreak {
+  background: #fee2e2;
+  color: #b91c1c;
+  border-color: #ef4444;
+  font-weight: 700;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.16);
+}
+
+tr.row-overbreak {
+  background: rgba(239, 68, 68, 0.08) !important;
+  box-shadow: inset 4px 0 0 #dc2626;
+}
+
+tr.row-overbreak td:first-child strong {
+  color: #b91c1c;
+}
+
+.tc-widget.overbreak {
+  background: #fef2f2;
+  border-color: #ef4444;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.18);
+}
+
+.break-card-overbreak {
+  background: var(--rose-soft) !important;
+  border-color: #ef4444 !important;
+}
+
 .status-billable {
   background: var(--sky-soft);
   color: var(--sky);

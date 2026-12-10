@@ -260,6 +260,25 @@
     return Math.round(timed.reduce(function (acc, r) { return acc + Number(r.handlingSec); }, 0) / timed.length);
   }
 
+  function computeAvgInvoicesPerHour(rows, tz) {
+    var list = rows || [];
+    if (!list.length) return 0;
+    var buckets = {};
+    var bucketCount = 0;
+    var zone = tz || DEFAULT_REPORT_TZ;
+    list.forEach(function (tx) {
+      if (!tx) return;
+      var dk = tx.isoCompletedDate || tx.isoTrackerDate || (tx.completedAt ? Solari.Time.getDateKeyInZone(tx.completedAt, zone) : 'day');
+      var hr = (typeof tx.hourOfDay === 'number') ? tx.hourOfDay : (tx.completedAt ? getHourInZone(tx.completedAt, zone) : 0);
+      var k = dk + '|' + hr;
+      if (!buckets[k]) {
+        buckets[k] = true;
+        bucketCount++;
+      }
+    });
+    return bucketCount > 0 ? Number((list.length / bucketCount).toFixed(1)) : 0;
+  }
+
   function isCompletedDisposition(st) {
     return st === 'Invoiced' || st === 'Completed' || st === 'Submitted' || st === 'Approved';
   }
@@ -330,10 +349,7 @@
     var tz = o.timezone || DEFAULT_REPORT_TZ;
     var target = String(businessName || 'Unspecified').trim() || 'Unspecified';
     var pool = o.scope === 'reporting'
-      ? getUnifiedTransactions(state, tz).filter(function (tx) {
-          var filtered = getFilteredTransactions(state);
-          return filtered.some(function (f) { return f && f.id === tx.id; });
-        })
+      ? getFilteredTransactions(state)
       : getUnifiedTransactions(state, tz).filter(function (tx) { return tx.sourceType === 'invoicing'; });
     var matched = pool.filter(function (tx) {
       return String((tx && tx.company) || 'Unspecified').trim() === target;
@@ -484,8 +500,38 @@
     var agentList = Object.keys(agentMap).map(function (k) { return agentMap[k]; }).sort(function (a, b) {
       return b.count - a.count || a.name.localeCompare(b.name);
     });
+    var repTz = state.selectedTimezone || DEFAULT_REPORT_TZ;
     var topProducer = agentList[0] ? agentList[0].name : '—';
     var avgAht = computeAhtAvg(rows);
+    var avgInvPerHr = computeAvgInvoicesPerHour(rows, repTz);
+
+    var dayRowsMap = {};
+    rows.forEach(function (tx) {
+      var dk = repUi.dateBasis === 'trackerDate' ? tx.isoTrackerDate : tx.isoCompletedDate;
+      if (!dk) return;
+      if (!dayRowsMap[dk]) dayRowsMap[dk] = [];
+      dayRowsMap[dk].push(tx);
+    });
+    var dailyBreakdownRows = Object.keys(dayRowsMap).sort().reverse().map(function (dk) {
+      var list = dayRowsMap[dk];
+      var invC = list.filter(function (r) { return isCompletedDisposition(r.status); }).length;
+      var holdC = list.filter(function (r) { return r.status === 'On Hold'; }).length;
+      var flagC = list.filter(function (r) { return r.needsReview; }).length;
+      var dPerHr = computeAvgInvoicesPerHour(list, repTz);
+      var dAht = computeAhtAvg(list);
+      return { dateKey: dk, total: list.length, invoiced: invC, onHold: holdC, flagged: flagC, avgPerHr: dPerHr, avgAhtSec: dAht };
+    });
+    var dailyBreakdownHtml = dailyBreakdownRows.slice(0, 14).map(function (d) {
+      return '<tr>' +
+        '<td class="tabular"><strong>' + esc(d.dateKey) + '</strong></td>' +
+        '<td class="tabular"><strong>' + d.total + '</strong></td>' +
+        '<td class="tabular" style="color:#059669; font-weight:700;">' + d.invoiced + '</td>' +
+        '<td class="tabular">' + (d.onHold || 0) + '</td>' +
+        '<td class="tabular">' + (d.flagged || 0) + '</td>' +
+        '<td class="tabular"><strong style="font-size:13.5px; color:#d97706;">' + (d.avgPerHr ? (d.avgPerHr + ' / hr') : '0 / hr') + '</strong>' +
+          '<div style="font-size:10.5px; color:var(--text-muted);">AHT: ' + (d.avgAhtSec ? (d.avgAhtSec + 's') : '—') + '</div></td>' +
+      '</tr>';
+    }).join('');
 
     var dayKeys = Object.keys(dayMap).filter(Boolean).sort();
     var peakDayKey = '';
@@ -597,9 +643,9 @@
           '<div style="font-size:11.5px; color:var(--text-muted);">Top producer: ' + esc(topProducer) + '</div>' +
         '</div>' +
         '<div class="rep-kpi-card accent-amber">' +
-          '<div class="rep-kpi-title">AVG HANDLE TIME (AHT)</div>' +
-          '<div class="rep-kpi-num tabular" style="color:#d97706;">' + (avgAht ? avgAht + 's' : '0s') + '</div>' +
-          '<div style="font-size:11.5px; color:var(--text-muted);">Mean step completion latency</div>' +
+          '<div class="rep-kpi-title">AVG INVOICES PROCESSED / HR</div>' +
+          '<div class="rep-kpi-num tabular" style="color:#d97706;">' + (avgInvPerHr ? (avgInvPerHr + ' <span style="font-size:13px; font-weight:700;">/ hr</span>') : '0 <span style="font-size:13px; font-weight:700;">/ hr</span>') + '</div>' +
+          '<div style="font-size:11px; color:var(--text-muted);">AHT: ' + (avgAht ? avgAht + 's' : '0s') + ' per item</div>' +
         '</div>' +
         '<div class="rep-kpi-card accent-purple">' +
           '<div class="rep-kpi-title">PEAK DAILY / HOURLY OUTPUT</div>' +
@@ -610,8 +656,12 @@
 
       '<div class="grid-2" style="margin-bottom:14px;">' +
         '<div class="card">' +
-          '<div class="card-header"><div><h2 class="card-title">Daily Volume Chart</h2><div style="font-size:11.5px; color:var(--text-muted);">Daily production output trend across selected date range</div></div><span class="status-pill status-billable tabular">Total: ' + total + '</span></div>' +
+          '<div class="card-header"><div><h2 class="card-title">Daily Volume Chart &amp; Hourly Throughput</h2><div style="font-size:11.5px; color:var(--text-muted);">Daily production trend &amp; Average Invoices Processed / Hour</div></div><span class="status-pill status-billable tabular">Total: ' + total + '</span></div>' +
           '<div class="rep-bar-chart">' + barColsHtml + '</div>' +
+          '<div class="table-wrap" style="margin-top:12px; max-height:210px; overflow-y:auto;">' +
+            '<table><thead><tr><th>Date</th><th>Total</th><th>Done</th><th>Hold</th><th>Flag</th><th>Avg Inv / Hr (AHT)</th></tr></thead>' +
+            '<tbody>' + (dailyBreakdownHtml || '<tr><td colspan="6" class="empty-state">No daily data.</td></tr>') + '</tbody></table>' +
+          '</div>' +
         '</div>' +
         '<div class="card">' +
           '<div class="card-header"><div><h2 class="card-title">Agent Leaderboard</h2><div style="font-size:11.5px; color:var(--text-muted);">Ranked production volume, output share %, and Average Handle Time (AHT)</div></div><span class="status-pill status-in tabular">' + agentList.length + ' Agents</span></div>' +
@@ -1062,6 +1112,9 @@
     var tz = o.timezone || cfg.timezone || DEFAULT_REPORT_TZ;
     var nowMsVal = Solari.Time.now();
     var dateKey = o.dateKey || Solari.Time.getDateKeyInZone(nowMsVal, tz);
+    var pacificDateKey = Solari.Time.getDateKeyInZone(nowMsVal, DEFAULT_REPORT_TZ);
+    if (tz === DEFAULT_REPORT_TZ && !o.dateKey) pacificDateKey = dateKey;
+    var subjectDateKey = o.dateKey ? dateKey : pacificDateKey;
     var recipients = Array.isArray(o.recipients) && o.recipients.length
       ? o.recipients.slice()
       : (Array.isArray(cfg.recipients) && cfg.recipients.length ? cfg.recipients.slice() : ['jp@solaristaffing.com', 'jgallego@ipermitusa.com', 'jjacoby@ipermitusa.com', 'kjacoby@ipermitusa.com']);
@@ -1122,11 +1175,11 @@
       return txEffectiveDk(r) === dateKey || r.status === 'On Hold' || r.status === 'Pending' || r.status.indexOf('Fees') !== -1;
     });
     var dayAvgAht = computeAhtAvg(dayInvoices);
+    var dayAvgPerHr = computeAvgInvoicesPerHour(dayInvoices, tz);
     var hostOriginEod = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
       ? global.location.origin
       : (global.SOLARI_ENV === 'qa' ? 'https://qa.solaristaffing.net' : 'https://erp.solaristaffing.net');
     var seeTotalBaseUrl = hostOriginEod + '/api/public/invoicing-daily';
-    var seeTotalUrl = seeTotalBaseUrl + '?tz=' + encodeURIComponent(tz);
 
     // Compute Running Weekly Summary from Monday to Friday (plus weekend day if EOD runs Sat/Sun)
     var dkParts = String(dateKey || '').split('-').map(Number);
@@ -1155,6 +1208,7 @@
     } else {
       var weekRangeEnd = dateKey;
     }
+    var seeTotalUrl = seeTotalBaseUrl + '?start=' + encodeURIComponent(wkStartKey) + '&end=' + encodeURIComponent(weekRangeEnd) + '&tz=' + encodeURIComponent(tz);
     var dayNamesShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     var weeklyDateMap = {};
     allWeekDates.forEach(function (dk) {
@@ -1172,6 +1226,7 @@
       var holdC = list.filter(function (r) { return r.status === 'On Hold'; }).length;
       var flagC = list.filter(function (r) { return r.needsReview; }).length;
       var avgSec = computeAhtAvg(list);
+      var avgPerHr = computeAvgInvoicesPerHour(list, tz);
       var dayIdx = new Date(dk + 'T12:00:00Z').getUTCDay();
       return {
         dateKey: dk,
@@ -1181,6 +1236,7 @@
         invoiced: invC,
         onHold: holdC,
         flagged: flagC,
+        avgPerHr: avgPerHr,
         avgAhtSec: avgSec
       };
     });
@@ -1196,22 +1252,20 @@
       return txDk && txDk >= wkStartKey && txDk <= weekRangeEnd;
     });
     var weekAvgAht = computeAhtAvg(weekAllRows);
+    var weekAvgPerHr = computeAvgInvoicesPerHour(weekAllRows, tz);
 
-    var subject = 'iPermit Invoicing EOD Report (' + dateKey + ') — ' + agentName + ' | ' +
-      invoicedRows.length + ' Invoiced, ' + onHoldRows.length + ' On Hold' +
-      (flaggedRows.length ? (', ' + flaggedRows.length + ' Flagged for Review') : '') +
-      ' | AHT ' + (dayAvgAht ? (dayAvgAht + 's') : 'N/A');
+    var subject = 'iPermit Invoice - End of Day Report - ' + subjectDateKey;
 
     var plainLines = [
-      'iPermit Invoicing — End of Day Report (' + dateKey + ' · ' + tz + ')',
+      'iPermit Invoice — End of Day Report (' + subjectDateKey + ' · ' + tz + ')',
       '====================================================================',
       'Recipients: ' + recipients.join(', '),
       '',
       '1. INVOICES SUMMARY (' + dateKey + ')',
-      '   - Invoiced:            ' + invoicedRows.length + ' (' + dayInvoices.length + ' total processed)',
-      '   - On Hold:             ' + onHoldRows.length,
-      '   - Flagged for Review:  ' + flaggedRows.length,
-      '   - Avg Handle Time AHT: ' + (dayAvgAht ? dayAvgAht + 's' : 'N/A'),
+      '   - Invoiced:                ' + invoicedRows.length + ' (' + dayInvoices.length + ' total processed)',
+      '   - On Hold:                 ' + onHoldRows.length,
+      '   - Flagged for Review:      ' + flaggedRows.length,
+      '   - Avg Invoices / Hour:     ' + (dayAvgPerHr ? (dayAvgPerHr + ' / hr') : '0 / hr') + ' (AHT: ' + (dayAvgAht ? dayAvgAht + 's' : 'N/A') + ')',
       '',
       '',
       '2. ATTENDANCE / CLOCK IN & OUT (' + agentName.toUpperCase() + ')',
@@ -1220,12 +1274,12 @@
       '   - Net Worked: ' + netWorkedLabel,
       '',
       '3. ITEMIZED RUNNING WEEKLY SUMMARY (Week of ' + wkStartKey + ' – ' + wkEndKey + ')',
-      '   See Total Daily Itemized Invoices: ' + seeTotalUrl
+      '   See Total Daily Itemized Invoices (This Week): ' + seeTotalUrl
     ];
     weeklyDailyRows.forEach(function (wd) {
       plainLines.push(
         '   • ' + wd.dayLabel + ' ' + wd.dateKey + ' | Processed: ' + wd.total + ' | Invoiced: ' + wd.invoiced +
-        ' | On Hold: ' + wd.onHold + ' | Flagged: ' + wd.flagged + ' | Avg AHT: ' + (wd.avgAhtSec ? (wd.avgAhtSec + 's') : '—') +
+        ' | On Hold: ' + wd.onHold + ' | Flagged: ' + wd.flagged + ' | Avg/Hr: ' + (wd.avgPerHr ? (wd.avgPerHr + '/hr') : '—') + ' | AHT: ' + (wd.avgAhtSec ? (wd.avgAhtSec + 's') : '—') +
         ' | Itemized: ' + wd.seeTotalDayUrl
       );
     });
@@ -1267,7 +1321,8 @@
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#047857;">' + wd.invoiced + '</td>' +
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#b91c1c;">' + wd.onHold + '</td>' +
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#b45309;">' + wd.flagged + '</td>' +
-        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;color:#475569;">' + (wd.avgAhtSec ? (wd.avgAhtSec + 's') : '—') + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;color:#0f172a;"><strong style="font-size:13px;color:#1e3a8a;">' + (wd.avgPerHr ? (wd.avgPerHr + ' / hr') : '—') + '</strong>' + (wd.avgAhtSec ? ('<div style="font-size:10px;color:#64748b;">AHT: ' + wd.avgAhtSec + 's</div>') : '') + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;color:#475569;font-size:11px;">' + (wd.avgAhtSec ? (wd.avgAhtSec + 's') : '—') + '</td>' +
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;white-space:nowrap;">' +
           '<a href="' + esc(wd.seeTotalDayUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:4px 9px;border-radius:6px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-weight:700;font-size:11px;text-decoration:none;">See Total Itemized ↗</a>' +
         '</td>' +
@@ -1279,7 +1334,8 @@
       '<td style="padding:8px 10px;">' + weekTotals.invoiced + '</td>' +
       '<td style="padding:8px 10px;">' + weekTotals.onHold + '</td>' +
       '<td style="padding:8px 10px;">' + weekTotals.flagged + '</td>' +
-      '<td style="padding:8px 10px;">' + (weekAvgAht ? (weekAvgAht + 's') : '—') + '</td>' +
+      '<td style="padding:8px 10px;"><strong>' + (weekAvgPerHr ? (weekAvgPerHr + ' / hr') : '—') + '</strong>' + (weekAvgAht ? ('<div style="font-size:10px;font-weight:600;color:#475569;">AHT: ' + weekAvgAht + 's</div>') : '') + '</td>' +
+      '<td style="padding:8px 10px;font-size:11px;">' + (weekAvgAht ? (weekAvgAht + 's') : '—') + '</td>' +
       '<td style="padding:8px 10px;white-space:nowrap;"><a href="' + esc(seeTotalUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:5px 10px;border-radius:6px;background:#1e3a8a;color:#ffffff;font-weight:700;font-size:11px;text-decoration:none;white-space:nowrap;">See Total Daily Itemized Invoices ↗</a></td>' +
     '</tr>';
 
@@ -1327,9 +1383,9 @@
               '<div style="font-size:11px;color:#92400e;">Priority Job IDs</div>' +
             '</td>' +
             '<td style="width:25%;background:#f8fafc;border:1px solid #e2e8f0;border-top:3px solid #1e3a8a;border-radius:8px;padding:12px 14px;">' +
-              '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#1e3a8a;">AHT</div>' +
-              '<div style="font-size:24px;font-weight:800;color:#0f172a;margin:3px 0 2px;">' + (dayAvgAht ? (dayAvgAht + 's') : '0s') + '</div>' +
-              '<div style="font-size:11px;color:#64748b;">Avg Handle Time</div>' +
+              '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#1e3a8a;">AVG INVOICES / HR</div>' +
+              '<div style="font-size:24px;font-weight:800;color:#0f172a;margin:3px 0 2px;">' + (dayAvgPerHr ? (dayAvgPerHr + ' <span style="font-size:13px;font-weight:700;color:#475569;">/ hr</span>') : '0 <span style="font-size:13px;font-weight:700;color:#475569;">/ hr</span>') + '</div>' +
+              '<div style="font-size:10.5px;color:#64748b;">AHT: ' + (dayAvgAht ? (dayAvgAht + 's') : '0s') + '</div>' +
             '</td>' +
           '</tr></table>' +
 
@@ -1358,7 +1414,7 @@
             '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#1e3a8a;">Itemized Running Weekly Summary (Week of ' + esc(wkStartKey) + ' &ndash; ' + esc(wkEndKey) + ')</div>' +
           '</div>' +
           '<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">' +
-            '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Date</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Processed</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Invoiced</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">On Hold</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Flagged</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Avg AHT</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Itemized</th></tr></thead>' +
+            '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Date</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Processed</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Invoiced</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">On Hold</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Flagged</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Avg Inv / Hr</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">AHT</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Itemized</th></tr></thead>' +
             '<tbody>' + weeklyHtmlRows + weeklySummaryFooter + '</tbody>' +
           '</table>' +
         '</div>' +
@@ -1385,6 +1441,8 @@
       onHoldCount: onHoldRows.length,
       otherCount: otherRows.length,
       dayAvgAht: dayAvgAht,
+      dayAvgPerHr: dayAvgPerHr,
+      weekAvgPerHr: weekAvgPerHr,
       weeklyDailyRows: weeklyDailyRows,
       dayInvoices: dayInvoices,
       flaggedRows: flaggedRows,
