@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "latestReleaseId": "rel-v20-overbreak-logs-timesheet-details-reporting",
-  "updatedAt": "2026-12-10T22:10:00.000Z",
+  "latestReleaseId": "rel-v21-eod-breakdown-subject",
+  "updatedAt": "2026-12-10T22:35:00.000Z",
   "releases": [
     {
       "id": "ann-rel-day1",
@@ -219,13 +219,25 @@
       "id": "ann-rel-v20",
       "releaseId": "rel-v20-overbreak-logs-timesheet-details-reporting",
       "dateKey": "2026-12-11",
-      "pinned": true,
+      "pinned": false,
       "category": "ERP Releases",
       "title": "Release v20 — Overbreak/Overlunch Alerts, #systemlogs Integration, Timesheet Logs & Invoice Reporting Upgrades",
       "body": "Workforce Monitoring, Timeclock Logs & Client Reporting Upgrades:\n• Overbreak & Overlunch Highlighting: Any user exceeding their Break (10m), Bio Break (5m), or Lunch Break (1h) turns red (`Overbreak` / `Overlunch`) with red row highlighting across Home, WFM Timeclock Live Status, and the topbar widget.\n• Live Activity Failure Monitoring (#systemlogs): Failed timeclock punches, status changes, and cloud sync errors now log visibly in Recent Activity Feed and dispatch to Rocket.Chat `#systemlogs` via Solari Sentinel Bot.\n• Timesheet Daily Logs Details: Every row in WFM · Timesheets now includes a `Details` button opening a chronological modal of that day's clock-in, breaks, workflow switches, status changes, clock-out, and audit logs.\n• Invoice Reporting & EOD Upgrades: Fixed the page-freeze when clicking a Company Breakdown row, updated EOD subject to `iPermit Invoice - End of Day Report - <Pacific Date>`, scoped the weekly itemized EOD link strictly to that week, and highlighted Avg Invoices Processed / Hour (with AHT secs below) in both Overview and EOD daily breakdowns.",
       "author": "Solari ERP Team · Release Notes",
       "createdAt": 1796940600000,
       "updatedAt": 1796940600000
+    },
+    {
+      "id": "ann-rel-v21",
+      "releaseId": "rel-v21-eod-breakdown-subject",
+      "dateKey": "2026-12-11",
+      "pinned": true,
+      "category": "ERP Releases",
+      "title": "Release v21 — Clean EOD Daily Breakdown Table & Visible EOD Subject Line",
+      "body": "Invoice Workflow End of Day Report Polish:\n• Removed duplicate `AHT: XXs` sub-lines from the `Avg Inv / Hr` cells in the Itemized Running Weekly Summary daily breakdown table (keeping only the hourly invoice rate, since `AHT` has its own dedicated column).\n• Added the outgoing email `Subject` (`iPermit Invoice - End of Day Report - <Pacific Date>`) directly to the EOD Report modal header and aligned fallback subject strings across the Store, Dedicated Apps Script Mailer, and Workers.",
+      "author": "Solari ERP Team · Release Notes",
+      "createdAt": 1796942100000,
+      "updatedAt": 1796942100000
     }
   ]
 }

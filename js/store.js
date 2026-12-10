@@ -4514,7 +4514,7 @@
             id: logId,
             dateKey: body.dateKey,
             recipients: res.recipients || body.recipients,
-            subject: body.subject || 'iPermit EOD Report',
+            subject: body.subject || ('iPermit Invoice - End of Day Report - ' + (body.dateKey || '')),
             provider: res.provider || 'worker',
             emailSent: Boolean(res.emailSent),
             trigger: body.trigger || 'manual',

@@ -50,8 +50,8 @@ function doPost(e) {
       .filter(function (r) { return r.indexOf('@') !== -1; });
     if (!cleanTo.length) cleanTo = ['jp@solaristaffing.com', 'jgallego@ipermitusa.com'];
 
-    var dateKey = String(payload.dateKey || Utilities.formatDate(new Date(), 'America/New_York', 'yyyy-MM-dd'));
-    var subject = String(payload.subject || ('iPermit Invoicing EOD Report (' + dateKey + ')'));
+    var dateKey = String(payload.dateKey || Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd'));
+    var subject = String(payload.subject || ('iPermit Invoice - End of Day Report - ' + dateKey));
     var plainText = String(payload.plainText || payload.text || subject);
     var htmlBody = String(payload.htmlBody || payload.html || '');
     var requestedSender = String(payload.senderEmail || SENDER_EMAIL).trim() || SENDER_EMAIL;
