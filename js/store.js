@@ -1418,7 +1418,7 @@
     markShiftDirty(shift);
     emitAction('clockOut', employeeId);
     notifyListeners();
-    if (isCloudSyncEnabled()) pushStateToCloud();
+    var pushPromOut = isCloudSyncEnabled() ? pushStateToCloud() : Promise.resolve();
     try {
       var sOut = getState();
       var outEmp = (sOut.employees || []).find(function (e) { return e && e.id === employeeId; });
@@ -1438,7 +1438,9 @@
           var prevSentDkEod = eodCfg.lastSentDateKey || '';
           eodCfg.lastSentDateKey = shiftDkEod;
           var builtEod = Solari.Views.Reporting.buildEodReport(getState(), { dateKey: shiftDkEod, timezone: eodTz });
-          sendEodReportEmail(Object.assign({}, builtEod, { autoTriggered: true, trigger: 'clock-out' })).then(function (eodRes) {
+          pushPromOut.catch(function () {}).then(function () {
+            return sendEodReportEmail(Object.assign({}, builtEod, { autoTriggered: true, trigger: 'clock-out', reportFormatVersion: 22 }));
+          }).then(function (eodRes) {
             if (!eodRes || !eodRes.emailSent) {
               var stNow = getState();
               var curCfg = stNow.integrations && stNow.integrations.eodReportConfig;
@@ -4495,6 +4497,7 @@
       recipients: cfg.recipients,
       webhookUrl: dedicatedHook,
       useContractBridge: false,
+      reportFormatVersion: 22,
       dateKey: (payload && payload.dateKey) || Solari.Time.getDateKeyInZone(nowMs(), cfg.timezone || DEFAULT_PLATFORM_TZ)
     }, payload || {});
     if (!isCloudSyncEnabled() && !global.SOLARI_API_BASE_URL) {

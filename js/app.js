@@ -6308,6 +6308,65 @@
         Solari.Store.fetchCloudState();
       }
     });
+
+    // Detect newly deployed ERP releases in long-running open tabs and refresh safely when idle
+    var lastReleaseCheckMs = 0;
+    var releaseCheckInFlight = false;
+    var lastNotifiedReleaseId = '';
+    function checkForNewErpRelease(force) {
+      if (
+        !global.location ||
+        (global.location.protocol !== 'http:' && global.location.protocol !== 'https:') ||
+        global.location.hostname === '127.0.0.1' ||
+        global.location.hostname === 'localhost' ||
+        global.SOLARI_QA_RUNNING ||
+        typeof global.fetch !== 'function'
+      ) {
+        return;
+      }
+      var nowTs = Date.now();
+      if (!force && (nowTs - lastReleaseCheckMs) < 60000) return;
+      if (releaseCheckInFlight) return;
+      lastReleaseCheckMs = nowTs;
+      releaseCheckInFlight = true;
+      var cat = (Solari.Data && Array.isArray(Solari.Data.ERP_RELEASE_CATALOG)) ? Solari.Data.ERP_RELEASE_CATALOG : [];
+      var bundledReleaseId = cat.length ? (cat[cat.length - 1].releaseId || '') : '';
+      if (!bundledReleaseId) {
+        releaseCheckInFlight = false;
+        return;
+      }
+      global.fetch('/releases.json?t=' + nowTs, { cache: 'no-store' }).then(function (res) {
+        return res && res.ok ? res.json() : null;
+      }).then(function (data) {
+        releaseCheckInFlight = false;
+        if (!data || !data.latestReleaseId || data.latestReleaseId === bundledReleaseId) return;
+        try {
+          if (global.sessionStorage && global.sessionStorage.getItem('solari_reloaded_rel') === data.latestReleaseId) return;
+        } catch (ssErr) {}
+        var mb = document.getElementById('modal-backdrop');
+        var modalOpen = Boolean(mb && !mb.hidden);
+        var ae = document.activeElement;
+        var aeTag = ae && ae.tagName ? String(ae.tagName).toUpperCase() : '';
+        var isTyping = Boolean(ae && (aeTag === 'INPUT' || aeTag === 'TEXTAREA' || aeTag === 'SELECT' || ae.isContentEditable));
+        var ahtRunning = Boolean(Solari.Views.Workspace && Solari.Views.Workspace.isAhtRunning && Solari.Views.Workspace.isAhtRunning());
+        if (!modalOpen && !isTyping && !ahtRunning) {
+          try {
+            if (global.sessionStorage) global.sessionStorage.setItem('solari_reloaded_rel', data.latestReleaseId);
+          } catch (ssSetErr) {}
+          global.location.reload();
+        } else if (lastNotifiedReleaseId !== data.latestReleaseId) {
+          lastNotifiedReleaseId = data.latestReleaseId;
+          Solari.UI.showToast('New Solari ERP update is live — refresh when ready.');
+        }
+      }).catch(function () {
+        releaseCheckInFlight = false;
+      });
+    }
+    setInterval(function () { checkForNewErpRelease(true); }, 300000);
+    global.addEventListener('focus', function () { checkForNewErpRelease(false); });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') checkForNewErpRelease(false);
+    });
   }
 
   function submitMissionControlDisposition(overrideStatus, opts) {

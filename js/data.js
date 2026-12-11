@@ -1799,12 +1799,23 @@
       id: 'ann-rel-v21',
       releaseId: 'rel-v21-eod-breakdown-subject',
       dateKey: '2026-12-11',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v21 — Clean EOD Daily Breakdown Table & Visible EOD Subject Line',
       body: 'Invoice Workflow End of Day Report Polish:\n• Removed duplicate `AHT: XXs` sub-lines from the `Avg Inv / Hr` cells in the Itemized Running Weekly Summary daily breakdown table (keeping only the hourly invoice rate, since `AHT` has its own dedicated column).\n• Added the outgoing email `Subject` (`iPermit Invoice - End of Day Report - <Pacific Date>`) directly to the EOD Report modal header and aligned fallback subject strings across the Store, Dedicated Apps Script Mailer, and Workers.',
       author: 'Solari ERP Team · Release Notes',
       createdAt: Date.UTC(2026, 11, 10, 22, 35, 0)
+    },
+    {
+      id: 'ann-rel-v22',
+      releaseId: 'rel-v22-server-canonical-eod-autorefresh',
+      dateKey: '2026-12-11',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v22 — Server-Canonical EOD Report Generation & Auto-Refresh on New Releases',
+      body: 'Guaranteed Updated EOD Format & Live Bundle Freshness:\n• Server-Canonical EOD Generation: `/api/reporting/send-eod-email` across all Cloudflare Workers now always generates the canonical v22 EOD report server-side (Pacific Time date subject `iPermit Invoice - End of Day Report - <YYYY-MM-DD>`, `AVG INVOICES / HR` KPI card, and clean `Itemized Running Weekly Summary` daily breakdown with separate `Avg Inv / Hr` and `AHT` columns), preventing stale browser tabs from ever emailing an old layout.\n• Clock-Out Sync Ordering: Automatic EOD dispatch on clock-out now waits for `pushStateToCloud()` so the latest shift clock-out timestamp is persisted before server generation.\n• Safe Auto-Refresh Check: Long-running open ERP tabs now check `/releases.json` periodically and on tab focus, safely reloading when idle or prompting with a toast when a new production release is live.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 11, 14, 50, 0)
     }
   ];
 

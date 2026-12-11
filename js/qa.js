@@ -2751,7 +2751,8 @@
       var weeklyPart30 = weeklyIdx30 !== -1 ? eod30.htmlBody.slice(weeklyIdx30) : '';
       var reportingOk30 = Boolean(
         bizSum30 && bizSum30.company === 'FAST SUMMARY CORP' && bizSum30.total >= 1 && bizElapsed30 < 500 &&
-        eod30 && eod30.subject === ('iPermit Invoice - End of Day Report - ' + eod30.dateKey) &&
+        eod30 && eod30.reportFormatVersion === 22 &&
+        eod30.subject === ('iPermit Invoice - End of Day Report - ' + eod30.dateKey) &&
         eod30.seeTotalUrl.indexOf('start=' + eod30.weekStartKey) !== -1 &&
         eod30.seeTotalUrl.indexOf('end=') !== -1 &&
         eod30.htmlBody.indexOf('AVG INVOICES / HR') !== -1 &&
