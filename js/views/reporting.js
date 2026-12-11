@@ -1446,6 +1446,7 @@
       weeklyDailyRows: weeklyDailyRows,
       dayInvoices: dayInvoices,
       flaggedRows: flaggedRows,
+      reportFormatVersion: 22,
       subject: subject,
       plainText: plainLines.join('\n'),
       htmlBody: htmlBody
