@@ -8,6 +8,7 @@
     selectedEmpId: null,
     profileTab: 'overview',
     search: '',
+    clientFilter: 'All',
     showActiveOnly: false,
     asOfDate: '',
     colFilters: {
@@ -493,6 +494,77 @@
       '</div>';
   }
 
+  function csvCellDir(val) {
+    var s = String(val == null ? '' : val);
+    if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+
+  function getFilteredDirectoryEmployees(state) {
+    var st = state || (Solari.Store && Solari.Store.getState ? Solari.Store.getState() : {});
+    var q = (dirState.search || '').trim().toLowerCase();
+    var cf = dirState.colFilters || {};
+    var clientFilter = dirState.clientFilter || 'All';
+    return (st.employees || []).filter(function (emp) {
+      if (!emp) return false;
+      if (dirState.showActiveOnly && emp.status !== 'Active') return false;
+      if (dirState.asOfDate && emp.hireDate && emp.hireDate > dirState.asOfDate) return false;
+      if (clientFilter && clientFilter !== 'All') {
+        if (String(emp.assignedClient || '').trim() !== clientFilter) return false;
+      }
+      if (q) {
+        var hay = (emp.name + ' ' + emp.employeeId + ' ' + emp.email + ' ' + (emp.department || '') + ' ' + (emp.assignedClient || '')).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      if (cf.firstName && (emp.firstName || '').toLowerCase().indexOf(cf.firstName.toLowerCase()) === -1) return false;
+      if (cf.lastName && (emp.lastName || '').toLowerCase().indexOf(cf.lastName.toLowerCase()) === -1) return false;
+      if (cf.employeeId && (emp.employeeId || '').toLowerCase().indexOf(cf.employeeId.toLowerCase()) === -1) return false;
+      if (cf.email && (emp.email || '').toLowerCase().indexOf(cf.email.toLowerCase()) === -1) return false;
+      if (cf.location && (emp.location || '').toLowerCase().indexOf(cf.location.toLowerCase()) === -1) return false;
+      if (cf.department && (emp.department || '').toLowerCase().indexOf(cf.department.toLowerCase()) === -1) return false;
+      if (cf.manager && (emp.manager || '').toLowerCase().indexOf(cf.manager.toLowerCase()) === -1) return false;
+      if (cf.hireDate && (formatDateSlash(emp.hireDate) || '').indexOf(cf.hireDate) === -1) return false;
+      if (cf.workerType && (emp.workerType || '').toLowerCase().indexOf(cf.workerType.toLowerCase()) === -1) return false;
+      return true;
+    });
+  }
+
+  function buildEmployeesCsv(list) {
+    var headers = [
+      'Employee ID', 'First Name', 'Last Name', 'Full Name', 'Work Email', 'Status',
+      'Department', 'Role / Position', 'Access Roles', 'Assigned Client', 'Assigned Workflows',
+      'Manager', 'Location', 'Country', 'Worker Type', 'Hire Date', 'Active Start Date', 'Timezone'
+    ];
+    var rows = [headers.map(csvCellDir).join(',')];
+    (list || []).forEach(function (emp) {
+      if (!emp) return;
+      var fullName = emp.name || [emp.firstName, emp.lastName].filter(Boolean).join(' ');
+      var wfs = Array.isArray(emp.assignedWorkflows) ? emp.assignedWorkflows.join('; ') : '';
+      var roles = Array.isArray(emp.roles) ? emp.roles.join('; ') : '';
+      rows.push([
+        emp.employeeId || emp.id || '',
+        emp.firstName || '',
+        emp.lastName || '',
+        fullName,
+        emp.email || '',
+        emp.status || '',
+        emp.department || '',
+        emp.role || '',
+        roles,
+        emp.assignedClient || '',
+        wfs,
+        emp.manager || '',
+        emp.location || '',
+        emp.country || '',
+        emp.workerType || '',
+        emp.hireDate || '',
+        emp.activeStartDate || '',
+        emp.timezone || ''
+      ].map(csvCellDir).join(','));
+    });
+    return rows.join('\n');
+  }
+
   function renderDirectory(state) {
     var drawerHtml = '';
     if (dirState.selectedEmpId) {
@@ -564,26 +636,21 @@
         '<div class="table-wrap"><table><thead><tr><th>Timestamp</th><th>Employee</th><th>Event</th><th>Details</th><th>Actor</th></tr></thead><tbody>' + (audRows || '<tr><td colspan="5" class="empty-state">No audit history recorded yet.</td></tr>') + '</tbody></table></div></div>';
     }
 
-    // Employee Directory Table (Screenshot 1)
-    var q = (dirState.search || '').trim().toLowerCase();
+    // Employee Directory Table
     var cf = dirState.colFilters;
-    var filtered = state.employees.filter(function (emp) {
-      if (dirState.showActiveOnly && emp.status !== 'Active') return false;
-      if (dirState.asOfDate && emp.hireDate && emp.hireDate > dirState.asOfDate) return false;
-      if (q) {
-        var hay = (emp.name + ' ' + emp.employeeId + ' ' + emp.email).toLowerCase();
-        if (hay.indexOf(q) === -1) return false;
-      }
-      if (cf.firstName && (emp.firstName || '').toLowerCase().indexOf(cf.firstName.toLowerCase()) === -1) return false;
-      if (cf.lastName && (emp.lastName || '').toLowerCase().indexOf(cf.lastName.toLowerCase()) === -1) return false;
-      if (cf.employeeId && (emp.employeeId || '').toLowerCase().indexOf(cf.employeeId.toLowerCase()) === -1) return false;
-      if (cf.email && (emp.email || '').toLowerCase().indexOf(cf.email.toLowerCase()) === -1) return false;
-      if (cf.location && (emp.location || '').toLowerCase().indexOf(cf.location.toLowerCase()) === -1) return false;
-      if (cf.department && (emp.department || '').toLowerCase().indexOf(cf.department.toLowerCase()) === -1) return false;
-      if (cf.manager && (emp.manager || '').toLowerCase().indexOf(cf.manager.toLowerCase()) === -1) return false;
-      if (cf.hireDate && (formatDateSlash(emp.hireDate) || '').indexOf(cf.hireDate) === -1) return false;
-      if (cf.workerType && (emp.workerType || '').toLowerCase().indexOf(cf.workerType.toLowerCase()) === -1) return false;
-      return true;
+    var filtered = getFilteredDirectoryEmployees(state);
+    var clientOptsDir = '<option value="All"' + ((!dirState.clientFilter || dirState.clientFilter === 'All') ? ' selected' : '') + '>All Clients</option>';
+    var seenClientDir = { All: true };
+    var dirClientsPool = (Solari.Store.getClients ? Solari.Store.getClients() : (Solari.Data.CLIENTS || [])).map(function (c) { return c.name; });
+    dirClientsPool.push('Solari Staffing');
+    (state.employees || []).forEach(function (e) {
+      if (e && e.assignedClient) dirClientsPool.push(e.assignedClient);
+    });
+    dirClientsPool.forEach(function (cName) {
+      var clean = String(cName || '').trim();
+      if (!clean || seenClientDir[clean]) return;
+      seenClientDir[clean] = true;
+      clientOptsDir += '<option value="' + esc(clean) + '"' + (dirState.clientFilter === clean ? ' selected' : '') + '>' + esc(clean) + '</option>';
     });
 
     var rowsHtml = filtered.map(function (emp) {
@@ -615,10 +682,16 @@
               'Show Active Only' +
             '</label>' +
             '<label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px;">' +
+              'Client: <select id="emp-dir-client" class="select" style="width:auto; padding:4px 8px;">' + clientOptsDir + '</select>' +
+            '</label>' +
+            '<label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px;">' +
               'As of Date: <input type="date" id="emp-dir-asof" class="input" style="width:auto; padding:4px 8px;" value="' + esc(dirState.asOfDate) + '" />' +
             '</label>' +
           '</div>' +
-          '<span class="status-pill status-out tabular">' + filtered.length + ' of ' + state.employees.length + ' shown</span>' +
+          '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="emp-export-csv">⬇ Export CSV (' + filtered.length + ')</button>' +
+            '<span class="status-pill status-out tabular">' + filtered.length + ' of ' + state.employees.length + ' shown</span>' +
+          '</div>' +
         '</div>' +
         '<div class="table-wrap">' +
           '<table>' +
@@ -781,9 +854,27 @@
 
   var atsUi = {
     stageFilter: 'All',
+    reqStatusFilter: 'All',
+    clientFilter: 'All',
     search: '',
+    highlightedReqId: '',
     expandedCards: {}
   };
+
+  function normalizeReqStatusUi(raw) {
+    var lc = String(raw || 'Open').trim().toLowerCase();
+    if (lc === 'on hold' || lc === 'hold') return 'On Hold';
+    if (lc === 'canceled' || lc === 'cancelled') return 'Canceled';
+    if (lc === 'closed' || lc === 'filled') return 'Closed';
+    return 'Open';
+  }
+
+  function reqStatusPillClassUi(status) {
+    if (status === 'Open') return 'status-in';
+    if (status === 'On Hold') return 'status-break';
+    if (status === 'Canceled') return 'status-late';
+    return 'status-out';
+  }
 
   function renderCandidateDetailsModalHtml(candId, state) {
     var st = state || (Solari.Store && Solari.Store.getState ? Solari.Store.getState() : {});
@@ -857,7 +948,11 @@
       '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; padding-bottom:10px; border-bottom:1px solid var(--border);">' +
         '<div>' +
           '<div style="font-size:16px; font-weight:700;">' + esc(c.name) + '</div>' +
-          '<div style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">' + esc(req ? (req.title + ' · ' + req.client) : 'General Pool') + (c.email ? (' · ' + esc(c.email)) : '') + '</div>' +
+          '<div style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">' +
+            esc(req ? (req.title + ' · ' + req.client) : 'General Pool') +
+            ((c.workflow || (req && req.assignedWorkflow)) ? (' · ' + esc(c.workflow || req.assignedWorkflow)) : '') +
+            (c.email ? (' · ' + esc(c.email)) : '') +
+          '</div>' +
           '<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">' +
             '<span class="status-pill status-billable" style="padding:2px 8px; font-size:11px;">Stage: ' + esc(c.stage) + '</span>' +
             (examStatus !== 'Not Requested' ? examBadge : '') +
@@ -923,15 +1018,157 @@
     var reqs = state.requisitions || [];
     var cands = state.candidates || [];
     var stages = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired'];
+    var reqStatusOrder = ['Open', 'On Hold', 'Canceled', 'Closed'];
     var canManage = Solari.Store.hasPermission('manage_recruitment') || Solari.Store.hasPermission('add_users') || (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp());
+
+    function getReqEffectiveStatus(r) {
+      var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && c.stage === 'Hired'; }).length;
+      var totalOpenings = Math.max(1, Number(r.openings || 1));
+      var remaining = Math.max(0, totalOpenings - hiredCount);
+      var baseStatus = normalizeReqStatusUi(r.status);
+      if (baseStatus !== 'Canceled' && remaining === 0) return 'Closed';
+      return baseStatus;
+    }
+
+    var reqStatusCounts = { All: reqs.length, Open: 0, 'On Hold': 0, Canceled: 0, Closed: 0 };
+    reqs.forEach(function (r) {
+      var st = getReqEffectiveStatus(r);
+      reqStatusCounts[st] = (reqStatusCounts[st] || 0) + 1;
+    });
+    var activeReqFilter = reqStatusCounts[atsUi.reqStatusFilter] !== undefined ? atsUi.reqStatusFilter : 'All';
+    var reqStatusFilterPills = ['All'].concat(reqStatusOrder).map(function (st) {
+      var isAct = activeReqFilter === st;
+      return '<button type="button" class="ats-stage-pill' + (isAct ? ' is-active' : '') + '" data-action="ats-req-status-filter" data-status="' + esc(st) + '">' +
+        '<span>' + esc(st === 'All' ? 'All Statuses' : st) + '</span>' +
+        '<span class="ats-stage-count tabular">' + (reqStatusCounts[st] || 0) + '</span>' +
+      '</button>';
+    }).join('');
+
+    var hostOriginRec = (typeof window !== 'undefined' && window.location && window.location.origin && window.location.origin.indexOf('http') === 0)
+      ? window.location.origin
+      : (typeof window !== 'undefined' && window.SOLARI_ENV === 'qa' ? 'https://qa.solaristaffing.net' : 'https://erp.solaristaffing.net');
+
+    function renderSingleReqCard(r) {
+      var count = cands.filter(function (c) { return c.reqId === r.id; }).length;
+      var hiredCount = cands.filter(function (c) { return c.reqId === r.id && c.stage === 'Hired'; }).length;
+      var totalOpenings = Math.max(1, Number(r.openings || 1));
+      var remaining = Math.max(0, totalOpenings - hiredCount);
+      var reqStatus = getReqEffectiveStatus(r);
+      var reqStatusCls = reqStatusPillClassUi(reqStatus);
+      var applyUrl = hostOriginRec + '/apply?req=' + encodeURIComponent(r.id);
+      var salaryStr = r.salaryOffered ? formatPhp(r.salaryOffered) + '/mo' : '₱32,000.00/mo';
+      var jdName = r.jobDescriptionName || r.resumeAttachmentName || '';
+      var jdData = r.jobDescriptionData || r.resumeAttachmentData || '';
+      var reqStatusOpts = reqStatusOrder.map(function (stOpt) {
+        return '<option value="' + esc(stOpt) + '"' + (stOpt === reqStatus ? ' selected' : '') + '>' + esc(stOpt) + '</option>';
+      }).join('');
+      var isHighlighted = atsUi.highlightedReqId && atsUi.highlightedReqId === r.id;
+      return '<div class="card kpi-card' + (isHighlighted ? ' ats-card-highlight' : '') + '" data-req-card-id="' + esc(r.id) + '">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
+          '<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">' +
+            '<span class="status-pill ' + reqStatusCls + '">' + esc(reqStatus) + (reqStatus === 'Closed' && remaining === 0 ? ' · All Hired' : '') + '</span>' +
+            '<span class="status-pill status-in">' + esc(r.skillset || 'Non-Voice') + '</span>' +
+          '</div>' +
+          '<span class="tabular" style="font-size:12px; font-weight:700; color:' + (remaining === 0 ? 'var(--emerald)' : 'var(--text-muted)') + ';">' + remaining + ' open · ' + hiredCount + '/' + totalOpenings + ' hired</span>' +
+        '</div>' +
+        '<div style="font-weight:700; font-size:14.5px; margin-top:4px;">' + esc(r.title) + '</div>' +
+        '<div class="kpi-meta">' + esc(r.client) + ' · ' + esc(r.location) + '</div>' +
+        (r.assignedWorkflow ? '<div class="kpi-meta" style="margin-top:2px;">Client Workflow: <strong>' + esc(r.assignedWorkflow) + '</strong></div>' : '') +
+        '<div class="kpi-meta tabular" style="margin-top:4px;">Salary: <strong>' + esc(salaryStr) + '</strong>' +
+          (r.includeInternetStipend ? ' · +Internet Stipend (' + esc(formatPhp(r.internetStipendAmount || 1500)) + ')' : '') +
+        '</div>' +
+        '<div class="kpi-meta" style="margin-top:4px;">Hiring Mgr: <strong>' + esc(r.hiringManager) + '</strong> · ' + count + ' applicants (' + hiredCount + ' hired)</div>' +
+        (jdName
+          ? '<div class="kpi-meta" style="margin-top:2px;">📄 Job Description: ' +
+              (jdData
+                ? '<a href="' + esc(jdData) + '" download="' + esc(jdName) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:var(--primary); text-decoration:underline;">' + esc(jdName) + ' ↗</a>'
+                : '<strong>' + esc(jdName) + '</strong>') +
+            '</div>'
+          : '') +
+        (r.jobDescriptionSummary ? '<div class="kpi-meta" style="margin-top:3px; color:var(--text-secondary);">' + esc(r.jobDescriptionSummary) + '</div>' : '') +
+        (canManage
+          ? '<div style="margin-top:6px; display:flex; align-items:center; gap:6px;">' +
+              '<span style="font-size:11px; color:var(--text-muted);">Status:</span>' +
+              '<select class="select" style="width:auto; padding:3px 8px; font-size:11.5px;" data-action="ats-set-req-status" data-req-id="' + esc(r.id) + '" aria-label="Requisition status">' + reqStatusOpts + '</select>' +
+            '</div>'
+          : '') +
+        '<div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; align-items:center;">' +
+          (reqStatus === 'Open' ? '<a class="btn btn-primary btn-xs" href="' + esc(applyUrl) + '" target="_blank" rel="noopener noreferrer">Apply Form ↗</a>' : '') +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-req-apply-link" data-apply-url="' + esc(applyUrl) + '">Copy Apply Link</button>' +
+          (canManage ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-edit-req-modal" data-req-id="' + esc(r.id) + '">Edit</button>' : '') +
+          (canManage ? '<button type="button" class="btn btn-danger btn-xs" data-action="delete-req" data-req-id="' + esc(r.id) + '">Delete</button>' : '') +
+        '</div>' +
+      '</div>';
+    }
+
+    var reqSectionsHtml = '';
+    if (!reqs.length) {
+      reqSectionsHtml = '<div class="card"><div class="empty-state">No requisitions created yet. Click "+ New Requisition" to post one.</div></div>';
+    } else if (activeReqFilter === 'All') {
+      reqSectionsHtml = reqStatusOrder.map(function (st) {
+        var groupList = reqs.filter(function (r) { return getReqEffectiveStatus(r) === st; });
+        if (!groupList.length) return '';
+        return '<div class="ats-req-status-group">' +
+          '<div class="ats-req-group-head">' +
+            '<div style="display:flex; align-items:center; gap:8px;">' +
+              '<span class="status-pill ' + reqStatusPillClassUi(st) + '">' + esc(st) + '</span>' +
+              '<strong style="font-size:13px;">' + esc(st) + ' Requisitions (' + groupList.length + ')</strong>' +
+            '</div>' +
+            (st === 'Closed' ? '<span style="font-size:11.5px; color:var(--text-muted);">Auto-closed once all openings are Hired</span>' : '') +
+          '</div>' +
+          '<div class="grid-3">' + groupList.map(renderSingleReqCard).join('') + '</div>' +
+        '</div>';
+      }).join('');
+    } else {
+      var filteredReqsBySt = reqs.filter(function (r) { return getReqEffectiveStatus(r) === activeReqFilter; });
+      reqSectionsHtml = filteredReqsBySt.length
+        ? '<div class="grid-3">' + filteredReqsBySt.map(renderSingleReqCard).join('') + '</div>'
+        : '<div class="card"><div class="empty-state">No requisitions categorized as "' + esc(activeReqFilter) + '".</div></div>';
+    }
+
+    function getCandClient(c) {
+      var req = reqs.find(function (r) { return r.id === c.reqId; });
+      return (req && req.client) ? String(req.client).trim() : (c.client ? String(c.client).trim() : 'General Pool');
+    }
+    function getCandWorkflow(c) {
+      var req = reqs.find(function (r) { return r.id === c.reqId; });
+      return String(c.workflow || (req && req.assignedWorkflow) || 'General').trim() || 'General';
+    }
+
     var searchQuery = String(atsUi.search || '').trim().toLowerCase();
-    var filteredCands = searchQuery
+    var searchFilteredCands = searchQuery
       ? cands.filter(function (c) {
           var req = reqs.find(function (r) { return r.id === c.reqId; });
-          var hay = [c.name, c.email, c.interviewStatus, req ? req.title : '', req ? req.client : ''].join(' ').toLowerCase();
+          var hay = [c.name, c.email, c.interviewStatus, req ? req.title : '', getCandClient(c), getCandWorkflow(c)].join(' ').toLowerCase();
           return hay.indexOf(searchQuery) !== -1;
         })
       : cands;
+
+    var clientCandCounts = { All: searchFilteredCands.length };
+    var clientOrder = [];
+    reqs.forEach(function (r) {
+      if (r && r.client && clientOrder.indexOf(r.client) === -1) clientOrder.push(r.client);
+    });
+    searchFilteredCands.forEach(function (c) {
+      var cl = getCandClient(c);
+      if (clientOrder.indexOf(cl) === -1) clientOrder.push(cl);
+      clientCandCounts[cl] = (clientCandCounts[cl] || 0) + 1;
+    });
+    var activeClientFilter = (atsUi.clientFilter && atsUi.clientFilter !== 'All' && clientOrder.indexOf(atsUi.clientFilter) !== -1)
+      ? atsUi.clientFilter
+      : 'All';
+    var clientFilterPills = ['All'].concat(clientOrder).map(function (cl) {
+      var isAct = activeClientFilter === cl;
+      return '<button type="button" class="ats-stage-pill' + (isAct ? ' is-active' : '') + '" data-action="ats-client-filter" data-client="' + esc(cl) + '">' +
+        '<span>' + esc(cl === 'All' ? 'All Clients' : cl) + '</span>' +
+        '<span class="ats-stage-count tabular">' + (clientCandCounts[cl] || 0) + '</span>' +
+      '</button>';
+    }).join('');
+
+    var filteredCands = activeClientFilter === 'All'
+      ? searchFilteredCands
+      : searchFilteredCands.filter(function (c) { return getCandClient(c) === activeClientFilter; });
+
     var stageCounts = { All: filteredCands.length };
     stages.forEach(function (st) {
       stageCounts[st] = filteredCands.filter(function (c) { return c.stage === st; }).length;
@@ -950,108 +1187,110 @@
       '</button>';
     }).join('');
 
-    var hostOriginRec = (typeof window !== 'undefined' && window.location && window.location.origin && window.location.origin.indexOf('http') === 0)
-      ? window.location.origin
-      : (typeof window !== 'undefined' && window.SOLARI_ENV === 'qa' ? 'https://qa.solaristaffing.net' : 'https://erp.solaristaffing.net');
-    var reqCards = reqs.map(function (r) {
-      var count = cands.filter(function (c) { return c.reqId === r.id; }).length;
-      var hiredCount = cands.filter(function (c) { return c.reqId === r.id && c.stage === 'Hired'; }).length;
-      var totalOpenings = Math.max(1, Number(r.openings || 1));
-      var remaining = Math.max(0, totalOpenings - hiredCount);
-      var reqStatus = (remaining === 0 && r.status !== 'Closed') ? 'Filled' : (r.status || 'Open');
-      var reqStatusCls = reqStatus === 'Filled' ? 'status-in' : (reqStatus === 'Closed' ? 'status-out' : 'status-billable');
-      var applyUrl = hostOriginRec + '/apply?req=' + encodeURIComponent(r.id);
-      var salaryStr = r.salaryOffered ? formatPhp(r.salaryOffered) + '/mo' : '₱32,000.00/mo';
-      return '<div class="card kpi-card">' +
-        '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">' +
-          '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
-            '<span class="status-pill ' + reqStatusCls + '">' + esc(reqStatus) + '</span>' +
-            '<span class="status-pill status-in">' + esc(r.skillset || 'Non-Voice') + '</span>' +
+    function renderCandidateCard(c) {
+      var req = reqs.find(function (r) { return r.id === c.reqId; });
+      var cClient = getCandClient(c);
+      var cWf = getCandWorkflow(c);
+      var stageOpts = stages.map(function (st) {
+        return '<option value="' + esc(st) + '"' + (st === c.stage ? ' selected' : '') + '>' + esc(st) + '</option>';
+      }).join('');
+      var ctrBadge = c.contract
+        ? '<span class="status-pill ' + (c.contract.status === 'Signed' ? 'status-in' : 'status-break') + '" style="padding:1px 5px; font-size:9.5px;">Contract: ' + esc(c.contract.status) + '</span>'
+        : '<span class="status-pill status-out" style="padding:1px 5px; font-size:9.5px;">No Contract</span>';
+      var examStatus = c.examApprovalStatus || 'Not Requested';
+      var examCls = examStatus === 'Approved' ? 'status-in' : (examStatus === 'Rejected' ? 'status-late' : (examStatus === 'Pending Approval' || examStatus === 'Pending Exam' ? 'status-break' : 'status-out'));
+      var examBadge = '<span class="status-pill ' + examCls + '" style="padding:1px 5px; font-size:9.5px;">Exam: ' + esc(examStatus) + '</span>';
+      var appStatus = c.applicantStatus || 'Active';
+      var appStatusCls = appStatus === 'Accepted' ? 'status-in' : (appStatus === 'Rejected' ? 'status-late' : (appStatus === 'No Show' ? 'status-break' : (appStatus === 'Reprofiled' ? 'status-billable' : 'status-out')));
+      var appStatusOpts = ['Active', 'Accepted', 'Rejected', 'No Show', 'Reprofiled'].map(function (as) {
+        return '<option value="' + esc(as) + '"' + (as === appStatus ? ' selected' : '') + '>' + esc(as) + '</option>';
+      }).join('');
+      var roleLabel = req ? req.title : 'General Pool';
+
+      return '<div class="kanban-card ats-card" data-cand-client="' + esc(cClient) + '" data-cand-workflow="' + esc(cWf) + '">' +
+        '<div class="ats-card-compact">' +
+          '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">' +
+            '<div style="min-width:0;">' +
+              '<strong title="' + esc(c.name) + '" style="font-size:12.5px; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + esc(c.name) + '</strong>' +
+              '<div title="' + esc(roleLabel + (c.email ? ' · ' + c.email : '')) + '" style="font-size:11px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + esc(roleLabel) + '</div>' +
+            '</div>' +
+            '<span class="status-pill status-in" style="padding:1px 5px; font-size:10px; flex-shrink:0;">' + esc(c.examScore || c.score || '—') + '</span>' +
           '</div>' +
-          '<span class="tabular" style="font-size:12px; font-weight:700; color:' + (remaining === 0 ? 'var(--emerald)' : 'var(--text-muted)') + ';">' + remaining + ' open · ' + hiredCount + '/' + totalOpenings + ' hired</span>' +
-        '</div>' +
-        '<div style="font-weight:700; font-size:14.5px; margin-top:4px;">' + esc(r.title) + '</div>' +
-        '<div class="kpi-meta">' + esc(r.client) + ' · ' + esc(r.location) + '</div>' +
-        (r.assignedWorkflow ? '<div class="kpi-meta" style="margin-top:2px;">Assigned Workflow: <strong>' + esc(r.assignedWorkflow) + '</strong></div>' : '') +
-        '<div class="kpi-meta tabular" style="margin-top:4px;">Salary: <strong>' + esc(salaryStr) + '</strong>' +
-          (r.includeInternetStipend ? ' · +Internet Stipend (' + esc(formatPhp(r.internetStipendAmount || 1500)) + ')' : '') +
-        '</div>' +
-        '<div class="kpi-meta" style="margin-top:4px;">Hiring Mgr: <strong>' + esc(r.hiringManager) + '</strong> · ' + count + ' applicants (' + hiredCount + ' hired)</div>' +
-        (r.resumeAttachmentName ? '<div class="kpi-meta" style="margin-top:2px;">📎 JD/Resume Spec: <strong>' + esc(r.resumeAttachmentName) + '</strong></div>' : '') +
-        '<div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; align-items:center;">' +
-          '<a class="btn btn-primary btn-xs" href="' + esc(applyUrl) + '" target="_blank" rel="noopener noreferrer">Apply Form ↗</a>' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-req-apply-link" data-apply-url="' + esc(applyUrl) + '">Copy Apply Link</button>' +
-          (canManage ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-edit-req-modal" data-req-id="' + esc(r.id) + '">Edit</button>' : '') +
-          (canManage ? '<button type="button" class="btn btn-danger btn-xs" data-action="delete-req" data-req-id="' + esc(r.id) + '">Delete</button>' : '') +
+          '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' +
+            '<span class="ats-client-chip">' + esc(cClient) + '</span>' +
+            '<span class="ats-wf-chip" title="' + esc(cWf) + '">' + esc(cWf) + '</span>' +
+          '</div>' +
+          '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' +
+            (examStatus !== 'Not Requested' ? examBadge : '') + ctrBadge +
+            (appStatus !== 'Active'
+              ? '<span class="status-pill ' + appStatusCls + '" style="padding:1px 5px; font-size:9.5px;">Status: ' + esc(appStatus) + '</span>'
+              : '') +
+            (c.linkedEmployeeId
+              ? '<span class="status-pill status-in" style="padding:1px 5px; font-size:9.5px;">✓ Account Active</span>'
+              : '') +
+          '</div>' +
+          (canManage
+            ? '<div class="ats-card-quick-row">' +
+                '<select class="select" data-action="ats-move-stage" data-cand-id="' + esc(c.id) + '" aria-label="Pipeline stage">' + stageOpts + '</select>' +
+                '<select class="select" data-action="ats-set-applicant-status" data-cand-id="' + esc(c.id) + '" aria-label="Applicant status">' + appStatusOpts + '</select>' +
+              '</div>'
+            : '') +
+          '<div class="ats-card-footer">' +
+            (c.linkedEmployeeId
+              ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ats-view-linked-emp" data-emp-id="' + esc(c.linkedEmployeeId) + '">Profile →</button>'
+              : '<span></span>') +
+            '<button type="button" class="ats-details-link" data-action="open-cand-details-modal" data-cand-id="' + esc(c.id) + '">Details ↗</button>' +
+          '</div>' +
         '</div>' +
       '</div>';
-    }).join('');
+    }
 
-    var candCols = visibleStages.map(function (stage) {
-      var list = filteredCands.filter(function (c) { return c.stage === stage; });
-      var cardsHtml = list.map(function (c) {
-        var req = reqs.find(function (r) { return r.id === c.reqId; });
-        var stageOpts = stages.map(function (st) {
-          return '<option value="' + esc(st) + '"' + (st === c.stage ? ' selected' : '') + '>' + esc(st) + '</option>';
-        }).join('');
-        var ctrBadge = c.contract
-          ? '<span class="status-pill ' + (c.contract.status === 'Signed' ? 'status-in' : 'status-break') + '" style="padding:1px 5px; font-size:9.5px;">Contract: ' + esc(c.contract.status) + '</span>'
-          : '<span class="status-pill status-out" style="padding:1px 5px; font-size:9.5px;">No Contract</span>';
-        var examStatus = c.examApprovalStatus || 'Not Requested';
-        var examCls = examStatus === 'Approved' ? 'status-in' : (examStatus === 'Rejected' ? 'status-late' : (examStatus === 'Pending Approval' || examStatus === 'Pending Exam' ? 'status-break' : 'status-out'));
-        var examBadge = '<span class="status-pill ' + examCls + '" style="padding:1px 5px; font-size:9.5px;">Exam: ' + esc(examStatus) + '</span>';
-        var appStatus = c.applicantStatus || 'Active';
-        var appStatusCls = appStatus === 'Accepted' ? 'status-in' : (appStatus === 'Rejected' ? 'status-late' : (appStatus === 'No Show' ? 'status-break' : (appStatus === 'Reprofiled' ? 'status-billable' : 'status-out')));
-        var appStatusOpts = ['Active', 'Accepted', 'Rejected', 'No Show', 'Reprofiled'].map(function (as) {
-          return '<option value="' + esc(as) + '"' + (as === appStatus ? ' selected' : '') + '>' + esc(as) + '</option>';
-        }).join('');
-        var roleLabel = req ? req.title : 'General Pool';
-
-        return '<div class="kanban-card ats-card">' +
-          '<div class="ats-card-compact">' +
-            '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">' +
-              '<div style="min-width:0;">' +
-                '<strong title="' + esc(c.name) + '" style="font-size:12.5px; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + esc(c.name) + '</strong>' +
-                '<div title="' + esc(roleLabel + (c.email ? ' · ' + c.email : '')) + '" style="font-size:11px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + esc(roleLabel) + '</div>' +
-              '</div>' +
-              '<span class="status-pill status-in" style="padding:1px 5px; font-size:10px; flex-shrink:0;">' + esc(c.examScore || c.score || '—') + '</span>' +
-            '</div>' +
-            '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' +
-              (examStatus !== 'Not Requested' ? examBadge : '') + ctrBadge +
-              (appStatus !== 'Active'
-                ? '<span class="status-pill ' + appStatusCls + '" style="padding:1px 5px; font-size:9.5px;">Status: ' + esc(appStatus) + '</span>'
-                : '') +
-              (c.linkedEmployeeId
-                ? '<span class="status-pill status-in" style="padding:1px 5px; font-size:9.5px;">✓ Account Active</span>'
-                : '') +
-            '</div>' +
-            (canManage
-              ? '<div class="ats-card-quick-row">' +
-                  '<select class="select" data-action="ats-move-stage" data-cand-id="' + esc(c.id) + '" aria-label="Pipeline stage">' + stageOpts + '</select>' +
-                  '<select class="select" data-action="ats-set-applicant-status" data-cand-id="' + esc(c.id) + '" aria-label="Applicant status">' + appStatusOpts + '</select>' +
-                '</div>'
-              : '') +
-            '<div class="ats-card-footer">' +
-              (c.linkedEmployeeId
-                ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ats-view-linked-emp" data-emp-id="' + esc(c.linkedEmployeeId) + '">Profile →</button>'
-                : '<span></span>') +
-              '<button type="button" class="ats-details-link" data-action="open-cand-details-modal" data-cand-id="' + esc(c.id) + '">Details ↗</button>' +
-            '</div>' +
-          '</div>' +
+    function renderStageBoardForList(candList) {
+      var cols = visibleStages.map(function (stage) {
+        var list = candList.filter(function (c) { return c.stage === stage; });
+        var cardsHtml = list.map(renderCandidateCard).join('');
+        return '<div class="kanban-col ats-col">' +
+          '<div class="kanban-col-head ats-col-head"><strong>' + esc(stage) + '</strong><span class="status-pill status-out tabular">' + list.length + '</span></div>' +
+          '<div class="ats-col-body">' + (cardsHtml || '<div style="font-size:12px; color:var(--text-muted); padding:10px 4px;">No candidates</div>') + '</div>' +
         '</div>';
       }).join('');
+      return '<div class="kanban-board ats-board' + (isSingleStage ? ' is-single-stage' : '') + '">' + cols + '</div>';
+    }
 
-      return '<div class="kanban-col ats-col">' +
-        '<div class="kanban-col-head ats-col-head"><strong>' + esc(stage) + '</strong><span class="status-pill status-out tabular">' + list.length + '</span></div>' +
-        '<div class="ats-col-body">' + (cardsHtml || '<div style="font-size:12px; color:var(--text-muted); padding:10px 4px;">No candidates</div>') + '</div>' +
-      '</div>';
-    }).join('');
+    var activeClientsInCands = clientOrder.filter(function (cl) {
+      return filteredCands.some(function (c) { return getCandClient(c) === cl; });
+    });
+    var pipelineContentHtml = '';
+    if (!filteredCands.length) {
+      pipelineContentHtml = renderStageBoardForList([]);
+    } else if (activeClientFilter === 'All' && activeClientsInCands.length > 1) {
+      pipelineContentHtml = activeClientsInCands.map(function (cl) {
+        var clientList = filteredCands.filter(function (c) { return getCandClient(c) === cl; });
+        var wfSet = [];
+        clientList.forEach(function (c) {
+          var w = getCandWorkflow(c);
+          if (wfSet.indexOf(w) === -1) wfSet.push(w);
+        });
+        return '<div class="ats-client-group-card" data-ats-client-group="' + esc(cl) + '">' +
+          '<div class="ats-client-group-header">' +
+            '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+              '<span class="ats-client-chip" style="font-size:11px; padding:2px 9px;">' + esc(cl) + '</span>' +
+              '<strong style="font-size:13.5px;">' + esc(cl) + ' Pipeline (' + clientList.length + ')</strong>' +
+            '</div>' +
+            '<div style="font-size:11.5px; color:var(--text-muted);">Workflows: ' + esc(wfSet.join(', ')) + '</div>' +
+          '</div>' +
+          renderStageBoardForList(clientList) +
+        '</div>';
+      }).join('');
+    } else {
+      pipelineContentHtml = renderStageBoardForList(filteredCands);
+    }
 
     return '' +
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">Recruitment Hub (ATS)</h1>' +
-          '<p class="page-subtitle">Open job requisitions, skillset &amp; stipend packages, resumes, contracts &amp; candidate stages</p>' +
+          '<p class="page-subtitle">Job requisitions by status, Job Descriptions, RecruitCaster @all alerts &amp; client-categorized candidate pipelines</p>' +
         '</div>' +
         (canManage
           ? '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
@@ -1062,19 +1301,30 @@
           : '') +
       '</div>' +
 
-      '<div class="grid-3">' + (reqCards || '<div class="card" style="grid-column:1 / -1;"><div class="empty-state">No requisitions created yet. Click "+ New Requisition" to post one.</div></div>') + '</div>' +
+      '<div class="card" style="margin-bottom:14px; padding:12px 14px;">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">' +
+          '<div>' +
+            '<strong style="font-size:13.5px;">Job Requisitions by Status</strong>' +
+            '<div class="muted" style="font-size:11.5px;">Categorized as Open, On Hold, Canceled, or Closed (automatically closed once all openings are Hired)</div>' +
+          '</div>' +
+          '<div class="ats-stage-pills">' + reqStatusFilterPills + '</div>' +
+        '</div>' +
+      '</div>' +
+      reqSectionsHtml +
+
       '<div class="card">' +
         '<div class="card-header" style="flex-wrap:wrap; gap:10px;">' +
           '<div>' +
-            '<h2 class="card-title">Candidate Pipeline Stages</h2>' +
-            '<div class="muted" style="font-size:12px;">Click a phase tab to focus or click <strong>Details</strong> on any card to open full applicant details · Moving to <strong>Hired</strong> auto-creates the user account</div>' +
+            '<h2 class="card-title">Candidate Pipeline Stages (by Client &amp; Workflow)</h2>' +
+            '<div class="muted" style="font-size:12px;">Categorized per client with workflow tags on every card · Click <strong>Details</strong> for full applicant profile · Moving to <strong>Hired</strong> auto-creates user account &amp; closes filled requisitions</div>' +
           '</div>' +
           '<div class="ats-toolbar">' +
+            '<div class="ats-stage-pills">' + clientFilterPills + '</div>' +
             '<div class="ats-stage-pills">' + stageFilterPills + '</div>' +
-            '<input id="ats-search-input" class="input ats-search-input" type="search" placeholder="Filter candidates..." value="' + esc(atsUi.search || '') + '" autocomplete="off" />' +
+            '<input id="ats-search-input" class="input ats-search-input" type="search" placeholder="Filter candidates, client, workflow..." value="' + esc(atsUi.search || '') + '" autocomplete="off" />' +
           '</div>' +
         '</div>' +
-        '<div class="kanban-board ats-board' + (isSingleStage ? ' is-single-stage' : '') + '">' + candCols + '</div>' +
+        pipelineContentHtml +
       '</div>';
   }
 
@@ -1807,7 +2057,15 @@
     setChatSearch: function (q) { chatUi.search = q || ''; },
     toggleChatPinsOnly: function () { chatUi.pinsOnly = !chatUi.pinsOnly; },
     setAtsStageFilter: function (st) { atsUi.stageFilter = st || 'All'; },
+    setAtsReqStatusFilter: function (st) { atsUi.reqStatusFilter = st || 'All'; },
+    setAtsClientFilter: function (cl) { atsUi.clientFilter = cl || 'All'; },
+    focusRequisition: function (reqId) {
+      atsUi.highlightedReqId = reqId || '';
+      atsUi.reqStatusFilter = 'All';
+    },
     setAtsSearch: function (q) { atsUi.search = q || ''; },
+    getFilteredDirectoryEmployees: getFilteredDirectoryEmployees,
+    buildEmployeesCsv: buildEmployeesCsv,
     toggleAtsCard: function (candId) {
       if (!candId) return;
       atsUi.expandedCards[candId] = !atsUi.expandedCards[candId];
@@ -1818,6 +2076,7 @@
     closeProfile: function () { dirState.selectedEmpId = null; },
     setProfileTab: function (t) { dirState.profileTab = t; },
     setSearch: function (q) { dirState.search = q; },
+    setClientFilter: function (c) { dirState.clientFilter = c || 'All'; },
     setShowActiveOnly: function (v) { dirState.showActiveOnly = !!v; },
     setAsOfDate: function (d) { dirState.asOfDate = d; },
     setColFilter: function (col, val) { dirState.colFilters[col] = val; },

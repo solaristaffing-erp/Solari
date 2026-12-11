@@ -1810,12 +1810,23 @@
       id: 'ann-rel-v22',
       releaseId: 'rel-v22-server-canonical-eod-autorefresh',
       dateKey: '2026-12-11',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v22 — Server-Canonical EOD Report Generation & Auto-Refresh on New Releases',
       body: 'Guaranteed Updated EOD Format & Live Bundle Freshness:\n• Server-Canonical EOD Generation: `/api/reporting/send-eod-email` across all Cloudflare Workers now always generates the canonical v22 EOD report server-side (Pacific Time date subject `iPermit Invoice - End of Day Report - <YYYY-MM-DD>`, `AVG INVOICES / HR` KPI card, and clean `Itemized Running Weekly Summary` daily breakdown with separate `Avg Inv / Hr` and `AHT` columns), preventing stale browser tabs from ever emailing an old layout.\n• Clock-Out Sync Ordering: Automatic EOD dispatch on clock-out now waits for `pushStateToCloud()` so the latest shift clock-out timestamp is persisted before server generation.\n• Safe Auto-Refresh Check: Long-running open ERP tabs now check `/releases.json` periodically and on tab focus, safely reloading when idle or prompting with a toast when a new production release is live.',
       author: 'Solari ERP Team · Release Notes',
       createdAt: Date.UTC(2026, 11, 11, 14, 50, 0)
+    },
+    {
+      id: 'ann-rel-v23',
+      releaseId: 'rel-v23-emp-export-recruitcaster-ats-upgrade',
+      dateKey: '2026-12-12',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v23 — Employee Directory CSV Export, RecruitCaster Board & Recruitment Hub Upgrades',
+      body: 'Employees, Announcement Board & Recruitment Hub Enhancements:\n• Employee Directory CSV Export: Added Client filter and one-click `Export CSV` extraction in Employees with ID, full name, department, assigned client, workflows, manager, and dates.\n• Announcement Board & RecruitCaster: Restricted `ERP Releases` strictly to Admins/CEO, added the dedicated `RecruitCaster` recruitment updates board, and introduced Solari-branded `@all` Job Opening cards linked straight to Recruitment Hub.\n• Recruitment Hub (ATS) Upgrades: Replaced Resume attachment on requisitions with Job Description upload & summary, categorized requisitions into `Open`, `On Hold`, `Canceled`, and `Closed` (auto-closing once all seats are Hired), categorized Candidate Pipeline Stages per Client with Client Workflow badges on every card, and auto-broadcasts an `@all` fancy RecruitCaster modal & post whenever a requisition opens.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 12, 3, 5, 0)
     }
   ];
 
