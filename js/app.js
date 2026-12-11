@@ -984,15 +984,26 @@
   function openAnnouncementModal(editAnnId) {
     var state = Solari.Store.getState();
     var existing = editAnnId ? (state.announcements || []).find(function (a) { return a.id === editAnnId; }) : null;
-    var cats = ['General Announcement', 'Memos', 'ERP Releases', 'Message from Executive'];
+    var isAdmin = Boolean(Solari.Store.isAdminOrCeo && Solari.Store.isAdminOrCeo());
+    var cats = ['General Announcement', 'Memos', 'RecruitCaster', 'ERP Releases', 'Message from Executive'].filter(function (c) {
+      return c !== 'ERP Releases' || isAdmin;
+    });
     var activeCat = existing
       ? (Solari.Views.Home && Solari.Views.Home.normalizeBoard ? Solari.Views.Home.normalizeBoard(existing.category) : existing.category)
       : (Solari.Views.Home && Solari.Views.Home.getAnnouncementBoard && Solari.Views.Home.getAnnouncementBoard() !== 'All'
           ? Solari.Views.Home.getAnnouncementBoard()
           : 'General Announcement');
+    if (cats.indexOf(activeCat) === -1) activeCat = 'General Announcement';
     var catOpts = cats.map(function (c) {
       return '<option value="' + c + '"' + (activeCat === c ? ' selected' : '') + '>' + c + '</option>';
     }).join('');
+    var reqLinkOpts = '<option value="">-- Optional: Link to Recruitment Hub Requisition --</option>' +
+      (state.requisitions || []).map(function (req) {
+        var sel = existing && existing.requisitionId === req.id;
+        return '<option value="' + req.id.replace(/"/g, '&quot;') + '"' + (sel ? ' selected' : '') + '>' +
+          (req.title + ' (' + req.client + (req.assignedWorkflow ? ' · ' + req.assignedWorkflow : '') + ')').replace(/</g, '&lt;') +
+        '</option>';
+      }).join('');
     var mentionHintList = (state.employees || []).slice(0, 6).map(function (e) {
       return '@' + (e.firstName || e.name.split(' ')[0]);
     }).join(', ');
@@ -1004,21 +1015,57 @@
           '<div class="form-group"><label class="form-label" for="ann-cat">Board Type</label><select id="ann-cat" class="select">' + catOpts + '</select></div>' +
           '<label class="checkbox-pill" style="align-self:end;"><input id="ann-pin" type="checkbox"' + (!existing || existing.pinned ? ' checked' : '') + ' /><span>Pin to Top</span></label>' +
         '</div>' +
+        '<div class="form-group" id="ann-req-link-wrap"' + (activeCat === 'RecruitCaster' ? '' : ' hidden') + '>' +
+          '<label class="form-label" for="ann-req-link">Link Job Opening to Recruitment Hub</label>' +
+          '<select id="ann-req-link" class="select">' + reqLinkOpts + '</select>' +
+        '</div>' +
         '<div class="form-group"><label class="form-label" for="ann-title">Title</label><input id="ann-title" class="input" type="text" required placeholder="Headline..." value="' + (existing ? existing.title.replace(/"/g, '&quot;') : '') + '" /></div>' +
         '<div class="form-group"><label class="form-label" for="ann-body">Message (tag teammates with @Name or @all for desktop notifications)</label><textarea id="ann-body" class="textarea" rows="5" required>' + (existing ? existing.body.replace(/</g, '&lt;') : '') + '</textarea></div>' +
-        '<div style="font-size:11.5px; color:var(--text-muted);">Quick mentions: ' + (mentionHintList || '@all') + ', @everyone</div>' +
+        '<div style="font-size:11.5px; color:var(--text-muted);">Quick mentions: @all, @everyone' + (mentionHintList ? (', ' + mentionHintList) : '') + '</div>' +
         '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="ann-cancel">Cancel</button><button type="submit" class="btn btn-primary">' + (existing ? 'Save Announcement' : 'Publish Memo') + '</button></div>' +
       '</form>'
     );
+    var annCatEl = document.getElementById('ann-cat');
+    var annReqWrapEl = document.getElementById('ann-req-link-wrap');
+    if (annCatEl && annReqWrapEl) {
+      annCatEl.addEventListener('change', function () {
+        annReqWrapEl.hidden = annCatEl.value !== 'RecruitCaster';
+      });
+    }
     document.getElementById('ann-cancel').addEventListener('click', Solari.UI.closeModal);
     document.getElementById('form-ann').addEventListener('submit', function (e) {
       e.preventDefault();
+      var chosenCat = document.getElementById('ann-cat').value;
+      var chosenReqId = (chosenCat === 'RecruitCaster' && document.getElementById('ann-req-link'))
+        ? document.getElementById('ann-req-link').value
+        : (existing ? existing.requisitionId : '');
+      var linkedReq = chosenReqId ? (Solari.Store.getState().requisitions || []).find(function (rq) { return rq.id === chosenReqId; }) : null;
       var payload = {
-        category: document.getElementById('ann-cat').value,
+        category: chosenCat,
         pinned: document.getElementById('ann-pin').checked,
         title: document.getElementById('ann-title').value,
         body: document.getElementById('ann-body').value
       };
+      if (chosenCat === 'RecruitCaster' && linkedReq) {
+        payload.type = 'job-opening';
+        payload.requisitionId = linkedReq.id;
+        payload.jobMeta = {
+          reqId: linkedReq.id,
+          title: linkedReq.title,
+          client: linkedReq.client,
+          workflow: linkedReq.assignedWorkflow || '',
+          department: linkedReq.department || 'Delivery',
+          location: linkedReq.location || 'Iloilo, PH',
+          openings: linkedReq.openings || 1,
+          skillset: linkedReq.skillset || 'Non-Voice',
+          salaryOffered: linkedReq.salaryOffered || 32000,
+          includeInternetStipend: !!linkedReq.includeInternetStipend,
+          internetStipendAmount: linkedReq.internetStipendAmount || 0,
+          jobDescriptionName: linkedReq.jobDescriptionName || linkedReq.resumeAttachmentName || '',
+          jobDescriptionSummary: linkedReq.jobDescriptionSummary || '',
+          hiringManager: linkedReq.hiringManager || ''
+        };
+      }
       var hasMentionToken = /@\S+/.test((payload.title || '') + ' ' + (payload.body || ''));
       if (hasMentionToken && 'Notification' in global && global.Notification && global.Notification.permission === 'default') {
         try { global.Notification.requestPermission(); } catch (err) {}
@@ -1029,7 +1076,7 @@
       if (resAnn && resAnn.mentions && resAnn.mentions.length) {
         var names = resAnn.mentions.map(function (m) { return '@' + m.name; }).join(', ');
         maybeShowBrowserNotification('Solari Mention: ' + resAnn.title, 'Mentioned ' + names + ' — ' + (resAnn.body || '').slice(0, 140));
-        Solari.UI.showToast((existing ? 'Announcement updated' : 'Announcement published') + ' · Desktop notification queued for ' + names);
+        Solari.UI.showToast((existing ? 'Announcement updated' : 'Announcement published') + ' · Desktop notification queued (' + resAnn.mentions.length + ' notified)');
       } else {
         Solari.UI.showToast(existing ? 'Announcement updated.' : 'Announcement published.');
       }
@@ -1519,6 +1566,27 @@
     return opts;
   }
 
+  function openRecruitCasterPreviewModal(annId) {
+    var state = Solari.Store.getState();
+    var ann = (state.announcements || []).find(function (a) { return a && a.id === annId; });
+    if (!ann || !Solari.Views.Home || !Solari.Views.Home.renderFancyJobAnnouncementCard) return;
+    var cardHtml = Solari.Views.Home.renderFancyJobAnnouncementCard(ann, state, { hideActions: true });
+    Solari.UI.openModal(
+      'RecruitCaster · @all Job Opening Published',
+      '<div data-rc-preview-modal="1" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div style="padding:8px 12px; border-radius:8px; background:#eff6ff; border:1px solid #bfdbfe; color:#1e3a8a; font-size:12px;">' +
+          '<strong>Automatic @all Announcement Live:</strong> Every active Solari teammate was mentioned and notified on the <strong>RecruitCaster</strong> board.' +
+        '</div>' +
+        cardHtml +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-secondary" data-action="close-modal">Stay in Recruitment Hub</button>' +
+          '<button type="button" class="btn btn-primary" data-action="open-recruitcaster-board">View RecruitCaster Board →</button>' +
+        '</div>' +
+      '</div>',
+      { wide: true }
+    );
+  }
+
   function openReqModal(existingReq) {
     var r = existingReq || {};
     var isEdit = Boolean(r.id);
@@ -1531,18 +1599,27 @@
       return '<option value="' + cName.replace(/"/g, '&quot;') + '"' + (curClient === cName ? ' selected' : '') + '>' + cName.replace(/</g, '&lt;') + '</option>';
     }).join('');
     var curSkill = ['Non-Voice', 'Voice', 'Hybrid'].indexOf(r.skillset) !== -1 ? r.skillset : 'Non-Voice';
+    var rawSt = String(r.status || 'Open');
+    var curStatus = rawSt === 'Filled' ? 'Closed' : (['Open', 'On Hold', 'Canceled', 'Closed'].indexOf(rawSt) !== -1 ? rawSt : 'Open');
+    var statusOptsHtml = ['Open', 'On Hold', 'Canceled', 'Closed'].map(function (stOpt) {
+      return '<option value="' + stOpt + '"' + (curStatus === stOpt ? ' selected' : '') + '>' + stOpt + '</option>';
+    }).join('');
+    var existingJdName = r.jobDescriptionName || r.resumeAttachmentName || '';
 
     Solari.UI.openModal(
       isEdit ? ('Edit Requisition · ' + r.title) : 'New Job Requisition',
       '<form id="form-req" style="display:flex; flex-direction:column; gap:12px;">' +
-        '<div class="form-group"><label class="form-label" for="req-title">Role Title</label><input id="req-title" class="input" type="text" required value="' + (r.title || '').replace(/"/g, '&quot;') + '" placeholder="e.g., iPermit Auditing Specialist" /></div>' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="req-title">Role Title</label><input id="req-title" class="input" type="text" required value="' + (r.title || '').replace(/"/g, '&quot;') + '" placeholder="e.g., iPermit Auditing Specialist" /></div>' +
+          '<div class="form-group"><label class="form-label" for="req-status">Requisition Status</label><select id="req-status" class="select">' + statusOptsHtml + '</select></div>' +
+        '</div>' +
         '<div class="grid-3">' +
           '<div class="form-group"><label class="form-label" for="req-client">Client</label><select id="req-client" class="select">' + clientOptsHtml + '</select></div>' +
           '<div class="form-group"><label class="form-label" for="req-loc">Location</label><input id="req-loc" class="input" type="text" value="' + (r.location || 'Iloilo, PH').replace(/"/g, '&quot;') + '" /></div>' +
           '<div class="form-group"><label class="form-label" for="req-open">Openings</label><input id="req-open" class="input" type="number" min="1" value="' + (r.openings || 2) + '" /></div>' +
         '</div>' +
         '<div class="grid-3">' +
-          '<div class="form-group"><label class="form-label" for="req-workflow">Assigned Workflow</label><select id="req-workflow" class="select">' + buildReqWorkflowOptionsHtml(curClient, r.assignedWorkflow || '') + '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="req-workflow">Assigned Client Workflow</label><select id="req-workflow" class="select">' + buildReqWorkflowOptionsHtml(curClient, r.assignedWorkflow || '') + '</select></div>' +
           '<div class="form-group"><label class="form-label" for="req-skillset">Skillset (In Assigned Workflow)</label>' +
             '<select id="req-skillset" class="select">' +
               '<option value="Non-Voice"' + (curSkill === 'Non-Voice' ? ' selected' : '') + '>Non-Voice</option>' +
@@ -1557,11 +1634,12 @@
           '<div class="form-group"><label class="form-label" for="req-stipend-amt">Stipend Amount (₱/mo)</label><input id="req-stipend-amt" class="input tabular" type="number" min="0" step="100" value="' + (r.internetStipendAmount || 1500) + '" /></div>' +
         '</div>' +
         '<div class="form-group">' +
-          '<label class="form-label" for="req-resume-file">Attachment for Resume / Candidate Spec (optional)</label>' +
-          '<input id="req-resume-file" class="input" type="file" accept=".pdf,.doc,.docx,.txt,.png,.jpg" />' +
-          (r.resumeAttachmentName ? '<div style="font-size:11.5px; color:var(--text-muted); margin-top:4px;">Current file: <strong>' + r.resumeAttachmentName.replace(/</g, '&lt;') + '</strong></div>' : '') +
+          '<label class="form-label" for="req-jd-file">Job Description Attachment (PDF, DOCX, TXT, Image — optional)</label>' +
+          '<input id="req-jd-file" class="input" type="file" accept=".pdf,.doc,.docx,.txt,.png,.jpg" />' +
+          (existingJdName ? '<div style="font-size:11.5px; color:var(--text-muted); margin-top:4px;">Current Job Description: <strong>' + existingJdName.replace(/</g, '&lt;') + '</strong></div>' : '') +
         '</div>' +
-        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="req-cancel">Cancel</button><button type="submit" class="btn btn-primary">' + (isEdit ? 'Save Requisition Changes' : 'Open Requisition') + '</button></div>' +
+        '<div class="form-group"><label class="form-label" for="req-jd-summary">Job Description Overview (optional — featured on RecruitCaster)</label><textarea id="req-jd-summary" class="textarea" rows="2" placeholder="Key responsibilities, shift hours, and qualifications...">' + (r.jobDescriptionSummary || '').replace(/</g, '&lt;') + '</textarea></div>' +
+        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="req-cancel">Cancel</button><button type="submit" class="btn btn-primary">' + (isEdit ? 'Save Requisition Changes' : 'Open Requisition &amp; Broadcast @all') + '</button></div>' +
       '</form>'
     );
 
@@ -1576,9 +1654,10 @@
     document.getElementById('req-cancel').addEventListener('click', Solari.UI.closeModal);
     document.getElementById('form-req').addEventListener('submit', function (e) {
       e.preventDefault();
-      readOptionalFileMeta(document.getElementById('req-resume-file'), function (fileMeta) {
+      readOptionalFileMeta(document.getElementById('req-jd-file'), function (fileMeta) {
         var payload = {
           title: document.getElementById('req-title').value,
+          status: document.getElementById('req-status').value,
           client: document.getElementById('req-client').value,
           assignedWorkflow: document.getElementById('req-workflow').value,
           location: document.getElementById('req-loc').value,
@@ -1587,24 +1666,34 @@
           salaryOffered: document.getElementById('req-salary').value,
           includeInternetStipend: document.getElementById('req-stipend-chk').checked,
           internetStipendAmount: document.getElementById('req-stipend-amt').value,
-          resumeAttachmentName: fileMeta.name || r.resumeAttachmentName || '',
-          resumeAttachmentData: fileMeta.data || r.resumeAttachmentData || ''
+          jobDescriptionName: fileMeta.name || r.jobDescriptionName || r.resumeAttachmentName || '',
+          jobDescriptionData: fileMeta.data || r.jobDescriptionData || r.resumeAttachmentData || '',
+          jobDescriptionSummary: document.getElementById('req-jd-summary').value
         };
         if (isEdit) {
           Solari.Store.updateRequisition(r.id, payload);
+          Solari.UI.closeModal();
           Solari.UI.showToast('Requisition updated.');
         } else {
-          Solari.Store.addRequisition(payload);
-          Solari.UI.showToast('Requisition created.');
+          var createdReq = Solari.Store.addRequisition(payload);
+          Solari.UI.closeModal();
+          if (createdReq && createdReq.announcementId) {
+            maybeShowBrowserNotification('Solari RecruitCaster (@all): ' + createdReq.title, 'New opening for ' + createdReq.client + (createdReq.assignedWorkflow ? (' · ' + createdReq.assignedWorkflow) : ''));
+            Solari.UI.showToast('Requisition opened & @all RecruitCaster announcement posted!');
+            openRecruitCasterPreviewModal(createdReq.announcementId);
+          } else {
+            Solari.UI.showToast('Requisition created (' + ((createdReq && createdReq.status) || payload.status) + ').');
+          }
         }
-        Solari.UI.closeModal();
       });
     });
   }
 
   function openCandModal() {
     var reqs = Solari.Store.getState().requisitions || [];
-    var reqOpts = '<option value="">General Talent Pool</option>' + reqs.map(function (r) { return '<option value="' + r.id + '">' + r.title.replace(/</g, '&lt;') + '</option>'; }).join('');
+    var reqOpts = '<option value="">General Talent Pool</option>' + reqs.map(function (r) {
+      return '<option value="' + r.id + '">' + (r.title + ' (' + r.client + (r.assignedWorkflow ? ' · ' + r.assignedWorkflow : '') + ')').replace(/</g, '&lt;') + '</option>';
+    }).join('');
     Solari.UI.openModal(
       'Add Candidate to ATS',
       '<form id="form-cand" style="display:flex; flex-direction:column; gap:12px;">' +
@@ -1612,11 +1701,22 @@
           '<div class="form-group"><label class="form-label" for="cand-name">Full Name</label><input id="cand-name" class="input" type="text" required /></div>' +
           '<div class="form-group"><label class="form-label" for="cand-email">Email</label><input id="cand-email" class="input" type="email" /></div>' +
         '</div>' +
-        '<div class="form-group"><label class="form-label" for="cand-req">Requisition</label><select id="cand-req" class="select">' + reqOpts + '</select></div>' +
-        '<div class="form-group"><label class="form-label" for="cand-resume-file">Attachment for Resume</label><input id="cand-resume-file" class="input" type="file" accept=".pdf,.doc,.docx,.txt,.png,.jpg" /></div>' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="cand-req">Requisition</label><select id="cand-req" class="select">' + reqOpts + '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="cand-workflow">Client Workflow</label><input id="cand-workflow" class="input" type="text" placeholder="e.g., Permit Application, Final Inspection" /></div>' +
+        '</div>' +
+        '<div class="form-group"><label class="form-label" for="cand-resume-file">Candidate Resume (optional)</label><input id="cand-resume-file" class="input" type="file" accept=".pdf,.doc,.docx,.txt,.png,.jpg" /></div>' +
         '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="cand-cancel">Cancel</button><button type="submit" class="btn btn-primary">Add Candidate</button></div>' +
       '</form>'
     );
+    var candReqEl = document.getElementById('cand-req');
+    var candWfEl = document.getElementById('cand-workflow');
+    if (candReqEl && candWfEl) {
+      candReqEl.addEventListener('change', function () {
+        var matched = (Solari.Store.getState().requisitions || []).find(function (rq) { return rq.id === candReqEl.value; });
+        if (matched && matched.assignedWorkflow) candWfEl.value = matched.assignedWorkflow;
+      });
+    }
     document.getElementById('cand-cancel').addEventListener('click', Solari.UI.closeModal);
     document.getElementById('form-cand').addEventListener('submit', function (e) {
       e.preventDefault();
@@ -1625,6 +1725,7 @@
           name: document.getElementById('cand-name').value,
           email: document.getElementById('cand-email').value,
           reqId: document.getElementById('cand-req').value,
+          workflow: document.getElementById('cand-workflow').value,
           resumeName: fileMeta.name,
           resumeData: fileMeta.data
         });
@@ -4529,6 +4630,50 @@
         Solari.Views.Employees.setAtsStageFilter(target.dataset.stage || 'All');
         Solari.UI.renderAll();
       }
+    } else if (action === 'ats-req-status-filter') {
+      if (Solari.Views.Employees && Solari.Views.Employees.setAtsReqStatusFilter) {
+        Solari.Views.Employees.setAtsReqStatusFilter(target.dataset.status || 'All');
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'ats-client-filter') {
+      if (Solari.Views.Employees && Solari.Views.Employees.setAtsClientFilter) {
+        Solari.Views.Employees.setAtsClientFilter(target.dataset.client || 'All');
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'open-req-in-hub') {
+      Solari.UI.closeModal();
+      if (Solari.Views.Employees && Solari.Views.Employees.focusRequisition) {
+        Solari.Views.Employees.focusRequisition(target.dataset.reqId || '');
+      }
+      Solari.UI.setView('emp-recruitment');
+      var reqCardFocus = document.querySelector('[data-req-card-id="' + (target.dataset.reqId || '') + '"]');
+      if (reqCardFocus && reqCardFocus.scrollIntoView) {
+        try { reqCardFocus.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+      }
+    } else if (action === 'open-recruitcaster-board') {
+      Solari.UI.closeModal();
+      if (Solari.Views.Home && Solari.Views.Home.setAnnouncementBoard) {
+        Solari.Views.Home.setAnnouncementBoard('RecruitCaster');
+      }
+      Solari.UI.setView('home');
+    } else if (action === 'emp-export-csv') {
+      if (Solari.Views.Employees && Solari.Views.Employees.getFilteredDirectoryEmployees && Solari.Views.Employees.buildEmployeesCsv) {
+        var expState = Solari.Store.getState();
+        var expList = Solari.Views.Employees.getFilteredDirectoryEmployees(expState);
+        var expCsv = Solari.Views.Employees.buildEmployeesCsv(expList);
+        var expDate = Solari.Time.getDateKeyInZone(Solari.Time.now(), expState.selectedTimezone || 'America/Los_Angeles');
+        var expClient = ((document.getElementById('emp-dir-client') || {}).value || 'all').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        var expBlob = new Blob([expCsv], { type: 'text/csv;charset=utf-8;' });
+        var expUrl = URL.createObjectURL(expBlob);
+        var expLink = document.createElement('a');
+        expLink.href = expUrl;
+        expLink.download = 'solari-employees-' + expClient + '-' + expDate + '.csv';
+        document.body.appendChild(expLink);
+        expLink.click();
+        document.body.removeChild(expLink);
+        URL.revokeObjectURL(expUrl);
+        Solari.UI.showToast('Exported ' + expList.length + ' employee(s) to CSV.');
+      }
     } else if (action === 'ats-toggle-card') {
       if (Solari.Views.Employees && Solari.Views.Employees.toggleAtsCard) {
         Solari.Views.Employees.toggleAtsCard(target.dataset.candId);
@@ -5744,6 +5889,11 @@
       } else if (t.id === 'emp-dir-active') {
         Solari.Views.Employees.setShowActiveOnly(t.checked);
         Solari.UI.renderAll();
+      } else if (t.id === 'emp-dir-client') {
+        if (Solari.Views.Employees && Solari.Views.Employees.setClientFilter) {
+          Solari.Views.Employees.setClientFilter(t.value || 'All');
+          Solari.UI.renderAll();
+        }
       } else if (t.id === 'emp-dir-asof') {
         Solari.Views.Employees.setAsOfDate(t.value);
         Solari.UI.renderAll();
@@ -5770,6 +5920,9 @@
         try { t.blur(); } catch (e) {}
         Solari.UI.showToast(liveRes && liveRes.ok ? ('Live status updated: ' + liveRes.status) : ((liveRes && liveRes.error) || 'Could not update status.'));
         if (!liveRes || !liveRes.ok) Solari.UI.renderAll();
+      } else if (t.dataset && t.dataset.action === 'ats-set-req-status') {
+        var updReqSt = Solari.Store.updateRequisition(t.dataset.reqId, { status: t.value });
+        Solari.UI.showToast(updReqSt ? ('Requisition "' + updReqSt.title + '" categorized as ' + updReqSt.status + '.') : 'Could not update requisition status.');
       } else if (t.dataset && t.dataset.action === 'ats-move-stage') {
         var mvRes = Solari.Store.moveCandidateStage(t.dataset.candId, t.value);
         if (mvRes && mvRes.ok === false) {

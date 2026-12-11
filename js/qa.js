@@ -1060,7 +1060,7 @@
         hybridReq && hybridReq.skillset === 'Hybrid' && hybridReq.assignedWorkflow === 'Final Inspection' &&
         gCtr && gCtr.workflowName === 'Final Inspection' && gCtr.skillset === 'Hybrid' &&
         Solari.Store.getState().integrations.googleContractWebhookUrl === 'https://script.google.com/macros/s/demo/exec' &&
-        recHtml.indexOf('Assigned Workflow: <strong>Final Inspection</strong>') !== -1 &&
+        recHtml.indexOf('Client Workflow: <strong>Final Inspection</strong>') !== -1 &&
         recHtml.indexOf('Hybrid') !== -1 &&
         gCandModalHtml.indexOf('https://docs.google.com/document/d/demo-doc-id/edit') !== -1 &&
         recHtml.indexOf('open-contract-bridge-setup') !== -1
@@ -1118,9 +1118,9 @@
       check('Dual-Signature E-Sign Portal (Contractor + CEO), drawn signatures, Pending CEO gate & Hired progression pass',
         esignOk,
         'tok=' + Boolean(signCtr && signCtr.signingToken && signCtr.ceoSigningToken) + ',mid=' + midStatus + ',final=' + (ceoRes && ceoRes.contract && ceoRes.contract.status) + ',stage=' + (signedCandAfter && signedCandAfter.stage));
-      // Wave 8 checks: Announcement Board category toggles (General Announcement, Memos, ERP Releases, Message from Executive)
+      // Wave 8 checks: Announcement Board category toggles (General Announcement, Memos, RecruitCaster, ERP Releases, Message from Executive)
       Solari.Store.setRolePreview('Admin');
-      var expectedBoards = ['General Announcement', 'Memos', 'ERP Releases', 'Message from Executive'];
+      var expectedBoards = ['General Announcement', 'Memos', 'RecruitCaster', 'ERP Releases', 'Message from Executive'];
       var hasAllBoards = Boolean(
         Solari.Views.Home && Array.isArray(Solari.Views.Home.ANNOUNCEMENT_BOARDS) &&
         JSON.stringify(Solari.Views.Home.ANNOUNCEMENT_BOARDS) === JSON.stringify(expectedBoards)
@@ -1955,7 +1955,6 @@
       Solari.Store.setRolePreview('Manager');
       Solari.UI.setView('approval-timesheets');
       var appBillFiltersOk = Boolean(document.getElementById('app-billable-emp') && document.getElementById('app-billable-workflow'));
-      Solari.Store.setRolePreview(null);
 
       var w20Cand = Solari.Store.addCandidate({ name: 'Wave20 Status Cand', email: 'w20@solaristaffing.net', stage: 'Applied', score: '92%' });
       var w20AppSt = Solari.Store.setCandidateApplicantStatus(w20Cand.id, 'Reprofiled');
@@ -1963,6 +1962,7 @@
       var w20RecHtml = document.getElementById('main-content').innerHTML;
       var atsStatusesOk = Boolean(w20AppSt.ok && w20AppSt.applicantStatus === 'Reprofiled' && w20RecHtml.indexOf('No Show') !== -1 && w20RecHtml.indexOf('Rejected') !== -1 && w20RecHtml.indexOf('Reprofiled') !== -1 && w20RecHtml.indexOf('Accepted') !== -1);
       Solari.Store.deleteCandidate(w20Cand.id);
+      Solari.Store.setRolePreview(null);
 
       // 40h/week per-employee cap test (two 36h weeks in same month = 72h actual, 0 excess!)
       var w20EmpCap = Solari.Store.addEmployee({ firstName: 'Weekly', lastName: 'CapTester', email: 'wkcap@solaristaffing.net', role: 'Agent' });
@@ -2016,10 +2016,11 @@
       var w20RecHtml2 = document.getElementById('main-content').innerHTML;
       var w20ReqOpeningsOk = Boolean(
         w20HireMove && w20HireMove.ok &&
-        w20ReqAfter && w20ReqAfter.hiredCount === 1 && w20ReqAfter.remainingOpenings === 0 && w20ReqAfter.status === 'Filled' &&
+        w20ReqAfter && w20ReqAfter.hiredCount === 1 && w20ReqAfter.remainingOpenings === 0 && w20ReqAfter.status === 'Closed' &&
         w20RecHtml2.indexOf('/apply?req=') !== -1 && w20RecHtml2.indexOf('copy-req-apply-link') !== -1
       );
       if (w20ReqCand) Solari.Store.deleteCandidate(w20ReqCand.id);
+      if (w20Req && w20Req.announcementId) Solari.Store.deleteAnnouncement(w20Req.announcementId);
       if (w20Req) Solari.Store.deleteRequisition(w20Req.id);
       Solari.Store.setRolePreview(null);
 
@@ -2059,7 +2060,7 @@
 
       check('Wave 20 QA (EOD Mon-Fri/See Total/Recipients, Sentinel Safe Time, Stipend & Contract, Requisition Openings/Apply Portal, Workflow WO, ATS, 40h Cap, Docked RC & Branding) passes',
         Boolean(relV6Ok && relV7Ok && relV8Ok && relV9Ok && sopV6Ok && invFormLayoutOk && eodWeeklyOk && topbarMenuPaidLunchOk && fiPaidLunchOk && tsWfSelOk && tsCustomDateOk && agentLeaveAllowedOk && appBillFiltersOk && atsStatusesOk && weekly40CapOk && rcSteadyOk && legacySuppressedOk && rcFloatStyleOk && modalWideOk && brandImgOnlyOk && w20EmpStipOk && w20ReqOpeningsOk && w20WoFromWfOk && w20NotifSafeOk && w20EodRecipOk),
-        'relV9=' + relV9Ok + ',eodWk=' + eodWeeklyOk + ',eodRecip=' + w20EodRecipOk + ',notifSafe=' + w20NotifSafeOk + ',empStip=' + w20EmpStipOk + ',reqOpen=' + w20ReqOpeningsOk + ',woWf=' + w20WoFromWfOk);
+        'eodWk=' + eodWeeklyOk + ',lunch=' + topbarMenuPaidLunchOk + ',fi=' + fiPaidLunchOk + ',ts=' + (tsWfSelOk && tsCustomDateOk) + ',app=' + (agentLeaveAllowedOk && appBillFiltersOk) + ',atsSt=' + atsStatusesOk + ',cap=' + weekly40CapOk + ',rc=' + (rcSteadyOk && legacySuppressedOk && rcFloatStyleOk && modalWideOk && brandImgOnlyOk) + ',reqOpen=' + w20ReqOpeningsOk);
 
       // Wave 21 checks: Polished FI02 v1.3 SOP & FI Scheduler Trainer (10 scenarios, R01-R27 rules, critical gates, Guided/Exam mode, Onboarding, CSV)
       var fiScens21 = (Solari.Fi02Data && Solari.Fi02Data.SCENARIOS) || [];
@@ -2439,6 +2440,7 @@
         'nav=' + sidebarOrderOk24 + ',wfs=' + workflowsOk24 + ',filter=' + interactiveFilterOk24 + ',pin=' + pinOk24 + ',crud=' + crudOk24 + ',home=' + homeJumpOk24);
 
       // Wave 25 checks: Automatic ERP Releases Sync (v12–v14 present, only latest release pinned, non-release pinned preserved, newest-first sort)
+      Solari.Store.setRolePreview('Admin');
       var anns25 = Solari.Store.getState().announcements || [];
       var relEntries25 = anns25.filter(function (a) { return a && a.category === 'ERP Releases'; });
       var pinnedRels25 = relEntries25.filter(function (a) { return Boolean(a.pinned); });
@@ -2470,6 +2472,7 @@
       var orderOk25 = Boolean(i14_25 !== -1 && i13_25 !== -1 && i12_25 !== -1 && i14_25 < i13_25 && i13_25 < i12_25);
       Solari.Store.getState().announcements = afterSync25.filter(function (a) { return a && a.id !== 'ann-gen-pin-w25'; });
       Solari.Views.Home.setAnnouncementBoard('All');
+      Solari.Store.setRolePreview(null);
 
       check('Wave 25 QA (ERP Releases Auto-Sync v12–v14, Single Latest Release Pin & Newest-First Sort) passes',
         Boolean(hasV12_25 && hasV13_25 && hasV14_25 && onlyLatestPinned25 && genStillPinned25 && orderOk25),
@@ -2769,6 +2772,106 @@
       check('Wave 30 QA (Overbreak/Overlunch Red, #systemlogs Failure Monitor, Timesheet Details Modal, Company Breakdown Speed & EOD Subject/Week/Inv-Per-Hr) passes',
         Boolean(overBreakOk30 && failMonitorOk30 && timesheetDetailsOk30 && reportingOk30),
         'overBreak=' + overBreakOk30 + ',failMon=' + failMonitorOk30 + ',tsDetails=' + timesheetDetailsOk30 + ',reporting=' + reportingOk30);
+
+      // Wave 31 QA: Employee Directory Export CSV, ERP Releases Admin-Only, RecruitCaster Fancy @all Job Openings & ATS Status/Client/Workflow Categorization
+      Solari.Store.setRolePreview('Admin');
+      Solari.Views.Employees.setSubTab('directory');
+      Solari.Views.Employees.setClientFilter('iPermit');
+      Solari.UI.setView('emp-directory');
+      Solari.UI.renderAll();
+      var empDirHtml31 = document.getElementById('main-content').innerHTML;
+      var filteredDir31 = Solari.Views.Employees.getFilteredDirectoryEmployees(Solari.Store.getState());
+      var csvDir31 = Solari.Views.Employees.buildEmployeesCsv(filteredDir31);
+      Solari.Views.Employees.setClientFilter('All');
+      var empExportOk31 = Boolean(
+        empDirHtml31.indexOf('data-action="emp-export-csv"') !== -1 &&
+        empDirHtml31.indexOf('id="emp-dir-client"') !== -1 &&
+        filteredDir31.length >= 1 &&
+        csvDir31.indexOf('Employee ID,First Name,Last Name,Full Name') !== -1 &&
+        csvDir31.indexOf('iPermit') !== -1
+      );
+
+      // Non-Admin should NOT see ERP Releases; Admin SHOULD see ERP Releases and RecruitCaster
+      Solari.Store.setRolePreview('Agent');
+      Solari.Views.Home.setAnnouncementBoard('All');
+      Solari.UI.setView('home');
+      Solari.UI.renderAll();
+      var agentHomeHtml31 = document.getElementById('main-content').innerHTML;
+      var erpHiddenForNonAdmin31 = agentHomeHtml31.indexOf('data-board="ERP Releases"') === -1 && agentHomeHtml31.indexOf('Release v23') === -1;
+
+      Solari.Store.setRolePreview('Admin');
+      var holdReq31 = Solari.Store.addRequisition({
+        title: 'Wave31 Hold Spec',
+        client: 'Solari Staffing',
+        assignedWorkflow: 'Operations Administration',
+        status: 'On Hold',
+        openings: 1,
+        jobDescriptionName: 'hold_jd.pdf'
+      });
+      var openReq31 = Solari.Store.addRequisition({
+        title: 'Wave31 Final Inspection Spec',
+        client: 'iPermit',
+        assignedWorkflow: 'Final Inspection',
+        status: 'Open',
+        openings: 1,
+        jobDescriptionName: 'fi_job_desc.pdf',
+        jobDescriptionSummary: 'Schedule & coordinate municipal final inspections.'
+      });
+      var autoAnn31 = openReq31 && openReq31.announcementId
+        ? (Solari.Store.getState().announcements || []).find(function (a) { return a && a.id === openReq31.announcementId; })
+        : null;
+      Solari.Views.Home.setAnnouncementBoard('RecruitCaster');
+      Solari.UI.setView('home');
+      Solari.UI.renderAll();
+      var adminRecruitCasterHtml31 = document.getElementById('main-content').innerHTML;
+      var recruitCasterOk31 = Boolean(
+        holdReq31 && !holdReq31.announcementId &&
+        openReq31 && openReq31.announcementId &&
+        autoAnn31 && autoAnn31.category === 'RecruitCaster' &&
+        autoAnn31.type === 'job-opening' &&
+        Array.isArray(autoAnn31.mentions) && autoAnn31.mentions.length >= 2 &&
+        adminRecruitCasterHtml31.indexOf('data-board="ERP Releases"') !== -1 &&
+        adminRecruitCasterHtml31.indexOf('data-board="RecruitCaster"') !== -1 &&
+        adminRecruitCasterHtml31.indexOf('rc-job-card') !== -1 &&
+        adminRecruitCasterHtml31.indexOf('assets/solari-logo.png') !== -1 &&
+        adminRecruitCasterHtml31.indexOf('@all') !== -1 &&
+        adminRecruitCasterHtml31.indexOf('open-req-in-hub') !== -1
+      );
+
+      // Candidates per client + client workflow chip + automatic Closed when all hired
+      var c31A = Solari.Store.addCandidate({ name: 'Wave31 Cand iPermit', email: 'w31.ip@solaristaffing.net', reqId: openReq31.id, stage: 'Offer', workflow: 'Final Inspection' });
+      var c31B = Solari.Store.addCandidate({ name: 'Wave31 Cand Solari', email: 'w31.ss@solaristaffing.net', reqId: holdReq31.id, stage: 'Applied', workflow: 'Operations Administration' });
+      if (c31A) Solari.Store.saveCandidateContract(c31A.id, { salaryOffered: 32000, signedByCandidate: 'Wave31 Cand iPermit' });
+      var hire31Res = c31A ? Solari.Store.moveCandidateStage(c31A.id, 'Hired') : null;
+      var openReqAfterHire31 = (Solari.Store.getState().requisitions || []).find(function (r) { return r && r.id === openReq31.id; });
+      Solari.Views.Employees.setAtsClientFilter('All');
+      Solari.Views.Employees.setAtsReqStatusFilter('All');
+      Solari.UI.setView('emp-recruitment');
+      Solari.UI.renderAll();
+      var atsHtml31 = document.getElementById('main-content').innerHTML;
+      var atsOk31 = Boolean(
+        hire31Res && hire31Res.ok &&
+        openReqAfterHire31 && openReqAfterHire31.status === 'Closed' &&
+        atsHtml31.indexOf('Job Description:') !== -1 &&
+        atsHtml31.indexOf('fi_job_desc.pdf') !== -1 &&
+        atsHtml31.indexOf('Attachment for Resume') === -1 &&
+        atsHtml31.indexOf('data-action="ats-set-req-status"') !== -1 &&
+        atsHtml31.indexOf('data-ats-client-group="iPermit"') !== -1 &&
+        atsHtml31.indexOf('data-cand-workflow="Final Inspection"') !== -1 &&
+        atsHtml31.indexOf('Open Requisitions') !== -1 &&
+        atsHtml31.indexOf('Closed Requisitions') !== -1
+      );
+
+      if (c31A) Solari.Store.deleteCandidate(c31A.id);
+      if (c31B) Solari.Store.deleteCandidate(c31B.id);
+      if (autoAnn31) Solari.Store.deleteAnnouncement(autoAnn31.id);
+      if (openReq31) Solari.Store.deleteRequisition(openReq31.id);
+      if (holdReq31) Solari.Store.deleteRequisition(holdReq31.id);
+      Solari.Store.setRolePreview(null);
+
+      check('Wave 31 QA (Employees CSV Export, ERP Releases Admin-Only, RecruitCaster Fancy @all Openings & ATS JobDesc/Status/Client Pipeline) passes',
+        Boolean(empExportOk31 && erpHiddenForNonAdmin31 && recruitCasterOk31 && atsOk31),
+        'empExp=' + empExportOk31 + ',erpHidden=' + erpHiddenForNonAdmin31 + ',recruitCaster=' + recruitCasterOk31 + ',ats=' + atsOk31);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

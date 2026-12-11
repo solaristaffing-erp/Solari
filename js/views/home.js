@@ -3,7 +3,7 @@
 
   var Solari = (global.Solari = global.Solari || {});
   var selectedDateKey = null;
-  var ANNOUNCEMENT_BOARDS = ['General Announcement', 'Memos', 'ERP Releases', 'Message from Executive'];
+  var ANNOUNCEMENT_BOARDS = ['General Announcement', 'Memos', 'RecruitCaster', 'ERP Releases', 'Message from Executive'];
   var selectedAnnBoard = 'All';
   var presenceFilter = 'all';
 
@@ -16,6 +16,7 @@
   function normalizeAnnouncementBoard(cat) {
     var raw = String(cat || '').trim();
     var lc = raw.toLowerCase();
+    if (lc === 'recruitcaster' || lc.indexOf('recruit') !== -1 || lc.indexOf('job opening') !== -1) return 'RecruitCaster';
     if (lc === 'erp releases' || lc.indexOf('release') !== -1) return 'ERP Releases';
     if (lc === 'memos' || lc === 'memo' || lc.indexOf('policy') !== -1 || lc.indexOf('compliance') !== -1 || lc.indexOf('operations') !== -1 || lc === 'hr & compliance' || lc === 'wfm policy' || lc === 'client operations') return 'Memos';
     if (lc === 'message from executive' || lc === 'message from the ceo' || lc.indexOf('ceo') !== -1 || lc.indexOf('executive') !== -1) return 'Message from Executive';
@@ -23,6 +24,7 @@
   }
 
   function boardPillClass(board) {
+    if (board === 'RecruitCaster') return 'status-recruitcaster';
     if (board === 'ERP Releases') return 'status-billable';
     if (board === 'Memos') return 'status-break';
     if (board === 'Message from Executive') return 'status-pto';
@@ -139,8 +141,17 @@
         ptoBal.cyclesWorked + ' billing cycles in ' + ptoBal.calendarYear + ' · Non-carryover · No cash value upon termination' +
       '</div>';
 
-    // Announcements
-    var allAnns = (state.announcements || []).slice().sort(function (a, b) {
+    // Announcements (ERP Releases visible to Admin / CEO only)
+    var isAdminUser = Boolean(Solari.Store && Solari.Store.isAdminOrCeo && Solari.Store.isAdminOrCeo());
+    var visibleBoards = ANNOUNCEMENT_BOARDS.filter(function (b) {
+      return b !== 'ERP Releases' || isAdminUser;
+    });
+    var allAnns = (state.announcements || []).filter(function (a) {
+      if (!a) return false;
+      var nb = normalizeAnnouncementBoard(a.category);
+      if (nb === 'ERP Releases' && !isAdminUser) return false;
+      return true;
+    }).sort(function (a, b) {
       var pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
       if (pinDiff !== 0) return pinDiff;
       var dkDiff = String(b.dateKey || '').localeCompare(String(a.dateKey || ''));
@@ -148,12 +159,12 @@
       return (Number(b.updatedAt || b.createdAt) || 0) - (Number(a.updatedAt || a.createdAt) || 0);
     });
     var boardCounts = { All: allAnns.length };
-    ANNOUNCEMENT_BOARDS.forEach(function (b) { boardCounts[b] = 0; });
+    visibleBoards.forEach(function (b) { boardCounts[b] = 0; });
     allAnns.forEach(function (a) {
       var nb = normalizeAnnouncementBoard(a && a.category);
-      boardCounts[nb] = (boardCounts[nb] || 0) + 1;
+      if (boardCounts[nb] !== undefined) boardCounts[nb] = (boardCounts[nb] || 0) + 1;
     });
-    var boardFilterOptions = ['All'].concat(ANNOUNCEMENT_BOARDS);
+    var boardFilterOptions = ['All'].concat(visibleBoards);
     if (boardFilterOptions.indexOf(selectedAnnBoard) === -1) selectedAnnBoard = 'All';
 
     var annTogglesHtml =
@@ -171,12 +182,21 @@
 
     var annHtml = annList.map(function (ann) {
       var board = normalizeAnnouncementBoard(ann && ann.category);
+      if (ann && (ann.type === 'job-opening' || ann.requisitionId || (board === 'RecruitCaster' && ann.jobMeta))) {
+        return Solari.Views.Home.renderFancyJobAnnouncementCard(ann, state, {});
+      }
+      var hasAllMention = /(^|\s)@(all|everyone)\b/i.test((ann.title || '') + ' ' + (ann.body || ''));
       var mentionTags = Array.isArray(ann.mentions) && ann.mentions.length
-        ? '<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;">' +
-            ann.mentions.map(function (m) {
-              return '<span class="status-pill status-in" style="font-size:10.5px; padding:1px 7px;">@' + esc(m.name) + '</span>';
-            }).join('') +
-          '</div>'
+        ? (hasAllMention
+            ? '<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;"><span class="status-pill status-in" style="font-size:10.5px; padding:1px 8px;">@all (' + ann.mentions.length + ' teammates notified)</span></div>'
+            : '<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;">' +
+                ann.mentions.map(function (m) {
+                  return '<span class="status-pill status-in" style="font-size:10.5px; padding:1px 7px;">@' + esc(m.name) + '</span>';
+                }).join('') +
+              '</div>')
+        : '';
+      var reqLinkFooter = ann.requisitionId
+        ? '<div style="margin-top:8px;"><button type="button" class="btn btn-secondary btn-xs" data-action="open-req-in-hub" data-req-id="' + esc(ann.requisitionId) + '">Open in Recruitment Hub ↗</button></div>'
         : '';
       return '<div style="padding:12px; border:1px solid var(--border); border-radius:10px; background:var(--surface-subtle);">' +
         '<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; margin-bottom:4px; flex-wrap:wrap;">' +
@@ -194,6 +214,7 @@
         '<div style="font-weight:700; font-size:13.5px;">' + esc(ann.title) + '</div>' +
         '<div style="font-size:12.5px; color:var(--text-secondary); margin-top:4px; white-space:pre-line; line-height:1.5;">' + esc(ann.body) + '</div>' +
         mentionTags +
+        reqLinkFooter +
         '<div style="font-size:11.5px; color:var(--text-muted); margin-top:6px;">Posted by ' + esc(ann.author) + (ann.editedBy ? ' · Edited by ' + esc(ann.editedBy) : '') + '</div>' +
       '</div>';
     }).join('') || '<div class="empty-state">' + (selectedAnnBoard === 'All' ? 'No announcements posted yet.' : ('No posts in "' + esc(selectedAnnBoard) + '" yet.')) + '</div>';
@@ -444,6 +465,80 @@
     setPresenceFilter: function (f) { presenceFilter = (f === 'online' || f === 'offline') ? f : 'all'; },
     getPresenceFilter: function () { return presenceFilter; },
     isActiveEmployeeForPresence: isActiveEmployeeForPresence,
+    renderFancyJobAnnouncementCard: function (ann, stObj, opts) {
+      var stRef = stObj || (Solari.Store && Solari.Store.getState ? Solari.Store.getState() : {});
+      var jm = ann && ann.jobMeta ? ann.jobMeta : {};
+      var reqIdRef = (ann && ann.requisitionId) || jm.reqId || '';
+      var reqList = (stRef && Array.isArray(stRef.requisitions)) ? stRef.requisitions : [];
+      var reqObj = reqIdRef ? reqList.find(function (r) { return r && r.id === reqIdRef; }) : null;
+      var cTitle = (reqObj && reqObj.title) || jm.title || (ann && ann.title) || 'Open Position';
+      var cClient = (reqObj && reqObj.client) || jm.client || 'Solari Staffing';
+      var cWf = (reqObj && reqObj.assignedWorkflow) || jm.workflow || '';
+      var cLoc = (reqObj && reqObj.location) || jm.location || 'Iloilo, PH';
+      var cSkill = (reqObj && reqObj.skillset) || jm.skillset || 'Non-Voice';
+      var cOpen = Number((reqObj && reqObj.openings) || jm.openings || 1);
+      var cRem = reqObj && reqObj.remainingOpenings !== undefined ? Number(reqObj.remainingOpenings) : cOpen;
+      var cSalary = Number((reqObj && reqObj.salaryOffered) || jm.salaryOffered || 32000);
+      var cStipend = (reqObj ? reqObj.includeInternetStipend : jm.includeInternetStipend) ? Number((reqObj && reqObj.internetStipendAmount) || jm.internetStipendAmount || 1500) : 0;
+      var cJdName = (reqObj && (reqObj.jobDescriptionName || reqObj.resumeAttachmentName)) || jm.jobDescriptionName || '';
+      var cJdData = (reqObj && (reqObj.jobDescriptionData || reqObj.resumeAttachmentData)) || '';
+      var cMgr = (reqObj && reqObj.hiringManager) || jm.hiringManager || 'Solari Recruitment';
+      var rawSt = String((reqObj && reqObj.status) || 'Open');
+      var cStatus = rawSt === 'Filled' ? 'Closed' : rawSt;
+      var cStCls = cStatus === 'Open' ? 'status-in' : (cStatus === 'On Hold' ? 'status-break' : (cStatus === 'Canceled' ? 'status-late' : 'status-out'));
+      var hostOri = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
+        ? global.location.origin
+        : (global.SOLARI_ENV === 'qa' ? 'https://qa.solaristaffing.net' : 'https://erp.solaristaffing.net');
+      var applyHref = reqIdRef ? (hostOri + '/apply?req=' + encodeURIComponent(reqIdRef)) : '';
+      var mentionCnt = Array.isArray(ann && ann.mentions) ? ann.mentions.length : 0;
+      var compTxt = '₱' + cSalary.toLocaleString('en-US') + '/mo' + (cStipend ? (' + ₱' + cStipend.toLocaleString('en-US') + ' Stipend') : '');
+      var showEditControls = !(opts && opts.hideActions) && Boolean(Solari.Store && Solari.Store.hasPermission && Solari.Store.hasPermission('post_announcements'));
+      return '<div class="rc-job-card" data-rc-ann-id="' + esc(ann && ann.id) + '">' +
+        '<div class="rc-job-banner">' +
+          '<div class="rc-job-banner-left">' +
+            '<div class="rc-job-logo-wrap"><img src="assets/solari-logo.png?v=20261208b" alt="Solari Staffing" class="rc-job-logo" /></div>' +
+            '<div style="min-width:0;">' +
+              '<div class="rc-job-kicker">RECRUITCASTER · JOB OPENING</div>' +
+              '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:2px;">' +
+                '<span class="rc-mention-all-pill">@all' + (mentionCnt ? (' · ' + mentionCnt + ' notified') : '') + '</span>' +
+                '<span class="status-pill ' + cStCls + '" style="font-size:10px; padding:1px 7px;">' + esc(cStatus) + '</span>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div style="display:flex; align-items:center; gap:6px;">' +
+            '<span class="tabular" style="font-size:11px; color:#cbd5e1;">' + esc((ann && ann.dateKey) || '') + '</span>' +
+            (showEditControls && ann && ann.id
+              ? '<button type="button" class="btn-ghost btn-xs" style="color:#e2e8f0;" data-action="open-edit-announcement-modal" data-ann-id="' + esc(ann.id) + '">Edit</button>' +
+                '<button type="button" class="btn-ghost btn-xs" style="color:#fca5a5;" data-action="delete-announcement" data-ann-id="' + esc(ann.id) + '">Delete</button>'
+              : '') +
+          '</div>' +
+        '</div>' +
+        '<div class="rc-job-content">' +
+          '<div class="rc-job-title">' + esc((ann && ann.title) || ('Now Hiring: ' + cTitle)) + '</div>' +
+          '<div class="rc-job-meta-chips">' +
+            '<span class="rc-job-chip is-client">🏢 ' + esc(cClient) + '</span>' +
+            (cWf ? '<span class="rc-job-chip is-workflow">⚙️ ' + esc(cWf) + '</span>' : '') +
+            '<span class="rc-job-chip">🎯 ' + esc(cSkill) + '</span>' +
+            '<span class="rc-job-chip tabular">🪑 ' + cRem + '/' + cOpen + ' open</span>' +
+            '<span class="rc-job-chip">📍 ' + esc(cLoc) + '</span>' +
+            '<span class="rc-job-chip tabular">💼 ' + esc(compTxt) + '</span>' +
+            (cJdName
+              ? (cJdData
+                  ? '<a class="rc-job-chip" href="' + esc(cJdData) + '" download="' + esc(cJdName) + '" target="_blank" rel="noopener noreferrer" style="text-decoration:none; color:var(--primary);">📄 JD: ' + esc(cJdName) + ' ↗</a>'
+                  : '<span class="rc-job-chip">📄 JD: ' + esc(cJdName) + '</span>')
+              : '') +
+          '</div>' +
+          '<div class="rc-job-body">' + esc((ann && ann.body) || '') + '</div>' +
+          '<div class="rc-job-footer">' +
+            '<div style="font-size:11.5px; color:var(--text-muted);">Hiring Mgr: <strong>' + esc(cMgr) + '</strong> · Posted by ' + esc((ann && ann.author) || 'Solari RecruitCaster') + '</div>' +
+            '<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">' +
+              (reqIdRef ? '<button type="button" class="btn btn-primary btn-xs" data-action="open-req-in-hub" data-req-id="' + esc(reqIdRef) + '">Open in Recruitment Hub ↗</button>' : '') +
+              (applyHref && cStatus === 'Open' ? '<a class="btn btn-secondary btn-xs" href="' + esc(applyHref) + '" target="_blank" rel="noopener noreferrer">Public Apply Form ↗</a>' : '') +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    },
     normalizeBoard: normalizeAnnouncementBoard,
     ANNOUNCEMENT_BOARDS: ANNOUNCEMENT_BOARDS
   };

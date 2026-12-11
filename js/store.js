@@ -2849,16 +2849,23 @@
   function addAnnouncement(payload) {
     var s = getState();
     s.announcements = s.announcements || [];
+    var rawCat = String(payload.category || 'General Announcement').trim() || 'General Announcement';
+    if (rawCat.toLowerCase() === 'erp releases' && !isAdminOrCeo()) {
+      rawCat = 'General Announcement';
+    }
     var ann = {
       id: uid('ann'),
       pinned: !!payload.pinned,
-      category: payload.category || 'General Announcement',
+      category: rawCat,
       title: (payload.title || '').trim(),
       body: (payload.body || '').trim(),
-      author: getActiveEmployee().name + ' · ' + getPrimaryEffectiveRole(),
+      author: payload.author || (getActiveEmployee().name + ' · ' + getPrimaryEffectiveRole()),
       dateKey: Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
       updatedAt: nowMs()
     };
+    if (payload.type) ann.type = String(payload.type);
+    if (payload.requisitionId) ann.requisitionId = String(payload.requisitionId);
+    if (payload.jobMeta && typeof payload.jobMeta === 'object') ann.jobMeta = Object.assign({}, payload.jobMeta);
     if (!ann.title) return null;
     dispatchAnnouncementMentions(s, ann, []);
     s.announcements.unshift(ann);
@@ -2873,10 +2880,17 @@
     var ann = (s.announcements || []).find(function (a) { return a.id === annId; });
     if (!ann) return null;
     var prevMentionIds = (ann.mentions || []).map(function (m) { return m.employeeId; });
-    if (payload.category !== undefined) ann.category = payload.category || ann.category;
+    if (payload.category !== undefined) {
+      var updCat = String(payload.category || ann.category).trim() || ann.category;
+      if (updCat.toLowerCase() === 'erp releases' && !isAdminOrCeo()) updCat = ann.category;
+      ann.category = updCat;
+    }
     if (payload.title !== undefined && String(payload.title).trim()) ann.title = String(payload.title).trim();
     if (payload.body !== undefined) ann.body = String(payload.body || '').trim();
     if (payload.pinned !== undefined) ann.pinned = !!payload.pinned;
+    if (payload.type !== undefined) ann.type = payload.type;
+    if (payload.requisitionId !== undefined) ann.requisitionId = payload.requisitionId;
+    if (payload.jobMeta !== undefined) ann.jobMeta = payload.jobMeta;
     ann.editedBy = getActiveEmployee().name;
     ann.updatedAt = nowMs();
     dispatchAnnouncementMentions(s, ann, prevMentionIds);
@@ -3262,9 +3276,11 @@
   function addCandidate(payload) {
     var s = getState();
     s.candidates = s.candidates || [];
+    var matchedReqAdd = payload.reqId ? (s.requisitions || []).find(function (r) { return r && r.id === payload.reqId; }) : null;
     var c = {
       id: uid('cand'),
       reqId: payload.reqId,
+      workflow: String(payload.workflow || (matchedReqAdd && matchedReqAdd.assignedWorkflow) || '').trim(),
       name: (payload.name || '').trim(),
       email: (payload.email || '').trim(),
       phone: (payload.phone || '').trim(),
@@ -3868,21 +3884,117 @@
     });
   }
 
+  var REQUISITION_STATUSES = ['Open', 'On Hold', 'Canceled', 'Closed'];
+
+  function normalizeRequisitionStatus(raw) {
+    var st = String(raw || 'Open').trim();
+    var lc = st.toLowerCase();
+    if (lc === 'on hold' || lc === 'hold') return 'On Hold';
+    if (lc === 'canceled' || lc === 'cancelled') return 'Canceled';
+    if (lc === 'closed' || lc === 'filled') return 'Closed';
+    return 'Open';
+  }
+
+  function buildRequisitionAnnouncementData(r, s) {
+    var compStr = '₱' + Number(r.salaryOffered || 32000).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '/mo' +
+      (r.includeInternetStipend ? (' + ₱' + Number(r.internetStipendAmount || 1500).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) + ' Internet Stipend') : '');
+    var wfText = r.assignedWorkflow ? (' · Workflow: ' + r.assignedWorkflow) : '';
+    var jdName = r.jobDescriptionName || r.resumeAttachmentName || '';
+    var jdSummary = r.jobDescriptionSummary || '';
+    var bodyLines = [
+      '@all New Job Opening Alert! Solari Staffing is now accepting candidates & referrals for ' + r.title + '.',
+      '• Client: ' + r.client + (r.assignedWorkflow ? (' | Workflow: ' + r.assignedWorkflow) : ''),
+      '• Openings: ' + Math.max(1, Number(r.openings || 1)) + ' seat(s) | Skillset: ' + (r.skillset || 'Non-Voice') + ' | Location: ' + (r.location || 'Iloilo, PH'),
+      '• Compensation: ' + compStr + ' | Hiring Manager: ' + (r.hiringManager || 'Solari Recruitment')
+    ];
+    if (jdName) bodyLines.push('• Job Description Attached: ' + jdName);
+    if (jdSummary) bodyLines.push('• Role Overview: ' + jdSummary);
+    return {
+      pinned: true,
+      type: 'job-opening',
+      requisitionId: r.id,
+      category: 'RecruitCaster',
+      title: 'Now Hiring: ' + r.title + ' (' + r.client + wfText + ')',
+      body: bodyLines.join('\n'),
+      jobMeta: {
+        reqId: r.id,
+        title: r.title,
+        client: r.client,
+        workflow: r.assignedWorkflow || '',
+        department: r.department || 'Delivery',
+        location: r.location || 'Iloilo, PH',
+        openings: Math.max(1, Number(r.openings || 1)),
+        skillset: r.skillset || 'Non-Voice',
+        salaryOffered: Number(r.salaryOffered) || 32000,
+        includeInternetStipend: !!r.includeInternetStipend,
+        internetStipendAmount: r.includeInternetStipend ? (Number(r.internetStipendAmount) || 1500) : 0,
+        jobDescriptionName: jdName,
+        jobDescriptionSummary: jdSummary,
+        hiringManager: r.hiringManager || ''
+      }
+    };
+  }
+
+  function createOrSyncRequisitionAnnouncement(s, r, onlySyncExisting) {
+    if (!s || !r) return null;
+    s.announcements = Array.isArray(s.announcements) ? s.announcements : [];
+    var existingAnn = s.announcements.find(function (a) {
+      return a && (a.requisitionId === r.id || (a.id && r.announcementId && a.id === r.announcementId));
+    }) || null;
+    var data = buildRequisitionAnnouncementData(r, s);
+    if (existingAnn) {
+      existingAnn.category = 'RecruitCaster';
+      existingAnn.type = 'job-opening';
+      existingAnn.requisitionId = r.id;
+      existingAnn.title = data.title;
+      existingAnn.body = data.body;
+      existingAnn.jobMeta = data.jobMeta;
+      existingAnn.updatedAt = nowMs();
+      r.announcementId = existingAnn.id;
+      return existingAnn;
+    }
+    if (onlySyncExisting || r.status !== 'Open') return null;
+    var ann = {
+      id: uid('ann'),
+      pinned: true,
+      type: 'job-opening',
+      requisitionId: r.id,
+      category: 'RecruitCaster',
+      title: data.title,
+      body: data.body,
+      jobMeta: data.jobMeta,
+      author: getActiveEmployee().name + ' · RecruitCaster',
+      dateKey: Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
+      updatedAt: nowMs()
+    };
+    dispatchAnnouncementMentions(s, ann, []);
+    s.announcements.unshift(ann);
+    r.announcementId = ann.id;
+    return ann;
+  }
+
   function syncRequisitionOpenings(reqId, stateOverride) {
     var s = stateOverride || getState();
     var reqs = Array.isArray(s.requisitions) ? s.requisitions : [];
     var cands = Array.isArray(s.candidates) ? s.candidates : [];
     reqs.forEach(function (r) {
       if (!r || (reqId && r.id !== reqId)) return;
+      if (!r.jobDescriptionName && r.resumeAttachmentName) r.jobDescriptionName = r.resumeAttachmentName;
+      if (!r.jobDescriptionData && r.resumeAttachmentData) r.jobDescriptionData = r.resumeAttachmentData;
+      r.status = normalizeRequisitionStatus(r.status);
       var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && c.stage === 'Hired'; }).length;
       var totalOpenings = Math.max(1, Number(r.openings || 1));
       var remainingOpenings = Math.max(0, totalOpenings - hiredCount);
       r.hiredCount = hiredCount;
       r.remainingOpenings = remainingOpenings;
-      if (remainingOpenings === 0 && r.status !== 'Closed') {
-        r.status = 'Filled';
-      } else if (remainingOpenings > 0 && r.status === 'Filled') {
-        r.status = 'Open';
+      if (r.status !== 'Canceled') {
+        if (remainingOpenings === 0) {
+          r.status = 'Closed';
+          if (!r.autoClosedAt) r.autoClosedAt = nowMs();
+        } else if (r.status === 'Closed' && r.autoClosedAt) {
+          r.status = 'Open';
+          delete r.autoClosedAt;
+        }
       }
     });
     return reqs;
@@ -3893,6 +4005,9 @@
     s.requisitions = s.requisitions || [];
     var allowedSkills = ['Non-Voice', 'Voice', 'Hybrid'];
     var skill = allowedSkills.indexOf(payload.skillset) !== -1 ? payload.skillset : 'Non-Voice';
+    var jdName = String(payload.jobDescriptionName || payload.resumeAttachmentName || '').trim();
+    var jdData = payload.jobDescriptionData || payload.resumeAttachmentData || '';
+    var reqStatus = normalizeRequisitionStatus(payload.status || 'Open');
     var r = {
       id: uid('req'),
       title: (payload.title || '').trim(),
@@ -3905,9 +4020,12 @@
       salaryOffered: Number(payload.salaryOffered) || 32000,
       includeInternetStipend: !!payload.includeInternetStipend,
       internetStipendAmount: payload.includeInternetStipend ? (Number(payload.internetStipendAmount) || 1500) : 0,
-      resumeAttachmentName: (payload.resumeAttachmentName || '').trim(),
-      resumeAttachmentData: payload.resumeAttachmentData || '',
-      status: payload.status || 'Open',
+      jobDescriptionName: jdName,
+      jobDescriptionData: jdData,
+      jobDescriptionSummary: String(payload.jobDescriptionSummary || '').trim(),
+      resumeAttachmentName: jdName,
+      resumeAttachmentData: jdData,
+      status: reqStatus,
       hiringManager: payload.hiringManager || getActiveEmployee().name,
       updatedAt: nowMs()
     };
@@ -3918,8 +4036,12 @@
     markRequisitionDirty(r);
     s.requisitions.unshift(r);
     syncRequisitionOpenings(r.id);
+    if (r.status === 'Open' && !payload.skipAnnouncement) {
+      createOrSyncRequisitionAnnouncement(s, r, false);
+    }
     emitAction('addRequisition', r.title);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return r;
   }
 
@@ -3927,8 +4049,10 @@
     var s = getState();
     var r = (s.requisitions || []).find(function (item) { return item.id === reqId; });
     if (!r || !patch) return null;
+    var prevStatus = normalizeRequisitionStatus(r.status);
     var allowedSkills = ['Non-Voice', 'Voice', 'Hybrid'];
     if (patch.title !== undefined && String(patch.title).trim()) r.title = String(patch.title).trim();
+    if (patch.department !== undefined) r.department = String(patch.department || 'Delivery').trim();
     if (patch.client !== undefined) r.client = String(patch.client || 'iPermit').trim();
     if (patch.assignedWorkflow !== undefined) r.assignedWorkflow = String(patch.assignedWorkflow || '').trim();
     if (patch.location !== undefined) r.location = String(patch.location || '').trim();
@@ -3937,13 +4061,32 @@
     if (patch.salaryOffered !== undefined) r.salaryOffered = Math.max(0, Number(patch.salaryOffered) || 0);
     if (patch.includeInternetStipend !== undefined) r.includeInternetStipend = !!patch.includeInternetStipend;
     if (patch.internetStipendAmount !== undefined) r.internetStipendAmount = Math.max(0, Number(patch.internetStipendAmount) || 0);
-    if (patch.resumeAttachmentName !== undefined) r.resumeAttachmentName = String(patch.resumeAttachmentName || '').trim();
-    if (patch.resumeAttachmentData !== undefined) r.resumeAttachmentData = patch.resumeAttachmentData || '';
-    if (patch.status !== undefined) r.status = patch.status;
+    if (patch.jobDescriptionName !== undefined || patch.resumeAttachmentName !== undefined) {
+      var updJdName = String(patch.jobDescriptionName !== undefined ? patch.jobDescriptionName : patch.resumeAttachmentName || '').trim();
+      r.jobDescriptionName = updJdName;
+      r.resumeAttachmentName = updJdName;
+    }
+    if (patch.jobDescriptionData !== undefined || patch.resumeAttachmentData !== undefined) {
+      var updJdData = patch.jobDescriptionData !== undefined ? patch.jobDescriptionData : (patch.resumeAttachmentData || '');
+      r.jobDescriptionData = updJdData;
+      r.resumeAttachmentData = updJdData;
+    }
+    if (patch.jobDescriptionSummary !== undefined) r.jobDescriptionSummary = String(patch.jobDescriptionSummary || '').trim();
+    if (patch.status !== undefined) {
+      r.status = normalizeRequisitionStatus(patch.status);
+      if (r.status === 'Closed' || r.status === 'Open') delete r.autoClosedAt;
+    }
+    r.updatedAt = nowMs();
     syncRequisitionOpenings(r.id);
+    if (r.status === 'Open' && prevStatus !== 'Open' && !patch.skipAnnouncement) {
+      createOrSyncRequisitionAnnouncement(s, r, false);
+    } else {
+      createOrSyncRequisitionAnnouncement(s, r, true);
+    }
     emitAction('updateRequisition', r.title);
     markRequisitionDirty(r);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return r;
   }
 
