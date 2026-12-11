@@ -1843,12 +1843,23 @@
       id: 'ann-rel-v25',
       releaseId: 'rel-v25-ats-hire-sync-ceo-daryl-llorca',
       dateKey: '2026-12-12',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v25 — Requisition & RecruitCaster Hired Sync and Official CEO Standardization (Daryl Llorca)',
       body: 'Recruitment Sync & Executive Governance Updates:\n• Automatic Requisition & RecruitCaster Sync: Hired counts and remaining openings now auto-sync across Recruitment Hub requisitions, RecruitCaster announcement cards and bodies (`remaining of total · hired`), unlinked candidates matching Client & Workflow, and live cloud merges.\n• Official CEO Position & Contracts: Standardized Daryl Llorca as Solari Staffing CEO across the employee directory, role normalization, Independent Contractor Agreements, CEO Counter-Signature workflows, and public e-sign portals (updating legacy contracts previously listing JP Zapanta).',
       author: 'Solari ERP Team · Release Notes',
       createdAt: Date.UTC(2026, 11, 12, 5, 55, 0)
+    },
+    {
+      id: 'ann-rel-v26',
+      releaseId: 'rel-v26-fi-outbound-call-queue',
+      dateKey: '2026-12-12',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v26 — iPermit Final Inspection California Outbound Call Queue (0 Calls)',
+      body: 'Operations Hub · iPermit Final Inspection Outbound Queue:\n• Workflow Dropdown & Quick Launch: Switched seamlessly between Standard Final Inspection and `📞 Outbound Call Queue — CA (0 Calls)` directly inside Operations Hub → iPermit Final Inspection.\n• Strict California 0-Call Seed & CSV Import: Preloaded 529 unique California `0`-call Assigned City jobs from the ARS Jobs attachment, with multi-line CSV re-import automatically filtering out non-zero calls, non-CA addresses, and blank Assigned Cities.\n• Multi-App Ready Card & 1-Click Dispositions: Displays copyable Job # & Street Address, Assigned City, Homeowner, Company, readiness pills, and a clean 3-input form (`Scheduled / Callback Date`, `Textline SMS Sent ✓`, short note) plus 1-click disposition buttons that increment call count (`0 → 1`), log AHT, sync to cloud, and claim the next CA job.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 12, 7, 30, 0)
     }
   ];
 

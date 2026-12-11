@@ -3098,6 +3098,78 @@
       check('Wave 33 QA (Requisition <-> Hired <-> RecruitCaster Auto-Sync & Official CEO Daryl Llorca Across Profile/Contracts) passes',
         Boolean(syncOk33 && ceoOk33),
         'sync=' + syncOk33 + ',ceo=' + ceoOk33 + ' [' + ceoDiag33 + ']');
+
+      // 34. Wave 34 QA: iPermit Final Inspection Outbound Call Queue (CA · 0 Calls · Assigned City + CSV Import)
+      var obSeed34 = (Solari.Data && Array.isArray(Solari.Data.FI_OUTBOUND_SEED)) ? Solari.Data.FI_OUTBOUND_SEED : [];
+      var seedClean34 = obSeed34.length >= 500 && obSeed34.every(function (r) {
+        return Number(r.numberOfCalls) === 0 && Boolean(String(r.assignedCity || '').trim()) && /,\s*CA(\s+\d{5}(-\d{4})?)?\b/i.test(String(r.streetAddress || ''));
+      });
+      var logsBefore34 = (Solari.Store.getState().workspaceLogs || []).length;
+      Solari.Views.Workspace.startMission('ipermit-final-inspection');
+      Solari.Views.Workspace.setFiSubWorkflow('outbound');
+      Solari.UI.setView('agent-workspace');
+      var subWfSel34 = document.getElementById('ws-fi-subworkflow');
+      var subWfOk34 = Boolean(subWfSel34 && subWfSel34.value === 'outbound');
+      var claim34 = Solari.Store.claimFiOutboundJob(null, {});
+      if (claim34 && claim34.ok && Solari.Views.Workspace.setFiObActiveJobId) {
+        Solari.Views.Workspace.setFiObActiveJobId(claim34.job.id);
+        Solari.UI.renderAll();
+      }
+      var activeCard34 = document.querySelector('[data-fi-ob-active-job-id]');
+      var formRendered34 = Boolean(
+        activeCard34 &&
+        document.getElementById('ws-fi-ob-date') &&
+        document.getElementById('ws-fi-ob-sms') &&
+        document.getElementById('ws-fi-ob-note')
+      );
+      var comp34 = (claim34 && claim34.ok) ? Solari.Store.completeFiOutboundJob(claim34.job.id, {
+        disposition: 'VM + Text Sent',
+        scheduledDate: '2026-12-15',
+        callNote: 'QA left VM & Textline SMS',
+        textlineSent: true,
+        handlingSec: 42
+      }) : null;
+      var logsAfter34 = (Solari.Store.getState().workspaceLogs || []);
+      var logOk34 = logsAfter34.length === logsBefore34 + 1 &&
+        Boolean(comp34 && comp34.logEntry && logsAfter34[0].workflowId === 'ipermit-final-inspection' && String(logsAfter34[0].caseNumber || '').indexOf(claim34.job.jobNumber) !== -1);
+      var dispOk34 = Boolean(
+        comp34 && comp34.ok && comp34.job &&
+        Number(comp34.job.numberOfCalls) === 1 &&
+        comp34.job.queueStatus === 'VM + Text Sent' &&
+        comp34.job.lastDisposition === 'VM + Text Sent' &&
+        comp34.job.textlineSent === true &&
+        logOk34
+      );
+      var sampleCsv34 = [
+        '"Job Number","Street Address","Homeowner Name","Assigned City","City Type","Company Name","Job Type","Number of Calls","Last Note"',
+        '"990001","123 Sunset Blvd, Los Angeles, CA 90001","QA CA Owner","Los Angeles","Core","Test Solar Co","Final Inspection","0","Line 1\nLine 2 note"',
+        '"990002","456 Oak St, San Diego, CA 92101","QA NonZero Owner","San Diego","Core","Test Solar Co","Final Inspection","1","Already called"',
+        '"990003","789 Congress Ave, Austin, TX 78701","QA Texas Owner","Austin-TX","Core","Test Solar Co","Final Inspection","0","Outside CA"',
+        '"990004","101 Market St, San Francisco, CA 94105","QA Blank City","","Core","Test Solar Co","Final Inspection","0","Missing assigned city"'
+      ].join('\n');
+      var parsed34 = Solari.Views.Workspace.parseArsCsvText(sampleCsv34);
+      var imp34 = Solari.Store.importFiOutboundRows(parsed34);
+      var importedRow34 = Solari.Store.getFiOutboundQueue().find(function (x) { return x.jobNumber === '990001'; });
+      var importOk34 = Boolean(
+        parsed34.length === 4 &&
+        imp34 && imp34.ok &&
+        imp34.added === 1 &&
+        imp34.skippedNonZero >= 1 &&
+        imp34.skippedNonCa >= 1 &&
+        imp34.skippedNoCity >= 1 &&
+        importedRow34 &&
+        importedRow34.assignedCity === 'Los Angeles' &&
+        String(importedRow34.lastNote || '').indexOf('Line 2 note') !== -1
+      );
+      if (Solari.Views.Workspace.setFiSubWorkflow) Solari.Views.Workspace.setFiSubWorkflow('standard');
+      if (Solari.Views.Workspace.setFiObActiveJobId) Solari.Views.Workspace.setFiObActiveJobId('');
+      if (Solari.Views.Workspace.setFiObCity) Solari.Views.Workspace.setFiObCity('All');
+      if (Solari.Views.Workspace.setFiObStatus) Solari.Views.Workspace.setFiObStatus('Queued');
+      if (Solari.Views.Workspace.setFiObSearch) Solari.Views.Workspace.setFiObSearch('');
+      Solari.Views.Workspace.exitMission();
+      check('Wave 34 QA (iPermit FI Outbound CA 0-Call Queue, Claim/Disposition Flow & Multi-Line CSV Filter) passes',
+        Boolean(seedClean34 && subWfOk34 && formRendered34 && dispOk34 && importOk34),
+        'seed=' + obSeed34.length + ',clean=' + seedClean34 + ',subWf=' + subWfOk34 + ',form=' + formRendered34 + ',disp=' + dispOk34 + ',imp=' + importOk34);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

@@ -4379,6 +4379,16 @@
         launchDockedPortal(startPortalUrl);
       }
       Solari.UI.showToast('Operations Hub started — Zoho opened on right side & handle time running.');
+    } else if (action === 'ws-mc-start-outbound') {
+      Solari.Views.Workspace.startMission('ipermit-final-inspection');
+      if (Solari.Views.Workspace.setFiSubWorkflow) Solari.Views.Workspace.setFiSubWorkflow('outbound');
+      Solari.UI.renderAll();
+      var obPortalUrl = Solari.Views.Workspace.getActivePortalUrl ? Solari.Views.Workspace.getActivePortalUrl() : '';
+      var obRightMode = Solari.Views.Workspace.getRightMode ? Solari.Views.Workspace.getRightMode() : 'docked';
+      if (obPortalUrl && obRightMode === 'docked') {
+        launchDockedPortal(obPortalUrl);
+      }
+      Solari.UI.showToast('iPermit Final Inspection Outbound Call Queue opened (CA · 0 Calls).');
     } else if (action === 'ws-mc-exit') {
       Solari.Views.Workspace.exitMission();
       Solari.UI.renderAll();
@@ -4556,6 +4566,113 @@
       document.body.removeChild(invA);
       URL.revokeObjectURL(invUrl);
       Solari.UI.showToast('Exported ' + invRows.length + ' invoicing rows to CSV.');
+    } else if (action === 'ws-fi-ob-claim-next') {
+      var cityFilterNext = (document.getElementById('ws-fi-ob-city') || {}).value || (Solari.Views.Workspace.getFiObCity ? Solari.Views.Workspace.getFiObCity() : 'All');
+      var searchFilterNext = (document.getElementById('ws-fi-ob-search') || {}).value || (Solari.Views.Workspace.getFiObSearch ? Solari.Views.Workspace.getFiObSearch() : '');
+      var claimNextRes = Solari.Store.claimFiOutboundJob(null, { city: cityFilterNext, search: searchFilterNext });
+      if (claimNextRes && claimNextRes.ok) {
+        if (Solari.Views.Workspace.setFiObActiveJobId) Solari.Views.Workspace.setFiObActiveJobId(claimNextRes.job.id);
+        Solari.Views.Workspace.resetAht(true);
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Claimed Job #' + claimNextRes.job.jobNumber + ' (' + claimNextRes.job.assignedCity + ').');
+      } else {
+        Solari.UI.showToast((claimNextRes && claimNextRes.error) || 'No queued California 0-call jobs match your filter.');
+      }
+    } else if (action === 'ws-fi-ob-claim') {
+      var claimId = target.dataset.jobId || '';
+      var claimRes = Solari.Store.claimFiOutboundJob(claimId);
+      if (claimRes && claimRes.ok) {
+        if (Solari.Views.Workspace.setFiObActiveJobId) Solari.Views.Workspace.setFiObActiveJobId(claimRes.job.id);
+        Solari.Views.Workspace.resetAht(true);
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Opened Job #' + claimRes.job.jobNumber + ' (' + claimRes.job.assignedCity + ').');
+      } else {
+        Solari.UI.showToast((claimRes && claimRes.error) || 'Could not claim job.');
+      }
+    } else if (action === 'ws-fi-ob-release') {
+      var relJobId = target.dataset.jobId || '';
+      var relOk = Solari.Store.releaseFiOutboundJob(relJobId);
+      if (Solari.Views.Workspace.setFiObActiveJobId) Solari.Views.Workspace.setFiObActiveJobId('');
+      Solari.UI.renderAll();
+      Solari.UI.showToast(relOk ? 'Released job back to CA 0-call queue.' : 'Could not release job.');
+    } else if (action === 'ws-fi-ob-requeue') {
+      var reqJobId = target.dataset.jobId || '';
+      var reqOk = Solari.Store.requeueFiOutboundJob(reqJobId);
+      Solari.UI.renderAll();
+      Solari.UI.showToast(reqOk ? 'Requeued job for outbound call.' : 'Could not requeue job.');
+    } else if (action === 'ws-fi-ob-toggle-note') {
+      if (Solari.Views.Workspace.toggleFiObNote) Solari.Views.Workspace.toggleFiObNote();
+      Solari.UI.renderAll();
+    } else if (action === 'ws-fi-ob-toggle-all') {
+      if (Solari.Views.Workspace.toggleFiObShowAll) Solari.Views.Workspace.toggleFiObShowAll();
+      Solari.UI.renderAll();
+    } else if (action === 'ws-fi-ob-copy') {
+      var copyVal = target.dataset.copyVal || '';
+      if (copyVal && global.navigator && global.navigator.clipboard && global.navigator.clipboard.writeText) {
+        global.navigator.clipboard.writeText(copyVal).catch(function () {});
+      }
+      Solari.UI.showToast(copyVal ? ('Copied: ' + copyVal) : 'Nothing to copy.');
+    } else if (action === 'ws-fi-ob-disp') {
+      var activeCard = document.querySelector('[data-fi-ob-active-job-id]');
+      var obJobId = activeCard ? (activeCard.getAttribute('data-fi-ob-active-job-id') || '') : '';
+      if (!obJobId && Solari.Views.Workspace.getFiObActiveJobId) {
+        obJobId = Solari.Views.Workspace.getFiObActiveJobId();
+      }
+      if (!obJobId) {
+        Solari.UI.showToast('Claim a California 0-call job before recording an outbound call.');
+        return;
+      }
+      var obDispVal = target.dataset.disp || 'Scheduled';
+      var obDateVal = (document.getElementById('ws-fi-ob-date') || {}).value || '';
+      var obNoteVal = (document.getElementById('ws-fi-ob-note') || {}).value || '';
+      var obSmsVal = Boolean((document.getElementById('ws-fi-ob-sms') || {}).checked);
+      var obHSec = Solari.Views.Workspace.getAhtElapsedSec ? Solari.Views.Workspace.getAhtElapsedSec() : 0;
+      var exitAfterOb = Boolean((document.getElementById('ws-mc-exit-after') || {}).checked);
+      var obRes = Solari.Store.completeFiOutboundJob(obJobId, {
+        disposition: obDispVal,
+        scheduledDate: obDateVal,
+        callNote: obNoteVal,
+        textlineSent: obSmsVal,
+        handlingSec: obHSec
+      });
+      if (obRes && obRes.ok) {
+        if (Solari.Views.Workspace.setFiObActiveJobId) Solari.Views.Workspace.setFiObActiveJobId('');
+        if (exitAfterOb) {
+          Solari.Views.Workspace.exitMission();
+          Solari.UI.renderAll();
+          Solari.UI.showToast('Logged "' + obDispVal + '" for Job #' + obRes.job.jobNumber + ' (Calls: ' + obRes.job.numberOfCalls + '). Exited queue.');
+        } else {
+          var nextCityOb = Solari.Views.Workspace.getFiObCity ? Solari.Views.Workspace.getFiObCity() : 'All';
+          var nextSearchOb = Solari.Views.Workspace.getFiObSearch ? Solari.Views.Workspace.getFiObSearch() : '';
+          var autoNext = Solari.Store.claimFiOutboundJob(null, { city: nextCityOb, search: nextSearchOb });
+          if (autoNext && autoNext.ok && Solari.Views.Workspace.setFiObActiveJobId) {
+            Solari.Views.Workspace.setFiObActiveJobId(autoNext.job.id);
+          }
+          Solari.Views.Workspace.resetAht(true);
+          Solari.UI.renderAll();
+          Solari.UI.showToast('Logged "' + obDispVal + '" for Job #' + obRes.job.jobNumber + ' (Calls: ' + obRes.job.numberOfCalls + ')' + (autoNext && autoNext.ok ? (' · Next: #' + autoNext.job.jobNumber) : ' · Queue empty!'));
+        }
+      } else {
+        Solari.UI.showToast((obRes && obRes.error) || 'Could not log outbound disposition.');
+      }
+    } else if (action === 'ws-fi-ob-export-csv') {
+      var obEmpNow = Solari.Store.getActiveEmployee ? Solari.Store.getActiveEmployee() : null;
+      var obRows = Solari.Views.Workspace.getFilteredFiOutboundQueue ? Solari.Views.Workspace.getFilteredFiOutboundQueue(Solari.Store.getState(), obEmpNow) : [];
+      var obEsc = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+      var obCsv = [['Job Number', 'Homeowner Name', 'Street Address', 'Assigned City', 'City Type', 'Company Name', 'Job Type', 'Number of Calls', 'Status', 'Disposition', 'Scheduled Date', 'Textline Sent', 'Call Note', 'Assigned / Completed By'].join(',')]
+        .concat(obRows.map(function (r) {
+          return [r.jobNumber, r.homeowner || r.homeownerName || '', r.streetAddress, r.assignedCity, r.cityType, r.company || r.companyName || '', r.jobType, r.numberOfCalls, r.queueStatus, r.lastDisposition || r.disposition || '', r.scheduledDate, r.textlineSent ? 'Yes' : 'No', r.callNote, r.completedByName || r.claimedByName || ''].map(obEsc).join(',');
+        })).join('\n');
+      var obBlob = new Blob([obCsv], { type: 'text/csv;charset=utf-8;' });
+      var obUrl = URL.createObjectURL(obBlob);
+      var obA = document.createElement('a');
+      obA.href = obUrl;
+      obA.download = 'ipermit-fi-outbound-ca.csv';
+      document.body.appendChild(obA);
+      obA.click();
+      document.body.removeChild(obA);
+      URL.revokeObjectURL(obUrl);
+      Solari.UI.showToast('Exported ' + obRows.length + ' CA outbound queue row(s) to CSV.');
     } else if (action === 'rep-select-client' && Solari.Views.Reporting) {
       Solari.Views.Reporting.selectClient(target.dataset.client);
       Solari.UI.renderAll();
@@ -5957,6 +6074,30 @@
           Solari.UI.showToast('Imported ' + (impRes ? impRes.added : 0) + ' new invoicing row(s). Total: ' + (impRes ? impRes.total : 0));
         };
         reader.readAsText(csvFile);
+      } else if (t.id === 'ws-fi-subworkflow' && Solari.Views.Workspace && Solari.Views.Workspace.setFiSubWorkflow) {
+        Solari.Views.Workspace.setFiSubWorkflow(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'ws-fi-ob-city' && Solari.Views.Workspace && Solari.Views.Workspace.setFiObCity) {
+        Solari.Views.Workspace.setFiObCity(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'ws-fi-ob-status' && Solari.Views.Workspace && Solari.Views.Workspace.setFiObStatus) {
+        Solari.Views.Workspace.setFiObStatus(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'ws-fi-ob-csv-file' && t.files && t.files[0]) {
+        var obCsvFile = t.files[0];
+        var obReader = new FileReader();
+        obReader.onload = function (ev) {
+          var rawOb = String((ev && ev.target && ev.target.result) || '');
+          var parsedRows = Solari.Views.Workspace && Solari.Views.Workspace.parseArsCsvText ? Solari.Views.Workspace.parseArsCsvText(rawOb) : [];
+          var obImp = Solari.Store.importFiOutboundRows ? Solari.Store.importFiOutboundRows(parsedRows) : null;
+          Solari.UI.renderAll();
+          if (obImp && obImp.ok) {
+            Solari.UI.showToast('Imported ' + obImp.added + ' CA 0-call job(s) · Skipped: ' + obImp.skippedNonZero + ' non-zero calls, ' + obImp.skippedNonCa + ' non-CA, ' + obImp.skippedNoCity + ' blank city, ' + obImp.skippedDup + ' dup.');
+          } else {
+            Solari.UI.showToast('Could not import Outbound CSV.');
+          }
+        };
+        obReader.readAsText(obCsvFile);
       } else if (t.id === 'rep-date' && Solari.Views.Reporting) {
         Solari.Views.Reporting.setFilter('date', t.value);
         Solari.UI.renderAll();
@@ -6250,6 +6391,11 @@
       } else if (t.id === 'ws-inv-search') {
         preserveInputFocus('ws-inv-search', function (v) {
           Solari.Views.Workspace.setInvSearch(v);
+          Solari.UI.renderAll();
+        });
+      } else if (t.id === 'ws-fi-ob-search' && Solari.Views.Workspace && Solari.Views.Workspace.setFiObSearch) {
+        preserveInputFocus('ws-fi-ob-search', function (v) {
+          Solari.Views.Workspace.setFiObSearch(v);
           Solari.UI.renderAll();
         });
       } else if (t.id === 'ws-biz-search' && Solari.Views.Workspace) {
