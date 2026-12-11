@@ -303,6 +303,7 @@
       parsed.requisitions = parsed.requisitions.filter(function (r) { return r && !delReqMap[r.id]; });
     }
     syncRequisitionOpenings(null, parsed);
+    syncCandidateTrainingArchives(parsed);
     if (Array.isArray(parsed.announcements)) {
       parsed.announcements.forEach(function (an) {
         if (an && an.category === 'Message from the CEO') {
@@ -2879,6 +2880,7 @@
     var s = getState();
     var ann = (s.announcements || []).find(function (a) { return a.id === annId; });
     if (!ann) return null;
+    if (ann.archived && !isAdminOrCeo()) return null;
     var prevMentionIds = (ann.mentions || []).map(function (m) { return m.employeeId; });
     if (payload.category !== undefined) {
       var updCat = String(payload.category || ann.category).trim() || ann.category;
@@ -2891,6 +2893,19 @@
     if (payload.type !== undefined) ann.type = payload.type;
     if (payload.requisitionId !== undefined) ann.requisitionId = payload.requisitionId;
     if (payload.jobMeta !== undefined) ann.jobMeta = payload.jobMeta;
+    if (payload.archived !== undefined && isAdminOrCeo()) {
+      ann.archived = !!payload.archived;
+      if (ann.archived) {
+        ann.manuallyArchived = true;
+        delete ann.manuallyUnarchived;
+        ann.pinned = false;
+        if (!ann.archivedAt) ann.archivedAt = nowMs();
+      } else {
+        ann.manuallyUnarchived = true;
+        delete ann.manuallyArchived;
+        delete ann.archivedAt;
+      }
+    }
     ann.editedBy = getActiveEmployee().name;
     ann.updatedAt = nowMs();
     dispatchAnnouncementMentions(s, ann, prevMentionIds);
@@ -2902,12 +2917,15 @@
 
   function deleteAnnouncement(annId) {
     var s = getState();
+    var ann = (s.announcements || []).find(function (a) { return a && a.id === annId; });
+    if (ann && ann.archived && !isAdminOrCeo()) return false;
     s.announcements = (s.announcements || []).filter(function (a) { return a.id !== annId; });
     s.deletedAnnouncementIds = s.deletedAnnouncementIds || [];
     if (s.deletedAnnouncementIds.indexOf(annId) === -1) s.deletedAnnouncementIds.push(annId);
     emitAction('deleteAnnouncement', annId);
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
+    return true;
   }
 
   function requestTimeclockModification(payload) {
@@ -3098,6 +3116,7 @@
     }
 
     syncRequisitionOpenings(c.reqId);
+    syncCandidateTrainingArchives(s);
     emitAction('atsMove', c.name + ' -> ' + stage);
     markCandidateDirty(c);
     notifyListeners();
@@ -3175,7 +3194,7 @@
       assignedClient: clientName === 'Solari Staffing' ? 'Solari Staffing' : clientName,
       monthlyCompensation: Number(ctr.salaryOffered || req.salaryOffered || 32000),
       internetStipendAmount: stipendAmt,
-      activeStartDate: ctr.startDate || Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
+      activeStartDate: cand.trainingStartDate || ctr.startDate || Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
       roles: ['Agent'],
       requirementAttachments: attachments
     };
@@ -3273,6 +3292,79 @@
     return { ok: true, employee: emp, created: true };
   }
 
+  function syncCandidateTrainingArchives(stateOverride) {
+    var s = stateOverride || getState();
+    var reqs = Array.isArray(s.requisitions) ? s.requisitions : [];
+    var cands = Array.isArray(s.candidates) ? s.candidates : [];
+    var tz = s.selectedTimezone || DEFAULT_PLATFORM_TZ;
+    var todayDk = Solari.Time.getDateKeyInZone(nowMs(), tz);
+    cands.forEach(function (c) {
+      if (!c) return;
+      var req = c.reqId ? reqs.find(function (r) { return r && r.id === c.reqId; }) : null;
+      if (req) {
+        c.client = String(req.client || c.client || 'iPermit').trim();
+        if (req.assignedWorkflow) {
+          c.workflow = String(req.assignedWorkflow).trim();
+        } else if (!c.workflow) {
+          c.workflow = 'General';
+        }
+      }
+      var trainDk = String(c.trainingStartDate || '').trim();
+      if (c.stage === 'Hired' && trainDk && /^\d{4}-\d{2}-\d{2}$/.test(trainDk)) {
+        if (todayDk >= trainDk && !c.manuallyUnarchived) {
+          c.archived = true;
+          if (!c.archivedAt) c.archivedAt = nowMs();
+          if (!c.archivedReason) c.archivedReason = 'Training Started (' + trainDk + ')';
+        }
+      } else if (c.stage !== 'Hired' && c.archived) {
+        c.archived = false;
+        delete c.archivedAt;
+        delete c.archivedReason;
+      }
+    });
+    return cands;
+  }
+
+  function updateCandidateDetails(candId, patch) {
+    var s = getState();
+    var c = (s.candidates || []).find(function (item) { return item && item.id === candId; });
+    if (!c || !patch) return null;
+    if (patch.reqId !== undefined) {
+      c.reqId = String(patch.reqId || '').trim();
+    }
+    var matchedReq = c.reqId ? (s.requisitions || []).find(function (r) { return r && r.id === c.reqId; }) : null;
+    if (matchedReq) {
+      c.client = String(matchedReq.client || '').trim();
+      c.workflow = String(matchedReq.assignedWorkflow || patch.workflow || c.workflow || 'General').trim();
+    } else {
+      if (patch.client !== undefined) c.client = String(patch.client || '').trim();
+      if (patch.workflow !== undefined) c.workflow = String(patch.workflow || '').trim();
+    }
+    if (patch.trainingStartDate !== undefined) {
+      c.trainingStartDate = String(patch.trainingStartDate || '').trim();
+      delete c.manuallyUnarchived;
+    }
+    if (patch.archived !== undefined) {
+      c.archived = !!patch.archived;
+      if (c.archived) {
+        c.archivedAt = nowMs();
+        delete c.manuallyUnarchived;
+      } else {
+        c.manuallyUnarchived = true;
+        delete c.archivedAt;
+        delete c.archivedReason;
+      }
+    }
+    c.updatedAt = nowMs();
+    syncRequisitionOpenings(c.reqId, s);
+    syncCandidateTrainingArchives(s);
+    markCandidateDirty(c);
+    emitAction('updateCandidateDetails', c.name);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return c;
+  }
+
   function addCandidate(payload) {
     var s = getState();
     s.candidates = s.candidates || [];
@@ -3280,7 +3372,8 @@
     var c = {
       id: uid('cand'),
       reqId: payload.reqId,
-      workflow: String(payload.workflow || (matchedReqAdd && matchedReqAdd.assignedWorkflow) || '').trim(),
+      client: String((matchedReqAdd && matchedReqAdd.client) || payload.client || '').trim(),
+      workflow: String((matchedReqAdd && matchedReqAdd.assignedWorkflow) || payload.workflow || '').trim(),
       name: (payload.name || '').trim(),
       email: (payload.email || '').trim(),
       phone: (payload.phone || '').trim(),
@@ -3289,6 +3382,7 @@
       currentRole: (payload.currentRole || '').trim(),
       expectedSalary: (payload.expectedSalary || '').toString().trim(),
       availableStartDate: (payload.availableStartDate || '').trim(),
+      trainingStartDate: (payload.trainingStartDate || '').trim(),
       wfhSetup: (payload.wfhSetup || '').trim(),
       linkedinUrl: (payload.linkedinUrl || '').trim(),
       coverNote: (payload.coverNote || '').trim(),
@@ -3305,6 +3399,7 @@
       examScore: '',
       examReviewedBy: '',
       linkedEmployeeId: '',
+      archived: !!payload.archived,
       contract: null,
       appliedDate: Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
       updatedAt: nowMs()
@@ -3316,6 +3411,7 @@
     markCandidateDirty(c);
     s.candidates.unshift(c);
     syncRequisitionOpenings(c.reqId);
+    syncCandidateTrainingArchives(s);
     emitAction('addCandidate', c.name);
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
@@ -3924,6 +4020,9 @@
         department: r.department || 'Delivery',
         location: r.location || 'Iloilo, PH',
         openings: Math.max(1, Number(r.openings || 1)),
+        hiredCount: Number(r.hiredCount || 0),
+        remainingOpenings: r.remainingOpenings !== undefined ? Number(r.remainingOpenings) : Math.max(1, Number(r.openings || 1)),
+        status: normalizeRequisitionStatus(r.status || 'Open'),
         skillset: r.skillset || 'Non-Voice',
         salaryOffered: Number(r.salaryOffered) || 32000,
         includeInternetStipend: !!r.includeInternetStipend,
@@ -3942,6 +4041,7 @@
       return a && (a.requisitionId === r.id || (a.id && r.announcementId && a.id === r.announcementId));
     }) || null;
     var data = buildRequisitionAnnouncementData(r, s);
+    var normReqSt = normalizeRequisitionStatus(r.status || 'Open');
     if (existingAnn) {
       existingAnn.category = 'RecruitCaster';
       existingAnn.type = 'job-opening';
@@ -3949,6 +4049,17 @@
       existingAnn.title = data.title;
       existingAnn.body = data.body;
       existingAnn.jobMeta = data.jobMeta;
+      existingAnn.recruitmentStatus = normReqSt;
+      if (normReqSt === 'Closed' || normReqSt === 'Canceled') {
+        if (!existingAnn.manuallyUnarchived) {
+          existingAnn.archived = true;
+          existingAnn.pinned = false;
+          if (!existingAnn.archivedAt) existingAnn.archivedAt = nowMs();
+        }
+      } else if (existingAnn.archived && !existingAnn.manuallyArchived) {
+        existingAnn.archived = false;
+        delete existingAnn.archivedAt;
+      }
       existingAnn.updatedAt = nowMs();
       r.announcementId = existingAnn.id;
       return existingAnn;
@@ -3959,6 +4070,7 @@
       pinned: true,
       type: 'job-opening',
       requisitionId: r.id,
+      recruitmentStatus: normReqSt,
       category: 'RecruitCaster',
       title: data.title,
       body: data.body,
@@ -3977,6 +4089,7 @@
     var s = stateOverride || getState();
     var reqs = Array.isArray(s.requisitions) ? s.requisitions : [];
     var cands = Array.isArray(s.candidates) ? s.candidates : [];
+    var anns = Array.isArray(s.announcements) ? s.announcements : [];
     reqs.forEach(function (r) {
       if (!r || (reqId && r.id !== reqId)) return;
       if (!r.jobDescriptionName && r.resumeAttachmentName) r.jobDescriptionName = r.resumeAttachmentName;
@@ -3994,6 +4107,32 @@
         } else if (r.status === 'Closed' && r.autoClosedAt) {
           r.status = 'Open';
           delete r.autoClosedAt;
+        }
+      }
+      var linkedAnn = anns.find(function (a) {
+        return a && (a.requisitionId === r.id || (a.id && r.announcementId && a.id === r.announcementId));
+      }) || null;
+      if (linkedAnn) {
+        linkedAnn.recruitmentStatus = r.status;
+        linkedAnn.jobMeta = Object.assign({}, linkedAnn.jobMeta || {}, {
+          reqId: r.id,
+          title: r.title,
+          client: r.client,
+          workflow: r.assignedWorkflow || '',
+          openings: totalOpenings,
+          hiredCount: hiredCount,
+          remainingOpenings: remainingOpenings,
+          status: r.status
+        });
+        if (r.status === 'Closed' || r.status === 'Canceled') {
+          if (!linkedAnn.manuallyUnarchived) {
+            linkedAnn.archived = true;
+            linkedAnn.pinned = false;
+            if (!linkedAnn.archivedAt) linkedAnn.archivedAt = nowMs();
+          }
+        } else if (linkedAnn.archived && !linkedAnn.manuallyArchived) {
+          linkedAnn.archived = false;
+          delete linkedAnn.archivedAt;
         }
       }
     });
@@ -4078,6 +4217,7 @@
     }
     r.updatedAt = nowMs();
     syncRequisitionOpenings(r.id);
+    syncCandidateTrainingArchives(s);
     if (r.status === 'Open' && prevStatus !== 'Open' && !patch.skipAnnouncement) {
       createOrSyncRequisitionAnnouncement(s, r, false);
     } else {
@@ -7184,6 +7324,8 @@
     autoCreateEmployeeFromHiredCandidate: autoCreateEmployeeFromHiredCandidate,
     reportSentinelAlert: reportSentinelAlert,
     addCandidate: addCandidate,
+    updateCandidateDetails: updateCandidateDetails,
+    syncCandidateTrainingArchives: syncCandidateTrainingArchives,
     deleteCandidate: deleteCandidate,
     saveCandidateContract: saveCandidateContract,
     updateCandidateContractDelivery: updateCandidateContractDelivery,

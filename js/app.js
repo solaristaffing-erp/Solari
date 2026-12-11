@@ -985,6 +985,9 @@
     var state = Solari.Store.getState();
     var existing = editAnnId ? (state.announcements || []).find(function (a) { return a.id === editAnnId; }) : null;
     var isAdmin = Boolean(Solari.Store.isAdminOrCeo && Solari.Store.isAdminOrCeo());
+    if (existing && existing.archived && !isAdmin) {
+      return Solari.UI.showToast('Only Admin or CEO can edit archived announcements.');
+    }
     var cats = ['General Announcement', 'Memos', 'RecruitCaster', 'ERP Releases', 'Message from Executive'].filter(function (c) {
       return c !== 'ERP Releases' || isAdmin;
     });
@@ -1013,7 +1016,10 @@
       '<form id="form-ann" style="display:flex; flex-direction:column; gap:12px;">' +
         '<div class="grid-2">' +
           '<div class="form-group"><label class="form-label" for="ann-cat">Board Type</label><select id="ann-cat" class="select">' + catOpts + '</select></div>' +
-          '<label class="checkbox-pill" style="align-self:end;"><input id="ann-pin" type="checkbox"' + (!existing || existing.pinned ? ' checked' : '') + ' /><span>Pin to Top</span></label>' +
+          '<div style="display:flex; gap:10px; align-items:end; flex-wrap:wrap;">' +
+            '<label class="checkbox-pill"><input id="ann-pin" type="checkbox"' + (!existing || existing.pinned ? ' checked' : '') + ' /><span>Pin to Top</span></label>' +
+            (isAdmin && existing ? '<label class="checkbox-pill"><input id="ann-archived" type="checkbox"' + (existing.archived ? ' checked' : '') + ' /><span>Archived</span></label>' : '') +
+          '</div>' +
         '</div>' +
         '<div class="form-group" id="ann-req-link-wrap"' + (activeCat === 'RecruitCaster' ? '' : ' hidden') + '>' +
           '<label class="form-label" for="ann-req-link">Link Job Opening to Recruitment Hub</label>' +
@@ -1046,6 +1052,9 @@
         title: document.getElementById('ann-title').value,
         body: document.getElementById('ann-body').value
       };
+      if (isAdmin && existing && document.getElementById('ann-archived')) {
+        payload.archived = document.getElementById('ann-archived').checked;
+      }
       if (chosenCat === 'RecruitCaster' && linkedReq) {
         payload.type = 'job-opening';
         payload.requisitionId = linkedReq.id;
@@ -1674,6 +1683,7 @@
           Solari.Store.updateRequisition(r.id, payload);
           Solari.UI.closeModal();
           Solari.UI.showToast('Requisition updated.');
+          refreshOpenReqDetailsModal(r.id);
         } else {
           var createdReq = Solari.Store.addRequisition(payload);
           Solari.UI.closeModal();
@@ -1703,9 +1713,12 @@
         '</div>' +
         '<div class="grid-2">' +
           '<div class="form-group"><label class="form-label" for="cand-req">Requisition</label><select id="cand-req" class="select">' + reqOpts + '</select></div>' +
-          '<div class="form-group"><label class="form-label" for="cand-workflow">Client Workflow</label><input id="cand-workflow" class="input" type="text" placeholder="e.g., Permit Application, Final Inspection" /></div>' +
+          '<div class="form-group"><label class="form-label" for="cand-workflow">Client Workflow (from Requisition)</label><input id="cand-workflow" class="input" type="text" placeholder="Auto-aligned to selected requisition" /></div>' +
         '</div>' +
-        '<div class="form-group"><label class="form-label" for="cand-resume-file">Candidate Resume (optional)</label><input id="cand-resume-file" class="input" type="file" accept=".pdf,.doc,.docx,.txt,.png,.jpg" /></div>' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="cand-training-date">Training Start Date (optional — auto-archives Hired)</label><input id="cand-training-date" class="input" type="date" /></div>' +
+          '<div class="form-group"><label class="form-label" for="cand-resume-file">Candidate Resume (optional)</label><input id="cand-resume-file" class="input" type="file" accept=".pdf,.doc,.docx,.txt,.png,.jpg" /></div>' +
+        '</div>' +
         '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="cand-cancel">Cancel</button><button type="submit" class="btn btn-primary">Add Candidate</button></div>' +
       '</form>'
     );
@@ -1714,7 +1727,14 @@
     if (candReqEl && candWfEl) {
       candReqEl.addEventListener('change', function () {
         var matched = (Solari.Store.getState().requisitions || []).find(function (rq) { return rq.id === candReqEl.value; });
-        if (matched && matched.assignedWorkflow) candWfEl.value = matched.assignedWorkflow;
+        if (matched && matched.assignedWorkflow) {
+          candWfEl.value = matched.assignedWorkflow;
+          candWfEl.readOnly = true;
+          candWfEl.style.background = 'var(--bg-subtle)';
+        } else {
+          candWfEl.readOnly = false;
+          candWfEl.style.background = '';
+        }
       });
     }
     document.getElementById('cand-cancel').addEventListener('click', Solari.UI.closeModal);
@@ -1726,6 +1746,7 @@
           email: document.getElementById('cand-email').value,
           reqId: document.getElementById('cand-req').value,
           workflow: document.getElementById('cand-workflow').value,
+          trainingStartDate: (document.getElementById('cand-training-date') || {}).value || '',
           resumeName: fileMeta.name,
           resumeData: fileMeta.data
         });
@@ -1742,12 +1763,66 @@
     Solari.UI.openModal(toolId ? 'Edit Client Tool Link' : 'Add Client Tool Link', html);
   }
 
+  function bindCandidateDetailsModalEvents() {
+    var form = document.getElementById('form-cand-details-align');
+    if (!form || form.dataset.bound === '1') return;
+    form.dataset.bound = '1';
+    var candId = form.getAttribute('data-cand-id');
+    var reqSel = document.getElementById('cand-detail-req');
+    var clientInp = document.getElementById('cand-detail-client');
+    var wfInp = document.getElementById('cand-detail-workflow');
+    if (reqSel && clientInp && wfInp) {
+      reqSel.addEventListener('change', function () {
+        var reqs = (Solari.Store.getState().requisitions || []);
+        var matched = reqSel.value ? reqs.find(function (rq) { return rq && rq.id === reqSel.value; }) : null;
+        if (matched) {
+          clientInp.value = matched.client || 'iPermit';
+          clientInp.readOnly = true;
+          clientInp.style.background = 'var(--bg-subtle)';
+          if (matched.assignedWorkflow) {
+            wfInp.value = matched.assignedWorkflow;
+            wfInp.readOnly = true;
+            wfInp.style.background = 'var(--bg-subtle)';
+          } else {
+            wfInp.readOnly = false;
+            wfInp.style.background = '';
+          }
+        } else {
+          clientInp.value = 'General Pool';
+          clientInp.readOnly = false;
+          clientInp.style.background = '';
+          wfInp.readOnly = false;
+          wfInp.style.background = '';
+        }
+      });
+    }
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var reqVal = reqSel ? reqSel.value : '';
+      var clientVal = clientInp ? clientInp.value : '';
+      var wfVal = wfInp ? wfInp.value : '';
+      var trainEl = document.getElementById('cand-detail-training-date');
+      var trainVal = trainEl ? trainEl.value : '';
+      if (Solari.Store.updateCandidateDetails) {
+        Solari.Store.updateCandidateDetails(candId, {
+          reqId: reqVal,
+          client: clientVal,
+          workflow: wfVal,
+          trainingStartDate: trainVal
+        });
+        Solari.UI.showToast('Applicant alignment & training date updated.');
+        refreshOpenCandidateDetailsModal(candId);
+      }
+    });
+  }
+
   function openCandidateDetailsModal(candId) {
     var state = Solari.Store.getState();
     var cand = (state.candidates || []).find(function (c) { return c && c.id === candId; });
     if (!cand || !Solari.Views.Employees || !Solari.Views.Employees.renderCandidateDetailsModalHtml) return;
     var html = Solari.Views.Employees.renderCandidateDetailsModalHtml(candId, state);
     Solari.UI.openModal('Applicant Details · ' + cand.name, html, { wide: true });
+    bindCandidateDetailsModalEvents();
   }
 
   function refreshOpenCandidateDetailsModal(candId) {
@@ -1766,6 +1841,35 @@
     Solari.UI.openModal(
       'Applicant Details · ' + cand.name,
       Solari.Views.Employees.renderCandidateDetailsModalHtml(cand.id, state),
+      { wide: true }
+    );
+    bindCandidateDetailsModalEvents();
+  }
+
+  function openReqDetailsModal(reqId) {
+    var state = Solari.Store.getState();
+    var req = (state.requisitions || []).find(function (r) { return r && r.id === reqId; });
+    if (!req || !Solari.Views.Employees || !Solari.Views.Employees.renderRequisitionDetailsModalHtml) return;
+    var html = Solari.Views.Employees.renderRequisitionDetailsModalHtml(reqId, state);
+    Solari.UI.openModal('Requisition Details · ' + req.title, html, { wide: true });
+  }
+
+  function refreshOpenReqDetailsModal(reqId) {
+    var backdrop = document.getElementById('modal-backdrop');
+    if (!backdrop || backdrop.hidden) return;
+    var container = backdrop.querySelector('[data-ats-req-detail-modal-id]');
+    if (!container) return;
+    var activeId = container.getAttribute('data-ats-req-detail-modal-id');
+    if (reqId && activeId !== reqId) return;
+    var state = Solari.Store.getState();
+    var req = (state.requisitions || []).find(function (r) { return r && r.id === activeId; });
+    if (!req || !Solari.Views.Employees || !Solari.Views.Employees.renderRequisitionDetailsModalHtml) {
+      Solari.UI.closeModal();
+      return;
+    }
+    Solari.UI.openModal(
+      'Requisition Details · ' + req.title,
+      Solari.Views.Employees.renderRequisitionDetailsModalHtml(req.id, state),
       { wide: true }
     );
   }
@@ -3727,6 +3831,11 @@
         Solari.Views.Home.setAnnouncementBoard(target.dataset.board || 'All');
       }
       Solari.UI.renderAll();
+    } else if (action === 'home-ann-toggle-archived') {
+      if (Solari.Views.Home && Solari.Views.Home.setShowArchivedAnnouncements && Solari.Views.Home.getShowArchivedAnnouncements) {
+        Solari.Views.Home.setShowArchivedAnnouncements(!Solari.Views.Home.getShowArchivedAnnouncements());
+      }
+      Solari.UI.renderAll();
     } else if (action === 'home-presence-filter') {
       if (Solari.Views.Home && Solari.Views.Home.setPresenceFilter) {
         Solari.Views.Home.setPresenceFilter(target.dataset.filter || 'all');
@@ -3954,7 +4063,10 @@
     } else if (action === 'delete-req') {
       if (Solari.Store.deleteRequisition(target.dataset.reqId)) {
         Solari.UI.showToast('Requisition deleted.');
+        refreshOpenReqDetailsModal(target.dataset.reqId);
       }
+    } else if (action === 'open-req-details-modal') {
+      openReqDetailsModal(target.dataset.reqId);
     } else if (action === 'open-cand-modal') {
       openCandModal();
     } else if (action === 'delete-cand') {
@@ -4639,6 +4751,17 @@
       if (Solari.Views.Employees && Solari.Views.Employees.setAtsClientFilter) {
         Solari.Views.Employees.setAtsClientFilter(target.dataset.client || 'All');
         Solari.UI.renderAll();
+      }
+    } else if (action === 'ats-toggle-archived-hires') {
+      if (Solari.Views.Employees && Solari.Views.Employees.toggleArchivedHires) {
+        Solari.Views.Employees.toggleArchivedHires();
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'ats-unarchive-cand') {
+      if (Solari.Store.updateCandidateDetails) {
+        Solari.Store.updateCandidateDetails(target.dataset.candId, { archived: false });
+        Solari.UI.showToast('Candidate restored to active pipeline.');
+        refreshOpenCandidateDetailsModal(target.dataset.candId);
       }
     } else if (action === 'open-req-in-hub') {
       Solari.UI.closeModal();
@@ -5923,6 +6046,7 @@
       } else if (t.dataset && t.dataset.action === 'ats-set-req-status') {
         var updReqSt = Solari.Store.updateRequisition(t.dataset.reqId, { status: t.value });
         Solari.UI.showToast(updReqSt ? ('Requisition "' + updReqSt.title + '" categorized as ' + updReqSt.status + '.') : 'Could not update requisition status.');
+        refreshOpenReqDetailsModal(t.dataset.reqId);
       } else if (t.dataset && t.dataset.action === 'ats-move-stage') {
         var mvRes = Solari.Store.moveCandidateStage(t.dataset.candId, t.value);
         if (mvRes && mvRes.ok === false) {

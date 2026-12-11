@@ -1056,11 +1056,14 @@
       Solari.UI.setView('emp-recruitment');
       var recHtml = document.getElementById('main-content').innerHTML;
       var gCandModalHtml = Solari.Views.Employees.renderCandidateDetailsModalHtml(gCand.id, Solari.Store.getState());
+      var gReqModalHtml = Solari.Views.Employees.renderRequisitionDetailsModalHtml(hybridReq.id, Solari.Store.getState());
       var wave6Ok = Boolean(
         hybridReq && hybridReq.skillset === 'Hybrid' && hybridReq.assignedWorkflow === 'Final Inspection' &&
         gCtr && gCtr.workflowName === 'Final Inspection' && gCtr.skillset === 'Hybrid' &&
         Solari.Store.getState().integrations.googleContractWebhookUrl === 'https://script.google.com/macros/s/demo/exec' &&
-        recHtml.indexOf('Client Workflow: <strong>Final Inspection</strong>') !== -1 &&
+        recHtml.indexOf('ats-req-card-compact') !== -1 &&
+        recHtml.indexOf('Final Inspection') !== -1 &&
+        gReqModalHtml.indexOf('Client Workflow: <strong>Final Inspection</strong>') !== -1 &&
         recHtml.indexOf('Hybrid') !== -1 &&
         gCandModalHtml.indexOf('https://docs.google.com/document/d/demo-doc-id/edit') !== -1 &&
         recHtml.indexOf('open-contract-bridge-setup') !== -1
@@ -2849,13 +2852,16 @@
       Solari.UI.setView('emp-recruitment');
       Solari.UI.renderAll();
       var atsHtml31 = document.getElementById('main-content').innerHTML;
+      var openReqModalHtml31 = Solari.Views.Employees.renderRequisitionDetailsModalHtml(openReq31.id, Solari.Store.getState());
       var atsOk31 = Boolean(
         hire31Res && hire31Res.ok &&
         openReqAfterHire31 && openReqAfterHire31.status === 'Closed' &&
-        atsHtml31.indexOf('Job Description:') !== -1 &&
-        atsHtml31.indexOf('fi_job_desc.pdf') !== -1 &&
-        atsHtml31.indexOf('Attachment for Resume') === -1 &&
-        atsHtml31.indexOf('data-action="ats-set-req-status"') !== -1 &&
+        atsHtml31.indexOf('ats-req-card-compact') !== -1 &&
+        atsHtml31.indexOf('data-action="open-req-details-modal"') !== -1 &&
+        openReqModalHtml31.indexOf('Job Description:') !== -1 &&
+        openReqModalHtml31.indexOf('fi_job_desc.pdf') !== -1 &&
+        openReqModalHtml31.indexOf('Attachment for Resume') === -1 &&
+        openReqModalHtml31.indexOf('data-action="ats-set-req-status"') !== -1 &&
         atsHtml31.indexOf('data-ats-client-group="iPermit"') !== -1 &&
         atsHtml31.indexOf('data-cand-workflow="Final Inspection"') !== -1 &&
         atsHtml31.indexOf('Open Requisitions') !== -1 &&
@@ -2867,11 +2873,114 @@
       if (autoAnn31) Solari.Store.deleteAnnouncement(autoAnn31.id);
       if (openReq31) Solari.Store.deleteRequisition(openReq31.id);
       if (holdReq31) Solari.Store.deleteRequisition(holdReq31.id);
+      Solari.Views.Home.setAnnouncementBoard('All');
+      Solari.Views.Home.setShowArchivedAnnouncements(false);
       Solari.Store.setRolePreview(null);
 
       check('Wave 31 QA (Employees CSV Export, ERP Releases Admin-Only, RecruitCaster Fancy @all Openings & ATS JobDesc/Status/Client Pipeline) passes',
         Boolean(empExportOk31 && erpHiddenForNonAdmin31 && recruitCasterOk31 && atsOk31),
         'empExp=' + empExportOk31 + ',erpHidden=' + erpHiddenForNonAdmin31 + ',recruitCaster=' + recruitCasterOk31 + ',ats=' + atsOk31);
+
+      // Wave 32 QA: Compact Req Preview + Modal, Cand Details Client/Workflow Alignment & Training Date Auto-Archive, RecruitCaster Auto-Close/Archive + Admin-Only Archive Editing
+      Solari.Store.setRolePreview('Admin');
+      var todayDk32 = Solari.Time.getDateKeyInZone(Solari.Time.now(), Solari.Store.getState().selectedTimezone || 'America/Los_Angeles');
+      var req32 = Solari.Store.addRequisition({
+        title: 'Wave32 Permit Intake Specialist',
+        client: 'iPermit',
+        assignedWorkflow: 'Permit Application',
+        status: 'Open',
+        openings: 1,
+        jobDescriptionName: 'w32_pa_jd.pdf',
+        jobDescriptionSummary: 'Permit filing and intake coordination.'
+      });
+      var cand32 = req32 ? Solari.Store.addCandidate({
+        name: 'Wave32 Trainee Hire',
+        email: 'w32.trainee@solaristaffing.net',
+        reqId: req32.id,
+        stage: 'Offer',
+        workflow: 'Wrong Workflow Placeholder'
+      }) : null;
+      if (cand32 && Solari.Store.updateCandidateDetails) {
+        Solari.Store.updateCandidateDetails(cand32.id, { reqId: req32.id, trainingStartDate: todayDk32 });
+      }
+      var cand32BeforeHire = cand32 ? (Solari.Store.getState().candidates || []).find(function (c) { return c.id === cand32.id; }) : null;
+      var alignedBeforeHire32 = Boolean(cand32BeforeHire && cand32BeforeHire.client === 'iPermit' && cand32BeforeHire.workflow === 'Permit Application' && !cand32BeforeHire.archived);
+      if (cand32) {
+        Solari.Store.saveCandidateContract(cand32.id, { salaryOffered: 32000, signedByCandidate: 'Wave32 Trainee Hire' });
+        Solari.Store.moveCandidateStage(cand32.id, 'Hired', { skipAutoCreateUser: true });
+      }
+      var cand32AfterHire = cand32 ? (Solari.Store.getState().candidates || []).find(function (c) { return c.id === cand32.id; }) : null;
+      var req32AfterHire = req32 ? (Solari.Store.getState().requisitions || []).find(function (r) { return r.id === req32.id; }) : null;
+      var ann32AfterHire = (req32 && req32.announcementId)
+        ? (Solari.Store.getState().announcements || []).find(function (a) { return a && a.id === req32.announcementId; })
+        : null;
+
+      Solari.Views.Employees.setShowArchivedHires(false);
+      Solari.UI.setView('emp-recruitment');
+      Solari.UI.renderAll();
+      var atsActiveHtml32 = document.getElementById('main-content').innerHTML;
+      Solari.Views.Employees.setShowArchivedHires(true);
+      Solari.UI.renderAll();
+      var atsArchHtml32 = document.getElementById('main-content').innerHTML;
+      var candDetHtml32 = cand32 ? Solari.Views.Employees.renderCandidateDetailsModalHtml(cand32.id, Solari.Store.getState()) : '';
+      var reqDetHtml32 = req32 ? Solari.Views.Employees.renderRequisitionDetailsModalHtml(req32.id, Solari.Store.getState()) : '';
+
+      var compactReqOk32 = Boolean(
+        atsActiveHtml32.indexOf('ats-req-grid') !== -1 &&
+        atsActiveHtml32.indexOf('ats-req-card-compact') !== -1 &&
+        atsActiveHtml32.indexOf('data-action="open-req-details-modal" data-req-id="' + req32.id + '"') !== -1 &&
+        reqDetHtml32.indexOf('w32_pa_jd.pdf') !== -1 &&
+        reqDetHtml32.indexOf('Closed &amp; Archived') !== -1
+      );
+      var trainingArchiveOk32 = Boolean(
+        alignedBeforeHire32 &&
+        cand32AfterHire && cand32AfterHire.archived === true && cand32AfterHire.trainingStartDate === todayDk32 &&
+        req32AfterHire && req32AfterHire.status === 'Closed' && req32AfterHire.remainingOpenings === 0 &&
+        atsActiveHtml32.indexOf('Wave32 Trainee Hire') === -1 &&
+        atsArchHtml32.indexOf('id="ats-archived-hires-section"') !== -1 &&
+        atsArchHtml32.indexOf('Wave32 Trainee Hire') !== -1 &&
+        candDetHtml32.indexOf('id="form-cand-details-align"') !== -1 &&
+        candDetHtml32.indexOf('Training Start Date:') !== -1
+      );
+
+      // RecruitCaster auto-closed & archived + Admin-only editing on archived announcements
+      Solari.Store.setRolePreview('Agent');
+      Solari.Views.Home.setAnnouncementBoard('RecruitCaster');
+      Solari.Views.Home.setShowArchivedAnnouncements(false);
+      Solari.UI.setView('home');
+      Solari.UI.renderAll();
+      var agentActiveHome32 = document.getElementById('main-content').innerHTML;
+      Solari.Views.Home.setShowArchivedAnnouncements(true);
+      Solari.UI.renderAll();
+      var agentArchHome32 = document.getElementById('main-content').innerHTML;
+      var blockedEdit32 = ann32AfterHire ? Solari.Store.updateAnnouncement(ann32AfterHire.id, { title: 'Agent Cannot Edit' }) : 'skip';
+
+      Solari.Store.setRolePreview('Admin');
+      Solari.UI.setView('home');
+      Solari.UI.renderAll();
+      var adminArchHome32 = document.getElementById('main-content').innerHTML;
+      var adminEdit32 = ann32AfterHire ? Solari.Store.updateAnnouncement(ann32AfterHire.id, { title: 'Now Hiring: Wave32 Closed Archive Edit' }) : null;
+      var recruitArchiveOk32 = Boolean(
+        ann32AfterHire && ann32AfterHire.archived === true && ann32AfterHire.pinned === false && ann32AfterHire.recruitmentStatus === 'Closed' &&
+        agentActiveHome32.indexOf(req32.id) === -1 &&
+        agentArchHome32.indexOf('rc-job-card is-archived') !== -1 &&
+        agentArchHome32.indexOf('data-ann-id="' + ann32AfterHire.id + '"') === -1 &&
+        blockedEdit32 === null &&
+        adminArchHome32.indexOf('data-action="open-edit-announcement-modal" data-ann-id="' + ann32AfterHire.id + '"') !== -1 &&
+        adminEdit32 && adminEdit32.title === 'Now Hiring: Wave32 Closed Archive Edit'
+      );
+
+      if (cand32) Solari.Store.deleteCandidate(cand32.id);
+      if (ann32AfterHire) Solari.Store.deleteAnnouncement(ann32AfterHire.id);
+      if (req32) Solari.Store.deleteRequisition(req32.id);
+      Solari.Views.Employees.setShowArchivedHires(false);
+      Solari.Views.Home.setAnnouncementBoard('All');
+      Solari.Views.Home.setShowArchivedAnnouncements(false);
+      Solari.Store.setRolePreview(null);
+
+      check('Wave 32 QA (Compact Requisitions Modal, Candidate Requisition Alignment & Training Auto-Archive, RecruitCaster Auto-Close/Archive + Admin-Only Edit) passes',
+        Boolean(compactReqOk32 && trainingArchiveOk32 && recruitArchiveOk32),
+        'compactReq=' + compactReqOk32 + ',trainArch=' + trainingArchiveOk32 + ',rcArch=' + recruitArchiveOk32);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
