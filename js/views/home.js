@@ -5,6 +5,7 @@
   var selectedDateKey = null;
   var ANNOUNCEMENT_BOARDS = ['General Announcement', 'Memos', 'RecruitCaster', 'ERP Releases', 'Message from Executive'];
   var selectedAnnBoard = 'All';
+  var showArchivedAnns = false;
   var presenceFilter = 'all';
 
   function isActiveEmployeeForPresence(emp) {
@@ -146,7 +147,7 @@
     var visibleBoards = ANNOUNCEMENT_BOARDS.filter(function (b) {
       return b !== 'ERP Releases' || isAdminUser;
     });
-    var allAnns = (state.announcements || []).filter(function (a) {
+    var allVisibleAnns = (state.announcements || []).filter(function (a) {
       if (!a) return false;
       var nb = normalizeAnnouncementBoard(a.category);
       if (nb === 'ERP Releases' && !isAdminUser) return false;
@@ -158,9 +159,12 @@
       if (dkDiff !== 0) return dkDiff;
       return (Number(b.updatedAt || b.createdAt) || 0) - (Number(a.updatedAt || a.createdAt) || 0);
     });
-    var boardCounts = { All: allAnns.length };
+    var activeAnns = allVisibleAnns.filter(function (a) { return !a.archived; });
+    var archivedAnns = allVisibleAnns.filter(function (a) { return !!a.archived; });
+    var poolAnns = showArchivedAnns ? archivedAnns : activeAnns;
+    var boardCounts = { All: poolAnns.length };
     visibleBoards.forEach(function (b) { boardCounts[b] = 0; });
-    allAnns.forEach(function (a) {
+    poolAnns.forEach(function (a) {
       var nb = normalizeAnnouncementBoard(a && a.category);
       if (boardCounts[nb] !== undefined) boardCounts[nb] = (boardCounts[nb] || 0) + 1;
     });
@@ -168,17 +172,18 @@
     if (boardFilterOptions.indexOf(selectedAnnBoard) === -1) selectedAnnBoard = 'All';
 
     var annTogglesHtml =
-      '<div id="home-ann-toggles" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px;">' +
+      '<div id="home-ann-toggles" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; align-items:center;">' +
         boardFilterOptions.map(function (b) {
           var isActive = selectedAnnBoard === b;
           var count = boardCounts[b] || 0;
           return '<button type="button" class="btn btn-xs ' + (isActive ? 'btn-primary' : 'btn-secondary') + '" data-action="home-ann-board" data-board="' + esc(b) + '">' + esc(b) + ' (' + count + ')</button>';
         }).join('') +
+        '<button type="button" class="btn btn-xs ' + (showArchivedAnns ? 'btn-primary' : 'btn-ghost') + '" data-action="home-ann-toggle-archived" style="margin-left:auto;">📦 Archived (' + archivedAnns.length + ')</button>' +
       '</div>';
 
     var annList = selectedAnnBoard === 'All'
-      ? allAnns
-      : allAnns.filter(function (ann) { return normalizeAnnouncementBoard(ann && ann.category) === selectedAnnBoard; });
+      ? poolAnns
+      : poolAnns.filter(function (ann) { return normalizeAnnouncementBoard(ann && ann.category) === selectedAnnBoard; });
 
     var annHtml = annList.map(function (ann) {
       var board = normalizeAnnouncementBoard(ann && ann.category);
@@ -198,14 +203,18 @@
       var reqLinkFooter = ann.requisitionId
         ? '<div style="margin-top:8px;"><button type="button" class="btn btn-secondary btn-xs" data-action="open-req-in-hub" data-req-id="' + esc(ann.requisitionId) + '">Open in Recruitment Hub ↗</button></div>'
         : '';
-      return '<div style="padding:12px; border:1px solid var(--border); border-radius:10px; background:var(--surface-subtle);">' +
+      var canModifyAnn = ann.archived ? isAdminUser : canPostAnnouncement;
+      return '<div style="padding:12px; border:1px ' + (ann.archived ? 'dashed' : 'solid') + ' var(--border); border-radius:10px; background:var(--surface-subtle);">' +
         '<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; margin-bottom:4px; flex-wrap:wrap;">' +
-          '<span class="status-pill ' + boardPillClass(board) + '" style="font-size:11px;">' +
-            (ann.pinned ? 'Pinned · ' : '') + esc(board) +
-          '</span>' +
+          '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+            '<span class="status-pill ' + boardPillClass(board) + '" style="font-size:11px;">' +
+              (ann.pinned ? 'Pinned · ' : '') + esc(board) +
+            '</span>' +
+            (ann.archived ? '<span class="status-pill status-out" style="font-size:10.5px;">Archived</span>' : '') +
+          '</div>' +
           '<div style="display:flex; align-items:center; gap:6px;">' +
             '<span class="tabular" style="font-size:11.5px; color:var(--text-muted);">' + esc(ann.dateKey) + '</span>' +
-            (canPostAnnouncement
+            (canModifyAnn
               ? '<button type="button" class="btn-ghost btn-xs" data-action="open-edit-announcement-modal" data-ann-id="' + esc(ann.id) + '">Edit</button>' +
                 '<button type="button" class="btn-ghost btn-xs" style="color:var(--danger);" data-action="delete-announcement" data-ann-id="' + esc(ann.id) + '">Delete</button>'
               : '') +
@@ -217,7 +226,7 @@
         reqLinkFooter +
         '<div style="font-size:11.5px; color:var(--text-muted); margin-top:6px;">Posted by ' + esc(ann.author) + (ann.editedBy ? ' · Edited by ' + esc(ann.editedBy) : '') + '</div>' +
       '</div>';
-    }).join('') || '<div class="empty-state">' + (selectedAnnBoard === 'All' ? 'No announcements posted yet.' : ('No posts in "' + esc(selectedAnnBoard) + '" yet.')) + '</div>';
+    }).join('') || '<div class="empty-state">' + (showArchivedAnns ? 'No archived announcements yet.' : (selectedAnnBoard === 'All' ? 'No announcements posted yet.' : ('No posts in "' + esc(selectedAnnBoard) + '" yet.'))) + '</div>';
 
     // Client Tools Quick-Links (prioritize pinned tools, show top 6)
     var allClientTools = (Solari.Store && typeof Solari.Store.getClientTools === 'function')
@@ -462,6 +471,8 @@
     selectDate: function (dk) { selectedDateKey = dk; },
     setAnnouncementBoard: function (b) { selectedAnnBoard = b || 'All'; },
     getAnnouncementBoard: function () { return selectedAnnBoard; },
+    setShowArchivedAnnouncements: function (v) { showArchivedAnns = !!v; },
+    getShowArchivedAnnouncements: function () { return showArchivedAnns; },
     setPresenceFilter: function (f) { presenceFilter = (f === 'online' || f === 'offline') ? f : 'all'; },
     getPresenceFilter: function () { return presenceFilter; },
     isActiveEmployeeForPresence: isActiveEmployeeForPresence,
@@ -483,7 +494,7 @@
       var cJdName = (reqObj && (reqObj.jobDescriptionName || reqObj.resumeAttachmentName)) || jm.jobDescriptionName || '';
       var cJdData = (reqObj && (reqObj.jobDescriptionData || reqObj.resumeAttachmentData)) || '';
       var cMgr = (reqObj && reqObj.hiringManager) || jm.hiringManager || 'Solari Recruitment';
-      var rawSt = String((reqObj && reqObj.status) || 'Open');
+      var rawSt = String((reqObj && reqObj.status) || (ann && ann.recruitmentStatus) || jm.status || 'Open');
       var cStatus = rawSt === 'Filled' ? 'Closed' : rawSt;
       var cStCls = cStatus === 'Open' ? 'status-in' : (cStatus === 'On Hold' ? 'status-break' : (cStatus === 'Canceled' ? 'status-late' : 'status-out'));
       var hostOri = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
@@ -492,8 +503,10 @@
       var applyHref = reqIdRef ? (hostOri + '/apply?req=' + encodeURIComponent(reqIdRef)) : '';
       var mentionCnt = Array.isArray(ann && ann.mentions) ? ann.mentions.length : 0;
       var compTxt = '₱' + cSalary.toLocaleString('en-US') + '/mo' + (cStipend ? (' + ₱' + cStipend.toLocaleString('en-US') + ' Stipend') : '');
-      var showEditControls = !(opts && opts.hideActions) && Boolean(Solari.Store && Solari.Store.hasPermission && Solari.Store.hasPermission('post_announcements'));
-      return '<div class="rc-job-card" data-rc-ann-id="' + esc(ann && ann.id) + '">' +
+      var isArchivedAnn = Boolean(ann && ann.archived);
+      var isAdminUser = Boolean(Solari.Store && Solari.Store.isAdminOrCeo && Solari.Store.isAdminOrCeo());
+      var showEditControls = !(opts && opts.hideActions) && (isArchivedAnn ? isAdminUser : Boolean(Solari.Store && Solari.Store.hasPermission && Solari.Store.hasPermission('post_announcements')));
+      return '<div class="rc-job-card' + (isArchivedAnn ? ' is-archived' : '') + '" data-rc-ann-id="' + esc(ann && ann.id) + '">' +
         '<div class="rc-job-banner">' +
           '<div class="rc-job-banner-left">' +
             '<div class="rc-job-logo-wrap"><img src="assets/solari-logo.png?v=20261208b" alt="Solari Staffing" class="rc-job-logo" /></div>' +
@@ -502,6 +515,7 @@
               '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:2px;">' +
                 '<span class="rc-mention-all-pill">@all' + (mentionCnt ? (' · ' + mentionCnt + ' notified') : '') + '</span>' +
                 '<span class="status-pill ' + cStCls + '" style="font-size:10px; padding:1px 7px;">' + esc(cStatus) + '</span>' +
+                (isArchivedAnn ? '<span class="status-pill status-out" style="font-size:10px; padding:1px 7px;">Archived</span>' : '') +
               '</div>' +
             '</div>' +
           '</div>' +

@@ -858,7 +858,8 @@
     clientFilter: 'All',
     search: '',
     highlightedReqId: '',
-    expandedCards: {}
+    expandedCards: {},
+    showArchivedHires: false
   };
 
   function normalizeReqStatusUi(raw) {
@@ -905,7 +906,13 @@
       return '<option value="' + esc(as) + '"' + (as === appStatus ? ' selected' : '') + '>' + esc(as) + '</option>';
     }).join('');
 
+    var candClient = (req && req.client) ? String(req.client).trim() : (c.client ? String(c.client).trim() : 'General Pool');
+    var candWorkflow = String((req && req.assignedWorkflow) || c.workflow || 'General').trim() || 'General';
+    var trainingDate = String(c.trainingStartDate || '').trim();
     var profileLines = [
+      '<div><span class="muted">Client:</span> <strong>' + esc(candClient) + '</strong></div>',
+      '<div><span class="muted">Client Workflow:</span> <strong>' + esc(candWorkflow) + '</strong></div>',
+      trainingDate ? '<div><span class="muted">Training Start Date:</span> <strong>' + esc(trainingDate) + '</strong></div>' : '',
       c.email ? '<div><span class="muted">Email:</span> <strong>' + esc(c.email) + '</strong></div>' : '',
       c.phone ? '<div><span class="muted">Phone:</span> <strong>' + esc(c.phone) + '</strong></div>' : '',
       c.address ? '<div><span class="muted">Address:</span> <strong>' + esc(c.address) + '</strong></div>' : '',
@@ -944,17 +951,28 @@
         : ''
     ].filter(Boolean).join('');
 
+      var reqOptsAlign = '<option value="" data-client="General Pool" data-workflow="General">General Pool (Unassigned)</option>' + reqs.map(function (r) {
+        return '<option value="' + esc(r.id) + '" data-client="' + esc(r.client || '') + '" data-workflow="' + esc(r.assignedWorkflow || '') + '"' + (r.id === c.reqId ? ' selected' : '') + '>' +
+          esc(r.title + ' (' + (r.client || 'Solari') + (r.assignedWorkflow ? (' · ' + r.assignedWorkflow) : '') + ')') +
+        '</option>';
+      }).join('');
+      var hasMatchedReqWf = Boolean(req && req.assignedWorkflow);
+
     return '<div data-ats-detail-modal-cand-id="' + esc(c.id) + '">' +
       '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; padding-bottom:10px; border-bottom:1px solid var(--border);">' +
         '<div>' +
           '<div style="font-size:16px; font-weight:700;">' + esc(c.name) + '</div>' +
           '<div style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">' +
-            esc(req ? (req.title + ' · ' + req.client) : 'General Pool') +
-            ((c.workflow || (req && req.assignedWorkflow)) ? (' · ' + esc(c.workflow || req.assignedWorkflow)) : '') +
+            esc(req ? (req.title + ' · ' + candClient) : ('General Pool · ' + candClient)) +
+            (candWorkflow ? (' · ' + esc(candWorkflow)) : '') +
             (c.email ? (' · ' + esc(c.email)) : '') +
           '</div>' +
           '<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">' +
             '<span class="status-pill status-billable" style="padding:2px 8px; font-size:11px;">Stage: ' + esc(c.stage) + '</span>' +
+            '<span class="ats-client-chip">🏢 ' + esc(candClient) + '</span>' +
+            '<span class="ats-wf-chip">⚙️ ' + esc(candWorkflow) + '</span>' +
+            (trainingDate ? '<span class="status-pill status-in" style="padding:2px 8px; font-size:11px;">🎓 Training: ' + esc(trainingDate) + '</span>' : '') +
+            (c.archived ? '<span class="status-pill status-out" style="padding:2px 8px; font-size:11px;">📦 Archived</span>' : '') +
             (examStatus !== 'Not Requested' ? examBadge : '') +
             ctrBadge +
             (appStatus !== 'Active' ? '<span class="status-pill ' + appStatusCls + '" style="padding:2px 8px; font-size:11px;">Status: ' + esc(appStatus) + '</span>' : '') +
@@ -967,7 +985,20 @@
         ? '<div class="grid-2" style="margin-top:12px;">' +
             '<div class="form-group" style="margin:0;"><label class="form-label">Pipeline Stage</label><select class="select" data-action="ats-move-stage" data-cand-id="' + esc(c.id) + '">' + stageOpts + '</select></div>' +
             '<div class="form-group" style="margin:0;"><label class="form-label">Applicant Status</label><select class="select" data-action="ats-set-applicant-status" data-cand-id="' + esc(c.id) + '">' + appStatusOpts + '</select></div>' +
-          '</div>'
+          '</div>' +
+          '<form id="form-cand-details-align" data-cand-id="' + esc(c.id) + '" style="margin-top:10px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-subtle);">' +
+            '<div style="font-size:12px; font-weight:700; margin-bottom:8px;">Requisition Alignment &amp; Training Schedule</div>' +
+            '<div class="grid-2" style="gap:8px;">' +
+              '<div class="form-group" style="margin:0;"><label class="form-label">Assigned Requisition</label><select id="cand-detail-req" class="select">' + reqOptsAlign + '</select></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label">Training Start Date <span class="muted" style="font-weight:400;">(auto-archives Hired)</span></label><input id="cand-detail-training-date" class="input" type="date" value="' + esc(trainingDate) + '" /></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label">Client (from Requisition)</label><input id="cand-detail-client" class="input" type="text" value="' + esc(candClient) + '"' + (req ? ' readonly style="background:var(--bg-subtle);"' : '') + ' /></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label">Client Workflow (from Requisition)</label><input id="cand-detail-workflow" class="input" type="text" value="' + esc(candWorkflow) + '"' + (hasMatchedReqWf ? ' readonly style="background:var(--bg-subtle);"' : '') + ' /></div>' +
+            '</div>' +
+            '<div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px; flex-wrap:wrap;">' +
+              (c.archived ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ats-unarchive-cand" data-cand-id="' + esc(c.id) + '">Restore to Active Pipeline</button>' : '') +
+              '<button type="submit" class="btn btn-primary btn-xs">Save Alignment &amp; Training Date</button>' +
+            '</div>' +
+          '</form>'
         : '') +
       '<div class="ats-detail-grid">' +
         '<div class="ats-detail-box">' +
@@ -1008,6 +1039,86 @@
             : (c.linkedEmployeeId
                 ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ats-view-linked-emp" data-emp-id="' + esc(c.linkedEmployeeId) + '">Profile →</button>'
                 : '')) +
+        '</div>' +
+        '<button type="button" class="btn btn-secondary btn-sm" data-action="close-modal">Close</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function renderRequisitionDetailsModalHtml(reqId, state) {
+    var st = state || (Solari.Store && Solari.Store.getState ? Solari.Store.getState() : {});
+    var reqs = st.requisitions || [];
+    var cands = st.candidates || [];
+    var anns = st.announcements || [];
+    var r = reqs.find(function (item) { return item && item.id === reqId; });
+    if (!r) {
+      return '<div class="empty-state">Requisition record was not found or has been removed.</div>';
+    }
+    var canManage = Solari.Store.hasPermission('manage_recruitment') || Solari.Store.hasPermission('add_users') || (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp());
+    var reqStatusOrder = ['Open', 'On Hold', 'Canceled', 'Closed'];
+    var count = cands.filter(function (c) { return c && c.reqId === r.id; }).length;
+    var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && c.stage === 'Hired'; }).length;
+    var totalOpenings = Math.max(1, Number(r.openings || 1));
+    var remaining = Math.max(0, totalOpenings - hiredCount);
+    var reqStatus = normalizeReqStatusUi(r.status);
+    if (reqStatus !== 'Canceled' && remaining === 0) reqStatus = 'Closed';
+    var reqStatusCls = reqStatusPillClassUi(reqStatus);
+    var hostOriginRec = (typeof window !== 'undefined' && window.location && window.location.origin && window.location.origin.indexOf('http') === 0)
+      ? window.location.origin
+      : 'https://qa.solaristaffing.net';
+    var applyUrl = hostOriginRec + '/apply?req=' + encodeURIComponent(r.id);
+    var salaryStr = r.salaryOffered ? formatPhp(r.salaryOffered) + '/mo' : '₱32,000.00/mo';
+    var jdName = r.jobDescriptionName || r.resumeAttachmentName || '';
+    var jdData = r.jobDescriptionData || r.resumeAttachmentData || '';
+    var linkedAnn = anns.find(function (a) { return a && (a.requisitionId === r.id || (r.announcementId && a.id === r.announcementId)); }) || null;
+    var reqStatusOpts = reqStatusOrder.map(function (stOpt) {
+      return '<option value="' + esc(stOpt) + '"' + (stOpt === reqStatus ? ' selected' : '') + '>' + esc(stOpt) + '</option>';
+    }).join('');
+    return '<div data-ats-req-detail-modal-id="' + esc(r.id) + '">' +
+      '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; padding-bottom:10px; border-bottom:1px solid var(--border);">' +
+        '<div>' +
+          '<div style="font-size:16px; font-weight:700;">' + esc(r.title) + '</div>' +
+          '<div style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">' + esc(r.client || 'iPermit') + ' · ' + esc(r.location || 'Iloilo, PH') + ' · ' + esc(r.department || 'Delivery') + '</div>' +
+          '<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">' +
+            '<span class="status-pill ' + reqStatusCls + '">' + esc(reqStatus) + (reqStatus === 'Closed' && remaining === 0 ? ' · All Hired' : '') + '</span>' +
+            '<span class="status-pill status-in">' + esc(r.skillset || 'Non-Voice') + '</span>' +
+            '<span class="ats-client-chip">🏢 ' + esc(r.client || 'iPermit') + '</span>' +
+            (r.assignedWorkflow ? '<span class="ats-wf-chip">⚙️ ' + esc(r.assignedWorkflow) + '</span>' : '') +
+            (linkedAnn ? '<span class="status-pill ' + (linkedAnn.archived ? 'status-out' : 'status-recruitcaster') + '">RecruitCaster: ' + (linkedAnn.archived ? 'Closed &amp; Archived' : 'Active') + '</span>' : '') +
+          '</div>' +
+        '</div>' +
+        '<span class="status-pill ' + (remaining === 0 ? 'status-out' : 'status-in') + ' tabular" style="padding:3px 10px; font-size:12px;">' + remaining + ' open · ' + hiredCount + '/' + totalOpenings + ' hired</span>' +
+      '</div>' +
+      (canManage
+        ? '<div class="form-group" style="margin-top:12px;"><label class="form-label">Requisition Status</label><select class="select" data-action="ats-set-req-status" data-req-id="' + esc(r.id) + '" style="max-width:240px;">' + reqStatusOpts + '</select></div>'
+        : '') +
+      '<div class="ats-detail-grid">' +
+        '<div class="ats-detail-box">' +
+          '<div style="font-weight:700; font-size:12.5px; margin-bottom:6px;">Role &amp; Compensation Details</div>' +
+          '<div style="display:flex; flex-direction:column; gap:4px; font-size:12px;">' +
+            '<div><span class="muted">Client:</span> <strong>' + esc(r.client || 'iPermit') + '</strong></div>' +
+            (r.assignedWorkflow ? '<div>Client Workflow: <strong>' + esc(r.assignedWorkflow) + '</strong></div>' : '') +
+            '<div class="tabular"><span class="muted">Salary:</span> <strong>' + esc(salaryStr) + '</strong>' + (r.includeInternetStipend ? ' · +Internet Stipend (' + esc(formatPhp(r.internetStipendAmount || 1500)) + ')' : '') + '</div>' +
+            '<div><span class="muted">Hiring Manager:</span> <strong>' + esc(r.hiringManager || 'Solari Recruitment') + '</strong></div>' +
+            '<div class="tabular"><span class="muted">Pipeline:</span> <strong>' + count + ' applicants (' + hiredCount + ' hired)</strong></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="ats-detail-box">' +
+          '<div style="font-weight:700; font-size:12.5px; margin-bottom:6px;">Job Description &amp; Overview</div>' +
+          '<div style="display:flex; flex-direction:column; gap:5px; font-size:12px;">' +
+            (jdName
+              ? ('<div>📄 Job Description: ' + (jdData ? '<a href="' + esc(jdData) + '" download="' + esc(jdName) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:var(--primary); text-decoration:underline;">' + esc(jdName) + ' ↗</a>' : '<strong>' + esc(jdName) + '</strong>') + '</div>')
+              : '<div class="muted">No Job Description file attached.</div>') +
+            (r.jobDescriptionSummary ? '<div style="white-space:pre-line; color:var(--text-secondary);">' + esc(r.jobDescriptionSummary) + '</div>' : '<div class="muted">No additional role summary added.</div>') +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="modal-actions" style="margin-top:14px; flex-wrap:wrap; justify-content:space-between;">' +
+        '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+          (reqStatus === 'Open' ? '<a class="btn btn-primary btn-xs" href="' + esc(applyUrl) + '" target="_blank" rel="noopener noreferrer">Apply Form ↗</a>' : '') +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-req-apply-link" data-apply-url="' + esc(applyUrl) + '">Copy Apply Link</button>' +
+          (canManage ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-edit-req-modal" data-req-id="' + esc(r.id) + '">Edit Requisition</button>' : '') +
+          (canManage ? '<button type="button" class="btn btn-danger btn-xs" data-action="delete-req" data-req-id="' + esc(r.id) + '">Delete</button>' : '') +
         '</div>' +
         '<button type="button" class="btn btn-secondary btn-sm" data-action="close-modal">Close</button>' +
       '</div>' +
@@ -1057,46 +1168,27 @@
       var reqStatusCls = reqStatusPillClassUi(reqStatus);
       var applyUrl = hostOriginRec + '/apply?req=' + encodeURIComponent(r.id);
       var salaryStr = r.salaryOffered ? formatPhp(r.salaryOffered) + '/mo' : '₱32,000.00/mo';
-      var jdName = r.jobDescriptionName || r.resumeAttachmentName || '';
-      var jdData = r.jobDescriptionData || r.resumeAttachmentData || '';
-      var reqStatusOpts = reqStatusOrder.map(function (stOpt) {
-        return '<option value="' + esc(stOpt) + '"' + (stOpt === reqStatus ? ' selected' : '') + '>' + esc(stOpt) + '</option>';
-      }).join('');
       var isHighlighted = atsUi.highlightedReqId && atsUi.highlightedReqId === r.id;
-      return '<div class="card kpi-card' + (isHighlighted ? ' ats-card-highlight' : '') + '" data-req-card-id="' + esc(r.id) + '">' +
-        '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
-          '<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">' +
-            '<span class="status-pill ' + reqStatusCls + '">' + esc(reqStatus) + (reqStatus === 'Closed' && remaining === 0 ? ' · All Hired' : '') + '</span>' +
-            '<span class="status-pill status-in">' + esc(r.skillset || 'Non-Voice') + '</span>' +
+      return '<div class="ats-req-card-compact' + (isHighlighted ? ' is-highlighted ats-card-highlight' : '') + '" data-req-card-id="' + esc(r.id) + '">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">' +
+          '<span class="status-pill ' + reqStatusCls + '" style="font-size:10px; padding:1px 7px;">' + esc(reqStatus) + (reqStatus === 'Closed' && remaining === 0 ? ' · All Hired' : '') + '</span>' +
+          '<span class="tabular" style="font-size:11px; font-weight:700; color:' + (remaining === 0 ? 'var(--emerald)' : 'var(--text-muted)') + ';">' + remaining + '/' + totalOpenings + ' open</span>' +
+        '</div>' +
+        '<div style="min-width:0;">' +
+          '<div title="' + esc(r.title) + '" style="font-weight:700; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + esc(r.title) + '</div>' +
+          '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' +
+            '<span class="ats-client-chip">🏢 ' + esc(r.client || 'iPermit') + '</span>' +
+            (r.assignedWorkflow ? '<span class="ats-wf-chip" title="' + esc(r.assignedWorkflow) + '">⚙️ ' + esc(r.assignedWorkflow) + '</span>' : '') +
+            '<span class="status-pill status-in" style="font-size:9.5px; padding:1px 6px;">' + esc(r.skillset || 'Non-Voice') + '</span>' +
           '</div>' +
-          '<span class="tabular" style="font-size:12px; font-weight:700; color:' + (remaining === 0 ? 'var(--emerald)' : 'var(--text-muted)') + ';">' + remaining + ' open · ' + hiredCount + '/' + totalOpenings + ' hired</span>' +
         '</div>' +
-        '<div style="font-weight:700; font-size:14.5px; margin-top:4px;">' + esc(r.title) + '</div>' +
-        '<div class="kpi-meta">' + esc(r.client) + ' · ' + esc(r.location) + '</div>' +
-        (r.assignedWorkflow ? '<div class="kpi-meta" style="margin-top:2px;">Client Workflow: <strong>' + esc(r.assignedWorkflow) + '</strong></div>' : '') +
-        '<div class="kpi-meta tabular" style="margin-top:4px;">Salary: <strong>' + esc(salaryStr) + '</strong>' +
-          (r.includeInternetStipend ? ' · +Internet Stipend (' + esc(formatPhp(r.internetStipendAmount || 1500)) + ')' : '') +
+        '<div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--text-muted); padding-top:2px;">' +
+          '<span class="tabular">' + count + ' applicants · ' + hiredCount + ' hired</span>' +
+          '<span class="tabular" style="font-weight:600;">' + esc(salaryStr) + '</span>' +
         '</div>' +
-        '<div class="kpi-meta" style="margin-top:4px;">Hiring Mgr: <strong>' + esc(r.hiringManager) + '</strong> · ' + count + ' applicants (' + hiredCount + ' hired)</div>' +
-        (jdName
-          ? '<div class="kpi-meta" style="margin-top:2px;">📄 Job Description: ' +
-              (jdData
-                ? '<a href="' + esc(jdData) + '" download="' + esc(jdName) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:var(--primary); text-decoration:underline;">' + esc(jdName) + ' ↗</a>'
-                : '<strong>' + esc(jdName) + '</strong>') +
-            '</div>'
-          : '') +
-        (r.jobDescriptionSummary ? '<div class="kpi-meta" style="margin-top:3px; color:var(--text-secondary);">' + esc(r.jobDescriptionSummary) + '</div>' : '') +
-        (canManage
-          ? '<div style="margin-top:6px; display:flex; align-items:center; gap:6px;">' +
-              '<span style="font-size:11px; color:var(--text-muted);">Status:</span>' +
-              '<select class="select" style="width:auto; padding:3px 8px; font-size:11.5px;" data-action="ats-set-req-status" data-req-id="' + esc(r.id) + '" aria-label="Requisition status">' + reqStatusOpts + '</select>' +
-            '</div>'
-          : '') +
-        '<div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; align-items:center;">' +
-          (reqStatus === 'Open' ? '<a class="btn btn-primary btn-xs" href="' + esc(applyUrl) + '" target="_blank" rel="noopener noreferrer">Apply Form ↗</a>' : '') +
-          '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-req-apply-link" data-apply-url="' + esc(applyUrl) + '">Copy Apply Link</button>' +
-          (canManage ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-edit-req-modal" data-req-id="' + esc(r.id) + '">Edit</button>' : '') +
-          (canManage ? '<button type="button" class="btn btn-danger btn-xs" data-action="delete-req" data-req-id="' + esc(r.id) + '">Delete</button>' : '') +
+        '<div class="ats-card-footer">' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-req-apply-link" data-apply-url="' + esc(applyUrl) + '">Copy Link</button>' +
+          '<button type="button" class="ats-details-link" data-action="open-req-details-modal" data-req-id="' + esc(r.id) + '">Details ↗</button>' +
         '</div>' +
       '</div>';
     }
@@ -1116,13 +1208,13 @@
             '</div>' +
             (st === 'Closed' ? '<span style="font-size:11.5px; color:var(--text-muted);">Auto-closed once all openings are Hired</span>' : '') +
           '</div>' +
-          '<div class="grid-3">' + groupList.map(renderSingleReqCard).join('') + '</div>' +
+          '<div class="ats-req-grid">' + groupList.map(renderSingleReqCard).join('') + '</div>' +
         '</div>';
       }).join('');
     } else {
       var filteredReqsBySt = reqs.filter(function (r) { return getReqEffectiveStatus(r) === activeReqFilter; });
       reqSectionsHtml = filteredReqsBySt.length
-        ? '<div class="grid-3">' + filteredReqsBySt.map(renderSingleReqCard).join('') + '</div>'
+        ? '<div class="ats-req-grid">' + filteredReqsBySt.map(renderSingleReqCard).join('') + '</div>'
         : '<div class="card"><div class="empty-state">No requisitions categorized as "' + esc(activeReqFilter) + '".</div></div>';
     }
 
@@ -1132,17 +1224,20 @@
     }
     function getCandWorkflow(c) {
       var req = reqs.find(function (r) { return r.id === c.reqId; });
-      return String(c.workflow || (req && req.assignedWorkflow) || 'General').trim() || 'General';
+      return String((req && req.assignedWorkflow) || c.workflow || 'General').trim() || 'General';
     }
+
+    var activeCands = cands.filter(function (c) { return c && !c.archived; });
+    var archivedHires = cands.filter(function (c) { return c && !!c.archived; });
 
     var searchQuery = String(atsUi.search || '').trim().toLowerCase();
     var searchFilteredCands = searchQuery
-      ? cands.filter(function (c) {
+      ? activeCands.filter(function (c) {
           var req = reqs.find(function (r) { return r.id === c.reqId; });
           var hay = [c.name, c.email, c.interviewStatus, req ? req.title : '', getCandClient(c), getCandWorkflow(c)].join(' ').toLowerCase();
           return hay.indexOf(searchQuery) !== -1;
         })
-      : cands;
+      : activeCands;
 
     var clientCandCounts = { All: searchFilteredCands.length };
     var clientOrder = [];
@@ -1219,6 +1314,7 @@
           '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' +
             '<span class="ats-client-chip">' + esc(cClient) + '</span>' +
             '<span class="ats-wf-chip" title="' + esc(cWf) + '">' + esc(cWf) + '</span>' +
+            (c.trainingStartDate ? '<span class="ats-wf-chip" style="background:#ecfdf5; border-color:#a7f3d0; color:#047857;">🎓 ' + esc(c.trainingStartDate) + '</span>' : '') +
           '</div>' +
           '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' +
             (examStatus !== 'Not Requested' ? examBadge : '') + ctrBadge +
@@ -1286,6 +1382,36 @@
       pipelineContentHtml = renderStageBoardForList(filteredCands);
     }
 
+    var archivedHiresHtml = '';
+    if (atsUi.showArchivedHires) {
+      var archivedRows = archivedHires.map(function (c) {
+        var req = reqs.find(function (r) { return r.id === c.reqId; });
+        return '<tr>' +
+          '<td><strong>' + esc(c.name) + '</strong><div class="muted" style="font-size:11px;">' + esc(c.email || '') + '</div></td>' +
+          '<td>' + esc(req ? req.title : 'General Pool') + '</td>' +
+          '<td><span class="ats-client-chip">' + esc(getCandClient(c)) + '</span></td>' +
+          '<td><span class="ats-wf-chip">' + esc(getCandWorkflow(c)) + '</span></td>' +
+          '<td class="tabular">' + esc(c.trainingStartDate || '—') + '</td>' +
+          '<td><span class="status-pill status-out" style="font-size:10.5px;">' + esc(c.archivedReason || 'Archived') + '</span></td>' +
+          '<td style="text-align:right; white-space:nowrap;">' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="open-cand-details-modal" data-cand-id="' + esc(c.id) + '">Details ↗</button>' +
+            (canManage ? ' <button type="button" class="btn btn-secondary btn-xs" data-action="ats-unarchive-cand" data-cand-id="' + esc(c.id) + '">Restore</button>' : '') +
+          '</td>' +
+        '</tr>';
+      }).join('');
+      archivedHiresHtml = '<div class="ats-archived-hires-wrap" id="ats-archived-hires-section">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">' +
+          '<div>' +
+            '<strong style="font-size:13px;">📦 Archived Hires (' + archivedHires.length + ')</strong>' +
+            '<div class="muted" style="font-size:11.5px;">Hired candidates automatically archived once their Training Start Date arrives</div>' +
+          '</div>' +
+        '</div>' +
+        (archivedHires.length
+          ? '<div class="table-wrap"><table class="table"><thead><tr><th>Candidate</th><th>Requisition</th><th>Client</th><th>Client Workflow</th><th>Training Date</th><th>Status</th><th style="text-align:right;">Actions</th></tr></thead><tbody>' + archivedRows + '</tbody></table></div>'
+          : '<div class="empty-state">No archived hires yet.</div>') +
+      '</div>';
+    }
+
     return '' +
       '<div class="page-header">' +
         '<div>' +
@@ -1322,9 +1448,11 @@
             '<div class="ats-stage-pills">' + clientFilterPills + '</div>' +
             '<div class="ats-stage-pills">' + stageFilterPills + '</div>' +
             '<input id="ats-search-input" class="input ats-search-input" type="search" placeholder="Filter candidates, client, workflow..." value="' + esc(atsUi.search || '') + '" autocomplete="off" />' +
+            '<button type="button" class="btn btn-xs ' + (atsUi.showArchivedHires ? 'btn-primary' : 'btn-secondary') + '" data-action="ats-toggle-archived-hires">📦 Archived Hires (' + archivedHires.length + ')</button>' +
           '</div>' +
         '</div>' +
         pipelineContentHtml +
+        archivedHiresHtml +
       '</div>';
   }
 
@@ -2034,6 +2162,9 @@
     renderAddEmployee: renderAddEmployee,
     renderRecruitment: renderRecruitment,
     renderCandidateDetailsModalHtml: renderCandidateDetailsModalHtml,
+    renderRequisitionDetailsModalHtml: renderRequisitionDetailsModalHtml,
+    toggleArchivedHires: function () { atsUi.showArchivedHires = !atsUi.showArchivedHires; },
+    setShowArchivedHires: function (v) { atsUi.showArchivedHires = !!v; },
     renderTeamChat: renderTeamChat,
     getRocketChatRenderKey: getRocketChatRenderKey,
     renderRocketChatConfigModalHtml: renderRocketChatConfigModalHtml,

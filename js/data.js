@@ -1821,12 +1821,23 @@
       id: 'ann-rel-v23',
       releaseId: 'rel-v23-emp-export-recruitcaster-ats-upgrade',
       dateKey: '2026-12-12',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v23 — Employee Directory CSV Export, RecruitCaster Board & Recruitment Hub Upgrades',
       body: 'Employees, Announcement Board & Recruitment Hub Enhancements:\n• Employee Directory CSV Export: Added Client filter and one-click `Export CSV` extraction in Employees with ID, full name, department, assigned client, workflows, manager, and dates.\n• Announcement Board & RecruitCaster: Restricted `ERP Releases` strictly to Admins/CEO, added the dedicated `RecruitCaster` recruitment updates board, and introduced Solari-branded `@all` Job Opening cards linked straight to Recruitment Hub.\n• Recruitment Hub (ATS) Upgrades: Replaced Resume attachment on requisitions with Job Description upload & summary, categorized requisitions into `Open`, `On Hold`, `Canceled`, and `Closed` (auto-closing once all seats are Hired), categorized Candidate Pipeline Stages per Client with Client Workflow badges on every card, and auto-broadcasts an `@all` fancy RecruitCaster modal & post whenever a requisition opens.',
       author: 'Solari ERP Team · Release Notes',
       createdAt: Date.UTC(2026, 11, 12, 3, 5, 0)
+    },
+    {
+      id: 'ann-rel-v24',
+      releaseId: 'rel-v24-compact-reqs-training-archive-recruitcaster',
+      dateKey: '2026-12-12',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v24 — Compact Requisition Previews, Training Date Auto-Archive & RecruitCaster Archiving',
+      body: 'Recruitment Hub & RecruitCaster Refinements:\n• Compact Requisition Previews: Replaced tall requisition blocks with compact summary cards (`Copy Link` + `Details ↗`) opening a dedicated Requisition Details modal with Job Description downloads, inline status switching, salary/stipend info, and RecruitCaster status.\n• Candidate Details Alignment & Training Start Date: Candidate Details now display and sync Client & Client Workflow directly from the assigned Requisition plus a `Training Start Date` field. On/after that date, Hired candidates automatically archive into `📦 Archived Hires` while still keeping filled Requisitions `Closed`.\n• RecruitCaster Auto-Close & Archive: Once all hires for a requisition are fulfilled (or canceled), its linked RecruitCaster post automatically closes and archives into the `📦 Archived` toggle view, with editing & deletion restricted strictly to Admin and CEO roles.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 12, 4, 15, 0)
     }
   ];
 
