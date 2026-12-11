@@ -37,6 +37,13 @@
     bizShowAll: false,
     bizCollapsed: false,
     lastRecordedBanner: null,
+    fiSubWorkflow: 'standard',
+    fiObCity: 'All',
+    fiObStatus: 'Queued',
+    fiObSearch: '',
+    fiObActiveJobId: '',
+    fiObNoteExpanded: false,
+    fiObShowAll: false,
     geoStatus: {
       loading: false,
       checked: false,
@@ -370,6 +377,9 @@
   function renderQueueSelector(state, emp) {
     var workflows = getOperationalWorkflows();
     var tz = (emp && emp.timezone) || state.selectedTimezone || 'America/Los_Angeles';
+    var fiObQueuedCount = (state.fiOutboundQueue || []).filter(function (j) {
+      return j && Number(j.numberOfCalls || 0) === 0 && (String(j.queueStatus || 'Queued') === 'Queued' || j.queueStatus === 'In Progress');
+    }).length;
     var rowsHtml = workflows.map(function (wf) {
       var count = wf.id === 'ipermit-invoice'
         ? (state.invoicingTracker || []).length
@@ -380,9 +390,16 @@
       return '<div class="mc-queue-item">' +
         '<div>' +
           '<div class="mc-queue-item-title">' + esc(wf.client + ' - ' + wf.name) + '</div>' +
-          '<div class="mc-queue-item-sub">' + esc(wf.client) + ' &bull; 100% Allocated &bull; Side-by-Side Browser Recorder &bull; ' + count + ' logged (' + todayDone + ' today)</div>' +
+          '<div class="mc-queue-item-sub">' + esc(wf.client) + ' &bull; 100% Allocated &bull; Side-by-Side Browser Recorder &bull; ' + count + ' logged (' + todayDone + ' today)' +
+            (wf.id === 'ipermit-final-inspection' ? (' &bull; <strong>' + fiObQueuedCount + ' CA Outbound (0 Calls)</strong>') : '') +
+          '</div>' +
         '</div>' +
-        '<button type="button" class="mc-start-btn" data-action="ws-mc-start" data-wf-id="' + esc(wf.id) + '">Start Recording &rarr;</button>' +
+        '<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">' +
+          (wf.id === 'ipermit-final-inspection'
+            ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-start-outbound">📞 Outbound CA (' + fiObQueuedCount + ')</button>'
+            : '') +
+          '<button type="button" class="mc-start-btn" data-action="ws-mc-start" data-wf-id="' + esc(wf.id) + '">Start Recording &rarr;</button>' +
+        '</div>' +
       '</div>';
     }).join('');
 
@@ -552,6 +569,126 @@
     '</div>';
   }
 
+  function parseArsCsvText(rawText) {
+    var s = String(rawText || '').replace(/^\uFEFF/, '');
+    var rows = [];
+    var r = [];
+    var cur = '';
+    var inQ = false;
+    for (var i = 0; i < s.length; i++) {
+      var ch = s[i];
+      if (inQ) {
+        if (ch === '"') {
+          if (s[i + 1] === '"') { cur += '"'; i++; }
+          else inQ = false;
+        } else {
+          cur += ch;
+        }
+      } else if (ch === '"') {
+        inQ = true;
+      } else if (ch === ',') {
+        r.push(cur);
+        cur = '';
+      } else if (ch === '\n') {
+        r.push(cur.replace(/\r$/, ''));
+        rows.push(r);
+        r = [];
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur || r.length) {
+      r.push(cur.replace(/\r$/, ''));
+      rows.push(r);
+    }
+    if (rows.length < 2) return [];
+    var hdr = rows[0].map(function (h) { return String(h || '').trim(); });
+    return rows.slice(1).filter(function (cols) {
+      return cols.some(function (c) { return c && String(c).trim(); });
+    }).map(function (cols) {
+      var obj = {};
+      hdr.forEach(function (h, idx) {
+        if (h) obj[h] = cols[idx] !== undefined ? String(cols[idx]) : '';
+      });
+      return obj;
+    });
+  }
+
+  function getFilteredFiOutboundQueue(state, emp) {
+    var all = (state && Array.isArray(state.fiOutboundQueue)) ? state.fiOutboundQueue : [];
+    var activeId = (emp && emp.id) || '';
+    var cityF = String(wsUi.fiObCity || 'All').trim();
+    var stF = String(wsUi.fiObStatus || 'Queued').trim();
+    var q = String(wsUi.fiObSearch || '').trim().toLowerCase();
+
+    return all.filter(function (j) {
+      if (!j || !j.jobNumber) return false;
+      if (Solari.Store && Solari.Store.isCaliforniaAssignedCityRow && !Solari.Store.isCaliforniaAssignedCityRow(j.streetAddress, j.assignedCity)) {
+        return false;
+      }
+      if (cityF && cityF !== 'All' && String(j.assignedCity || '').trim() !== cityF) return false;
+      var calls = Number(j.numberOfCalls || 0);
+      var st = String(j.queueStatus || 'Queued');
+      if (stF === 'Queued') {
+        if (calls > 0 || (st !== 'Queued' && st !== 'In Progress')) return false;
+      } else if (stF === 'My Active') {
+        if (!(st === 'In Progress' && j.claimedById === activeId)) return false;
+      } else if (stF === 'Completed') {
+        if (calls === 0 && (st === 'Queued' || st === 'In Progress')) return false;
+      }
+      if (q) {
+        var hay = [j.jobNumber, j.homeowner, j.assignedCity, j.streetAddress, j.company, j.jobType, j.tagName, j.callNote].join(' ').toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderFiOutboundLedger(state, emp) {
+    var all = (state.fiOutboundQueue || []).filter(function (j) {
+      return j && (!Solari.Store.isCaliforniaAssignedCityRow || Solari.Store.isCaliforniaAssignedCityRow(j.streetAddress, j.assignedCity));
+    });
+    var filtered = getFilteredFiOutboundQueue(state, emp);
+    var visible = wsUi.fiObShowAll ? filtered : filtered.slice(0, 50);
+    var rows = visible.map(function (j) {
+      var calls = Number(j.numberOfCalls || 0);
+      var st = String(j.queueStatus || 'Queued');
+      var cls = st === 'Scheduled' ? 'status-in'
+        : (st === 'In Progress' ? 'status-billable'
+        : (st === 'Hold / Not Ready' ? 'status-late'
+        : (st === 'Queued' ? 'status-out' : 'status-break')));
+      var actBtn = st === 'In Progress'
+        ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-ob-claim" data-job-id="' + esc(j.id) + '">Open</button>'
+        : (calls === 0 && st === 'Queued'
+            ? '<button type="button" class="btn btn-primary btn-xs" data-action="ws-fi-ob-claim" data-job-id="' + esc(j.id) + '">Claim</button>'
+            : '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-ob-requeue" data-job-id="' + esc(j.id) + '">Requeue</button>');
+      return '<tr>' +
+        '<td class="tabular"><strong>' + esc(j.jobNumber) + '</strong>' + (j.cityType ? '<div class="muted" style="font-size:10.5px;">' + esc(j.cityType) + '</div>' : '') + '</td>' +
+        '<td><strong>' + esc(j.assignedCity) + '</strong><div class="muted" style="font-size:10.5px; max-width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + esc(j.streetAddress) + '</div></td>' +
+        '<td>' + esc(j.homeowner || '—') + '<div class="muted" style="font-size:10.5px;">' + esc(j.company || '') + '</div></td>' +
+        '<td>' + esc(j.jobType || '—') + '<div class="muted" style="font-size:10.5px;">Permit: ' + esc(j.permitStatus || '—') + (j.hersStatus ? (' · HERS: ' + esc(j.hersStatus)) : '') + '</div></td>' +
+        '<td><span class="status-pill ' + cls + '" style="font-size:10.5px;">' + esc(st) + '</span><div class="muted tabular" style="font-size:10.5px;">Calls: ' + calls + (j.claimedByName ? (' · ' + esc(j.claimedByName)) : '') + '</div></td>' +
+        '<td style="text-align:right; white-space:nowrap;">' + actBtn + '</td>' +
+      '</tr>';
+    }).join('');
+    return '<div data-ws-ledger-scroll="1" style="padding:12px; display:flex; flex-direction:column; gap:10px; overflow-y:auto; flex:1 1 auto;">' +
+      '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
+        '<div><strong style="font-size:13px;">📞 CA Final Inspection Outbound Queue (' + filtered.length + ' shown / ' + all.length + ' CA total)</strong></div>' +
+        '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-ob-export-csv">Export CSV</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="table-wrap" style="flex:1 1 auto;">' +
+        '<table><thead><tr><th>Job #</th><th>Assigned City (CA)</th><th>Homeowner / Co.</th><th>Job Type / Status</th><th>Queue / Calls</th><th></th></tr></thead>' +
+        '<tbody>' + (rows || '<tr><td colspan="6" class="empty-state">No California 0-call jobs match this filter.</td></tr>') + '</tbody></table>' +
+      '</div>' +
+      (filtered.length > 50
+        ? '<div style="display:flex; justify-content:space-between; align-items:center;"><span class="muted" style="font-size:11.5px;">Showing ' + visible.length + ' of ' + filtered.length + '</span><button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-ob-toggle-all">' + (wsUi.fiObShowAll ? 'Show First 50' : 'Show All ' + filtered.length) + '</button></div>'
+        : '') +
+    '</div>';
+  }
+
   function renderStandardLedger(state, emp, currentProj) {
     var tz = state.selectedTimezone || 'America/Los_Angeles';
     var now = Solari.Time.now();
@@ -583,6 +720,7 @@
     var currentProj = workflows.find(function (w) { return w.id === wsUi.selectedWfId; }) || workflows[0] || { id: 'ipermit-invoice', client: 'iPermit', name: 'Invoice' };
     var isInv = currentProj.id === 'ipermit-invoice';
     var isFinalInsp = currentProj.id === 'ipermit-final-inspection';
+    var isFiOutbound = isFinalInsp && wsUi.fiSubWorkflow === 'outbound';
     var usBrowserCfg = (Solari.Store && Solari.Store.getUsPortalBrowserConfig)
       ? Solari.Store.getUsPortalBrowserConfig()
       : { enabled: false, browserUrl: '', regionLabel: 'US-West (California)', provider: 'Kasm Workspaces Free (US Chrome)' };
@@ -634,6 +772,146 @@
     var uniqueCompanies = {};
     (state.invoicingTracker || []).forEach(function (r) { if (r && r.company) uniqueCompanies[r.company] = true; });
     var companyOptions = Object.keys(uniqueCompanies).sort().map(function (c) { return '<option value="' + esc(c) + '"></option>'; }).join('');
+
+    var fiAllCaJobs = isFiOutbound
+      ? (state.fiOutboundQueue || []).filter(function (j) {
+          return j && (!Solari.Store.isCaliforniaAssignedCityRow || Solari.Store.isCaliforniaAssignedCityRow(j.streetAddress, j.assignedCity));
+        })
+      : [];
+    var fiObQueuedTotal = isFiOutbound
+      ? fiAllCaJobs.filter(function (j) { return Number(j.numberOfCalls || 0) === 0 && (String(j.queueStatus || 'Queued') === 'Queued' || j.queueStatus === 'In Progress'); }).length
+      : (state.fiOutboundQueue || []).filter(function (j) { return j && Number(j.numberOfCalls || 0) === 0 && (String(j.queueStatus || 'Queued') === 'Queued' || j.queueStatus === 'In Progress'); }).length;
+    var fiObFiltered = isFiOutbound ? getFilteredFiOutboundQueue(state, emp) : [];
+    var fiActiveJob = null;
+    if (isFiOutbound) {
+      if (wsUi.fiObActiveJobId) {
+        fiActiveJob = fiAllCaJobs.find(function (j) { return j && j.id === wsUi.fiObActiveJobId; }) || null;
+      }
+      if (!fiActiveJob) {
+        fiActiveJob = fiAllCaJobs.find(function (j) { return j && j.queueStatus === 'In Progress' && j.claimedById === emp.id; }) || null;
+      }
+      if (fiActiveJob) wsUi.fiObActiveJobId = fiActiveJob.id;
+    }
+
+    var fiOutboundFormHtml = '';
+    if (isFiOutbound) {
+      var cityMap = {};
+      fiAllCaJobs.forEach(function (j) {
+        if (!j || !j.assignedCity) return;
+        var stOk = wsUi.fiObStatus === 'All'
+          ? true
+          : (wsUi.fiObStatus === 'Completed'
+              ? (Number(j.numberOfCalls || 0) > 0 || (j.queueStatus !== 'Queued' && j.queueStatus !== 'In Progress'))
+              : (Number(j.numberOfCalls || 0) === 0 && (j.queueStatus === 'Queued' || j.queueStatus === 'In Progress')));
+        if (!cityMap[j.assignedCity]) cityMap[j.assignedCity] = 0;
+        if (stOk) cityMap[j.assignedCity]++;
+      });
+      var cityOptsHtml = '<option value="All"' + (wsUi.fiObCity === 'All' ? ' selected' : '') + '>All CA Cities (' + fiObFiltered.length + ')</option>' +
+        Object.keys(cityMap).filter(function (c) { return cityMap[c] > 0 || c === wsUi.fiObCity; }).sort().map(function (c) {
+          return '<option value="' + esc(c) + '"' + (wsUi.fiObCity === c ? ' selected' : '') + '>' + esc(c) + ' (' + cityMap[c] + ')</option>';
+        }).join('');
+      var statusOptsHtml = ['Queued:Queued (0 Calls)', 'My Active:My Active', 'Completed:Called / Done', 'All:All CA Rows'].map(function (pair) {
+        var pts = pair.split(':');
+        return '<option value="' + esc(pts[0]) + '"' + (wsUi.fiObStatus === pts[0] ? ' selected' : '') + '>' + esc(pts[1]) + '</option>';
+      }).join('');
+
+      var activeCardHtml = '';
+      if (fiActiveJob) {
+        var pCls = String(fiActiveJob.permitStatus || '').toLowerCase() === 'completed' ? 'status-in' : 'status-break';
+        var hCls = !fiActiveJob.hersStatus ? '' : (/completed|cancelled/i.test(fiActiveJob.hersStatus) ? 'status-in' : 'status-late');
+        var rawLastNote = String(fiActiveJob.lastNote || '').trim();
+        var notePreview = wsUi.fiObNoteExpanded || rawLastNote.length <= 130 ? rawLastNote : (rawLastNote.slice(0, 130) + '...');
+        activeCardHtml =
+          '<div class="fi-ob-card" data-fi-ob-active-job-id="' + esc(fiActiveJob.id) + '">' +
+            '<div class="fi-ob-card-top">' +
+              '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                '<span class="fi-ob-job-num tabular">Job #' + esc(fiActiveJob.jobNumber) + '</span>' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-ob-copy" data-copy-val="' + esc(fiActiveJob.jobNumber) + '">Copy #</button>' +
+                '<span class="status-pill status-billable" style="font-size:10.5px;">' + esc(fiActiveJob.assignedCity) + (fiActiveJob.cityType ? (' · ' + esc(fiActiveJob.cityType)) : '') + '</span>' +
+                '<span class="status-pill status-out tabular" style="font-size:10.5px;">Calls: ' + Number(fiActiveJob.numberOfCalls || 0) + '</span>' +
+              '</div>' +
+              '<div style="display:flex; gap:6px; align-items:center;">' +
+                (fiActiveJob.claimedByName ? '<span class="muted" style="font-size:11px;">Claimed: <strong>' + esc(fiActiveJob.claimedByName) + '</strong></span>' : '') +
+                '<button type="button" class="btn-ghost btn-xs" data-action="ws-fi-ob-release" data-job-id="' + esc(fiActiveJob.id) + '">Release</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="fi-ob-info-grid">' +
+              '<div><span class="muted">Homeowner:</span> <strong>' + esc(fiActiveJob.homeowner || '—') + '</strong></div>' +
+              '<div><span class="muted">Job Type:</span> <strong>' + esc(fiActiveJob.jobType || '—') + '</strong></div>' +
+              '<div style="grid-column:1/-1; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">' +
+                '<span><span class="muted">Address:</span> <strong>' + esc(fiActiveJob.streetAddress) + '</strong></span>' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-ob-copy" data-copy-val="' + esc(fiActiveJob.streetAddress) + '">Copy Addr</button>' +
+              '</div>' +
+              '<div style="grid-column:1/-1;"><span class="muted">Company:</span> <strong>' + esc(fiActiveJob.company || '—') + '</strong></div>' +
+            '</div>' +
+            '<div class="fi-ob-pills">' +
+              '<span class="status-pill ' + pCls + '" style="font-size:10.5px;">Permit: ' + esc(fiActiveJob.permitStatus || '—') + '</span>' +
+              (fiActiveJob.hersStatus ? '<span class="status-pill ' + hCls + '" style="font-size:10.5px;">HERS: ' + esc(fiActiveJob.hersStatus) + '</span>' : '') +
+              '<span class="status-pill status-out" style="font-size:10.5px;">Mail: ' + esc(fiActiveJob.mailingStatus || '—') + '</span>' +
+              '<span class="status-pill status-out" style="font-size:10.5px;">Req: ' + esc(fiActiveJob.requirement || 'Standard') + '</span>' +
+              (fiActiveJob.permitExpiredDate ? '<span class="status-pill status-out tabular" style="font-size:10.5px;">Exp: ' + esc(fiActiveJob.permitExpiredDate) + '</span>' : '') +
+              (fiActiveJob.tagName ? '<span class="status-pill status-break" style="font-size:10.5px;">Tag: ' + esc(fiActiveJob.tagName) + '</span>' : '') +
+              (fiActiveJob.duplicateOf ? '<span class="status-pill status-late tabular" style="font-size:10.5px;">Dup of #' + esc(fiActiveJob.duplicateOf) + '</span>' : '') +
+            '</div>' +
+            (rawLastNote
+              ? '<div class="fi-ob-note-box">' +
+                  '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:2px;">' +
+                    '<strong style="font-size:10.5px;">LAST NOTE' + (fiActiveJob.lastNoteDate ? (' (' + esc(fiActiveJob.lastNoteDate) + ')') : '') + '</strong>' +
+                    (rawLastNote.length > 130
+                      ? '<button type="button" class="btn-ghost btn-xs" data-action="ws-fi-ob-toggle-note">' + (wsUi.fiObNoteExpanded ? 'Collapse ▴' : 'Expand ▾') + '</button>'
+                      : '') +
+                  '</div>' +
+                  '<div style="white-space:pre-line;">' + esc(notePreview) + '</div>' +
+                '</div>'
+              : '') +
+            '<div class="grid-2" style="gap:8px; padding-top:4px; border-top:1px dashed var(--border);">' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-ob-date">Scheduled / Callback Date</label><input id="ws-fi-ob-date" class="input" type="date" value="' + esc(fiActiveJob.scheduledDate || '') + '" /></div>' +
+              '<div class="form-group" style="margin:0; display:flex; flex-direction:column; justify-content:flex-end;"><label class="checkbox-pill"><input id="ws-fi-ob-sms" type="checkbox"' + (fiActiveJob.textlineSent ? ' checked' : '') + ' /><span>Textline SMS Sent ✓</span></label></div>' +
+              '<div class="form-group" style="margin:0; grid-column:1/-1;"><label class="form-label" for="ws-fi-ob-note">Short Call / Confirmation Note</label><input id="ws-fi-ob-note" class="input" type="text" value="' + esc(fiActiveJob.callNote || '') + '" placeholder="Confirmation #, callback time, or hold reason..." /></div>' +
+            '</div>' +
+          '</div>';
+      } else {
+        activeCardHtml =
+          '<div class="fi-ob-card" style="align-items:center; text-align:center; padding:18px 14px;">' +
+            '<div style="font-weight:700; font-size:13.5px;">Ready for Next California Outbound Call (' + fiObFiltered.length + ' in filter)</div>' +
+            '<div class="muted" style="font-size:11.5px;">Click Claim Next to pull the next 0-call CA job and copy its Job # into iPermit Pro &amp; RingCentral.</div>' +
+            '<button type="button" class="btn btn-primary btn-sm" data-action="ws-fi-ob-claim-next">⚡ Claim Next CA Job (0 Calls) &rarr;</button>' +
+          '</div>';
+      }
+
+      var miniQueueRows = fiObFiltered.slice(0, 6).map(function (j) {
+        var isMe = fiActiveJob && fiActiveJob.id === j.id;
+        return '<tr' + (isMe ? ' style="background:#eff6ff;"' : '') + '>' +
+          '<td class="tabular"><strong>' + esc(j.jobNumber) + '</strong></td>' +
+          '<td>' + esc(j.assignedCity) + '</td>' +
+          '<td>' + esc(j.homeowner || '—') + '</td>' +
+          '<td>' + esc(j.jobType || '—') + '</td>' +
+          '<td style="text-align:right;"><button type="button" class="btn ' + (isMe ? 'btn-emerald' : 'btn-secondary') + ' btn-xs" data-action="ws-fi-ob-claim" data-job-id="' + esc(j.id) + '">' + (isMe ? 'Active' : 'Call') + '</button></td>' +
+        '</tr>';
+      }).join('');
+
+      fiOutboundFormHtml =
+        '<div style="display:flex; flex-direction:column; gap:9px;">' +
+          '<div class="fi-ob-bar">' +
+            '<select id="ws-fi-ob-city" class="select" style="width:auto; max-width:210px; padding:4px 7px; font-size:11.5px;" aria-label="CA Assigned City">' + cityOptsHtml + '</select>' +
+            '<select id="ws-fi-ob-status" class="select" style="width:auto; padding:4px 7px; font-size:11.5px;" aria-label="Queue Status">' + statusOptsHtml + '</select>' +
+            '<input id="ws-fi-ob-search" class="input" type="search" style="flex:1 1 130px; min-width:120px; padding:4px 8px; font-size:11.5px;" placeholder="Job #, homeowner, city..." value="' + esc(wsUi.fiObSearch || '') + '" autocomplete="off" />' +
+            '<button type="button" class="btn btn-primary btn-xs" data-action="ws-fi-ob-claim-next">⚡ Claim Next</button>' +
+            '<label class="btn btn-secondary btn-xs" style="cursor:pointer; margin:0;">📥 CSV<input id="ws-fi-ob-csv-file" type="file" accept=".csv" hidden /></label>' +
+          '</div>' +
+          activeCardHtml +
+          '<div style="border:1px solid var(--border); border-radius:8px; overflow:hidden;">' +
+            '<div style="display:flex; justify-content:space-between; align-items:center; padding:6px 10px; background:var(--surface-subtle); border-bottom:1px solid var(--border); font-size:11.5px;">' +
+              '<strong>Up Next in Filter (' + fiObFiltered.length + ')</strong>' +
+              '<button type="button" class="btn-ghost btn-xs" data-action="ws-mc-view-ledger">Full Queue Table &rarr;</button>' +
+            '</div>' +
+            '<div class="table-wrap" style="max-height:175px; overflow-y:auto;">' +
+              '<table><thead><tr><th>Job #</th><th>Assigned City</th><th>Homeowner</th><th>Type</th><th></th></tr></thead>' +
+              '<tbody>' + (miniQueueRows || '<tr><td colspan="5" class="empty-state">No jobs match filter.</td></tr>') + '</tbody></table>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
 
     var formHtml = isInv
       ? '<form id="form-ws-inv" style="display:flex; flex-direction:column; gap:9px;">' +
@@ -703,15 +981,25 @@
           '<button type="button" class="mc-disp-btn mc-disp-amber" data-action="ws-mc-flag-review" title="Record & flag this important Job ID for review in Operations Hub and EOD email">&#128681; Flag for Review</button>' +
           '<button type="button" class="mc-disp-btn mc-disp-indigo" data-action="ws-mc-submit-disp" data-disp="Fees in Ext — Needs Review">&#9873; Fees in Ext</button>' +
         '</div>'
-      : '<div class="mc-disp-grid">' +
-          '<button type="button" class="mc-disp-btn mc-disp-green" data-action="ws-mc-submit-disp" data-disp="Completed">&#10003; Completed</button>' +
-          '<button type="button" class="mc-disp-btn mc-disp-indigo" data-action="ws-mc-submit-disp" data-disp="Submitted">&#8635; Submitted</button>' +
-          '<button type="button" class="mc-disp-btn mc-disp-red" data-action="ws-mc-submit-disp" data-disp="Exception / Hold">&#8855; Exception / Hold</button>' +
-        '</div>';
+      : (isFiOutbound
+          ? '<div class="mc-disp-grid-5">' +
+              '<button type="button" class="mc-disp-btn mc-disp-green" data-action="ws-fi-ob-disp" data-disp="Scheduled">&#10003; Scheduled</button>' +
+              '<button type="button" class="mc-disp-btn mc-disp-indigo" data-action="ws-fi-ob-disp" data-disp="VM + Text Sent">📞 VM + Text</button>' +
+              '<button type="button" class="mc-disp-btn mc-disp-amber-solid" data-action="ws-fi-ob-disp" data-disp="Callback / Follow-Up">🔁 Callback</button>' +
+              '<button type="button" class="mc-disp-btn mc-disp-red" data-action="ws-fi-ob-disp" data-disp="Hold / Not Ready">&#9888; Hold</button>' +
+              '<button type="button" class="mc-disp-btn mc-disp-slate" data-action="ws-fi-ob-disp" data-disp="No Answer">&#10005; No Answer</button>' +
+            '</div>'
+          : '<div class="mc-disp-grid">' +
+              '<button type="button" class="mc-disp-btn mc-disp-green" data-action="ws-mc-submit-disp" data-disp="Completed">&#10003; Completed</button>' +
+              '<button type="button" class="mc-disp-btn mc-disp-indigo" data-action="ws-mc-submit-disp" data-disp="Submitted">&#8635; Submitted</button>' +
+              '<button type="button" class="mc-disp-btn mc-disp-red" data-action="ws-mc-submit-disp" data-disp="Exception / Hold">&#8855; Exception / Hold</button>' +
+            '</div>');
 
     var totalLedgerCount = isInv
       ? (state.invoicingTracker || []).length
-      : (state.workspaceLogs || []).filter(function (l) { return l && l.workflowId === currentProj.id; }).length;
+      : (isFiOutbound
+          ? fiAllCaJobs.length
+          : (state.workspaceLogs || []).filter(function (l) { return l && l.workflowId === currentProj.id; }).length);
 
     var rightPaneHtml = '';
     if (wsUi.widthMode !== 'full') {
@@ -757,7 +1045,9 @@
             '</div>';
         }
       } else if (wsUi.rightMode === 'ledger') {
-        dockedBodyHtml = isInv ? renderInvoicingLedger(state) : renderStandardLedger(state, emp, currentProj);
+        dockedBodyHtml = isInv
+          ? renderInvoicingLedger(state)
+          : (isFiOutbound ? renderFiOutboundLedger(state, emp) : renderStandardLedger(state, emp, currentProj));
       } else if (wsUi.rightMode === 'embed') {
         dockedBodyHtml =
           '<div style="padding:7px 12px; background:#fffbeb; border-bottom:1px solid #fde68a; font-size:11.5px; color:#92400e; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; flex-shrink:0;">' +
@@ -830,6 +1120,15 @@
         '</div>' +
 
         '<div class="mc-toolbar-strip">' +
+          (isFinalInsp
+            ? '<div class="mc-seg-group">' +
+                '<label for="ws-fi-subworkflow" style="color:var(--text-muted); font-weight:700;">Workflow:</label>' +
+                '<select id="ws-fi-subworkflow" class="select" style="width:auto; padding:3px 8px; font-size:11.5px; font-weight:600;">' +
+                  '<option value="standard"' + (wsUi.fiSubWorkflow !== 'outbound' ? ' selected' : '') + '>Standard Final Inspection</option>' +
+                  '<option value="outbound"' + (wsUi.fiSubWorkflow === 'outbound' ? ' selected' : '') + '>📞 Outbound Call Queue — CA (0 Calls · ' + fiObQueuedTotal + ' left)</option>' +
+                '</select>' +
+              '</div>'
+            : '') +
           '<div class="mc-seg-group">' +
             '<span style="color:var(--text-muted); font-weight:600;">Tracker Width:</span>' +
             ['compact:Compact', '5050:50/50', 'wide:Wide', 'full:Full Width'].map(function (item) {
@@ -847,7 +1146,9 @@
         '</div>' +
 
         '<div class="mc-pane-body">' +
-          '<div class="mc-ref-box">' +
+          (isFiOutbound
+            ? fiOutboundFormHtml
+            : ('<div class="mc-ref-box">' +
             '<label class="form-label" for="' + (isInv ? 'ws-inv-job' : 'ws-case-num') + '" style="margin:0;">' + (isInv ? 'Zoho Job ID * &amp; Invoice # (Recorded to Client Reporting)' : 'Case / Permit / Reference # *') + '</label>' +
             '<div class="mc-ref-row">' +
               (isInv
@@ -868,7 +1169,7 @@
                   '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting">&#128202; View in Reporting &rarr;</button>' +
                 '</div>'
               : '') +
-          '</div>' +
+          '</div>')) +
 
           '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:11.5px;">' +
             '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
@@ -902,7 +1203,7 @@
             portalLinksHtml +
           '</div>' +
 
-          '<div class="mc-sla-monitor">' +
+          (isFiOutbound ? '' : '<div class="mc-sla-monitor">' +
             '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">' +
               '<strong style="font-size:12px; color:#9a3412;">&#9201; ' + esc(currentProj.client) + ' Live SLA Monitor:</strong>' +
               '<span id="ws-sla-live-text" class="status-pill status-in tabular" style="font-size:11px;">' + esc(formatSlaStatus(elapsedSec)) + '</span>' +
@@ -921,7 +1222,7 @@
               '<span>' + (wsUi.captureOpen ? '▾' : '▸') + '</span>' +
             '</button>' +
             (wsUi.captureOpen ? '<div style="padding:10px 12px;">' + formHtml + '</div>' : '') +
-          '</div>' +
+          '</div>') +
         '</div>' +
 
         '<div class="mc-disp-footer">' +
@@ -951,6 +1252,20 @@
     exitMission: exitMission,
     selectWorkflow: function (wfId) { return startMission(wfId); },
     getSelectedWorkflowId: function () { return wsUi.selectedWfId; },
+    setFiSubWorkflow: function (mode) { wsUi.fiSubWorkflow = mode === 'outbound' ? 'outbound' : 'standard'; },
+    getFiSubWorkflow: function () { return wsUi.fiSubWorkflow || 'standard'; },
+    setFiObCity: function (c) { wsUi.fiObCity = c || 'All'; },
+    getFiObCity: function () { return wsUi.fiObCity || 'All'; },
+    setFiObStatus: function (st) { wsUi.fiObStatus = st || 'Queued'; },
+    getFiObStatus: function () { return wsUi.fiObStatus || 'Queued'; },
+    setFiObSearch: function (q) { wsUi.fiObSearch = q || ''; },
+    getFiObSearch: function () { return wsUi.fiObSearch || ''; },
+    setFiObActiveJobId: function (id) { wsUi.fiObActiveJobId = id || ''; },
+    getFiObActiveJobId: function () { return wsUi.fiObActiveJobId || ''; },
+    toggleFiObNote: function () { wsUi.fiObNoteExpanded = !wsUi.fiObNoteExpanded; },
+    toggleFiObShowAll: function () { wsUi.fiObShowAll = !wsUi.fiObShowAll; },
+    getFilteredFiOutboundQueue: getFilteredFiOutboundQueue,
+    parseArsCsvText: parseArsCsvText,
     getMode: function () { return wsUi.mode; },
     getInstanceId: function () { return wsUi.instanceId; },
     setWidthMode: function (m) { wsUi.widthMode = m || '5050'; },

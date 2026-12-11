@@ -30,6 +30,7 @@
   var seenNotificationIds = {};
   var dirtyShiftIds = {};
   var dirtyInvoicingIds = {};
+  var dirtyFiOutboundIds = {};
   var dirtyWorkspaceLogIds = {};
   var dirtyCandidateIds = {};
   var dirtyRequisitionIds = {};
@@ -242,7 +243,7 @@
       'crmStages', 'crmDeals', 'workorders', 'customWorkflows', 'customClients',
       'deletedWorkflowIds', 'deletedShiftIds', 'deletedScheduleIds', 'deletedAnnouncementIds', 'deletedInvoicingIds',
       'deletedCandidateIds', 'deletedRequisitionIds',
-      'customHolidays', 'deletedHolidayIds', 'executiveActivityLogs', 'invoicingTracker', 'eodEmailLogs',
+      'customHolidays', 'deletedHolidayIds', 'executiveActivityLogs', 'invoicingTracker', 'fiOutboundQueue', 'eodEmailLogs',
       'timeclockModifications', 'payrollDisputes', 'notifications'
     ];
     arrayKeys.forEach(function (k) {
@@ -357,6 +358,13 @@
       if (!r.status || r.status === 'Completed') r.status = 'Invoiced';
       r.needsReview = Boolean(r.needsReview || r.heldForJenReview);
       r.reviewNote = String(r.reviewNote || '');
+    });
+    if ((!Array.isArray(parsed.fiOutboundQueue) || parsed.fiOutboundQueue.length === 0) && !parsed.fiOutboundSeedCleared) {
+      var fiObSeed = (Solari.Data && Array.isArray(Solari.Data.FI_OUTBOUND_SEED)) ? Solari.Data.FI_OUTBOUND_SEED : [];
+      parsed.fiOutboundQueue = fiObSeed.map(function (r) { return Object.assign({}, r); });
+    }
+    parsed.fiOutboundQueue = (parsed.fiOutboundQueue || []).filter(function (r) {
+      return r && r.jobNumber && isCaliforniaAssignedCityRow(r.streetAddress, r.assignedCity);
     });
     if (!parsed.workflowOverrides || typeof parsed.workflowOverrides !== 'object' || Array.isArray(parsed.workflowOverrides)) {
       parsed.workflowOverrides = {};
@@ -625,6 +633,7 @@
   function clearPendingCloudDeltas() {
     dirtyShiftIds = {};
     dirtyInvoicingIds = {};
+    dirtyFiOutboundIds = {};
     dirtyWorkspaceLogIds = {};
     dirtyCandidateIds = {};
     dirtyRequisitionIds = {};
@@ -5040,6 +5049,265 @@
     return { ok: true, added: added, total: s.invoicingTracker.length };
   }
 
+  var NON_CA_STATE_SUFFIX_RE = /(?:\s*-\s*|\s+)(TX|NV|FL|MD|WA|AZ|VA|NC|SC|GA|CO|OR|UT|TN|OH|PA|NJ|NY|IL|IN|MO|OK|LA|AL|MS|KY|AR|KS|NE|IA|MN|WI|MI|MA|CT|DE|DC|HI|AK)\b/i;
+
+  function isCaliforniaAssignedCityRow(streetAddress, assignedCity) {
+    var addr = String(streetAddress || '').trim();
+    var city = String(assignedCity || '').trim();
+    if (!city || NON_CA_STATE_SUFFIX_RE.test(city)) return false;
+    return /,\s*CA(\s+\d{5}(-\d{4})?)?\b/i.test(addr);
+  }
+
+  function markFiOutboundDirty(job) {
+    if (!job || !job.id) return job;
+    job.updatedAt = Math.max(nowMs(), (Number(job.updatedAt) || 0) + 1);
+    dirtyFiOutboundIds[job.id] = job.updatedAt;
+    return job;
+  }
+
+  function getFiOutboundQueue(stateOverride) {
+    var s = stateOverride || getState();
+    return Array.isArray(s.fiOutboundQueue) ? s.fiOutboundQueue : [];
+  }
+
+  function claimFiOutboundJob(jobId, opts) {
+    var s = getState();
+    s.fiOutboundQueue = Array.isArray(s.fiOutboundQueue) ? s.fiOutboundQueue : [];
+    var actor = getActiveEmployee();
+    var now = nowMs();
+    var staleMs = 45 * 60000;
+    var options = opts || {};
+    var cityFilter = String(options.city || 'All').trim();
+    var searchQ = String(options.search || '').trim().toLowerCase();
+
+    var target = null;
+    if (jobId) {
+      target = s.fiOutboundQueue.find(function (j) { return j && j.id === jobId; }) || null;
+    } else {
+      target = s.fiOutboundQueue.find(function (j) {
+        if (!j || !isCaliforniaAssignedCityRow(j.streetAddress, j.assignedCity)) return false;
+        if (cityFilter && cityFilter !== 'All' && String(j.assignedCity || '').trim() !== cityFilter) return false;
+        if (searchQ) {
+          var hay = [j.jobNumber, j.homeowner, j.assignedCity, j.streetAddress, j.company, j.jobType, j.tagName].join(' ').toLowerCase();
+          if (hay.indexOf(searchQ) === -1) return false;
+        }
+        var calls = Number(j.numberOfCalls || 0);
+        if (calls > 0) return false;
+        var st = String(j.queueStatus || 'Queued');
+        if (st === 'Queued') return true;
+        if (st === 'In Progress') {
+          if (j.claimedById === actor.id) return true;
+          return (now - (Number(j.claimedAt) || 0)) > staleMs;
+        }
+        return false;
+      }) || null;
+    }
+    if (!target) return { ok: false, error: 'No queued California 0-call jobs match this filter.' };
+
+    s.fiOutboundQueue.forEach(function (j) {
+      if (j && j.id !== target.id && j.queueStatus === 'In Progress' && j.claimedById === actor.id) {
+        j.queueStatus = 'Queued';
+        j.claimedById = '';
+        j.claimedByName = '';
+        j.claimedAt = 0;
+        markFiOutboundDirty(j);
+      }
+    });
+
+    target.queueStatus = 'In Progress';
+    target.claimedById = actor.id;
+    target.claimedByName = actor.name;
+    target.claimedAt = now;
+    markFiOutboundDirty(target);
+    emitAction('claimFiOutbound', target.jobNumber + ' (' + target.assignedCity + ')');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, job: target };
+  }
+
+  function releaseFiOutboundJob(jobId) {
+    var s = getState();
+    var target = (s.fiOutboundQueue || []).find(function (j) { return j && j.id === jobId; });
+    if (!target) return false;
+    target.queueStatus = Number(target.numberOfCalls || 0) > 0 ? (target.lastDisposition || 'Completed') : 'Queued';
+    target.claimedById = '';
+    target.claimedByName = '';
+    target.claimedAt = 0;
+    markFiOutboundDirty(target);
+    emitAction('releaseFiOutbound', target.jobNumber);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return true;
+  }
+
+  function completeFiOutboundJob(jobId, payload) {
+    var s = getState();
+    var target = (s.fiOutboundQueue || []).find(function (j) { return j && j.id === jobId; });
+    if (!target) return { ok: false, error: 'Outbound job not found.' };
+    var p = payload || {};
+    var actor = getActiveEmployee();
+    var now = nowMs();
+    var disp = String(p.disposition || 'VM + Text Sent').trim() || 'VM + Text Sent';
+    var nextCalls = Math.max(1, (Number(target.numberOfCalls) || 0) + 1);
+    var noteStr = String(p.callNote || '').trim();
+    var schedDate = String(p.scheduledDate || '').trim();
+    var handlingSec = Math.max(0, Math.round(Number(p.handlingSec) || 0));
+
+    target.numberOfCalls = nextCalls;
+    target.queueStatus = disp;
+    target.lastDisposition = disp;
+    target.scheduledDate = schedDate || target.scheduledDate || '';
+    if (schedDate && disp === 'Scheduled') target.schedDate = schedDate;
+    target.callNote = noteStr;
+    target.textlineSent = Boolean(p.textlineSent);
+    target.handlingSec = handlingSec;
+    target.completedById = actor.id;
+    target.completedByName = actor.name;
+    target.completedAt = now;
+    target.claimedById = '';
+    target.claimedByName = '';
+    target.claimedAt = 0;
+    markFiOutboundDirty(target);
+
+    var logEntry = addWorkspaceLog({
+      workflowId: 'ipermit-final-inspection',
+      caseNumber: target.jobNumber,
+      municipality: target.assignedCity + (target.homeowner ? (' · ' + target.homeowner) : ''),
+      status: disp,
+      handlingSec: handlingSec,
+      notes: '[Outbound CA · Calls: ' + nextCalls + '] ' + (schedDate ? ('Date: ' + schedDate + ' · ') : '') + (p.textlineSent ? 'Textline SMS ✓ · ' : '') + (noteStr || target.company || ''),
+      agentId: actor.id,
+      agentName: actor.name
+    });
+
+    emitAction('completeFiOutbound', target.jobNumber + ' -> ' + disp + ' (Calls: ' + nextCalls + ')');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, job: target, logEntry: logEntry };
+  }
+
+  function requeueFiOutboundJob(jobId) {
+    var s = getState();
+    var target = (s.fiOutboundQueue || []).find(function (j) { return j && j.id === jobId; });
+    if (!target) return false;
+    target.queueStatus = 'Queued';
+    target.claimedById = '';
+    target.claimedByName = '';
+    target.claimedAt = 0;
+    if (Number(target.numberOfCalls || 0) === 0) {
+      target.completedAt = 0;
+      target.completedById = '';
+      target.completedByName = '';
+    }
+    markFiOutboundDirty(target);
+    emitAction('requeueFiOutbound', target.jobNumber);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return true;
+  }
+
+  function importFiOutboundRows(rawRows) {
+    var s = getState();
+    s.fiOutboundQueue = Array.isArray(s.fiOutboundQueue) ? s.fiOutboundQueue : [];
+    var existingByJob = {};
+    s.fiOutboundQueue.forEach(function (j) {
+      if (j && j.jobNumber) existingByJob[String(j.jobNumber).trim()] = j;
+    });
+    var added = 0;
+    var skippedNonZero = 0;
+    var skippedNonCa = 0;
+    var skippedNoCity = 0;
+    var skippedDup = 0;
+    var nowImp = nowMs();
+
+    (rawRows || []).forEach(function (row) {
+      if (!row || typeof row !== 'object') return;
+      var jobNumber = String(row.jobNumber || row['Job Number'] || row.jobId || '').trim();
+      if (!jobNumber) return;
+      var callsRaw = String(row.numberOfCalls !== undefined ? row.numberOfCalls : (row['Number of Calls'] !== undefined ? row['Number of Calls'] : '0')).trim();
+      if (callsRaw !== '0') {
+        skippedNonZero++;
+        return;
+      }
+      var streetAddr = String(row.streetAddress || row['Street Address'] || '').trim();
+      var assignedCity = String(row.assignedCity || row['Assigned City'] || '').trim();
+      if (!/,\s*CA(\s+\d{5}(-\d{4})?)?\b/i.test(streetAddr) || (assignedCity && NON_CA_STATE_SUFFIX_RE.test(assignedCity))) {
+        skippedNonCa++;
+        return;
+      }
+      if (!assignedCity) {
+        skippedNoCity++;
+        return;
+      }
+      if (existingByJob[jobNumber]) {
+        skippedDup++;
+        return;
+      }
+      var cleanAddr = streetAddr.replace(/,\s*,\s*/g, ', ').replace(/\s+/g, ' ').trim();
+      var item = {
+        id: 'fi-ob-' + jobNumber.replace(/[^a-zA-Z0-9_-]/g, ''),
+        jobNumber: jobNumber,
+        duplicateOf: String(row.duplicateOf || row['Duplicate Of'] || '').trim(),
+        streetAddress: cleanAddr,
+        assignedCity: assignedCity,
+        cityType: String(row.cityType || row['City Type'] || '').trim(),
+        homeowner: String(row.homeowner || row['Homowner'] || row['Homeowner'] || '').trim(),
+        company: String(row.company || row['Company Name'] || '').trim(),
+        jobType: String(row.jobType || row['Job Type'] || '').trim(),
+        requirement: String(row.requirement || row['Requirement'] || '').replace(/^,\s*/, '').trim(),
+        permitStatus: String(row.permitStatus || row['Permit Status'] || '').trim(),
+        hersStatus: String(row.hersStatus || row['HERS Status'] || '').trim(),
+        schedulingStatus: String(row.schedulingStatus || row['Scheduling Status'] || '').trim(),
+        mailingStatus: String(row.mailingStatus || row['Mailing Status'] || '').trim(),
+        inspectionStatus: String(row.inspectionStatus || row['Inspection Status'] || '').trim(),
+        tagName: String(row.tagName || row['Tag Name'] || '').trim(),
+        reminderDate: String(row.reminderDate || row['Reminder Date'] || '').trim(),
+        permitExpiredDate: String(row.permitExpiredDate || row['Permit Expired Date'] || '').trim(),
+        permitAssignee: String(row.permitAssignee || row['Permit Assignee'] || '').replace(/\s+/g, ' ').trim(),
+        inspAssignee: String(row.inspAssignee || row['Insp Assignee'] || '').replace(/\s+/g, ' ').trim(),
+        fuAssignee: String(row.fuAssignee || row['FU Assignee'] || '').replace(/\s+/g, ' ').trim(),
+        schedDate: String(row.schedDate || row['Sched Date'] || '').trim(),
+        fails: Number(row.fails !== undefined ? row.fails : (row['Fails'] || 0)) || 0,
+        result: String(row.result || row['Result'] || '').trim(),
+        lastNoteDate: String(row.lastNoteDate || row['Last Note Date'] || '').trim(),
+        lastNote: String(row.lastNote || row['Last Note'] || '').trim().slice(0, 300),
+        numberOfCalls: 0,
+        queueStatus: 'Queued',
+        scheduledDate: '',
+        callNote: '',
+        textlineSent: false,
+        claimedById: '',
+        claimedByName: '',
+        claimedAt: 0,
+        completedById: '',
+        completedByName: '',
+        completedAt: 0,
+        handlingSec: 0,
+        updatedAt: nowImp
+      };
+      existingByJob[jobNumber] = item;
+      s.fiOutboundQueue.unshift(item);
+      dirtyFiOutboundIds[item.id] = nowImp;
+      added++;
+    });
+
+    if (added > 0) {
+      s.fiOutboundSeedCleared = false;
+      emitAction('importFiOutbound', added + ' CA 0-call rows imported');
+      notifyListeners();
+      if (isCloudSyncEnabled()) pushStateToCloud();
+    }
+    return {
+      ok: true,
+      added: added,
+      skippedNonZero: skippedNonZero,
+      skippedNonCa: skippedNonCa,
+      skippedNoCity: skippedNoCity,
+      skippedDup: skippedDup,
+      total: s.fiOutboundQueue.length
+    };
+  }
+
   function slugifyChannelName(raw) {
     return String(raw || '')
       .trim()
@@ -6566,6 +6834,24 @@
         normalized.invoicingTracker.unshift(lInv);
       }
     });
+    var localObById = {};
+    (current.fiOutboundQueue || []).forEach(function (j) {
+      if (j && j.id) localObById[j.id] = j;
+    });
+    normalized.fiOutboundQueue = (normalized.fiOutboundQueue || []).map(function (rOb) {
+      var lOb = rOb && localObById[rOb.id];
+      if (!lOb) return rOb;
+      if (dirtyFiOutboundIds[lOb.id] || ((Number(lOb.updatedAt) || 0) > (Number(rOb.updatedAt) || 0))) {
+        return lOb;
+      }
+      return rOb;
+    });
+    (current.fiOutboundQueue || []).forEach(function (lOb) {
+      if (!lOb || !lOb.id) return;
+      if (dirtyFiOutboundIds[lOb.id] && !normalized.fiOutboundQueue.some(function (r) { return r && r.id === lOb.id; })) {
+        normalized.fiOutboundQueue.unshift(lOb);
+      }
+    });
     var localWsById = {};
     (current.workspaceLogs || []).forEach(function (w) {
       if (w && w.id) localWsById[w.id] = w;
@@ -6791,6 +7077,7 @@
       cloudPushNeedsRetry ||
       Object.keys(dirtyShiftIds).length > 0 ||
       Object.keys(dirtyInvoicingIds).length > 0 ||
+      Object.keys(dirtyFiOutboundIds).length > 0 ||
       Object.keys(dirtyWorkspaceLogIds).length > 0 ||
       Object.keys(dirtyCandidateIds).length > 0 ||
       Object.keys(dirtyRequisitionIds).length > 0 ||
@@ -6907,6 +7194,7 @@
     var deletedReqCopy = pendingDeletedRequisitionIds.slice();
     var dirtyStampSnapshot = Object.assign({}, dirtyShiftIds);
     var dirtyInvSnapshot = Object.assign({}, dirtyInvoicingIds);
+    var dirtyObSnapshot = Object.assign({}, dirtyFiOutboundIds);
     var dirtyWsSnapshot = Object.assign({}, dirtyWorkspaceLogIds);
     var dirtyCandSnapshot = Object.assign({}, dirtyCandidateIds);
     var dirtyReqSnapshot = Object.assign({}, dirtyRequisitionIds);
@@ -6923,6 +7211,7 @@
       dirtyShiftIds: Object.keys(dirtyStampSnapshot),
       dirtyCandidateIds: Object.keys(dirtyCandSnapshot),
       dirtyRequisitionIds: Object.keys(dirtyReqSnapshot),
+      dirtyFiOutboundIds: Object.keys(dirtyObSnapshot),
       state: currentState
     }).then(function (res) {
       Object.keys(dirtyStampSnapshot).forEach(function (sid) {
@@ -6934,6 +7223,11 @@
       Object.keys(dirtyInvSnapshot).forEach(function (iid) {
         if (dirtyInvoicingIds[iid] === dirtyInvSnapshot[iid]) {
           delete dirtyInvoicingIds[iid];
+        }
+      });
+      Object.keys(dirtyObSnapshot).forEach(function (oid) {
+        if (dirtyFiOutboundIds[oid] === dirtyObSnapshot[oid]) {
+          delete dirtyFiOutboundIds[oid];
         }
       });
       Object.keys(dirtyWsSnapshot).forEach(function (wid) {
@@ -7505,6 +7799,13 @@
     sendEodReportEmail: sendEodReportEmail,
     deleteInvoicingRecord: deleteInvoicingRecord,
     importInvoicingCsvRows: importInvoicingCsvRows,
+    isCaliforniaAssignedCityRow: isCaliforniaAssignedCityRow,
+    getFiOutboundQueue: getFiOutboundQueue,
+    claimFiOutboundJob: claimFiOutboundJob,
+    releaseFiOutboundJob: releaseFiOutboundJob,
+    completeFiOutboundJob: completeFiOutboundJob,
+    requeueFiOutboundJob: requeueFiOutboundJob,
+    importFiOutboundRows: importFiOutboundRows,
     canUserAccessChannel: canUserAccessChannel,
     getChatChannels: getChatChannels,
     createChatChannel: createChatChannel,
