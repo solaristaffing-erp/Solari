@@ -696,7 +696,7 @@
       var qaReq = Solari.Store.addRequisition({ title: 'QA Voice Spec', skillset: 'Voice', salaryOffered: 40000, includeInternetStipend: true, internetStipendAmount: 1500 });
       Solari.Store.updateRequisition(qaReq.id, { skillset: 'Non-Voice' });
       var qaCand = Solari.Store.addCandidate({ name: 'Contract Cand', email: 'cc@test.local', reqId: qaReq.id, resumeName: 'cv.pdf' });
-      var ctr = Solari.Store.saveCandidateContract(qaCand.id, { salaryOffered: 40000, signedByCandidate: 'Contract Cand', ceoSignedBy: 'JP Zapanta' });
+      var ctr = Solari.Store.saveCandidateContract(qaCand.id, { salaryOffered: 40000, signedByCandidate: 'Contract Cand', ceoSignedBy: 'Daryl Llorca' });
       Solari.Store.deleteCandidate(qaCand.id);
       Solari.Store.deleteRequisition(qaReq.id);
 
@@ -827,7 +827,7 @@
       Solari.Store.reviewCandidateExam(atsCand.id, 'Approved', '96%');
       var hrBlockedCeoSign = Solari.Store.signContractByCeo(atsCand.id, { ceoSignedBy: 'Not CEO' });
       Solari.Store.setRolePreview('CEO');
-      var ceoSignWave = Solari.Store.signContractByCeo(atsCand.id, { ceoSignedBy: 'JP Zapanta', ceoTitle: 'CEO / Founder' });
+      var ceoSignWave = Solari.Store.signContractByCeo(atsCand.id, { ceoSignedBy: 'Daryl Llorca', ceoTitle: 'Chief Executive Officer' });
       var hiredOk = Solari.Store.moveCandidateStage(atsCand.id, 'Hired');
       var hiredDraft = Solari.Store.getHiredCandidateOnboardDraft(atsCand.id);
       Solari.Store.deleteCandidate(atsCand.id);
@@ -1097,7 +1097,7 @@
       var signCandModalHtml = Solari.Views.Employees.renderCandidateDetailsModalHtml(signCand.id, Solari.Store.getState());
       var ceoRes = Solari.Store.signContractByToken(signCtr.ceoSigningToken, {
         signerRole: 'ceo',
-        ceoSignedBy: 'JP Zapanta',
+        ceoSignedBy: 'Daryl Llorca',
         ceoTitle: 'Chief Executive Officer',
         ceoSignatureData: dummySig
       });
@@ -1871,7 +1871,7 @@
       Solari.Store.reviewCandidateExam(w19Cand.id, 'Approved', '98%');
       Solari.Store.saveCandidateContract(w19Cand.id, { salaryOffered: 36000, signedByCandidate: 'Wave19 Hired User', targetStage: 'Offer' });
       Solari.Store.setRolePreview('CEO');
-      Solari.Store.signContractByCeo(w19Cand.id, { ceoSignedBy: 'JP Zapanta', ceoTitle: 'CEO' });
+      Solari.Store.signContractByCeo(w19Cand.id, { ceoSignedBy: 'Daryl Llorca', ceoTitle: 'Chief Executive Officer' });
       var w19UpdatedCand = (Solari.Store.getState().candidates || []).find(function (c) { return c.id === w19Cand.id; });
       var w19LinkedEmp = w19UpdatedCand && w19UpdatedCand.linkedEmployeeId
         ? (Solari.Store.getState().employees || []).find(function (e) { return e.id === w19UpdatedCand.linkedEmployeeId; })
@@ -2981,6 +2981,123 @@
       check('Wave 32 QA (Compact Requisitions Modal, Candidate Requisition Alignment & Training Auto-Archive, RecruitCaster Auto-Close/Archive + Admin-Only Edit) passes',
         Boolean(compactReqOk32 && trainingArchiveOk32 && recruitArchiveOk32),
         'compactReq=' + compactReqOk32 + ',trainArch=' + trainingArchiveOk32 + ',rcArch=' + recruitArchiveOk32);
+
+      // Wave 33 QA: Automatic Requisition <-> Hired Applicant <-> RecruitCaster Sync + Official CEO (Daryl Llorca)
+      Solari.Store.setRolePreview('Admin');
+      var req33A = Solari.Store.addRequisition({
+        title: 'Wave33 Permit Filing Specialist',
+        client: 'iPermit',
+        assignedWorkflow: 'Permit Application',
+        status: 'Open',
+        openings: 3
+      });
+      var req33B = Solari.Store.addRequisition({
+        title: 'Wave33 Mailing Coordinator',
+        client: 'iPermit',
+        assignedWorkflow: 'Mailing',
+        status: 'Open',
+        openings: 1
+      });
+      // Candidate added without reqId but matching (iPermit, Permit Application) -> should auto-link to req33A on sync
+      var cand33Unlinked = Solari.Store.addCandidate({
+        name: 'Wave33 Unlinked Hire',
+        email: 'w33.unlinked@solaristaffing.net',
+        reqId: '',
+        client: 'iPermit',
+        workflow: 'Permit Application',
+        stage: 'Hired'
+      });
+      Solari.Store.syncRequisitionOpenings(null);
+      var req33AAfterUnlinked = (Solari.Store.getState().requisitions || []).find(function (r) { return r && r.id === req33A.id; });
+      var ann33A = req33AAfterUnlinked && req33AAfterUnlinked.announcementId
+        ? (Solari.Store.getState().announcements || []).find(function (a) { return a && a.id === req33AAfterUnlinked.announcementId; })
+        : null;
+      var cand33LinkedReqIdSnap = cand33Unlinked ? cand33Unlinked.reqId : '';
+      var req33AHiredSnap = req33AAfterUnlinked ? req33AAfterUnlinked.hiredCount : -1;
+      var req33ARemSnap = req33AAfterUnlinked ? req33AAfterUnlinked.remainingOpenings : -1;
+      var ann33AHiredSnap = (ann33A && ann33A.jobMeta) ? ann33A.jobMeta.hiredCount : -1;
+      var ann33ARemSnap = (ann33A && ann33A.jobMeta) ? ann33A.jobMeta.remainingOpenings : -1;
+      var ann33ABodySnap = ann33A ? String(ann33A.body || '') : '';
+      Solari.Views.Home.setAnnouncementBoard('RecruitCaster');
+      Solari.Views.Home.setShowArchivedAnnouncements(false);
+      Solari.UI.setView('home');
+      Solari.UI.renderAll();
+      var homeHtml33 = document.getElementById('main-content').innerHTML;
+
+      // Reassign cand33Unlinked to req33B (1 opening) -> req33A returns to 0 hired, req33B becomes Closed (1 hired) & ann33B archives!
+      if (cand33Unlinked && req33B) {
+        Solari.Store.updateCandidateDetails(cand33Unlinked.id, { reqId: req33B.id });
+      }
+      var req33AAfterMove = (Solari.Store.getState().requisitions || []).find(function (r) { return r && r.id === req33A.id; });
+      var req33BAfterMove = (Solari.Store.getState().requisitions || []).find(function (r) { return r && r.id === req33B.id; });
+      var ann33BAfterMove = req33BAfterMove && req33BAfterMove.announcementId
+        ? (Solari.Store.getState().announcements || []).find(function (a) { return a && a.id === req33BAfterMove.announcementId; })
+        : null;
+      var syncOk33 = Boolean(
+        cand33LinkedReqIdSnap === req33A.id &&
+        req33AHiredSnap === 1 && req33ARemSnap === 2 &&
+        ann33AHiredSnap === 1 && ann33ARemSnap === 2 &&
+        ann33ABodySnap.indexOf('2 remaining of 3 seat(s) (1 hired)') !== -1 &&
+        homeHtml33.indexOf('2/3 open · 1 hired') !== -1 &&
+        req33AAfterMove && req33AAfterMove.hiredCount === 0 && req33AAfterMove.remainingOpenings === 3 &&
+        req33BAfterMove && req33BAfterMove.hiredCount === 1 && req33BAfterMove.remainingOpenings === 0 && req33BAfterMove.status === 'Closed' &&
+        ann33BAfterMove && ann33BAfterMove.archived === true && ann33BAfterMove.recruitmentStatus === 'Closed'
+      );
+
+      // Official CEO checks: Daryl Llorca is sole CEO; JP Zapanta is Executive; contracts default to Daryl Llorca
+      var ceoEmp33 = Solari.Store.getCeoEmployee ? Solari.Store.getCeoEmployee() : null;
+      var candCtr33 = req33A ? Solari.Store.addCandidate({ name: 'Wave33 Ctr Cand', email: 'w33.ctr@solaristaffing.net', reqId: req33A.id, stage: 'Offer' }) : null;
+      var savedCtr33 = candCtr33 ? Solari.Store.saveCandidateContract(candCtr33.id, { salaryOffered: 32000, signedByCandidate: 'Wave33 Ctr Cand' }) : null;
+      // Verify legacy contract & legacy emp-admin CEO rewrite on normalize/replaceState
+      if (savedCtr33) {
+        savedCtr33.companyRep = 'JP Zapanta';
+        savedCtr33.companyRepTitle = 'CEO';
+      }
+      var curSnap33 = JSON.parse(JSON.stringify(Solari.Store.getState()));
+      var jpInSnap33 = (curSnap33.employees || []).find(function (e) { return e && (e.id === 'emp-admin' || String(e.email || '').toLowerCase() === 'jp@solaristaffing.com'); });
+      if (!jpInSnap33) {
+        jpInSnap33 = { id: 'emp-admin', employeeId: 'EMP-2026-0001', name: 'JP Zapanta', email: 'jp@solaristaffing.com', role: 'CEO', roles: ['CEO', 'Executive', 'Admin'], status: 'Active' };
+        curSnap33.employees.unshift(jpInSnap33);
+      } else {
+        jpInSnap33.role = 'CEO';
+        jpInSnap33.roles = ['CEO', 'Executive', 'Admin'];
+      }
+      Solari.Store.replaceState(curSnap33);
+      var emps33 = Solari.Store.getState().employees || [];
+      var jp33 = emps33.find(function (e) { return e && (e.id === 'emp-admin' || String(e.email || '').toLowerCase() === 'jp@solaristaffing.com'); });
+      var daryl33 = emps33.find(function (e) { return e && String(e.email || '').toLowerCase() === 'daryl@solaristaffing.com'; });
+      var candCtrAfterReload33 = candCtr33 ? (Solari.Store.getState().candidates || []).find(function (c) { return c.id === candCtr33.id; }) : null;
+      Solari.Store.setRolePreview('CEO');
+      var ceoSignRes33 = candCtr33 ? Solari.Store.signContractByCeo(candCtr33.id, {}) : null;
+      Solari.Store.setRolePreview('Admin');
+      var ceoOk33 = Boolean(
+        ceoEmp33 && ceoEmp33.name === 'Daryl Llorca' &&
+        daryl33 && daryl33.role === 'CEO' && Array.isArray(daryl33.roles) && daryl33.roles.indexOf('CEO') !== -1 &&
+        jp33 && jp33.role === 'Executive' && (!Array.isArray(jp33.roles) || jp33.roles.indexOf('CEO') === -1) &&
+        savedCtr33 && candCtrAfterReload33 && candCtrAfterReload33.contract &&
+        candCtrAfterReload33.contract.companyRep === 'Daryl Llorca' &&
+        candCtrAfterReload33.contract.companyRepTitle === 'Chief Executive Officer' &&
+        ceoSignRes33 && ceoSignRes33.ok && ceoSignRes33.contract && ceoSignRes33.contract.ceoSignedBy === 'Daryl Llorca'
+      );
+
+      if (candCtr33) Solari.Store.deleteCandidate(candCtr33.id);
+      if (cand33Unlinked) Solari.Store.deleteCandidate(cand33Unlinked.id);
+      if (ann33A) Solari.Store.deleteAnnouncement(ann33A.id);
+      if (ann33BAfterMove) Solari.Store.deleteAnnouncement(ann33BAfterMove.id);
+      if (req33A) Solari.Store.deleteRequisition(req33A.id);
+      if (req33B) Solari.Store.deleteRequisition(req33B.id);
+      Solari.Views.Home.setAnnouncementBoard('All');
+      Solari.Views.Home.setShowArchivedAnnouncements(false);
+      Solari.Store.setRolePreview(null);
+
+      var ceoDiag33 = 'emp=' + (ceoEmp33 && ceoEmp33.name) +
+        ',dar=' + (daryl33 ? (daryl33.role + ':' + (daryl33.roles || []).join('/')) : 'none') +
+        ',jp=' + (jp33 ? (jp33.role + ':' + (jp33.roles || []).join('/')) : 'none') +
+        ',rep=' + (candCtrAfterReload33 && candCtrAfterReload33.contract && candCtrAfterReload33.contract.companyRep) +
+        ',sign=' + (ceoSignRes33 ? (ceoSignRes33.ok ? (ceoSignRes33.contract && ceoSignRes33.contract.ceoSignedBy) : ceoSignRes33.error) : 'null');
+      check('Wave 33 QA (Requisition <-> Hired <-> RecruitCaster Auto-Sync & Official CEO Daryl Llorca Across Profile/Contracts) passes',
+        Boolean(syncOk33 && ceoOk33),
+        'sync=' + syncOk33 + ',ceo=' + ceoOk33 + ' [' + ceoDiag33 + ']');
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

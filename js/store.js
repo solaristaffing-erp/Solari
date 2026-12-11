@@ -304,6 +304,7 @@
     }
     syncRequisitionOpenings(null, parsed);
     syncCandidateTrainingArchives(parsed);
+    normalizeAllContractsCeo(parsed);
     if (Array.isArray(parsed.announcements)) {
       parsed.announcements.forEach(function (an) {
         if (an && an.category === 'Message from the CEO') {
@@ -506,8 +507,17 @@
     });
     (parsed.employees || []).forEach(function (emp, idx) {
       if (!Array.isArray(emp.roles) || !emp.roles.length) emp.roles = ['Agent'];
-      if ((emp.id === 'emp-admin' || idx === 0 && emp.employeeId === 'EMP-2026-0001') && emp.roles.indexOf('CEO') === -1 && emp.roles.indexOf('Admin') !== -1) {
-        emp.roles.unshift('CEO');
+      var empMailNorm = String(emp.email || '').trim().toLowerCase();
+      var empNameNorm = String(emp.name || '').trim().toLowerCase();
+      if (empMailNorm === 'daryl@solaristaffing.com' || emp.id === 'emp-daryl' || empNameNorm === 'daryl llorca') {
+        emp.role = 'CEO';
+        if (emp.roles.indexOf('CEO') === -1) emp.roles.unshift('CEO');
+        if (emp.roles.indexOf('Admin') === -1) emp.roles.push('Admin');
+      } else if (emp.id === 'emp-admin' || empMailNorm === 'jp@solaristaffing.com') {
+        emp.roles = emp.roles.filter(function (r) { return r !== 'CEO'; });
+        if (emp.roles.indexOf('Executive') === -1) emp.roles.unshift('Executive');
+        if (emp.roles.indexOf('Admin') === -1) emp.roles.push('Admin');
+        if (emp.role === 'CEO' || emp.role === 'Chief Executive Officer') emp.role = 'Executive';
       }
       if (!emp.status) emp.status = 'Active';
       if (!emp.createdAt) emp.createdAt = nowMs();
@@ -634,7 +644,9 @@
   }
 
   function replaceState(nextState) {
-    state = nextState;
+    state = (nextState && Array.isArray(nextState.employees) && nextState.employees.length)
+      ? normalizeState(nextState)
+      : nextState;
     clearPendingCloudDeltas();
     emitAction('replaceState', 'Replaced full workspace state');
     notifyListeners();
@@ -1089,6 +1101,59 @@
     emitAction('stopImpersonate', getActiveEmployee().name);
     notifyListeners();
     return true;
+  }
+
+  function getCeoEmployee(stateOverride) {
+    var s = stateOverride || (typeof state !== 'undefined' && state ? state : getState());
+    var emps = (s && Array.isArray(s.employees)) ? s.employees : [];
+    var daryl = emps.find(function (e) {
+      if (!e) return false;
+      var mail = String(e.email || '').trim().toLowerCase();
+      var nm = String(e.name || '').trim().toLowerCase();
+      return mail === 'daryl@solaristaffing.com' || e.id === 'emp-daryl' || nm === 'daryl llorca';
+    });
+    if (daryl) return daryl;
+    var byRole = emps.find(function (e) {
+      return e && (String(e.role || '').trim() === 'CEO' || (Array.isArray(e.roles) && e.roles.indexOf('CEO') !== -1)) &&
+        e.id !== 'emp-admin' && String(e.email || '').trim().toLowerCase() !== 'jp@solaristaffing.com';
+    });
+    return byRole || { id: 'emp-daryl', name: 'Daryl Llorca', email: 'daryl@solaristaffing.com', role: 'CEO', roles: ['CEO', 'Admin'], title: 'Chief Executive Officer' };
+  }
+
+  function getCeoName(stateOverride) {
+    var ceo = getCeoEmployee(stateOverride);
+    return (ceo && ceo.name) ? String(ceo.name).trim() : 'Daryl Llorca';
+  }
+
+  function normalizeContractCeoFields(ctr, ceoName) {
+    if (!ctr || typeof ctr !== 'object') return;
+    var officialCeo = String(ceoName || 'Daryl Llorca').trim() || 'Daryl Llorca';
+    var rep = String(ctr.companyRep || '').trim();
+    var repTitle = String(ctr.companyRepTitle || '').trim();
+    if (!rep || rep === 'JP Zapanta' || (repTitle.toLowerCase().indexOf('ceo') !== -1 && rep !== officialCeo)) {
+      ctr.companyRep = officialCeo;
+      ctr.companyRepTitle = 'Chief Executive Officer';
+    } else if (!repTitle || repTitle === 'CEO' || repTitle === 'CEO / Authorized Signatory') {
+      ctr.companyRepTitle = 'Chief Executive Officer';
+    }
+    if (String(ctr.ceoSignedBy || '').trim() === 'JP Zapanta') {
+      ctr.ceoSignedBy = officialCeo;
+    }
+    if (!ctr.ceoTitle || ctr.ceoTitle === 'CEO' || ctr.ceoTitle === 'CEO / Founder') {
+      ctr.ceoTitle = 'Chief Executive Officer';
+    }
+  }
+
+  function normalizeAllContractsCeo(stateOverride) {
+    var s = stateOverride || getState();
+    if (!s) return;
+    var ceoName = getCeoName(s);
+    (s.candidates || []).forEach(function (c) {
+      if (c && c.contract) normalizeContractCeoFields(c.contract, ceoName);
+    });
+    (s.contracts || []).forEach(function (ctr) {
+      normalizeContractCeoFields(ctr, ceoName);
+    });
   }
 
   function isAdminOrCeo() {
@@ -3115,11 +3180,12 @@
       c.interviewStatus = 'Moved to ' + stage;
     }
 
-    syncRequisitionOpenings(c.reqId);
+    syncRequisitionOpenings(null);
     syncCandidateTrainingArchives(s);
     emitAction('atsMove', c.name + ' -> ' + stage);
     markCandidateDirty(c);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return {
       ok: true,
       candidate: c,
@@ -3356,7 +3422,7 @@
       }
     }
     c.updatedAt = nowMs();
-    syncRequisitionOpenings(c.reqId, s);
+    syncRequisitionOpenings(null);
     syncCandidateTrainingArchives(s);
     markCandidateDirty(c);
     emitAction('updateCandidateDetails', c.name);
@@ -3494,8 +3560,8 @@
       includeInternetStipend: payload.includeInternetStipend !== undefined ? !!payload.includeInternetStipend : true,
       internetStipendAmount: payload.includeInternetStipend === false ? 0 : (Number(payload.internetStipendAmount) || 2000),
       startDate: payload.startDate || Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
-      companyRep: (payload.companyRep || getActiveEmployee().name).trim(),
-      companyRepTitle: (payload.companyRepTitle || getPrimaryEffectiveRole() || 'Authorized Representative').trim(),
+      companyRep: ((payload.companyRep && String(payload.companyRep).trim() !== 'JP Zapanta') ? String(payload.companyRep).trim() : getCeoName(s)),
+      companyRepTitle: ((payload.companyRepTitle && String(payload.companyRepTitle).trim() !== 'CEO' && String(payload.companyRepTitle).trim() !== 'CEO / Authorized Signatory') ? String(payload.companyRepTitle).trim() : 'Chief Executive Officer'),
       requireCeoSignature: payload.requireCeoSignature !== undefined ? !!payload.requireCeoSignature : (prevCtr.requireCeoSignature !== undefined ? !!prevCtr.requireCeoSignature : true),
       ceoSignedBy: (payload.ceoSignedBy !== undefined ? String(payload.ceoSignedBy || '') : String(prevCtr.ceoSignedBy || '')).trim(),
       ceoSignatureData: payload.ceoSignatureData || prevCtr.ceoSignatureData || '',
@@ -3642,7 +3708,7 @@
     var cand = (s.candidates || []).find(function (c) { return c.id === candId; });
     if (!cand || !cand.contract) return { ok: false, error: 'Candidate contract not found.' };
     var actor = getActiveEmployee();
-    var ceoName = String((payload && payload.ceoSignedBy) || (actor && actor.name) || 'Daryl Llorca').trim();
+    var ceoName = String((payload && payload.ceoSignedBy) || getCeoName(s) || 'Daryl Llorca').trim();
     var ceoTitle = String((payload && payload.ceoTitle) || 'Chief Executive Officer').trim();
     cand.contract.ceoSignedBy = ceoName;
     cand.contract.ceoTitle = ceoTitle;
@@ -3997,10 +4063,16 @@
     var wfText = r.assignedWorkflow ? (' · Workflow: ' + r.assignedWorkflow) : '';
     var jdName = r.jobDescriptionName || r.resumeAttachmentName || '';
     var jdSummary = r.jobDescriptionSummary || '';
+    var totalOpen = Math.max(1, Number(r.openings || 1));
+    var hiredCnt = Math.max(0, Number(r.hiredCount || 0));
+    var remOpen = r.remainingOpenings !== undefined ? Math.max(0, Number(r.remainingOpenings)) : Math.max(0, totalOpen - hiredCnt);
+    var openingsLine = hiredCnt > 0
+      ? ('• Openings: ' + remOpen + ' remaining of ' + totalOpen + ' seat(s) (' + hiredCnt + ' hired) | Skillset: ' + (r.skillset || 'Non-Voice') + ' | Location: ' + (r.location || 'Iloilo, PH'))
+      : ('• Openings: ' + totalOpen + ' seat(s) | Skillset: ' + (r.skillset || 'Non-Voice') + ' | Location: ' + (r.location || 'Iloilo, PH'));
     var bodyLines = [
       '@all New Job Opening Alert! Solari Staffing is now accepting candidates & referrals for ' + r.title + '.',
       '• Client: ' + r.client + (r.assignedWorkflow ? (' | Workflow: ' + r.assignedWorkflow) : ''),
-      '• Openings: ' + Math.max(1, Number(r.openings || 1)) + ' seat(s) | Skillset: ' + (r.skillset || 'Non-Voice') + ' | Location: ' + (r.location || 'Iloilo, PH'),
+      openingsLine,
       '• Compensation: ' + compStr + ' | Hiring Manager: ' + (r.hiringManager || 'Solari Recruitment')
     ];
     if (jdName) bodyLines.push('• Job Description Attached: ' + jdName);
@@ -4019,9 +4091,9 @@
         workflow: r.assignedWorkflow || '',
         department: r.department || 'Delivery',
         location: r.location || 'Iloilo, PH',
-        openings: Math.max(1, Number(r.openings || 1)),
-        hiredCount: Number(r.hiredCount || 0),
-        remainingOpenings: r.remainingOpenings !== undefined ? Number(r.remainingOpenings) : Math.max(1, Number(r.openings || 1)),
+        openings: totalOpen,
+        hiredCount: hiredCnt,
+        remainingOpenings: remOpen,
         status: normalizeRequisitionStatus(r.status || 'Open'),
         skillset: r.skillset || 'Non-Voice',
         salaryOffered: Number(r.salaryOffered) || 32000,
@@ -4038,7 +4110,7 @@
     if (!s || !r) return null;
     s.announcements = Array.isArray(s.announcements) ? s.announcements : [];
     var existingAnn = s.announcements.find(function (a) {
-      return a && (a.requisitionId === r.id || (a.id && r.announcementId && a.id === r.announcementId));
+      return a && (a.requisitionId === r.id || (a.id && r.announcementId && a.id === r.announcementId) || (a.jobMeta && a.jobMeta.reqId === r.id));
     }) || null;
     var data = buildRequisitionAnnouncementData(r, s);
     var normReqSt = normalizeRequisitionStatus(r.status || 'Open');
@@ -4086,15 +4158,48 @@
   }
 
   function syncRequisitionOpenings(reqId, stateOverride) {
+    var isMutationSync = !stateOverride;
     var s = stateOverride || getState();
     var reqs = Array.isArray(s.requisitions) ? s.requisitions : [];
     var cands = Array.isArray(s.candidates) ? s.candidates : [];
     var anns = Array.isArray(s.announcements) ? s.announcements : [];
+    var reqIdSet = {};
+    reqs.forEach(function (r) { if (r && r.id) reqIdSet[r.id] = true; });
+    // Auto-link candidates whose reqId is missing or orphaned when client + workflow clearly match a requisition
+    cands.forEach(function (c) {
+      if (!c) return;
+      if (c.reqId && reqIdSet[c.reqId]) return;
+      var cCl = String(c.client || (c.contract && c.contract.client) || '').trim().toLowerCase();
+      var cWf = String(c.workflow || (c.contract && c.contract.workflowName) || '').trim().toLowerCase();
+      if (!cWf || cWf === 'general' || cCl === 'general pool') return;
+      var matched = reqs.filter(function (r) {
+        if (!r || normalizeRequisitionStatus(r.status) === 'Canceled') return false;
+        var rCl = String(r.client || '').trim().toLowerCase();
+        var rWf = String(r.assignedWorkflow || r.title || '').trim().toLowerCase();
+        var rTitle = String(r.title || '').trim().toLowerCase();
+        var clOk = !cCl || rCl === cCl;
+        var wfOk = rWf === cWf || rTitle === cWf;
+        return clOk && wfOk;
+      }).sort(function (a, b) {
+        var ao = normalizeRequisitionStatus(a.status) === 'Open' ? 0 : 1;
+        var bo = normalizeRequisitionStatus(b.status) === 'Open' ? 0 : 1;
+        return ao - bo;
+      })[0];
+      if (matched) {
+        c.reqId = matched.id;
+        c.client = String(matched.client || c.client || '').trim();
+        if (matched.assignedWorkflow) c.workflow = String(matched.assignedWorkflow).trim();
+        if (isMutationSync) markCandidateDirty(c);
+      }
+    });
     reqs.forEach(function (r) {
       if (!r || (reqId && r.id !== reqId)) return;
       if (!r.jobDescriptionName && r.resumeAttachmentName) r.jobDescriptionName = r.resumeAttachmentName;
       if (!r.jobDescriptionData && r.resumeAttachmentData) r.jobDescriptionData = r.resumeAttachmentData;
-      r.status = normalizeRequisitionStatus(r.status);
+      var prevSt = normalizeRequisitionStatus(r.status);
+      var prevHired = Number(r.hiredCount || 0);
+      var prevRem = r.remainingOpenings !== undefined ? Number(r.remainingOpenings) : null;
+      r.status = prevSt;
       var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && c.stage === 'Hired'; }).length;
       var totalOpenings = Math.max(1, Number(r.openings || 1));
       var remainingOpenings = Math.max(0, totalOpenings - hiredCount);
@@ -4109,10 +4214,26 @@
           delete r.autoClosedAt;
         }
       }
+      var reqChanged = prevSt !== r.status || prevHired !== hiredCount || prevRem !== remainingOpenings;
+      if (reqChanged && isMutationSync) {
+        r.updatedAt = nowMs();
+        markRequisitionDirty(r);
+      }
       var linkedAnn = anns.find(function (a) {
-        return a && (a.requisitionId === r.id || (a.id && r.announcementId && a.id === r.announcementId));
+        if (!a) return false;
+        if (a.requisitionId === r.id || (a.id && r.announcementId && a.id === r.announcementId) || (a.jobMeta && a.jobMeta.reqId === r.id)) return true;
+        if ((a.category === 'RecruitCaster' || a.type === 'job-opening') && a.jobMeta && !a.requisitionId) {
+          return String(a.jobMeta.client || '').trim().toLowerCase() === String(r.client || '').trim().toLowerCase() &&
+            String(a.jobMeta.workflow || a.jobMeta.title || '').trim().toLowerCase() === String(r.assignedWorkflow || r.title || '').trim().toLowerCase();
+        }
+        return false;
       }) || null;
       if (linkedAnn) {
+        linkedAnn.requisitionId = r.id;
+        r.announcementId = linkedAnn.id;
+        var prevAnnHired = Number((linkedAnn.jobMeta && linkedAnn.jobMeta.hiredCount) || 0);
+        var prevAnnRem = linkedAnn.jobMeta && linkedAnn.jobMeta.remainingOpenings !== undefined ? Number(linkedAnn.jobMeta.remainingOpenings) : null;
+        var prevAnnStatus = linkedAnn.recruitmentStatus || (linkedAnn.jobMeta && linkedAnn.jobMeta.status) || '';
         linkedAnn.recruitmentStatus = r.status;
         linkedAnn.jobMeta = Object.assign({}, linkedAnn.jobMeta || {}, {
           reqId: r.id,
@@ -4124,6 +4245,16 @@
           remainingOpenings: remainingOpenings,
           status: r.status
         });
+        var syncedAnnData = buildRequisitionAnnouncementData(r, s);
+        if (typeof linkedAnn.body === 'string' && /•\s*Openings:/i.test(linkedAnn.body)) {
+          var nextOpenBullet = hiredCount > 0
+            ? ('• Openings: ' + remainingOpenings + ' remaining of ' + totalOpenings + ' seat(s) (' + hiredCount + ' hired) ')
+            : ('• Openings: ' + totalOpenings + ' seat(s) ');
+          var replacedBody = linkedAnn.body.replace(/•\s*Openings:[^\n|]*/i, nextOpenBullet);
+          if (replacedBody !== linkedAnn.body) linkedAnn.body = replacedBody;
+        } else if (!linkedAnn.body) {
+          linkedAnn.body = syncedAnnData.body;
+        }
         if (r.status === 'Closed' || r.status === 'Canceled') {
           if (!linkedAnn.manuallyUnarchived) {
             linkedAnn.archived = true;
@@ -4133,6 +4264,9 @@
         } else if (linkedAnn.archived && !linkedAnn.manuallyArchived) {
           linkedAnn.archived = false;
           delete linkedAnn.archivedAt;
+        }
+        if (prevAnnHired !== hiredCount || prevAnnRem !== remainingOpenings || prevAnnStatus !== r.status) {
+          linkedAnn.updatedAt = nowMs();
         }
       }
     });
@@ -6088,12 +6222,13 @@
       matched.name = profile.name || matched.name;
       matched.initials = (matched.name || 'CE').split(/\s+/).map(function (p) { return p[0]; }).join('').slice(0, 2).toUpperCase();
       if (cleanEmail) matched.email = cleanEmail;
+      var isDarylCeo = cleanEmail === 'daryl@solaristaffing.com';
       if (metaRole) {
-        matched.roles = metaRole === 'Admin' ? ['CEO', 'Admin'] : [metaRole];
+        matched.roles = isDarylCeo ? ['CEO', 'Admin'] : [metaRole === 'CEO' ? 'Executive' : metaRole];
       } else {
-        matched.roles = ['CEO', 'Admin'];
+        matched.roles = isDarylCeo ? ['CEO', 'Admin'] : ['Executive', 'Admin'];
       }
-      if (matched.roles.indexOf('CEO') !== -1) matched.role = 'Chief Executive Officer';
+      matched.role = (matched.roles.indexOf('CEO') !== -1 && isDarylCeo) ? 'CEO' : 'Executive';
     }
 
     if (matched) {
@@ -6509,6 +6644,9 @@
         normalized.requisitions.unshift(lR);
       }
     });
+    syncRequisitionOpenings(null, normalized);
+    syncCandidateTrainingArchives(normalized);
+    normalizeAllContractsCeo(normalized);
     var sig = buildRemoteSignature(normalized);
 
     if (!opts.forceRender && sig === lastRemoteSignature) {
@@ -7231,6 +7369,7 @@
     getAssignedWorkflowsForEmployee: getAssignedWorkflowsForEmployee,
     addCustomWorkflow: addCustomWorkflow,
     getActiveEmployee: getActiveEmployee,
+    getCeoEmployee: getCeoEmployee,
     getAuthenticatedEmployee: getAuthenticatedEmployee,
     isImpersonating: isImpersonating,
     stopImpersonating: stopImpersonating,

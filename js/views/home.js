@@ -481,20 +481,32 @@
       var jm = ann && ann.jobMeta ? ann.jobMeta : {};
       var reqIdRef = (ann && ann.requisitionId) || jm.reqId || '';
       var reqList = (stRef && Array.isArray(stRef.requisitions)) ? stRef.requisitions : [];
+      var candList = (stRef && Array.isArray(stRef.candidates)) ? stRef.candidates : [];
       var reqObj = reqIdRef ? reqList.find(function (r) { return r && r.id === reqIdRef; }) : null;
+      if (!reqObj && (jm.client || jm.workflow || jm.title)) {
+        reqObj = reqList.find(function (r) {
+          return r && String(r.client || '').trim().toLowerCase() === String(jm.client || '').trim().toLowerCase() &&
+            String(r.assignedWorkflow || r.title || '').trim().toLowerCase() === String(jm.workflow || jm.title || '').trim().toLowerCase();
+        }) || null;
+        if (reqObj && !reqIdRef) reqIdRef = reqObj.id;
+      }
       var cTitle = (reqObj && reqObj.title) || jm.title || (ann && ann.title) || 'Open Position';
       var cClient = (reqObj && reqObj.client) || jm.client || 'Solari Staffing';
       var cWf = (reqObj && reqObj.assignedWorkflow) || jm.workflow || '';
       var cLoc = (reqObj && reqObj.location) || jm.location || 'Iloilo, PH';
       var cSkill = (reqObj && reqObj.skillset) || jm.skillset || 'Non-Voice';
-      var cOpen = Number((reqObj && reqObj.openings) || jm.openings || 1);
-      var cRem = reqObj && reqObj.remainingOpenings !== undefined ? Number(reqObj.remainingOpenings) : cOpen;
+      var cOpen = Math.max(1, Number((reqObj && reqObj.openings) || jm.openings || 1));
+      var cHired = reqObj
+        ? candList.filter(function (c) { return c && c.reqId === reqObj.id && c.stage === 'Hired'; }).length
+        : Number(jm.hiredCount || 0);
+      var cRem = Math.max(0, cOpen - cHired);
       var cSalary = Number((reqObj && reqObj.salaryOffered) || jm.salaryOffered || 32000);
       var cStipend = (reqObj ? reqObj.includeInternetStipend : jm.includeInternetStipend) ? Number((reqObj && reqObj.internetStipendAmount) || jm.internetStipendAmount || 1500) : 0;
       var cJdName = (reqObj && (reqObj.jobDescriptionName || reqObj.resumeAttachmentName)) || jm.jobDescriptionName || '';
       var cJdData = (reqObj && (reqObj.jobDescriptionData || reqObj.resumeAttachmentData)) || '';
       var cMgr = (reqObj && reqObj.hiringManager) || jm.hiringManager || 'Solari Recruitment';
       var rawSt = String((reqObj && reqObj.status) || (ann && ann.recruitmentStatus) || jm.status || 'Open');
+      if (rawSt !== 'Canceled' && cRem === 0) rawSt = 'Closed';
       var cStatus = rawSt === 'Filled' ? 'Closed' : rawSt;
       var cStCls = cStatus === 'Open' ? 'status-in' : (cStatus === 'On Hold' ? 'status-break' : (cStatus === 'Canceled' ? 'status-late' : 'status-out'));
       var hostOri = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
@@ -533,7 +545,7 @@
             '<span class="rc-job-chip is-client">🏢 ' + esc(cClient) + '</span>' +
             (cWf ? '<span class="rc-job-chip is-workflow">⚙️ ' + esc(cWf) + '</span>' : '') +
             '<span class="rc-job-chip">🎯 ' + esc(cSkill) + '</span>' +
-            '<span class="rc-job-chip tabular">🪑 ' + cRem + '/' + cOpen + ' open</span>' +
+            '<span class="rc-job-chip tabular">' + (cRem === 0 ? ('✓ ' + cHired + '/' + cOpen + ' hired · Filled') : ('🪑 ' + cRem + '/' + cOpen + ' open' + (cHired > 0 ? (' · ' + cHired + ' hired') : ''))) + '</span>' +
             '<span class="rc-job-chip">📍 ' + esc(cLoc) + '</span>' +
             '<span class="rc-job-chip tabular">💼 ' + esc(compTxt) + '</span>' +
             (cJdName
