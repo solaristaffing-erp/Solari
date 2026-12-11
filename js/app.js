@@ -2086,13 +2086,13 @@
           (ctr.ceoSignatureData
             ? '<div style="margin:8px 0 4px;"><img src="' + esc(ctr.ceoSignatureData) + '" alt="CEO E-Signature" style="max-height:46px; max-width:220px; display:block;" /></div>'
             : '<div class="sig-line">' + esc(ctr.ceoSignedBy || (ctr.requireCeoSignature !== false ? '__________________________' : (ctr.companyRep || ''))) + '</div>') +
-          '<div><strong>' + esc(ctr.ceoSignedBy || ctr.companyRep || 'JP Zapanta') + '</strong></div>' +
+          '<div><strong>' + esc(ctr.ceoSignedBy || (ctr.companyRep && ctr.companyRep !== 'JP Zapanta' ? ctr.companyRep : 'Daryl Llorca')) + '</strong></div>' +
           '<div style="font-size:9.5pt;color:#475569;">' +
             (ctr.ceoSignedBy
-              ? ('Electronically Counter-Signed: ' + esc(ctr.ceoSignedBy) + ' (' + esc(ctr.ceoTitle || ctr.companyRepTitle || 'CEO / Founder') + ')')
+              ? ('Electronically Counter-Signed: ' + esc(ctr.ceoSignedBy) + ' (' + esc(ctr.ceoTitle && ctr.ceoTitle !== 'CEO' && ctr.ceoTitle !== 'CEO / Founder' ? ctr.ceoTitle : 'Chief Executive Officer') + ')')
               : (ctr.requireCeoSignature !== false
-                  ? 'Pending CEO Counter-Signature'
-                  : esc(ctr.companyRepTitle || 'Authorized Representative'))) +
+                  ? 'Pending CEO Counter-Signature (Daryl Llorca · Chief Executive Officer)'
+                  : esc(ctr.companyRepTitle && ctr.companyRepTitle !== 'CEO' ? ctr.companyRepTitle : 'Chief Executive Officer'))) +
           '</div>' +
         '</div>' +
         '<div class="sig-box">' +
@@ -2263,9 +2263,11 @@
     var scopeText = existing.engagementScope || getDefaultScopeForWorkflow(workflowName, skillset, clientName);
     var candAddress = existing.contractorAddress || cand.address || 'The Philippines';
     var candEmail = existing.candidateEmail || cand.email || '';
-    var activeEmp = Solari.Store.getActiveEmployee();
-    var repName = existing.companyRep || activeEmp.name;
-    var repTitle = existing.companyRepTitle || Solari.Store.getPrimaryEffectiveRole() || 'Authorized Signatory';
+    var ceoEmp = (Solari.Store.getCeoEmployee && Solari.Store.getCeoEmployee()) || { name: 'Daryl Llorca' };
+    var repName = (existing.companyRep && existing.companyRep !== 'JP Zapanta') ? existing.companyRep : (ceoEmp.name || 'Daryl Llorca');
+    var repTitle = (existing.companyRepTitle && existing.companyRepTitle !== 'CEO' && existing.companyRepTitle !== 'CEO / Authorized Signatory')
+      ? existing.companyRepTitle
+      : 'Chief Executive Officer';
 
     var allWfs = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : (Solari.Data.PROJECTS || []);
     var wfPresetOpts = '<option value="Custom"' + (!allWfs.some(function (w) { return w.name === workflowName; }) ? ' selected' : '') + '>Custom / General Workflow</option>' +
@@ -2496,9 +2498,9 @@
     var cand = (state.candidates || []).find(function (c) { return c.id === candId; });
     if (!cand || !cand.contract) return Solari.UI.showToast('Save the contract before CEO counter-signing.');
     var ctr = cand.contract;
-    var actor = Solari.Store.getActiveEmployee();
-    var defaultCeoName = ctr.ceoSignedBy || (actor && actor.name) || 'Daryl Llorca';
-    var defaultCeoTitle = ctr.ceoTitle || 'Chief Executive Officer';
+    var ceoEmpSign = (Solari.Store.getCeoEmployee && Solari.Store.getCeoEmployee()) || { name: 'Daryl Llorca' };
+    var defaultCeoName = (ctr.ceoSignedBy && ctr.ceoSignedBy !== 'JP Zapanta') ? ctr.ceoSignedBy : (ceoEmpSign.name || 'Daryl Llorca');
+    var defaultCeoTitle = (ctr.ceoTitle && ctr.ceoTitle !== 'CEO' && ctr.ceoTitle !== 'CEO / Founder') ? ctr.ceoTitle : 'Chief Executive Officer';
     var escHtml = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
 
     Solari.UI.openModal(
@@ -4164,8 +4166,8 @@
               includeInternetStipend: mcStipendInc,
               internetStipendAmount: mcStipendInc ? Number(mc.internetStipendAmount !== undefined ? mc.internetStipendAmount : (viewEmp.internetStipendAmount || 2000)) : 0,
               startDate: mc.startDate || viewEmp.hireDate || '',
-              companyRep: mc.companyRep || 'JP Zapanta',
-              companyRepTitle: mc.companyRepTitle || 'CEO / Authorized Signatory',
+              companyRep: (mc.companyRep && mc.companyRep !== 'JP Zapanta') ? mc.companyRep : 'Daryl Llorca',
+              companyRepTitle: (mc.companyRepTitle && mc.companyRepTitle !== 'CEO' && mc.companyRepTitle !== 'CEO / Authorized Signatory') ? mc.companyRepTitle : 'Chief Executive Officer',
               signedByCandidate: mc.signedByCandidate || matchedCand.name || viewEmp.name,
               signedSignatureData: mc.signedSignatureData || '',
               ceoSignedBy: mc.ceoSignedBy || '',
@@ -4192,8 +4194,8 @@
               includeInternetStipend: fbStipend > 0,
               internetStipendAmount: fbStipend,
               startDate: viewEmp.hireDate || viewEmp.activeStartDate || '',
-              companyRep: 'JP Zapanta',
-              companyRepTitle: 'CEO / Authorized Signatory',
+              companyRep: 'Daryl Llorca',
+              companyRepTitle: 'Chief Executive Officer',
               signedByCandidate: viewEmp.name,
               signedSignatureData: '',
               requireCeoSignature: false,
@@ -5212,7 +5214,7 @@
           '<div style="padding:12px 14px;border:1px solid ' + (ctr.ceoSignedBy ? '#a7f3d0' : '#e2e8f0') + ';background:' + (ctr.ceoSignedBy ? '#ecfdf5' : '#fff') + ';border-radius:8px;">' +
             '<div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#475569;">Solari Staffing (CEO Counter-Signature)</div>' +
             (ctr.ceoSignedBy
-              ? '<div style="margin-top:6px;color:#065f46;font-size:13px;"><strong>✓ ' + esc(ctr.ceoSignedBy) + '</strong> (' + esc(ctr.ceoTitle || 'CEO / Founder') + ')</div>' +
+              ? '<div style="margin-top:6px;color:#065f46;font-size:13px;"><strong>✓ ' + esc(ctr.ceoSignedBy) + '</strong> (' + esc(ctr.ceoTitle && ctr.ceoTitle !== 'CEO' && ctr.ceoTitle !== 'CEO / Founder' ? ctr.ceoTitle : 'Chief Executive Officer') + ')</div>' +
                 (ctr.ceoSignatureData ? '<img src="' + esc(ctr.ceoSignatureData) + '" alt="CEO Signature" style="max-height:42px;margin-top:6px;background:#fff;padding:3px;border:1px solid #cbd5e1;border-radius:4px;" />' : '')
               : '<div style="margin-top:6px;color:#b45309;font-size:13px;font-weight:600;">' + (reqCeo ? 'Pending CEO Counter-Signature' : 'Optional / Not Required') + '</div>') +
           '</div>' +
@@ -5270,7 +5272,7 @@
                         ? 'Both signatures are locked on record and copied to daryl@solaristaffing.com and jp@solaristaffing.com.'
                         : (signerRole === 'ceo'
                             ? 'The agreement will become Fully Executed once the contractor completes their e-signature.'
-                            : 'Solari Staffing CEO (jp@solaristaffing.com) &amp; Daryl (daryl@solaristaffing.com) have been notified for counter-signature.')) +
+                            : 'Solari Staffing CEO — Daryl Llorca (daryl@solaristaffing.com) &amp; Operations (jp@solaristaffing.com) have been notified for counter-signature.')) +
                     '</span>' +
                   '</div>' +
                   '<button type="button" id="pub-download-pdf" style="padding:10px 18px;border:none;border-radius:8px;background:#991b1b;color:#fff;font-weight:700;cursor:pointer;">Print / Save Agreement PDF</button>' +
@@ -5285,7 +5287,7 @@
                     '</div>' +
                     '<div>' +
                       '<label for="pub-sign-name" style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:4px;">' + (signerRole === 'ceo' ? 'CEO Full Legal Name (Required)' : 'Type Full Legal Name (Required)') + '</label>' +
-                      '<input id="pub-sign-name" type="text" required value="' + esc(signerRole === 'ceo' ? (ctr.companyRep || 'Daryl Llorca') : (ctr.candidateName || '')) + '" style="width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;" />' +
+                      '<input id="pub-sign-name" type="text" required value="' + esc(signerRole === 'ceo' ? ((ctr.companyRep && ctr.companyRep !== 'JP Zapanta') ? ctr.companyRep : 'Daryl Llorca') : (ctr.candidateName || '')) + '" style="width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;" />' +
                       (signerRole === 'ceo'
                         ? '<label for="pub-sign-title" style="display:block;font-size:12px;font-weight:600;color:#475569;margin:10px 0 4px;">CEO Title</label>' +
                           '<input id="pub-sign-title" type="text" required value="' + esc(ctr.ceoTitle || 'Chief Executive Officer') + '" style="width:100%;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;" />'

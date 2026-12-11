@@ -105,7 +105,7 @@
         lastName: emp1.lastName || emp1.name.split(/\s+/).slice(1).join(' '),
         displayName: emp1.name,
         email: emp1.email || 'jp@solaristaffing.com',
-        title: emp1.role || 'Chief Executive Officer',
+        title: emp1.role || 'Executive',
         tz: 'Asia/Manila',
         isAdmin: true,
         isBot: false
