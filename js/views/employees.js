@@ -138,6 +138,9 @@
     var canEditBillingCycles = Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp();
     var canEditRoles = Solari.Store.canEditRolesAndPermissions && Solari.Store.canEditRolesAndPermissions();
     var isAdmin = Solari.Store.hasPermission('manage_all_roles');
+    var activeEmp = Solari.Store.getActiveEmployee ? Solari.Store.getActiveEmployee() : null;
+    var isSelfEmp = Boolean(activeEmp && activeEmp.id === emp.id);
+    var canManageVpn = Boolean(canEditEmp || isAdmin);
 
     var idLockBadge = emp.idAutoAssigned
       ? '<span class="status-pill status-billable" style="font-size:11px; padding:2px 8px;" title="Auto-assigned &amp; locked upon Hire">' + (canEditEmp ? '✏️ ' : '🔒 ') + esc(emp.employeeId) + (canEditEmp ? ' · Editable' : ' · Auto-Assigned') + '</span>'
@@ -248,6 +251,46 @@
           : (reqAtts.length
               ? '<div class="card" style="margin-bottom:14px;"><div class="card-header"><h3 class="card-title">Requirements Attachments</h3></div><div style="display:flex; flex-wrap:wrap; gap:8px;">' + attPillsHtml + '</div></div>'
               : '')) +
+        ((canManageVpn || (isSelfEmp && emp.vpnClientId && emp.vpnEnabled !== false))
+          ? (function () {
+              var hasVpn = Boolean(emp.vpnClientId);
+              var vpnActive = Boolean(hasVpn && emp.vpnEnabled !== false);
+              var vpnPillCls = hasVpn ? (vpnActive ? 'status-in' : 'status-late') : 'status-out';
+              var vpnPillLabel = hasVpn ? (vpnActive ? 'Active · US West' : 'Disabled') : 'Not Provisioned';
+              return '<div class="card" id="emp-vpn-card" style="margin-bottom:14px;">' +
+                '<div class="card-header">' +
+                  '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                    '<h3 class="card-title">🇺🇸 Personal US VPN (WireGuard)</h3>' +
+                    '<span class="status-pill ' + vpnPillCls + '" style="font-size:11px;">' + esc(vpnPillLabel) + '</span>' +
+                  '</div>' +
+                  '<span class="badge" title="Vultr US-West WireGuard Server">us-vpn.solaristaffing.net:51820</span>' +
+                '</div>' +
+                '<div style="font-size:12.5px; color:var(--text-secondary); line-height:1.5; margin-bottom:10px;">' +
+                  (hasVpn
+                    ? '<div><strong>Assigned VPN IP:</strong> <code class="tabular">' + esc(emp.vpnAddress || '10.8.0.x') + '</code> · <strong>Peer:</strong> ' + esc(emp.vpnClientName || emp.name) + '</div>' +
+                      '<div style="margin-top:4px;">Dedicated WireGuard tunnel — adding, toggling, or revoking never interrupts other agents. Auto-disabled if set to Terminated or Suspended.</div>'
+                    : 'Generate a dedicated WireGuard profile (<code>.conf</code>) for this employee to access US-only client portals (iPermit / eTRAKiT) cleanly without sharing or disrupting active agents.') +
+                '</div>' +
+                '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+                  (canManageVpn && !hasVpn
+                    ? '<button type="button" class="btn btn-primary btn-xs" data-action="emp-vpn-provision" data-emp-id="' + esc(emp.id) + '">⚡ Provision US VPN</button>'
+                    : '') +
+                  (hasVpn && (canManageVpn || (isSelfEmp && vpnActive))
+                    ? '<button type="button" class="btn btn-secondary btn-xs" data-action="emp-vpn-download" data-emp-id="' + esc(emp.id) + '">⬇ Download .conf</button>'
+                    : '') +
+                  (canManageVpn && hasVpn
+                    ? (vpnActive
+                        ? '<button type="button" class="btn btn-ghost btn-xs" data-action="emp-vpn-toggle" data-emp-id="' + esc(emp.id) + '" data-enabled="false">⏸ Disable VPN</button>'
+                        : '<button type="button" class="btn btn-emerald btn-xs" data-action="emp-vpn-toggle" data-emp-id="' + esc(emp.id) + '" data-enabled="true">▶ Enable VPN</button>') +
+                      '<button type="button" class="btn btn-danger btn-xs" data-action="emp-vpn-revoke" data-emp-id="' + esc(emp.id) + '">🗑 Revoke Peer</button>'
+                    : '') +
+                  (canManageVpn
+                    ? '<a href="https://vpn-admin.solaristaffing.net" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs" style="margin-left:auto;">Open VPN Admin ↗</a>'
+                    : '') +
+                '</div>' +
+              '</div>';
+            })()
+          : '') +
         '<div class="grid-3" style="margin-bottom:14px;">' +
           '<div class="card kpi-card">' +
             '<div class="kpi-label">PTO Credits Accrued (' + ptoBal.calendarYear + ')</div>' +
@@ -673,6 +716,11 @@
         '<td>' +
           (onLeave ? '<span class="status-pill status-break" style="font-size:11px; margin-bottom:2px;">On Leave</span> ' : '') +
           '<span class="status-pill ' + statusPillClass(emp.status) + '" style="font-size:11px;">' + esc(emp.status) + '</span>' +
+          (emp.vpnClientId
+            ? (emp.vpnEnabled !== false
+                ? ' <span class="status-pill status-in" style="font-size:10px; padding:1px 6px;" title="US WireGuard VPN Active (' + esc(emp.vpnAddress || 'Assigned') + ')">🇺🇸 VPN</span>'
+                : ' <span class="status-pill status-out" style="font-size:10px; padding:1px 6px;" title="US WireGuard VPN Disabled">🇺🇸 VPN Off</span>')
+            : '') +
         '</td>' +
       '</tr>';
     }).join('');

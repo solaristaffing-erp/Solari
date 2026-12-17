@@ -1865,12 +1865,23 @@
       id: 'ann-rel-v27',
       releaseId: 'rel-v27-sync-hubs-billables-eod',
       dateKey: '2026-12-18',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v27 — Live Sync Fix, Client Hub & HR Hub, 8h Billable Cap, EOD Fix & US VPN Seats',
       body: 'Platform Release v27 Highlights:\n• Permanent Live Sync & Auth Fix: Delta-only state uploads (`PUT /api/state`), conditional `?since=` reads, KV `/api/blobs` offloading for attachments/resumes, proactive <25s Clerk JWT refresh, and 90s Worker leeway eliminate Token Expired retry loops.\n• Home & Navigation Overhaul: Scoped Recent Activity Feed to own updates (all updates visible to Admin/CEO only), removed Client Tools Quick-Links, added My Approved Timesheet Summary, renamed Client Tools → Client Hub (moving FI02 Simulation & adding Workflow Resources with SOP Builder and Client Training Materials), and renamed Employee Management → HR Hub.\n• Reporting, Schedules & 8h Billable Cap: Scoped Automated EOD to Invoice workflow with server-side clock-out dispatch, added Schedule workflow filter & sort, replaced cadence with Payroll Cut-off & All Statuses filter, added 8-hour daily billable cap with Manager >8h excess approval + Shift Details modal.\n• HR Hub, Team Chat & US VPN Seats: Added Wise Account & multi-file attachment uploads on Employees, Recruitment Fail status, Rejected auto-archive, HR Recruitment Notes, stripped salary details from `/apply`, disabled unused Rocket.Chat VideoConf banners, and provisioned us6–us11 dedicated US VPN browser seats.',
       author: 'Solari ERP Team · Release Notes',
       createdAt: Date.UTC(2026, 11, 18, 2, 0, 0)
+    },
+    {
+      id: 'ann-rel-v28',
+      releaseId: 'rel-v28-wireguard-vpn-hr-hub',
+      dateKey: '2026-12-18',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v28 — Self-Hosted US WireGuard VPN Integration in HR Hub & Auto-Revocation',
+      body: 'Platform Release v28 Highlights:\n• Personal US VPN Card in HR Hub: HR, Managers & Admins can provision dedicated WireGuard peers (`us-vpn.solaristaffing.net:51820`), download individual `.conf` profiles, toggle Enable/Disable live, or revoke peers from Employee Profile → Overview without interrupting any other agent.\n• Self-Service Employee `.conf` Download: Active employees with an assigned US WireGuard peer can securely download their own `.conf` profile directly from their Overview profile.\n• Auto-Revocation & HTTPS Admin: Setting an employee to Terminated or Suspended automatically disables their WireGuard tunnel server-side; VPN Admin console is reachable at `https://vpn-admin.solaristaffing.net`.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 18, 6, 0, 0)
     }
   ];
 

@@ -563,6 +563,11 @@
         emp.assignedWorkflows = ['ipermit-permit-application', 'ipermit-auditing'];
       }
       if (!Array.isArray(emp.requirementAttachments)) emp.requirementAttachments = [];
+      emp.vpnClientId = String(emp.vpnClientId || '').trim();
+      emp.vpnClientName = String(emp.vpnClientName || '').trim();
+      emp.vpnAddress = String(emp.vpnAddress || '').trim();
+      emp.vpnEnabled = emp.vpnClientId ? (emp.vpnEnabled !== false) : false;
+      emp.vpnUpdatedAt = emp.vpnUpdatedAt || null;
       emp.payType = 'Salary';
       if (typeof emp.monthlyCompensation !== 'number' || emp.monthlyCompensation <= 0) {
         emp.monthlyCompensation = Number(emp.monthlySalary) || 32000;
@@ -2089,6 +2094,11 @@
       certifications: Array.isArray(payload.certifications) ? payload.certifications : [],
       requirementAttachments: Array.isArray(payload.requirementAttachments) ? payload.requirementAttachments.slice() : [],
       wiseAccount: String(payload.wiseAccount || '').trim(),
+      vpnClientId: String(payload.vpnClientId || '').trim(),
+      vpnClientName: String(payload.vpnClientName || '').trim(),
+      vpnAddress: String(payload.vpnAddress || '').trim(),
+      vpnEnabled: Boolean(payload.vpnClientId && payload.vpnEnabled !== false),
+      vpnUpdatedAt: payload.vpnUpdatedAt || null,
       allocations: Array.isArray(payload.allocations) ? payload.allocations : []
     };
     markFullSyncDirty();
@@ -7964,6 +7974,74 @@
     });
   }
 
+  function applyEmployeeVpnPatch(empId, vpnObj) {
+    if (!empId) return null;
+    var emp = (state.employees || []).find(function (e) { return e && e.id === empId; });
+    if (!emp) return null;
+    var info = vpnObj && typeof vpnObj === 'object' ? vpnObj : {};
+    emp.vpnClientId = String(info.vpnClientId || info.id || '').trim();
+    emp.vpnClientName = String(info.vpnClientName || info.name || '').trim();
+    emp.vpnAddress = String(info.vpnAddress || info.address || '').trim();
+    emp.vpnEnabled = emp.vpnClientId ? (info.vpnEnabled !== false && info.enabled !== false) : false;
+    emp.vpnUpdatedAt = info.vpnUpdatedAt || nowMs();
+    save();
+    notifyListeners();
+    return emp;
+  }
+
+  function provisionEmployeeVpn(empId) {
+    if (!empId) return Promise.resolve({ ok: false, error: 'Employee ID is required.' });
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/vpn/provision', 'POST', { employeeId: empId }).then(function (res) {
+      if (res && res.ok && res.vpn) applyEmployeeVpnPatch(empId, res.vpn);
+      return res || { ok: false, error: 'Empty response from VPN provisioning endpoint.' };
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to provision US WireGuard VPN peer.' };
+    });
+  }
+
+  function getEmployeeVpnConfig(empId) {
+    if (!empId) return Promise.resolve({ ok: false, error: 'Employee ID is required.' });
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/vpn/config?employeeId=' + encodeURIComponent(empId), 'GET').then(function (res) {
+      return res || { ok: false, error: 'Empty response from VPN config endpoint.' };
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to download VPN profile.' };
+    });
+  }
+
+  function toggleEmployeeVpn(empId, enabled) {
+    if (!empId) return Promise.resolve({ ok: false, error: 'Employee ID is required.' });
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/vpn/toggle', 'POST', { employeeId: empId, enabled: Boolean(enabled) }).then(function (res) {
+      if (res && res.ok && res.vpn) applyEmployeeVpnPatch(empId, res.vpn);
+      return res || { ok: false, error: 'Empty response from VPN toggle endpoint.' };
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to toggle VPN access.' };
+    });
+  }
+
+  function revokeEmployeeVpn(empId) {
+    if (!empId) return Promise.resolve({ ok: false, error: 'Employee ID is required.' });
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/vpn/client?employeeId=' + encodeURIComponent(empId), 'DELETE').then(function (res) {
+      if (res && res.ok) {
+        applyEmployeeVpnPatch(empId, { vpnClientId: '', vpnClientName: '', vpnAddress: '', vpnEnabled: false, vpnUpdatedAt: nowMs() });
+      }
+      return res || { ok: false, error: 'Empty response from VPN revoke endpoint.' };
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to revoke VPN peer.' };
+    });
+  }
+
   var lastExecLogStamp = {};
   var execSessionOptOutMap = {};
 
@@ -8272,6 +8350,10 @@
     getCloudSyncStatus: getCloudSyncStatus,
     hasPendingCloudMutations: hasPendingCloudMutations,
     provisionClerkUser: provisionClerkUser,
+    provisionEmployeeVpn: provisionEmployeeVpn,
+    getEmployeeVpnConfig: getEmployeeVpnConfig,
+    toggleEmployeeVpn: toggleEmployeeVpn,
+    revokeEmployeeVpn: revokeEmployeeVpn,
     reportSentinelAlert: reportSentinelAlert,
     logFailedTimeclockAction: logFailedTimeclockAction
   };

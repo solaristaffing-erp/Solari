@@ -4402,6 +4402,97 @@
     } else if (action === 'emp-add-cycle') {
       var cycEmp = Solari.Store.addBillingCycleCredit(target.dataset.empId);
       if (cycEmp) Solari.UI.showToast('Recorded +1 billing cycle for ' + cycEmp.name + ' (+3h PTO, +1.5h SL accrued up to annual caps).');
+    } else if (action === 'emp-vpn-provision') {
+      if (!(Solari.Store.isManagerOrUp() || Solari.Store.hasPermission('edit_employees') || Solari.Store.hasPermission('add_users') || Solari.Store.hasPermission('manage_all_roles'))) {
+        return Solari.UI.showToast('Permission denied.');
+      }
+      var provEmpId = target.dataset.empId;
+      var origProvTxt = target.textContent;
+      target.disabled = true;
+      target.textContent = 'Provisioning…';
+      Solari.Store.provisionEmployeeVpn(provEmpId).then(function (res) {
+        if (res && res.ok) {
+          var addrLabel = (res.vpn && res.vpn.vpnAddress) ? (' (' + res.vpn.vpnAddress + ')') : '';
+          Solari.UI.showToast('US WireGuard VPN provisioned' + addrLabel + '.');
+          if (res.config) {
+            var b = new Blob([res.config], { type: 'text/plain;charset=utf-8' });
+            var dlUrl = URL.createObjectURL(b);
+            var a = document.createElement('a');
+            a.href = dlUrl;
+            a.download = res.fileName || 'solari-us-vpn.conf';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function () { URL.revokeObjectURL(dlUrl); }, 1000);
+          }
+          Solari.UI.renderAll();
+        } else {
+          target.disabled = false;
+          target.textContent = origProvTxt;
+          Solari.UI.showToast((res && res.error) || 'Failed to provision US WireGuard VPN peer.');
+        }
+      });
+    } else if (action === 'emp-vpn-download') {
+      var dlEmpId = target.dataset.empId;
+      var origDlTxt = target.textContent;
+      target.disabled = true;
+      target.textContent = 'Fetching…';
+      Solari.Store.getEmployeeVpnConfig(dlEmpId).then(function (res) {
+        target.disabled = false;
+        target.textContent = origDlTxt;
+        if (res && res.ok && res.config) {
+          var b = new Blob([res.config], { type: 'text/plain;charset=utf-8' });
+          var dlUrl = URL.createObjectURL(b);
+          var a = document.createElement('a');
+          a.href = dlUrl;
+          a.download = res.fileName || 'solari-us-vpn.conf';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(function () { URL.revokeObjectURL(dlUrl); }, 1000);
+          Solari.UI.showToast('Downloaded ' + (res.fileName || 'solari-us-vpn.conf') + '.');
+        } else {
+          Solari.UI.showToast((res && res.error) || 'Unable to download WireGuard config.');
+        }
+      });
+    } else if (action === 'emp-vpn-toggle') {
+      if (!(Solari.Store.isManagerOrUp() || Solari.Store.hasPermission('edit_employees') || Solari.Store.hasPermission('add_users') || Solari.Store.hasPermission('manage_all_roles'))) {
+        return Solari.UI.showToast('Permission denied.');
+      }
+      var togEmpId = target.dataset.empId;
+      var nextVpnEnabled = target.dataset.enabled === 'true';
+      var origTogTxt = target.textContent;
+      target.disabled = true;
+      target.textContent = nextVpnEnabled ? 'Enabling…' : 'Disabling…';
+      Solari.Store.toggleEmployeeVpn(togEmpId, nextVpnEnabled).then(function (res) {
+        if (res && res.ok) {
+          Solari.UI.showToast(nextVpnEnabled ? 'US VPN enabled for employee.' : 'US VPN disabled (immediate disconnect).');
+          Solari.UI.renderAll();
+        } else {
+          target.disabled = false;
+          target.textContent = origTogTxt;
+          Solari.UI.showToast((res && res.error) || 'Failed to update VPN state.');
+        }
+      });
+    } else if (action === 'emp-vpn-revoke') {
+      if (!(Solari.Store.isManagerOrUp() || Solari.Store.hasPermission('edit_employees') || Solari.Store.hasPermission('add_users') || Solari.Store.hasPermission('manage_all_roles'))) {
+        return Solari.UI.showToast('Permission denied.');
+      }
+      if (!global.confirm('Permanently revoke and delete this employee\'s WireGuard VPN peer? They will need a new .conf file if re-provisioned.')) return;
+      var revEmpId = target.dataset.empId;
+      var origRevTxt = target.textContent;
+      target.disabled = true;
+      target.textContent = 'Revoking…';
+      Solari.Store.revokeEmployeeVpn(revEmpId).then(function (res) {
+        if (res && res.ok) {
+          Solari.UI.showToast('US VPN peer revoked and deleted.');
+          Solari.UI.renderAll();
+        } else {
+          target.disabled = false;
+          target.textContent = origRevTxt;
+          Solari.UI.showToast((res && res.error) || 'Failed to revoke VPN peer.');
+        }
+      });
     } else if (action === 'open-add-user') {
       if (!Solari.Store.hasPermission('add_users')) return Solari.UI.showToast('Permission denied.');
       Solari.UI.setView('emp-add');
