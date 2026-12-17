@@ -204,7 +204,8 @@
     wsUi.mode = 'active';
     var portals = getPortalsForWorkflow(wsUi.selectedWfId);
     wsUi.activePortalUrl = (portals[0] && portals[0].url) || '';
-    if (wsUi.selectedWfId === 'ipermit-final-inspection') {
+    var isUsBrowserWf = wsUi.selectedWfId === 'ipermit-final-inspection' || wsUi.selectedWfId === 'ipermit-permit-application';
+    if (isUsBrowserWf) {
       if (Solari.Store && Solari.Store.isUsPortalBrowserActive && Solari.Store.isUsPortalBrowserActive()) {
         wsUi.rightMode = 'us-browser';
       }
@@ -720,6 +721,7 @@
     var currentProj = workflows.find(function (w) { return w.id === wsUi.selectedWfId; }) || workflows[0] || { id: 'ipermit-invoice', client: 'iPermit', name: 'Invoice' };
     var isInv = currentProj.id === 'ipermit-invoice';
     var isFinalInsp = currentProj.id === 'ipermit-final-inspection';
+    var isUsBrowserWf = isFinalInsp || currentProj.id === 'ipermit-permit-application';
     var isFiOutbound = isFinalInsp && wsUi.fiSubWorkflow === 'outbound';
     var usBrowserCfg = (Solari.Store && Solari.Store.getUsPortalBrowserConfig)
       ? Solari.Store.getUsPortalBrowserConfig()
@@ -1179,9 +1181,9 @@
               '<button type="button" class="btn-ghost btn-xs" data-action="ws-mc-reset-batch">Reset Batch</button>' +
             '</div>' +
             '<div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center;">' +
-              (isFinalInsp ? renderGeoBadgeHtml() : '') +
-              (isFinalInsp ? '<button type="button" class="btn ' + (wsUi.rightMode === 'us-browser' ? 'btn-emerald' : 'btn-secondary') + ' btn-xs" data-action="ws-mc-view-us-browser">🇺🇸 US Browser</button>' : '') +
-              (isFinalInsp && Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp()
+              (isUsBrowserWf ? renderGeoBadgeHtml() : '') +
+              (isUsBrowserWf ? '<button type="button" class="btn ' + (wsUi.rightMode === 'us-browser' ? 'btn-emerald' : 'btn-secondary') + ' btn-xs" data-action="ws-mc-view-us-browser">🇺🇸 US Browser</button>' : '') +
+              (isUsBrowserWf && Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp()
                 ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-us-browser-config">⚙ Configure US Browser</button>'
                 : '') +
               (currentProj.id === 'ipermit-final-inspection'

@@ -228,30 +228,52 @@
       '</div>';
     }).join('') || '<div class="empty-state">' + (showArchivedAnns ? 'No archived announcements yet.' : (selectedAnnBoard === 'All' ? 'No announcements posted yet.' : ('No posts in "' + esc(selectedAnnBoard) + '" yet.'))) + '</div>';
 
-    // Client Tools Quick-Links (prioritize pinned tools, show top 6)
-    var allClientTools = (Solari.Store && typeof Solari.Store.getClientTools === 'function')
-      ? Solari.Store.getClientTools()
-      : (state.clientTools || []);
-    var ctHelper = Solari.Views && Solari.Views.ClientTools;
-    var sortedHomeTools = allClientTools.slice().sort(function (a, b) {
-      var ap = ctHelper && typeof ctHelper.isPinned === 'function' && ctHelper.isPinned(a.id) ? 1 : 0;
-      var bp = ctHelper && typeof ctHelper.isPinned === 'function' && ctHelper.isPinned(b.id) ? 1 : 0;
-      return bp - ap;
-    }).slice(0, 6);
-    var toolsHtml = sortedHomeTools.map(function (t) {
-      var href = (ctHelper && typeof ctHelper.resolveToolUrl === 'function')
-        ? ctHelper.resolveToolUrl(t, emp)
-        : (t.url || '#');
-      var metaLabel = [t.client, t.workflow].filter(Boolean).join(' · ');
-      return '<a class="tool-tile" href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">' +
-        '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">' +
-          '<strong style="font-size:13px;">' + esc(t.name) + '</strong>' +
-          '<span class="status-pill status-billable" style="padding:1px 7px; font-size:10.5px;">' + esc(t.tag || 'Portal') + '</span>' +
+    // My Approved Timesheet Summary (Current Payroll Cut-off)
+    var homeCutoff = Solari.Time.getCutoffPeriod ? Solari.Time.getCutoffPeriod(now, tz) : null;
+    var myApprovedShifts = (state.shifts || []).filter(function (sh) {
+      if (!sh || sh.employeeId !== emp.id || (sh.approvalStatus || 'Pending') !== 'Approved') return false;
+      if (!homeCutoff) return true;
+      var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
+      return dk >= homeCutoff.startKey && dk <= homeCutoff.endKey;
+    }).slice().sort(function (a, b) { return b.clockInMs - a.clockInMs; });
+    var myApprovedTotals = Solari.Time.summarizeShifts(myApprovedShifts, now);
+    var myApprovedRowsHtml = myApprovedShifts.slice(0, 5).map(function (sh) {
+      var m = Solari.Time.getShiftMetrics(sh, now);
+      var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
+      var pId = sh.segments && sh.segments[0] ? sh.segments[0].projectId : '';
+      var proj = (pId && Solari.Store.getProjectById) ? Solari.Store.getProjectById(pId) : null;
+      var excessTag = m.excessBillableMs > 0
+        ? (' <span class="status-pill ' + (m.excessApprovalStatus === 'Approved' ? 'status-in' : 'status-break') + '" style="font-size:10px; padding:1px 6px;">+' + Solari.Time.formatDuration(m.excessBillableMs, false) + ' ' + (m.excessApprovalStatus === 'Approved' ? 'excess ✓' : 'excess pending') + '</span>')
+        : '';
+      return '<tr>' +
+        '<td class="tabular">' + esc(dk) + '</td>' +
+        '<td class="tabular">' + esc(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + ' → ' + (sh.clockOutMs ? esc(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : 'Active') + '</td>' +
+        '<td>' + esc(proj ? proj.name : 'Shift') + '</td>' +
+        '<td class="tabular"><strong>' + esc(Solari.Time.formatDuration(m.billableMs, false)) + '</strong>' + excessTag + '</td>' +
+      '</tr>';
+    }).join('');
+    var approvedTimesheetSummaryHtml =
+      '<div class="card" id="home-approved-ts-section">' +
+        '<div class="card-header">' +
+          '<div>' +
+            '<h2 class="card-title">My Approved Timesheet Summary</h2>' +
+            (homeCutoff ? '<div style="font-size:11.5px; color:var(--text-muted);">Payroll Cut-off: ' + esc(homeCutoff.label) + '</div>' : '') +
+          '</div>' +
+          '<button type="button" class="btn-ghost btn-xs" data-view-jump="wfm-timesheets">View All Timesheets →</button>' +
         '</div>' +
-        (metaLabel ? '<div style="font-size:11px; font-weight:600; color:var(--primary); margin-top:2px;">' + esc(metaLabel) + '</div>' : '') +
-        '<div style="font-size:12px; color:var(--text-muted);">' + esc(t.desc) + '</div>' +
-      '</a>';
-    }).join('') || '<div class="empty-state" style="grid-column:1 / -1;">No client tools configured yet.</div>';
+        '<div class="grid-3" style="gap:10px; margin-bottom:10px;">' +
+          '<div style="padding:10px; background:var(--surface-subtle); border-radius:8px;"><div class="kpi-label">Approved Shifts</div><div class="tabular" style="font-size:17px; font-weight:700;">' + myApprovedTotals.shiftCount + '</div></div>' +
+          '<div style="padding:10px; background:var(--surface-subtle); border-radius:8px;"><div class="kpi-label">Approved Net Hrs</div><div class="tabular" style="font-size:17px; font-weight:700;">' + esc(Solari.Time.formatDuration(myApprovedTotals.netWorkedMs, false)) + '</div></div>' +
+          '<div style="padding:10px; background:var(--surface-subtle); border-radius:8px;"><div class="kpi-label">Billable Hrs (8h Cap)</div><div class="tabular" style="font-size:17px; font-weight:700; color:#059669;">' + esc(Solari.Time.formatDuration(myApprovedTotals.billableMs, false)) + '</div>' +
+            (myApprovedTotals.pendingExcessMs > 0 ? '<div style="font-size:10.5px; color:#b45309;">+' + esc(Solari.Time.formatDuration(myApprovedTotals.pendingExcessMs, false)) + ' excess awaiting approval</div>' : '') +
+          '</div>' +
+        '</div>' +
+        '<div class="table-wrap">' +
+          '<table><thead><tr><th>Date</th><th>Window</th><th>Workflow</th><th>Billable</th></tr></thead><tbody>' +
+            (myApprovedRowsHtml || '<tr><td colspan="4" class="empty-state" style="padding:12px;">No approved timesheets in this Payroll Cut-off yet.</td></tr>') +
+          '</tbody></table>' +
+        '</div>' +
+      '</div>';
 
     // Visible Employee Login & Live Activities (scoped to assigned employees; Exempt: Manager, Director, Executive, Admin, CEO)
     var isHomeExempt = Solari.Store.isHomeTeamExempt ? Solari.Store.isHomeTeamExempt() : false;
@@ -333,9 +355,10 @@
       '</td></tr>'
     );
 
+    var isFeedAdmin = Solari.Store.isAdminOrCeo ? Solari.Store.isAdminOrCeo() : false;
     var filteredAudits = (state.auditTrail || []).filter(function (a) {
-      if (isHomeExempt) return true;
-      return Boolean((a.employeeId && visibleIdSet[a.employeeId]) || a.actor === emp.name);
+      if (isFeedAdmin) return true;
+      return Boolean((a.employeeId && a.employeeId === emp.id) || (a.actor && a.actor === emp.name));
     });
     var recentActivities = filteredAudits.slice(0, 12).map(function (a) {
       var actStr = String(a.action || '');
@@ -368,11 +391,11 @@
       '<div class="card" id="home-recent-activity-section">' +
         '<div class="card-header">' +
           '<h2 class="card-title">Recent Activity Feed</h2>' +
-          '<span class="status-pill status-out tabular">' + Math.min(filteredAudits.length, 12) + ' recent</span>' +
+          '<span class="status-pill status-out tabular">' + (isFeedAdmin ? 'All Updates (Admin) · ' : 'My Updates · ') + Math.min(filteredAudits.length, 12) + '</span>' +
         '</div>' +
         (recentActivities
           ? '<div>' + recentActivities + '</div>'
-          : '<div class="empty-state">No recent activity events for your visible scope yet.</div>') +
+          : '<div class="empty-state">No recent activity events for your account yet.</div>') +
       '</div>';
 
     return '' +
@@ -403,13 +426,7 @@
             '<div style="display:flex; flex-direction:column; gap:10px;">' + annHtml + '</div>' +
           '</div>' +
 
-          '<div class="card">' +
-            '<div class="card-header">' +
-              '<h2 class="card-title">Client Tools Quick-Links</h2>' +
-              '<button type="button" class="btn-ghost btn-xs" data-view-jump="client-tools">View All by Workflow →</button>' +
-            '</div>' +
-            '<div class="tools-grid">' + toolsHtml + '</div>' +
-          '</div>' +
+          approvedTimesheetSummaryHtml +
         '</div>' +
 
         '<div style="display:flex; flex-direction:column; gap:18px;">' +

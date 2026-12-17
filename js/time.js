@@ -167,9 +167,9 @@
 
     var netWorkedMs = Math.max(0, grossMs - unpaidBreakMs);
 
-    var billableMs = 0;
+    var rawBillableMs = 0;
     var nonBillableMs = 0;
-    var revenue = 0;
+    var rawRevenue = 0;
 
     var segments = shift.segments || [];
     if (segments.length === 0) {
@@ -189,16 +189,24 @@
         var isSolariMgmt = String(seg.projectId || '').indexOf('solari-mgmt-') === 0 ||
           (segProj && segProj.client === 'Solari Management');
         if (seg.billable && !isSolariMgmt) {
-          billableMs += segNet;
+          rawBillableMs += segNet;
           var effRate = (seg.projectId && Solari.Store && typeof Solari.Store.getEffectiveWorkflowRate === 'function')
             ? Solari.Store.getEffectiveWorkflowRate(seg.projectId, seg.rate)
             : (Number(seg.rate) || 0);
-          revenue += (segNet / 3600000) * effRate;
+          rawRevenue += (segNet / 3600000) * effRate;
         } else {
           nonBillableMs += segNet;
         }
       });
     }
+
+    var EIGHT_H_MS = 8 * 3600000;
+    var regularBillableMs = Math.min(rawBillableMs, EIGHT_H_MS);
+    var excessBillableMs = Math.max(0, rawBillableMs - EIGHT_H_MS);
+    var excessApprovalStatus = excessBillableMs > 0 ? (shift.excessApprovalStatus || 'Pending') : 'None';
+    var billableMs = (excessApprovalStatus === 'Approved') ? rawBillableMs : regularBillableMs;
+    var pendingExcessMs = (excessBillableMs > 0 && excessApprovalStatus === 'Pending') ? excessBillableMs : 0;
+    var revenue = rawBillableMs > 0 ? (rawRevenue * (billableMs / rawBillableMs)) : 0;
 
     return {
       grossMs: grossMs,
@@ -206,6 +214,11 @@
       unpaidBreakMs: unpaidBreakMs,
       totalBreakMs: paidBreakMs + unpaidBreakMs,
       netWorkedMs: netWorkedMs,
+      rawBillableMs: rawBillableMs,
+      regularBillableMs: regularBillableMs,
+      excessBillableMs: excessBillableMs,
+      pendingExcessMs: pendingExcessMs,
+      excessApprovalStatus: excessApprovalStatus,
       billableMs: billableMs,
       nonBillableMs: nonBillableMs,
       revenue: revenue,
@@ -222,6 +235,10 @@
       unpaidBreakMs: 0,
       totalBreakMs: 0,
       netWorkedMs: 0,
+      rawBillableMs: 0,
+      regularBillableMs: 0,
+      excessBillableMs: 0,
+      pendingExcessMs: 0,
       billableMs: 0,
       nonBillableMs: 0,
       revenue: 0
@@ -233,6 +250,10 @@
       totals.unpaidBreakMs += m.unpaidBreakMs;
       totals.totalBreakMs += m.totalBreakMs;
       totals.netWorkedMs += m.netWorkedMs;
+      totals.rawBillableMs += m.rawBillableMs;
+      totals.regularBillableMs += m.regularBillableMs;
+      totals.excessBillableMs += m.excessBillableMs;
+      totals.pendingExcessMs += m.pendingExcessMs;
       totals.billableMs += m.billableMs;
       totals.nonBillableMs += m.nonBillableMs;
       totals.revenue += m.revenue;
@@ -437,6 +458,41 @@
     };
   }
 
+  function getPayrollCutoffOptions(refNowMs, timeZone, count) {
+    var tz = timeZone || 'Asia/Manila';
+    var ref = refNowMs || now();
+    var todayKey = getDateKeyInZone(ref, tz);
+    var parts = todayKey.split('-').map(Number);
+    var y = parts[0];
+    var m = parts[1];
+    var half = parts[2] <= 15 ? 1 : 2;
+    var limit = Math.max(1, Number(count) || 6);
+    var out = [];
+    for (var i = 0; i < limit; i++) {
+      var mmStr = String(m).padStart(2, '0');
+      var startKey = half === 1 ? (y + '-' + mmStr + '-01') : (y + '-' + mmStr + '-16');
+      var lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      var endKey = half === 1 ? (y + '-' + mmStr + '-15') : (y + '-' + mmStr + '-' + String(lastDay).padStart(2, '0'));
+      var key = y + '-' + mmStr + '-' + half;
+      var rangeTxt = formatDateKeyReadable(startKey).replace(/,\s*\d{4}$/, '') + ' – ' + formatDateKeyReadable(endKey);
+      out.push({
+        key: key,
+        startKey: startKey,
+        endKey: endKey,
+        isCurrent: i === 0,
+        label: rangeTxt + (i === 0 ? ' (Current Cut-off)' : (i === 1 ? ' (Previous Cut-off)' : ''))
+      });
+      if (half === 2) {
+        half = 1;
+      } else {
+        half = 2;
+        m--;
+        if (m < 1) { m = 12; y--; }
+      }
+    }
+    return out;
+  }
+
   function computeCutoffPayroll(employees, shifts, ptoRequests, refNowMs, timeZone) {
     var ref = refNowMs || now();
     var tz = timeZone || 'Asia/Manila';
@@ -623,6 +679,7 @@
     isDateOnApprovedPto: isDateOnApprovedPto,
     computePtoBalance: computePtoBalance,
     getCutoffPeriod: getCutoffPeriod,
+    getPayrollCutoffOptions: getPayrollCutoffOptions,
     computeCompletedBillingCycles: computeCompletedBillingCycles,
     computeCutoffPayroll: computeCutoffPayroll,
     computeScheduleCellStatus: computeScheduleCellStatus,

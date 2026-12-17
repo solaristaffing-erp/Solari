@@ -7,6 +7,8 @@
     scheduleMode: 'weekly',
     scheduleOffset: 0,
     scheduleEmployeeId: '',
+    scheduleWorkflowId: 'All',
+    scheduleSort: 'name',
     copiedScheduleId: '',
     payPeriod: 'all',
     tsCustomStart: '',
@@ -374,7 +376,35 @@
     var canAddSched = Solari.Store.isSupervisorOrUp() || Solari.Store.hasPermission('manage_schedules');
     var canEditSched = Solari.Store.isManagerOrUp();
     var canSeeTeam = Solari.Store.hasPermission('view_attendance') || Solari.Store.hasPermission('view_team_timesheets');
-    var visibleEmployees = canSeeTeam ? state.employees : [activeEmp];
+    var visibleEmployees = (canSeeTeam ? state.employees : [activeEmp]).slice();
+    var allSchedProjs = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : ((Solari.Data && Solari.Data.PROJECTS) || []);
+    if (wfmFilter.scheduleWorkflowId && wfmFilter.scheduleWorkflowId !== 'All') {
+      visibleEmployees = visibleEmployees.filter(function (e) {
+        if (!e) return false;
+        var hasAssigned = Array.isArray(e.assignedWorkflows) && e.assignedWorkflows.indexOf(wfmFilter.scheduleWorkflowId) !== -1;
+        var hasShiftWf = (state.shifts || []).some(function (sh) {
+          return sh && sh.employeeId === e.id && (sh.segments || []).some(function (sg) { return sg && sg.projectId === wfmFilter.scheduleWorkflowId; });
+        });
+        return hasAssigned || hasShiftWf;
+      });
+    }
+    if (wfmFilter.scheduleSort === 'workflow') {
+      var getPrimaryWfName = function (empObj) {
+        var firstWfId = empObj && Array.isArray(empObj.assignedWorkflows) && empObj.assignedWorkflows[0];
+        var pObj = firstWfId ? allSchedProjs.find(function (p) { return p && p.id === firstWfId; }) : null;
+        return pObj ? (pObj.client + ' · ' + pObj.name) : (firstWfId || 'zzz');
+      };
+      visibleEmployees.sort(function (a, b) {
+        var wa = getPrimaryWfName(a);
+        var wb = getPrimaryWfName(b);
+        if (wa !== wb) return wa.localeCompare(wb);
+        return String(a.name || '').localeCompare(String(b.name || ''));
+      });
+    }
+    var schedWfOpts = '<option value="All"' + (wfmFilter.scheduleWorkflowId === 'All' ? ' selected' : '') + '>All Workflows</option>' +
+      allSchedProjs.map(function (p) {
+        return '<option value="' + esc(p.id) + '"' + (wfmFilter.scheduleWorkflowId === p.id ? ' selected' : '') + '>' + esc(p.client + ' · ' + p.name) + '</option>';
+      }).join('');
     var mode = wfmFilter.scheduleMode || 'weekly';
     if (wfmFilter.scheduleEmployeeId && !visibleEmployees.some(function (e) { return e.id === wfmFilter.scheduleEmployeeId; })) {
       wfmFilter.scheduleEmployeeId = '';
@@ -593,6 +623,11 @@
           '<p class="page-subtitle">Real-time attendance-coded schedules in <strong>' + esc(tz) + '</strong> · Select any user below to drill down</p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+          '<select id="wfm-sched-workflow" class="select" style="width:auto;" aria-label="Filter schedule by workflow">' + schedWfOpts + '</select>' +
+          '<select id="wfm-sched-sort" class="select" style="width:auto;" aria-label="Sort schedule roster">' +
+            '<option value="name"' + (wfmFilter.scheduleSort !== 'workflow' ? ' selected' : '') + '>Sort: Default / Name</option>' +
+            '<option value="workflow"' + (wfmFilter.scheduleSort === 'workflow' ? ' selected' : '') + '>Sort: Per Workflow</option>' +
+          '</select>' +
           '<select id="wfm-sched-emp" class="select" style="width:auto;">' + drillOpts + '</select>' +
           '<div class="am-tabs">' +
             '<button type="button" class="am-tab' + (mode === 'daily' ? ' active' : '') + '" data-action="wfm-sched-mode" data-mode="daily">Daily</button>' +
@@ -637,6 +672,10 @@
       if (wfmFilter.payPeriod === 'custom') {
         if (wfmFilter.tsCustomStart && dk < wfmFilter.tsCustomStart) return false;
         if (wfmFilter.tsCustomEnd && dk > wfmFilter.tsCustomEnd) return false;
+      } else if (String(wfmFilter.payPeriod || '').indexOf('cutoff::') === 0) {
+        var cParts = String(wfmFilter.payPeriod).split('::');
+        if (cParts[1] && dk < cParts[1]) return false;
+        if (cParts[2] && dk > cParts[2]) return false;
       } else {
         if (dk < minKey) return false;
       }
@@ -698,14 +737,20 @@
       var primaryProj = sh.segments && sh.segments[0] ? getProject(sh.segments[0].projectId) : Solari.Data.PROJECTS[0];
       var status = sh.approvalStatus || 'Pending';
       var statusBadge = status === 'Approved' ? 'status-in' : (status === 'Rejected' ? 'status-late' : 'status-break');
-      var cadence = sh.approvalCadence || (emp && emp.approvalCadence) || 'Daily';
-      var signOffNote = sh.managerSignOff && sh.managerSignOff.by
-        ? '<div style="font-size:10.5px; color:#047857; margin-top:2px;">Signed off · ' + esc(sh.managerSignOff.by) + '</div>'
+      var signOffNote = (sh.managerSignOff && sh.managerSignOff.by)
+        ? ('<div style="font-size:10.5px; color:var(--text-muted); margin-top:2px;">Signed: ' + esc(sh.managerSignOff.by) + '</div>')
+        : '';
+      var cutoffMeta = Solari.Time.getCutoffPeriod ? Solari.Time.getCutoffPeriod(sh.clockInMs, tz) : null;
+      var cutoffLabel = cutoffMeta ? cutoffMeta.label : 'Semi-Monthly Cut-off';
+      var excessNoteHtml = m.excessBillableMs > 0
+        ? ('<div style="font-size:10.5px; margin-top:2px;"><span class="status-pill ' +
+            (m.excessApprovalStatus === 'Approved' ? 'status-in' : (m.excessApprovalStatus === 'Rejected' ? 'status-late' : 'status-break')) +
+            '" style="padding:1px 6px; font-size:10px;">+' + esc(Solari.Time.formatDuration(m.excessBillableMs, false)) + ' excess (' + esc(m.excessApprovalStatus) + ')</span></div>')
         : '';
 
       return '<tr>' +
-        (showAll ? '<td><strong>' + esc(emp.name) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(cadence) + '</div></td>' : '') +
-        '<td class="tabular">' + esc(dateKey) + (!showAll ? '<div style="font-size:11px; color:var(--text-muted);">' + esc(cadence) + '</div>' : '') + '</td>' +
+        (showAll ? '<td><strong>' + esc(emp.name) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(cutoffLabel) + '</div></td>' : '') +
+        '<td class="tabular">' + esc(dateKey) + (!showAll ? '<div style="font-size:11px; color:var(--text-muted);">' + esc(cutoffLabel) + '</div>' : '') + '</td>' +
         '<td class="tabular">' + esc(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + ' → ' +
           (sh.clockOutMs ? esc(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : '<span class="status-pill status-in">Active</span>') +
           (sh.autoClockOut ? '<div style="font-size:10.5px; color:#b45309;">Auto Clock-Out (&gt;9h Idle)</div>' : '') +
@@ -713,7 +758,7 @@
         '<td>' + esc(primaryProj.client) + '<div style="font-size:11.5px; color:var(--text-muted);">' + esc(primaryProj.name) + '</div></td>' +
         '<td class="tabular">' + esc(Solari.Time.formatDuration(m.unpaidBreakMs, false)) + ' unpaid</td>' +
         '<td class="tabular"><strong>' + esc(Solari.Time.formatDuration(m.netWorkedMs, false)) + '</strong></td>' +
-        '<td class="tabular">' + esc(Solari.Time.formatDuration(m.billableMs, false)) + '</td>' +
+        '<td class="tabular"><strong>' + esc(Solari.Time.formatDuration(m.billableMs, false)) + '</strong>' + excessNoteHtml + '</td>' +
         '<td><span class="status-pill ' + statusBadge + '">' + esc(status) + '</span>' + signOffNote + '</td>' +
         '<td style="white-space:nowrap;">' +
           '<button type="button" class="btn btn-secondary btn-xs" data-action="open-shift-details-modal" data-shift-id="' + esc(sh.id) + '">Details</button> ' +
@@ -729,7 +774,7 @@
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">WFM · Timesheets</h1>' +
-          '<p class="page-subtitle">Filterable by user &amp; cadence in <strong>' + esc(tz) + '</strong> · Approvals managed in Approval Center</p>' +
+          '<p class="page-subtitle">Filterable by user, workflow &amp; Payroll Cut-off in <strong>' + esc(tz) + '</strong> · 8h daily billable cap applied</p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
           (canApprove ? '<button type="button" class="btn btn-emerald btn-sm" data-view-jump="approval-timesheets">Approval Center →</button>' : '') +
@@ -768,8 +813,12 @@
             '</select>' +
             '<select id="wfm-ts-period" class="select" style="width:auto;">' +
               '<option value="all"' + (wfmFilter.payPeriod === 'all' ? ' selected' : '') + '>All History</option>' +
+              ((Solari.Time.getPayrollCutoffOptions ? Solari.Time.getPayrollCutoffOptions(now, tz, 6) : []).map(function (co) {
+                var coVal = 'cutoff::' + co.startKey + '::' + co.endKey;
+                return '<option value="' + esc(coVal) + '"' + (wfmFilter.payPeriod === coVal ? ' selected' : '') + '>' + esc(co.label) + '</option>';
+              }).join('')) +
               '<option value="7d"' + (wfmFilter.payPeriod === '7d' ? ' selected' : '') + '>Last 7 Days</option>' +
-              '<option value="14d"' + (wfmFilter.payPeriod === '14d' ? ' selected' : '') + '>Pay Period (14 Days)</option>' +
+              '<option value="14d"' + (wfmFilter.payPeriod === '14d' ? ' selected' : '') + '>Last 14 Days</option>' +
               '<option value="30d"' + (wfmFilter.payPeriod === '30d' ? ' selected' : '') + '>Last 30 Days</option>' +
               '<option value="custom"' + (wfmFilter.payPeriod === 'custom' ? ' selected' : '') + '>Custom Date Range...</option>' +
             '</select>' +
@@ -803,6 +852,8 @@
     shiftScheduleOffset: function (deltaDays) { wfmFilter.scheduleOffset = (wfmFilter.scheduleOffset || 0) + deltaDays; },
     resetScheduleOffset: function () { wfmFilter.scheduleOffset = 0; },
     setScheduleEmployeeFilter: function (id) { wfmFilter.scheduleEmployeeId = id || ''; },
+    setScheduleWorkflowFilter: function (wfId) { wfmFilter.scheduleWorkflowId = wfId || 'All'; },
+    setScheduleSort: function (s) { wfmFilter.scheduleSort = s === 'workflow' ? 'workflow' : 'name'; },
     setCopiedScheduleId: function (id) { wfmFilter.copiedScheduleId = id || ''; },
     getCopiedScheduleId: function () { return wfmFilter.copiedScheduleId || ''; },
     setPayPeriod: function (p) { wfmFilter.payPeriod = p; },

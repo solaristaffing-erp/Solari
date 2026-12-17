@@ -157,8 +157,8 @@
       var attPillsHtml = reqAtts.map(function (att, aIdx) {
         var isContractAtt = /contract|agreement/i.test(String(att.category || '') + ' ' + String(att.name || '')) || Boolean(att.candidateId || att.contractId);
         var labelHtml = '';
-        if (att.data) {
-          labelHtml = '<a href="' + esc(att.data) + '" download="' + esc(att.name) + '" target="_blank" rel="noopener noreferrer" style="text-decoration:underline; font-weight:700; color:inherit;">📎 ' + esc(att.name) + ' ↗</a>';
+        if (att.blobId || att.data) {
+          labelHtml = '<button type="button" class="btn-ghost btn-xs" style="padding:0 2px; font-weight:700; text-decoration:underline; color:inherit; cursor:pointer;" data-action="open-blob-att" data-blob-id="' + esc(att.blobId || '') + '" data-file-name="' + esc(att.name || 'attachment') + '" data-fallback-url="' + esc(att.data || '') + '">📎 ' + esc(att.name) + ' ↗</button>';
         } else if (isContractAtt || att.googleDocUrl || att.signingUrl) {
           labelHtml = '<button type="button" class="btn-ghost btn-xs" style="padding:0 2px; font-weight:700; text-decoration:underline; color:inherit; cursor:pointer;" data-action="emp-view-att" data-emp-id="' + esc(emp.id) + '" data-att-idx="' + aIdx + '">📎 ' + esc(att.name) + ' ↗</button>';
         } else {
@@ -188,6 +188,7 @@
             '<div><div class="info-cell-label">Work Email</div><div class="info-cell-val">' + esc(emp.email) + '</div></div>' +
             '<div><div class="info-cell-label">Reporting Manager</div><div class="info-cell-val">' + esc(emp.manager || '—') + '</div></div>' +
             '<div><div class="info-cell-label">Assigned Client</div><div class="info-cell-val">' + esc(emp.assignedClient || 'iPermit') + '</div></div>' +
+            '<div><div class="info-cell-label">Wise Account</div><div class="info-cell-val">' + esc(emp.wiseAccount || 'Not set') + '</div></div>' +
             '<div><div class="info-cell-label">Location / Country</div><div class="info-cell-val">' + esc(emp.location) + ' · ' + esc(emp.country || 'Philippines') + '</div></div>' +
             '<div><div class="info-cell-label">Department</div><div class="info-cell-val">' + esc(emp.department) + '</div></div>' +
             '<div><div class="info-cell-label">Role Profile</div><div class="info-cell-val">' + esc(emp.role) + '</div></div>' +
@@ -226,15 +227,19 @@
                   '<label class="form-label" for="eo-client">Assigned Client</label>' +
                   '<select id="eo-client" class="select">' + buildClientOptionsHtml(emp.assignedClient || 'iPermit') + '</select>' +
                 '</div>' +
+                '<div class="form-group">' +
+                  '<label class="form-label" for="eo-wise">Wise Account (Email / Tag)</label>' +
+                  '<input id="eo-wise" class="input" type="text" value="' + esc(emp.wiseAccount || '') + '" placeholder="e.g., name@wise.com or @wisetag" />' +
+                '</div>' +
               '</div>' +
               '<div class="form-group" style="margin-top:10px;">' +
                 '<span class="form-label">Assigned Workflows (Multiple Choice)</span>' +
                 '<div id="eo-wf-boxes" style="display:flex; flex-wrap:wrap; gap:8px;">' + buildWorkflowCheckboxesHtml('eo-workflows', emp.assignedClient || 'iPermit', emp.assignedWorkflows) + '</div>' +
               '</div>' +
               '<div class="form-group" style="margin-top:12px;">' +
-                '<span class="form-label">Requirements Attachments (PDF, Photos, Docs)</span>' +
+                '<span class="form-label">Requirements Attachments (PDF, Photos, Docs — Select Multiple Allowed) · ' + reqAtts.length + ' attached</span>' +
                 '<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:4px;">' +
-                  '<label class="btn btn-secondary btn-xs" style="cursor:pointer;">📎 Upload Requirement File<input id="eo-attach-input" data-emp-id="' + esc(emp.id) + '" type="file" multiple accept=".pdf,.doc,.docx,image/*" hidden /></label>' +
+                  '<label class="btn btn-secondary btn-xs" style="cursor:pointer;">📎 Upload Attachment(s)<input id="eo-attach-input" data-emp-id="' + esc(emp.id) + '" type="file" multiple accept=".pdf,.doc,.docx,image/*" hidden /></label>' +
                   (attPillsHtml || '<span style="font-size:12px; color:var(--text-muted);">No requirement attachments yet.</span>') +
                 '</div>' +
               '</div>' +
@@ -800,6 +805,7 @@
             '<div class="form-group"><label class="form-label" for="ob-active-start">Active Start Date</label><input id="ob-active-start" data-ob-field="activeStartDate" class="input" type="date" value="' + esc(defaultActiveStart) + '" /></div>' +
             '<div class="form-group"><label class="form-label" for="ob-loc">Location / Branch</label><input id="ob-loc" data-ob-field="location" class="input" type="text" value="' + esc(d.location || 'Iloilo') + '" /></div>' +
             '<div class="form-group"><label class="form-label" for="ob-country">Country</label><input id="ob-country" data-ob-field="country" class="input" type="text" value="' + esc(d.country || 'Philippines') + '" /></div>' +
+            '<div class="form-group"><label class="form-label" for="ob-wise">Wise Account (Email / Tag)</label><input id="ob-wise" data-ob-field="wiseAccount" class="input" type="text" value="' + esc(d.wiseAccount || '') + '" placeholder="e.g., name@wise.com" /></div>' +
           '</div>' +
         '</div>' +
 
@@ -901,8 +907,8 @@
     var hasContractorSigned = Boolean(c.contract && (c.contract.status === 'Signed' || c.contract.status === 'Pending CEO Signature' || c.contract.signedByCandidate || c.contract.contractAttachmentName));
     var allReqMet = hasContractorSigned;
     var appStatus = c.applicantStatus || 'Active';
-    var appStatusCls = appStatus === 'Accepted' ? 'status-in' : (appStatus === 'Rejected' ? 'status-late' : (appStatus === 'No Show' ? 'status-break' : (appStatus === 'Reprofiled' ? 'status-billable' : 'status-out')));
-    var appStatusOpts = ['Active', 'Accepted', 'Rejected', 'No Show', 'Reprofiled'].map(function (as) {
+    var appStatusCls = appStatus === 'Accepted' ? 'status-in' : ((appStatus === 'Rejected' || appStatus === 'Fail') ? 'status-late' : (appStatus === 'No Show' ? 'status-break' : (appStatus === 'Reprofiled' ? 'status-billable' : 'status-out')));
+    var appStatusOpts = ['Active', 'Accepted', 'Fail', 'Rejected', 'No Show', 'Reprofiled'].map(function (as) {
       return '<option value="' + esc(as) + '"' + (as === appStatus ? ' selected' : '') + '>' + esc(as) + '</option>';
     }).join('');
 
@@ -921,15 +927,16 @@
       c.expectedSalary ? '<div><span class="muted">Expected Salary:</span> <strong>₱' + esc(c.expectedSalary) + '</strong></div>' : '',
       c.availableStartDate ? '<div><span class="muted">Available Start:</span> <strong>' + esc(c.availableStartDate) + '</strong></div>' : '',
       c.wfhSetup ? '<div><span class="muted">WFH Setup:</span> <strong>' + esc(c.wfhSetup) + '</strong></div>' : '',
-      c.interviewStatus ? '<div><span class="muted">Notes / Status:</span> <strong>' + esc(c.interviewStatus) + '</strong></div>' : '',
+      c.interviewStatus ? '<div><span class="muted">Status Note:</span> <strong>' + esc(c.interviewStatus) + '</strong></div>' : '',
+      c.recruitmentNotes ? '<div style="margin-top:4px; padding:6px 8px; background:var(--surface-subtle); border-radius:6px;"><span class="muted">HR Recruitment Notes:</span> <strong>' + esc(c.recruitmentNotes) + '</strong></div>' : '',
       c.linkedinUrl ? '<div style="margin-top:4px;"><a href="' + esc(c.linkedinUrl) + '" target="_blank" rel="noopener noreferrer" style="color:var(--primary); text-decoration:underline; font-weight:600;">Profile / Portfolio ↗</a></div>' : '',
       c.coverNote ? '<div style="margin-top:6px; font-style:italic; color:var(--text-secondary);">“' + esc(c.coverNote) + '”</div>' : ''
     ].filter(Boolean).join('');
 
     var docsLines = [
       c.resumeName
-        ? (c.resumeData
-            ? '<div><a href="' + esc(c.resumeData) + '" download="' + esc(c.resumeName) + '" target="_blank" rel="noopener noreferrer" style="font-weight:700; color:var(--primary); text-decoration:underline;">📎 Resume: ' + esc(c.resumeName) + ' ↗</a></div>'
+        ? ((c.resumeBlobId || c.resumeData)
+            ? '<div><button type="button" class="btn-ghost btn-xs" style="padding:0; font-weight:700; color:var(--primary); text-decoration:underline; cursor:pointer;" data-action="open-blob-att" data-blob-id="' + esc(c.resumeBlobId || '') + '" data-file-name="' + esc(c.resumeName) + '" data-fallback-url="' + esc(c.resumeData || '') + '">📎 Resume: ' + esc(c.resumeName) + ' ↗</button></div>'
             : '<div>📎 Resume: <strong>' + esc(c.resumeName) + '</strong></div>')
         : '<div class="muted">No resume attached.</div>',
       c.examAttachmentName ? '<div style="color:var(--emerald);">📝 Exam: <strong>' + esc(c.examAttachmentName) + '</strong> (' + esc(examStatus) + ')</div>' : '<div class="muted">Exam Status: ' + esc(examStatus) + '</div>',
@@ -997,6 +1004,16 @@
             '<div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px; flex-wrap:wrap;">' +
               (c.archived ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ats-unarchive-cand" data-cand-id="' + esc(c.id) + '">Restore to Active Pipeline</button>' : '') +
               '<button type="submit" class="btn btn-primary btn-xs">Save Alignment &amp; Training Date</button>' +
+            '</div>' +
+          '</form>' +
+          '<form id="form-cand-hr-notes" data-cand-id="' + esc(c.id) + '" style="margin-top:10px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-subtle);">' +
+            '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; flex-wrap:wrap;">' +
+              '<span style="font-size:12px; font-weight:700;">HR Recruitment Notes</span>' +
+              (c.recruitmentNotesUpdatedBy ? '<span class="muted" style="font-size:11px;">Updated by ' + esc(c.recruitmentNotesUpdatedBy) + '</span>' : '') +
+            '</div>' +
+            '<textarea id="cand-detail-hr-notes" class="textarea" rows="3" placeholder="Enter HR interview feedback, screening notes, assessment summary, or follow-up items...">' + esc(c.recruitmentNotes || '') + '</textarea>' +
+            '<div style="display:flex; justify-content:flex-end; margin-top:6px;">' +
+              '<button type="submit" class="btn btn-secondary btn-xs">Save HR Recruitment Notes</button>' +
             '</div>' +
           '</form>'
         : '') +
@@ -1227,8 +1244,8 @@
       return String((req && req.assignedWorkflow) || c.workflow || 'General').trim() || 'General';
     }
 
-    var activeCands = cands.filter(function (c) { return c && !c.archived; });
-    var archivedHires = cands.filter(function (c) { return c && !!c.archived; });
+    var activeCands = cands.filter(function (c) { return c && !c.archived && c.applicantStatus !== 'Rejected'; });
+    var archivedHires = cands.filter(function (c) { return c && (!!c.archived || c.applicantStatus === 'Rejected'); });
 
     var searchQuery = String(atsUi.search || '').trim().toLowerCase();
     var searchFilteredCands = searchQuery
@@ -1296,8 +1313,8 @@
       var examCls = examStatus === 'Approved' ? 'status-in' : (examStatus === 'Rejected' ? 'status-late' : (examStatus === 'Pending Approval' || examStatus === 'Pending Exam' ? 'status-break' : 'status-out'));
       var examBadge = '<span class="status-pill ' + examCls + '" style="padding:1px 5px; font-size:9.5px;">Exam: ' + esc(examStatus) + '</span>';
       var appStatus = c.applicantStatus || 'Active';
-      var appStatusCls = appStatus === 'Accepted' ? 'status-in' : (appStatus === 'Rejected' ? 'status-late' : (appStatus === 'No Show' ? 'status-break' : (appStatus === 'Reprofiled' ? 'status-billable' : 'status-out')));
-      var appStatusOpts = ['Active', 'Accepted', 'Rejected', 'No Show', 'Reprofiled'].map(function (as) {
+      var appStatusCls = appStatus === 'Accepted' ? 'status-in' : ((appStatus === 'Rejected' || appStatus === 'Fail') ? 'status-late' : (appStatus === 'No Show' ? 'status-break' : (appStatus === 'Reprofiled' ? 'status-billable' : 'status-out')));
+      var appStatusOpts = ['Active', 'Accepted', 'Fail', 'Rejected', 'No Show', 'Reprofiled'].map(function (as) {
         return '<option value="' + esc(as) + '"' + (as === appStatus ? ' selected' : '') + '>' + esc(as) + '</option>';
       }).join('');
       var roleLabel = req ? req.title : 'General Pool';
@@ -1402,13 +1419,13 @@
       archivedHiresHtml = '<div class="ats-archived-hires-wrap" id="ats-archived-hires-section">' +
         '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">' +
           '<div>' +
-            '<strong style="font-size:13px;">📦 Archived Hires (' + archivedHires.length + ')</strong>' +
-            '<div class="muted" style="font-size:11.5px;">Hired candidates automatically archived once their Training Start Date arrives</div>' +
+            '<strong style="font-size:13px;">📦 Archived Candidates — Hired &amp; Rejected (' + archivedHires.length + ')</strong>' +
+            '<div class="muted" style="font-size:11.5px;">Hired candidates archived on Training Start Date and candidates marked Rejected</div>' +
           '</div>' +
         '</div>' +
         (archivedHires.length
           ? '<div class="table-wrap"><table class="table"><thead><tr><th>Candidate</th><th>Requisition</th><th>Client</th><th>Client Workflow</th><th>Training Date</th><th>Status</th><th style="text-align:right;">Actions</th></tr></thead><tbody>' + archivedRows + '</tbody></table></div>'
-          : '<div class="empty-state">No archived hires yet.</div>') +
+          : '<div class="empty-state">No archived candidates yet.</div>') +
       '</div>';
     }
 
@@ -1448,7 +1465,7 @@
             '<div class="ats-stage-pills">' + clientFilterPills + '</div>' +
             '<div class="ats-stage-pills">' + stageFilterPills + '</div>' +
             '<input id="ats-search-input" class="input ats-search-input" type="search" placeholder="Filter candidates, client, workflow..." value="' + esc(atsUi.search || '') + '" autocomplete="off" />' +
-            '<button type="button" class="btn btn-xs ' + (atsUi.showArchivedHires ? 'btn-primary' : 'btn-secondary') + '" data-action="ats-toggle-archived-hires">📦 Archived Hires (' + archivedHires.length + ')</button>' +
+            '<button type="button" class="btn btn-xs ' + (atsUi.showArchivedHires ? 'btn-primary' : 'btn-secondary') + '" data-action="ats-toggle-archived-hires">📦 Archived (' + archivedHires.length + ')</button>' +
           '</div>' +
         '</div>' +
         pipelineContentHtml +

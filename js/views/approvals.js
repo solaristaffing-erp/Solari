@@ -5,7 +5,7 @@
 
   var approvalFilter = {
     billableStatus: 'All',
-    billableCadence: 'All',
+    billableCutoff: 'All',
     billableEmployeeId: 'All',
     billableWorkflowId: 'All',
     leaveStatus: 'All',
@@ -50,6 +50,7 @@
       return b.clockInMs - a.clockInMs;
     });
 
+    var cutoffOptions = Solari.Time.getPayrollCutoffOptions ? Solari.Time.getPayrollCutoffOptions(now, tz, 6) : [];
     var filtered = billableShifts.filter(function (sh) {
       if (approvalFilter.billableEmployeeId && approvalFilter.billableEmployeeId !== 'All' && sh.employeeId !== approvalFilter.billableEmployeeId) {
         return false;
@@ -58,18 +59,33 @@
         var hasWfMatch = (sh.segments || []).some(function (sg) { return sg && sg.projectId === approvalFilter.billableWorkflowId; });
         if (!hasWfMatch) return false;
       }
-      if (approvalFilter.billableStatus === 'PendingSignOff') {
-        if (sh.managerSignOff && (sh.approvalStatus || 'Pending') !== 'Pending') return false;
+      var stSh = sh.approvalStatus || 'Pending';
+      if (approvalFilter.billableStatus === 'Pending') {
+        if (stSh !== 'Pending') return false;
+      } else if (approvalFilter.billableStatus === 'Approved') {
+        if (stSh !== 'Approved') return false;
+      } else if (approvalFilter.billableStatus === 'Rejected') {
+        if (stSh !== 'Rejected') return false;
+      } else if (approvalFilter.billableStatus === 'PendingExcess') {
+        if (Solari.Time.getShiftMetrics(sh, now).pendingExcessMs <= 0) return false;
+      } else if (approvalFilter.billableStatus === 'PendingSignOff') {
+        if (sh.managerSignOff && stSh !== 'Pending') return false;
       } else if (approvalFilter.billableStatus === 'SignedOff') {
         if (!sh.managerSignOff || !sh.managerSignOff.by) return false;
       }
-      if (approvalFilter.billableCadence && approvalFilter.billableCadence !== 'All') {
-        var empCad = getEmployee(state, sh.employeeId);
-        var effCad = String(sh.approvalCadence || (empCad && empCad.approvalCadence) || 'Daily');
-        if (effCad.toLowerCase() !== String(approvalFilter.billableCadence).toLowerCase()) return false;
+      if (approvalFilter.billableCutoff && approvalFilter.billableCutoff !== 'All') {
+        var coParts = String(approvalFilter.billableCutoff).split('::');
+        var dkCo = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
+        if (coParts[0] && dkCo < coParts[0]) return false;
+        if (coParts[1] && dkCo > coParts[1]) return false;
       }
       return true;
     });
+    var billCutoffOpts = '<option value="All"' + (approvalFilter.billableCutoff === 'All' ? ' selected' : '') + '>All Payroll Cut-offs</option>' +
+      cutoffOptions.map(function (co) {
+        var val = co.startKey + '::' + co.endKey;
+        return '<option value="' + esc(val) + '"' + (approvalFilter.billableCutoff === val ? ' selected' : '') + '>' + esc(co.label) + '</option>';
+      }).join('');
     var billEmpOpts = '<option value="All"' + (approvalFilter.billableEmployeeId === 'All' ? ' selected' : '') + '>All Users</option>' +
       (state.employees || []).map(function (e) {
         return '<option value="' + esc(e.id) + '"' + (approvalFilter.billableEmployeeId === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';
@@ -96,18 +112,24 @@
       var status = sh.approvalStatus || 'Pending';
       var stCls = status === 'Approved' ? 'status-in' : (status === 'Rejected' ? 'status-late' : 'status-break');
       var signOff = sh.managerSignOff && sh.managerSignOff.by ? sh.managerSignOff : null;
+      var shCutoff = Solari.Time.getCutoffPeriod ? Solari.Time.getCutoffPeriod(sh.clockInMs, tz) : null;
+      var excessTagHtml = m.excessBillableMs > 0
+        ? ('<div style="font-size:10.5px; margin-top:2px;"><span class="status-pill ' +
+            (m.excessApprovalStatus === 'Approved' ? 'status-in' : (m.excessApprovalStatus === 'Rejected' ? 'status-late' : 'status-break')) +
+            '" style="padding:1px 6px; font-size:10px;">+' + esc(Solari.Time.formatDuration(m.excessBillableMs, false)) + ' excess (' + esc(m.excessApprovalStatus) + ')</span></div>')
+        : '';
 
       return '<tr>' +
         '<td>' +
           '<button type="button" class="btn-ghost btn-xs" style="padding:0; font-weight:700; font-size:13px; text-align:left;" data-action="wfm-sched-drill" data-emp-id="' + esc(emp.id) + '" title="Open Schedule &amp; Timeclock Drill-Down">' + esc(emp.name) + ' ↗</button>' +
-          '<div style="font-size:11px; color:var(--text-muted);">' + esc(sh.approvalCadence || emp.approvalCadence || 'Daily') + ' cadence</div>' +
+          '<div style="font-size:11px; color:var(--text-muted);">' + esc(shCutoff ? shCutoff.label : 'Semi-Monthly Cut-off') + '</div>' +
         '</td>' +
         '<td class="tabular">' + esc(dateKey) + '</td>' +
         '<td class="tabular">' + esc(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + ' → ' +
           (sh.clockOutMs ? esc(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : '<span class="status-pill status-in">Active</span>') +
         '</td>' +
         '<td>' + esc(primaryProj.client) + '<div style="font-size:11.5px; color:var(--text-muted);">' + esc(primaryProj.name) + '</div></td>' +
-        '<td class="tabular"><strong>' + esc(Solari.Time.formatDuration(m.billableMs, false)) + '</strong></td>' +
+        '<td class="tabular"><strong>' + esc(Solari.Time.formatDuration(m.billableMs, false)) + '</strong>' + excessTagHtml + '</td>' +
         (isManager ? '<td class="tabular">$' + m.revenue.toFixed(2) + '</td>' : '') +
         '<td><span class="status-pill ' + stCls + '">' + esc(status) + '</span></td>' +
         '<td>' +
@@ -119,6 +141,13 @@
             : '<span class="status-pill status-out">Awaiting Manager Sign-Off</span>') +
         '</td>' +
         '<td style="white-space:nowrap;">' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="open-shift-details-modal" data-shift-id="' + esc(sh.id) + '">Details</button> ' +
+          (isManager && m.excessBillableMs > 0 && m.excessApprovalStatus !== 'Approved'
+            ? '<button type="button" class="btn btn-primary btn-xs" data-action="ts-approve-excess" data-shift-id="' + esc(sh.id) + '">Approve &gt;8h</button> '
+            : '') +
+          (isManager && m.excessBillableMs > 0 && m.excessApprovalStatus !== 'Rejected'
+            ? '<button type="button" class="btn-ghost btn-xs danger-text" data-action="ts-decline-excess" data-shift-id="' + esc(sh.id) + '">Cap 8h</button> '
+            : '') +
           (canApprove && status !== 'Approved'
             ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ts-approve" data-shift-id="' + esc(sh.id) + '">Pre-Approve</button> '
             : '') +
@@ -161,15 +190,14 @@
           '<div class="am-toolbar-right">' +
             '<select id="app-billable-emp" class="select" style="width:auto;">' + billEmpOpts + '</select>' +
             '<select id="app-billable-workflow" class="select" style="width:auto;">' + billWfOpts + '</select>' +
-            '<select id="app-billable-cadence" class="select" style="width:auto;">' +
-              '<option value="All"' + (approvalFilter.billableCadence === 'All' ? ' selected' : '') + '>All Cadences</option>' +
-              '<option value="Daily"' + (approvalFilter.billableCadence === 'Daily' ? ' selected' : '') + '>Daily</option>' +
-              '<option value="Weekly"' + (approvalFilter.billableCadence === 'Weekly' ? ' selected' : '') + '>Weekly</option>' +
-              '<option value="Monthly"' + (approvalFilter.billableCadence === 'Monthly' ? ' selected' : '') + '>Monthly</option>' +
-            '</select>' +
+            '<select id="app-billable-cutoff" class="select" style="width:auto;">' + billCutoffOpts + '</select>' +
             '<select id="app-billable-filter" class="select" style="width:auto;">' +
-              '<option value="All"' + (approvalFilter.billableStatus === 'All' ? ' selected' : '') + '>All Billable Timeclocks</option>' +
-              '<option value="PendingSignOff"' + (approvalFilter.billableStatus === 'PendingSignOff' ? ' selected' : '') + '>Pending Approval / Sign-Off</option>' +
+              '<option value="All"' + (approvalFilter.billableStatus === 'All' ? ' selected' : '') + '>All Statuses</option>' +
+              '<option value="Pending"' + (approvalFilter.billableStatus === 'Pending' ? ' selected' : '') + '>Pending</option>' +
+              '<option value="Approved"' + (approvalFilter.billableStatus === 'Approved' ? ' selected' : '') + '>Approved</option>' +
+              '<option value="Rejected"' + (approvalFilter.billableStatus === 'Rejected' ? ' selected' : '') + '>Rejected</option>' +
+              '<option value="PendingExcess"' + (approvalFilter.billableStatus === 'PendingExcess' ? ' selected' : '') + '>Excess &gt;8h Pending</option>' +
+              '<option value="PendingSignOff"' + (approvalFilter.billableStatus === 'PendingSignOff' ? ' selected' : '') + '>Pending Sign-Off</option>' +
               '<option value="SignedOff"' + (approvalFilter.billableStatus === 'SignedOff' ? ' selected' : '') + '>Manager Signed Off</option>' +
             '</select>' +
           '</div>' +
@@ -416,7 +444,8 @@
     renderLeaveAbsence: renderLeaveAbsence,
     renderDisputesCorrections: renderDisputesCorrections,
     setBillableFilter: function (v) { approvalFilter.billableStatus = v || 'All'; },
-    setBillableCadence: function (v) { approvalFilter.billableCadence = v || 'All'; },
+    setBillableCutoff: function (v) { approvalFilter.billableCutoff = v || 'All'; },
+    setBillableCadence: function (v) { approvalFilter.billableCutoff = v || 'All'; },
     setBillableEmployee: function (v) { approvalFilter.billableEmployeeId = v || 'All'; },
     setBillableWorkflow: function (v) { approvalFilter.billableWorkflowId = v || 'All'; },
     setLeaveFilter: function (v) { approvalFilter.leaveStatus = v || 'All'; },

@@ -10,7 +10,13 @@
     search: '',
     pinnedOnly: false,
     expandedSops: {},
-    pinnedIds: loadPinnedIds()
+    pinnedIds: loadPinnedIds(),
+    crTab: 'sops',
+    crClient: 'All',
+    crWorkflow: 'All',
+    crSearch: '',
+    builderSteps: ['Review Zoho / Client ticket requirements and status.', 'Execute workflow steps & log confirmation in ERP.'],
+    pendingTrainingAtts: []
   };
 
   function esc(str) {
@@ -376,14 +382,15 @@
     return '' +
       '<div class="page-header">' +
         '<div>' +
-          '<h1 class="page-title">Client Tools · Quick Links</h1>' +
+          '<h1 class="page-title">Client Hub · Quick Links</h1>' +
           '<p class="page-subtitle">Portals, CRMs, and communication links organized by Client &amp; SOP Workflow</p>' +
         '</div>' +
-        (canManage
-          ? '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
-              '<button type="button" class="btn btn-primary btn-sm" data-action="open-add-client-tool-modal">+ Add Tool Link</button>' +
-            '</div>'
-          : '') +
+        '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="client-resources">📚 Workflow Resources</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="fi-simulator">🎓 FI02 Simulation</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="client-reporting">📊 Reporting</button>' +
+          (canManage ? '<button type="button" class="btn btn-primary btn-sm" data-action="open-add-client-tool-modal">+ Add Tool Link</button>' : '') +
+        '</div>' +
       '</div>' +
 
       pinnedHtml +
@@ -483,13 +490,289 @@
     '</form>';
   }
 
+  function getWorkflowResourceClients(state) {
+    var clients = ['All', 'iPermit', 'Solari Staffing'];
+    if (Solari.Store && Solari.Store.getClients) {
+      Solari.Store.getClients().forEach(function (c) {
+        if (c && c.name && clients.indexOf(c.name) === -1) clients.push(c.name);
+      });
+    }
+    ((state && state.customSops) || []).forEach(function (s) {
+      if (s && s.client && clients.indexOf(s.client) === -1) clients.push(s.client);
+    });
+    ((state && state.trainingResources) || []).forEach(function (r) {
+      if (r && r.client && clients.indexOf(r.client) === -1) clients.push(r.client);
+    });
+    return clients;
+  }
+
+  function getWorkflowResourceWorkflows(state) {
+    var list = [{ id: 'All', name: 'All Workflows' }];
+    var projs = (Solari.Store && Solari.Store.getAllProjects) ? Solari.Store.getAllProjects() : ((Solari.Data && Solari.Data.PROJECTS) || []);
+    projs.forEach(function (p) {
+      if (p && p.id && !list.some(function (x) { return x.id === p.id; })) {
+        list.push({ id: p.id, name: (p.client || '') + ' · ' + p.name });
+      }
+    });
+    return list;
+  }
+
+  function renderWorkflowResourcesView(state) {
+    var canManage = Solari.Store.isSupervisorOrUp ? Solari.Store.isSupervisorOrUp() : false;
+    var clientOpts = getWorkflowResourceClients(state).map(function (c) {
+      return '<option value="' + esc(c) + '"' + (ctUi.crClient === c ? ' selected' : '') + '>' + esc(c === 'All' ? 'All Clients' : c) + '</option>';
+    }).join('');
+    var wfOpts = getWorkflowResourceWorkflows(state).map(function (w) {
+      return '<option value="' + esc(w.id) + '"' + (ctUi.crWorkflow === w.id ? ' selected' : '') + '>' + esc(w.name) + '</option>';
+    }).join('');
+
+    var q = String(ctUi.crSearch || '').trim().toLowerCase();
+    var builtinPlaybooks = [];
+    var playbooks = (Solari.Data && Solari.Data.WORKSPACE_PLAYBOOKS) || {};
+    Object.keys(playbooks).forEach(function (wfId) {
+      var pb = playbooks[wfId];
+      var proj = (Solari.Store && Solari.Store.getProjectById) ? Solari.Store.getProjectById(wfId) : null;
+      var cl = (proj && proj.client) || (wfId.indexOf('solari-') === 0 ? 'Solari Staffing' : 'iPermit');
+      var meta = getSopMetadata(wfId, pb.title);
+      builtinPlaybooks.push({
+        id: 'builtin-' + wfId,
+        builtin: true,
+        title: (pb && pb.title) || (proj && proj.name) || wfId,
+        client: cl,
+        workflowId: wfId,
+        workflowName: (proj && proj.name) || wfId,
+        sla: meta.sla || (pb && pb.sla) || '',
+        contactsNote: meta.contactsNote || '',
+        steps: meta.steps || (pb && pb.steps) || []
+      });
+    });
+    var allSops = (state.customSops || []).concat(builtinPlaybooks).filter(function (s) {
+      if (!s) return false;
+      if (ctUi.crClient !== 'All' && String(s.client || '').toLowerCase() !== ctUi.crClient.toLowerCase()) return false;
+      if (ctUi.crWorkflow !== 'All' && s.workflowId !== ctUi.crWorkflow) return false;
+      if (q) {
+        var hay = [s.title, s.client, s.workflowName, s.sla, (s.steps || []).join(' ')].join(' ').toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+
+    var filteredRes = (state.trainingResources || []).filter(function (r) {
+      if (!r) return false;
+      if (ctUi.crClient !== 'All' && String(r.client || '').toLowerCase() !== ctUi.crClient.toLowerCase()) return false;
+      if (ctUi.crWorkflow !== 'All' && r.workflowId !== ctUi.crWorkflow) return false;
+      if (q) {
+        var hay = [r.title, r.client, r.workflowName, r.kind, r.description].join(' ').toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+
+    var sopsHtml = allSops.map(function (s) {
+      var stepsHtml = (s.steps || []).map(function (st, idx) {
+        return '<li style="margin-bottom:4px;">' + esc(String(st || '').replace(/^\d+\.\s*/, '')) + '</li>';
+      }).join('');
+      return '<div class="card" style="margin-bottom:12px;">' +
+        '<div class="card-header" style="align-items:flex-start;">' +
+          '<div>' +
+            '<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:4px;">' +
+              '<span class="status-pill status-in" style="font-size:10.5px;">' + esc(s.client) + '</span>' +
+              (s.workflowName ? '<span class="status-pill status-billable" style="font-size:10.5px;">' + esc(s.workflowName) + '</span>' : '') +
+              '<span class="status-pill ' + (s.builtin ? 'status-out' : 'status-break') + '" style="font-size:10.5px;">' + (s.builtin ? 'Core SOP' : 'Custom SOP Builder') + '</span>' +
+            '</div>' +
+            '<h3 class="card-title" style="margin:0;">' + esc(s.title) + '</h3>' +
+            (s.sla ? '<div class="muted" style="font-size:12px; margin-top:2px;">SLA Target: ' + esc(s.sla) + '</div>' : '') +
+          '</div>' +
+          (!s.builtin && canManage
+            ? '<div style="display:flex; gap:6px;">' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="open-sop-builder" data-sop-id="' + esc(s.id) + '">Edit SOP</button>' +
+                '<button type="button" class="btn-ghost btn-xs danger-text" data-action="sop-delete" data-sop-id="' + esc(s.id) + '">Delete</button>' +
+              '</div>'
+            : '') +
+        '</div>' +
+        '<ol style="margin:8px 0 0 18px; font-size:12.5px; line-height:1.55;">' + stepsHtml + '</ol>' +
+        (s.contactsNote ? '<div style="margin-top:8px; padding-top:8px; border-top:1px dashed var(--border); font-size:11.5px; color:var(--text-muted);">' + esc(s.contactsNote) + '</div>' : '') +
+      '</div>';
+    }).join('') || '<div class="card"><div class="empty-state">No SOPs match your filter. Click "+ Build New SOP" to create one.</div></div>';
+
+    var trainingHtml = '<div class="grid-3">' + (filteredRes.map(function (r) {
+      var attsHtml = (r.attachments || []).map(function (a) {
+        return '<button type="button" class="btn btn-secondary btn-xs" data-action="open-blob-att" data-blob-id="' + esc(a.blobId || '') + '" data-file-name="' + esc(a.name || 'material') + '" data-fallback-url="' + esc(a.data || '') + '">📎 ' + esc(a.name || 'Download') + '</button>';
+      }).join(' ');
+      return '<div class="card" style="display:flex; flex-direction:column; gap:8px;">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">' +
+          '<span class="status-pill status-billable" style="font-size:10.5px;">' + esc(r.kind || 'Guide') + '</span>' +
+          '<span class="status-pill status-in" style="font-size:10.5px;">' + esc(r.client || 'iPermit') + '</span>' +
+        '</div>' +
+        '<strong style="font-size:14px;">' + esc(r.title) + '</strong>' +
+        (r.workflowName ? '<div style="font-size:11.5px; color:var(--primary); font-weight:600;">' + esc(r.workflowName) + '</div>' : '') +
+        (r.description ? '<div style="font-size:12px; color:var(--text-secondary); line-height:1.45;">' + esc(r.description) + '</div>' : '') +
+        '<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:auto; padding-top:6px;">' +
+          (r.url ? '<a class="btn btn-primary btn-xs" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">Open Material ↗</a>' : '') +
+          attsHtml +
+          (canManage
+            ? '<button type="button" class="btn-ghost btn-xs" data-action="open-training-resource-modal" data-res-id="' + esc(r.id) + '">Edit</button>' +
+              '<button type="button" class="btn-ghost btn-xs danger-text" data-action="res-delete" data-res-id="' + esc(r.id) + '">Delete</button>'
+            : '') +
+        '</div>' +
+      '</div>';
+    }).join('')) + '</div>';
+    if (!filteredRes.length) {
+      trainingHtml = '<div class="card"><div class="empty-state">No client training materials uploaded yet for this filter. Click "+ Add Training Material" to publish guides, decks, or videos.</div></div>';
+    }
+
+    return '' +
+      '<div class="page-header">' +
+        '<div>' +
+          '<h1 class="page-title">Client Hub · Workflow Resources</h1>' +
+          '<p class="page-subtitle">Interactive SOP Builder and Client Training Materials organized by Client &amp; Workflow</p>' +
+        '</div>' +
+        '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="client-tools">← Quick Links</button>' +
+          (canManage && ctUi.crTab === 'sops'
+            ? '<button type="button" class="btn btn-primary btn-sm" data-action="open-sop-builder">+ Build New SOP</button>'
+            : '') +
+          (canManage && ctUi.crTab === 'training'
+            ? '<button type="button" class="btn btn-primary btn-sm" data-action="open-training-resource-modal">+ Add Training Material</button>'
+            : '') +
+        '</div>' +
+      '</div>' +
+
+      '<div class="am-tabs" style="margin-bottom:12px;">' +
+        '<button type="button" id="cr-tab-sops" class="am-tab' + (ctUi.crTab === 'sops' ? ' active' : '') + '" data-action="cr-tab" data-tab="sops">📋 SOP Builder (' + allSops.length + ')</button>' +
+        '<button type="button" id="cr-tab-training" class="am-tab' + (ctUi.crTab === 'training' ? ' active' : '') + '" data-action="cr-tab" data-tab="training">🎓 Client Training Materials (' + filteredRes.length + ')</button>' +
+      '</div>' +
+
+      '<div class="card" style="margin-bottom:14px;">' +
+        '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">' +
+          '<select id="cr-filter-client" class="select" style="width:auto;">' + clientOpts + '</select>' +
+          '<select id="cr-filter-wf" class="select" style="width:auto;">' + wfOpts + '</select>' +
+          '<input id="cr-search-input" class="input" type="search" style="flex:1; min-width:180px;" placeholder="Search SOPs, steps, or training materials..." value="' + esc(ctUi.crSearch || '') + '" />' +
+        '</div>' +
+      '</div>' +
+
+      (ctUi.crTab === 'training' ? trainingHtml : sopsHtml);
+  }
+
+  function renderSopBuilderModalHtml(sopId, state) {
+    var s = state || Solari.Store.getState();
+    var existing = sopId ? (s.customSops || []).find(function (x) { return x && x.id === sopId; }) : null;
+    if (sopId !== undefined) {
+      ctUi.builderSteps = existing && Array.isArray(existing.steps) && existing.steps.length
+        ? existing.steps.slice()
+        : ['Verify required client fields and portal access.', 'Process case and log disposition / AHT in Operations Hub.'];
+    }
+    var wfList = getWorkflowResourceWorkflows(s).filter(function (w) { return w.id !== 'All'; });
+    var curWf = (existing && existing.workflowId) || (wfList[0] && wfList[0].id) || 'ipermit-final-inspection';
+    var stepsRows = ctUi.builderSteps.map(function (st, idx) {
+      return '<div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">' +
+        '<span class="tabular muted" style="width:22px; font-weight:700;">' + (idx + 1) + '.</span>' +
+        '<input class="input sop-step-input" data-step-idx="' + idx + '" type="text" value="' + esc(st) + '" placeholder="Describe SOP step..." required style="flex:1;" />' +
+        '<button type="button" class="btn-ghost btn-xs" data-action="sop-move-step" data-step-idx="' + idx + '" data-dir="-1" title="Move Up">↑</button>' +
+        '<button type="button" class="btn-ghost btn-xs" data-action="sop-move-step" data-step-idx="' + idx + '" data-dir="1" title="Move Down">↓</button>' +
+        '<button type="button" class="btn-ghost btn-xs danger-text" data-action="sop-remove-step" data-step-idx="' + idx + '">✕</button>' +
+      '</div>';
+    }).join('');
+    var clientOpts = getWorkflowResourceClients(s).filter(function (c) { return c !== 'All'; }).map(function (c) {
+      return '<option value="' + esc(c) + '"' + (((existing && existing.client) || 'iPermit') === c ? ' selected' : '') + '>' + esc(c) + '</option>';
+    }).join('');
+    var wfOpts = wfList.map(function (w) {
+      return '<option value="' + esc(w.id) + '"' + (w.id === curWf ? ' selected' : '') + '>' + esc(w.name) + '</option>';
+    }).join('');
+
+    return '<form id="form-sop-builder" data-sop-id="' + esc(existing ? existing.id : '') + '" class="form-stack">' +
+      '<div class="form-group"><label class="form-label" for="sb-title">SOP Title</label><input id="sb-title" class="input" required value="' + esc(existing ? existing.title : '') + '" placeholder="e.g., iPermit California Outbound Call SOP" /></div>' +
+      '<div class="grid-2">' +
+        '<div class="form-group"><label class="form-label" for="sb-client">Client</label><select id="sb-client" class="select">' + clientOpts + '</select></div>' +
+        '<div class="form-group"><label class="form-label" for="sb-workflow">Workflow</label><select id="sb-workflow" class="select">' + wfOpts + '</select></div>' +
+      '</div>' +
+      '<div class="form-group"><label class="form-label" for="sb-sla">SLA Target</label><input id="sb-sla" class="input" value="' + esc(existing ? (existing.sla || '') : '24h Turnaround · >= 97% QA') + '" /></div>' +
+      '<div class="form-group">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;"><label class="form-label" style="margin:0;">SOP Steps</label><button type="button" class="btn btn-secondary btn-xs" data-action="sop-add-step">+ Add Step</button></div>' +
+        '<div id="sb-steps-wrap">' + stepsRows + '</div>' +
+      '</div>' +
+      '<div class="form-group"><label class="form-label" for="sb-contacts">Escalation Contacts / Reference Note</label><input id="sb-contacts" class="input" value="' + esc(existing ? (existing.contactsNote || '') : '') + '" placeholder="Optional contacts or escalation instructions..." /></div>' +
+      '<div class="modal-actions">' +
+        '<button type="button" class="btn btn-secondary" data-action="close-modal">Cancel</button>' +
+        '<button type="submit" class="btn btn-primary">' + (existing ? 'Save SOP Updates' : 'Publish SOP') + '</button>' +
+      '</div>' +
+    '</form>';
+  }
+
+  function renderTrainingResourceModalHtml(resId, state) {
+    var s = state || Solari.Store.getState();
+    var existing = resId ? (s.trainingResources || []).find(function (x) { return x && x.id === resId; }) : null;
+    if (resId !== undefined) {
+      ctUi.pendingTrainingAtts = existing && Array.isArray(existing.attachments) ? existing.attachments.slice() : [];
+    }
+    var wfList = getWorkflowResourceWorkflows(s).filter(function (w) { return w.id !== 'All'; });
+    var curWf = (existing && existing.workflowId) || (wfList[0] && wfList[0].id) || 'ipermit-final-inspection';
+    var clientOpts = getWorkflowResourceClients(s).filter(function (c) { return c !== 'All'; }).map(function (c) {
+      return '<option value="' + esc(c) + '"' + (((existing && existing.client) || 'iPermit') === c ? ' selected' : '') + '>' + esc(c) + '</option>';
+    }).join('');
+    var wfOpts = wfList.map(function (w) {
+      return '<option value="' + esc(w.id) + '"' + (w.id === curWf ? ' selected' : '') + '>' + esc(w.name) + '</option>';
+    }).join('');
+    var kindOpts = ['Guide', 'Video Walkthrough', 'Slide Deck', 'Checklist / PDF', 'Other'].map(function (k) {
+      return '<option value="' + esc(k) + '"' + (((existing && existing.kind) || 'Guide') === k ? ' selected' : '') + '>' + esc(k) + '</option>';
+    }).join('');
+    var attBadges = ctUi.pendingTrainingAtts.map(function (a, idx) {
+      return '<span class="status-pill status-billable" style="font-size:11px;">📎 ' + esc(a.name) + ' <button type="button" class="btn-ghost btn-xs danger-text" data-action="tr-remove-att" data-idx="' + idx + '">×</button></span>';
+    }).join(' ');
+
+    return '<form id="form-training-resource" data-res-id="' + esc(existing ? existing.id : '') + '" class="form-stack">' +
+      '<div class="grid-2">' +
+        '<div class="form-group"><label class="form-label" for="tr-title">Resource Title</label><input id="tr-title" class="input" required value="' + esc(existing ? existing.title : '') + '" placeholder="e.g., Permit Application Onboarding Deck" /></div>' +
+        '<div class="form-group"><label class="form-label" for="tr-kind">Material Type</label><select id="tr-kind" class="select">' + kindOpts + '</select></div>' +
+      '</div>' +
+      '<div class="grid-2">' +
+        '<div class="form-group"><label class="form-label" for="tr-client">Client</label><select id="tr-client" class="select">' + clientOpts + '</select></div>' +
+        '<div class="form-group"><label class="form-label" for="tr-workflow">Workflow</label><select id="tr-workflow" class="select">' + wfOpts + '</select></div>' +
+      '</div>' +
+      '<div class="form-group"><label class="form-label" for="tr-url">External Training URL (Google Drive, Loom, Slides, Docs)</label><input id="tr-url" class="input" type="url" value="' + esc(existing ? (existing.url || '') : '') + '" placeholder="https://..." /></div>' +
+      '<div class="form-group"><label class="form-label" for="tr-desc">Description / Instructions</label><textarea id="tr-desc" class="textarea" rows="2" placeholder="Who should complete this training and key takeaways...">' + esc(existing ? (existing.description || '') : '') + '</textarea></div>' +
+      '<div class="form-group">' +
+        '<label class="form-label">Training Files (PDF, Slides, Docs — multiple allowed)</label>' +
+        '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+          '<label class="btn btn-secondary btn-xs" style="cursor:pointer;">📎 Upload Training Files<input id="tr-attach-input" type="file" multiple accept=".pdf,.doc,.docx,.ppt,.pptx,.xlsx,.csv,image/*,.txt" hidden /></label>' +
+          '<span id="tr-att-list">' + (attBadges || '<span class="muted" style="font-size:12px;">No files attached yet.</span>') + '</span>' +
+        '</div>' +
+      '</div>' +
+      '<div class="modal-actions">' +
+        '<button type="button" class="btn btn-secondary" data-action="close-modal">Cancel</button>' +
+        '<button type="submit" class="btn btn-primary">' + (existing ? 'Save Training Material' : 'Add Training Material') + '</button>' +
+      '</div>' +
+    '</form>';
+  }
+
   Solari.Views = Solari.Views || {};
   Solari.Views.ClientTools = {
     render: renderClientTools,
+    renderWorkflowResourcesView: renderWorkflowResourcesView,
     renderToolModalHtml: renderToolModalHtml,
+    renderSopBuilderModalHtml: renderSopBuilderModalHtml,
+    renderTrainingResourceModalHtml: renderTrainingResourceModalHtml,
     setClient: function (cl) { ctUi.client = cl || 'All'; ctUi.workflow = 'All'; },
     setWorkflow: function (wf) { ctUi.workflow = wf || 'All'; },
     setSearch: function (q) { ctUi.search = q || ''; },
+    setCrTab: function (t) { ctUi.crTab = t === 'training' ? 'training' : 'sops'; },
+    setCrClient: function (cl) { ctUi.crClient = cl || 'All'; },
+    setCrWorkflow: function (wf) { ctUi.crWorkflow = wf || 'All'; },
+    setCrSearch: function (q) { ctUi.crSearch = q || ''; },
+    getBuilderSteps: function () { return ctUi.builderSteps.slice(); },
+    setBuilderSteps: function (arr) { ctUi.builderSteps = Array.isArray(arr) ? arr.slice() : []; },
+    addBuilderStep: function () { ctUi.builderSteps.push(''); },
+    removeBuilderStep: function (idx) { if (ctUi.builderSteps.length > 1) ctUi.builderSteps.splice(idx, 1); },
+    moveBuilderStep: function (idx, dir) {
+      var to = idx + dir;
+      if (to < 0 || to >= ctUi.builderSteps.length) return;
+      var tmp = ctUi.builderSteps[idx];
+      ctUi.builderSteps[idx] = ctUi.builderSteps[to];
+      ctUi.builderSteps[to] = tmp;
+    },
+    getPendingTrainingAtts: function () { return ctUi.pendingTrainingAtts.slice(); },
+    addPendingTrainingAtt: function (att) { if (att) ctUi.pendingTrainingAtts.push(att); },
+    removePendingTrainingAtt: function (idx) { ctUi.pendingTrainingAtts.splice(idx, 1); },
     togglePinnedOnly: function () { ctUi.pinnedOnly = !ctUi.pinnedOnly; },
     resetFilters: function () { ctUi.client = 'All'; ctUi.workflow = 'All'; ctUi.search = ''; ctUi.pinnedOnly = false; },
     toggleSop: function (groupKey) { if (groupKey) ctUi.expandedSops[groupKey] = !ctUi.expandedSops[groupKey]; },

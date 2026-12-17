@@ -1024,7 +1024,8 @@
     else if (repUi.subTab === 'ledger') bodyHtml = renderLedgerTab(rows, state);
     else bodyHtml = renderOverviewTab(rows, state);
 
-    var eodPreview = buildEodReport(state);
+    var isInvoiceWorkflow = String(repUi.selectedWfId || '').toLowerCase() === 'ipermit-invoice';
+    var eodPreview = isInvoiceWorkflow ? buildEodReport(state) : null;
     var eodCfg = (state.integrations && state.integrations.eodReportConfig) || {};
     var eodLastLog = (state.eodEmailLogs || [])[0] || null;
 
@@ -1036,7 +1037,7 @@
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
           '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="agent-workspace">&larr; Operations Hub</button>' +
-          '<button type="button" class="btn btn-primary btn-xs" data-action="rep-open-eod-modal">&#128231; EOD Report &amp; Auto-Email</button>' +
+          (isInvoiceWorkflow ? '<button type="button" class="btn btn-primary btn-xs" data-action="rep-open-eod-modal">&#128231; EOD Report &amp; Auto-Email</button>' : '') +
           '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-copy-digest">&#9993; Copy Client Digest</button>' +
           '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-export-csv">📄 CSV</button>' +
           '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-print-pdf">🖨️ Print / PDF</button>' +
@@ -1044,27 +1045,29 @@
         '</div>' +
       '</div>' +
 
-      '<div class="rep-eod-banner">' +
-        '<div style="display:flex; flex-direction:column; gap:3px;">' +
-          '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
-            '<strong style="font-size:13px; color:#1e3a8a;">&#128231; Automated End-of-Day Report (' + esc(eodPreview.dateKey) + ')</strong>' +
-            '<span class="status-pill ' + (eodCfg.enabled !== false ? 'status-in' : 'status-break') + '" style="font-size:10.5px;">' + (eodCfg.enabled !== false ? 'Auto-Send Active (On Jeneza Clock-Out · Pacific Time)' : 'Auto-Send Paused') + '</span>' +
-            (eodLastLog ? '<span style="font-size:11px; color:var(--text-muted);">Last dispatch: ' + esc(eodLastLog.dateKey) + (eodLastLog.emailSent ? ' ✓' : ' (Queued)') + '</span>' : '') +
-          '</div>' +
-          '<div style="font-size:12px; color:var(--text);">' +
-            '<strong>To:</strong> ' + esc(eodPreview.recipients.join(', ')) + ' &bull; ' +
-            '<strong>' + esc(eodPreview.agentName) + ' Timeclock:</strong> <span class="tabular">' + esc(eodPreview.clockSummaryText) + '</span> &bull; ' +
-            '<strong>Today:</strong> <span style="color:#059669; font-weight:700;">' + eodPreview.invoicedCount + ' Invoiced</span>, ' +
-            '<span style="color:#dc2626; font-weight:700;">' + eodPreview.onHoldCount + ' On Hold</span>' +
-            (eodPreview.flaggedRows.length ? ', <span style="color:#d97706; font-weight:700;">&#128681; ' + eodPreview.flaggedRows.length + ' Job ID(s) Flagged for Review</span>' : '') +
-          '</div>' +
-        '</div>' +
-        '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
-          '<a class="btn btn-secondary btn-xs" href="' + esc(eodPreview.seeTotalUrl || '/api/public/invoicing-daily') + '" target="_blank" rel="noopener noreferrer">&#128202; See Total ↗</a>' +
-          '<button type="button" class="btn btn-primary btn-xs" data-action="rep-send-eod-now">&#128231; Send EOD Email Now</button>' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-open-eod-modal">&#9881; Preview &amp; Settings</button>' +
-        '</div>' +
-      '</div>' +
+      (isInvoiceWorkflow && eodPreview
+        ? '<div class="rep-eod-banner">' +
+            '<div style="display:flex; flex-direction:column; gap:3px;">' +
+              '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                '<strong style="font-size:13px; color:#1e3a8a;">&#128231; Automated End-of-Day Report (' + esc(eodPreview.dateKey) + ')</strong>' +
+                '<span class="status-pill ' + (eodCfg.enabled !== false ? 'status-in' : 'status-break') + '" style="font-size:10.5px;">' + (eodCfg.enabled !== false ? 'Auto-Send Active (On Jeneza Clock-Out · Pacific Time)' : 'Auto-Send Paused') + '</span>' +
+                (eodLastLog ? '<span style="font-size:11px; color:var(--text-muted);">Last dispatch: ' + esc(eodLastLog.dateKey) + (eodLastLog.emailSent ? ' ✓' : ' (Queued)') + '</span>' : '') +
+              '</div>' +
+              '<div style="font-size:12px; color:var(--text);">' +
+                '<strong>To:</strong> ' + esc(eodPreview.recipients.join(', ')) + ' &bull; ' +
+                '<strong>' + esc(eodPreview.agentName) + ' Timeclock:</strong> <span class="tabular">' + esc(eodPreview.clockSummaryText) + '</span> &bull; ' +
+                '<strong>Today:</strong> <span style="color:#059669; font-weight:700;">' + eodPreview.invoicedCount + ' Invoiced</span>, ' +
+                '<span style="color:#dc2626; font-weight:700;">' + eodPreview.onHoldCount + ' On Hold</span>' +
+                (eodPreview.flaggedRows.length ? ', <span style="color:#d97706; font-weight:700;">&#128681; ' + eodPreview.flaggedRows.length + ' Job ID(s) Flagged for Review</span>' : '') +
+              '</div>' +
+            '</div>' +
+            '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+              '<a class="btn btn-secondary btn-xs" href="' + esc(eodPreview.seeTotalUrl || '/api/public/invoicing-daily') + '" target="_blank" rel="noopener noreferrer">&#128202; See Total ↗</a>' +
+              '<button type="button" class="btn btn-primary btn-xs" data-action="rep-send-eod-now">&#128231; Send EOD Email Now</button>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-open-eod-modal">&#9881; Preview &amp; Settings</button>' +
+            '</div>' +
+          '</div>'
+        : '') +
 
       '<div class="rep-filter-panel">' +
         '<div style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:12px;">' +

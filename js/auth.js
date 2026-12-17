@@ -24,13 +24,38 @@
     return raw === 'cloudflare' ? 'cloudflare' : 'clerk';
   }
 
+  function getJwtExpSec(jwt) {
+    try {
+      var parts = String(jwt || '').split('.');
+      if (parts.length !== 3) return 0;
+      var b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      var payload = JSON.parse(global.atob(b64));
+      return Number(payload && payload.exp) || 0;
+    } catch (e) {
+      return 0;
+    }
+  }
+
   function getSessionToken(options) {
     if (getAuthProvider() === 'cloudflare') {
       return Promise.resolve(cfCurrentUser ? 'cf-access-cookie' : null);
     }
     if (clerkInstance && clerkInstance.session && typeof clerkInstance.session.getToken === 'function') {
-      var opts = (options && options.forceRefresh) ? { skipCache: true } : undefined;
-      return opts ? clerkInstance.session.getToken(opts) : clerkInstance.session.getToken();
+      var force = Boolean(options && options.forceRefresh);
+      var prom = force ? clerkInstance.session.getToken({ skipCache: true }) : clerkInstance.session.getToken();
+      return Promise.resolve(prom).then(function (tok) {
+        if (!force && tok && tok !== 'cf-access-cookie') {
+          var expSec = getJwtExpSec(tok);
+          var nowSec = Math.floor(Date.now() / 1000);
+          if (expSec && (expSec - nowSec) < 25) {
+            return clerkInstance.session.getToken({ skipCache: true }).then(function (freshTok) {
+              return freshTok || tok;
+            }).catch(function () { return tok; });
+          }
+        }
+        return tok;
+      });
     }
     return Promise.resolve(null);
   }

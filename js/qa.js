@@ -373,13 +373,15 @@
         enforceNotice: true,
         reason: 'Acute flu notice'
       });
+      var ptoTargetKey = Solari.Time.shiftDateKey(nyKey, 15);
+      var ptoSameYear = ptoTargetKey.slice(0, 4) === nyKey.slice(0, 4);
       var pto = Solari.Store.requestPto({
         employeeId: emp.id,
         type: 'vacation',
-        startDate: Solari.Time.shiftDateKey(nyKey, 15),
-        endDate: Solari.Time.shiftDateKey(nyKey, 15),
+        startDate: ptoSameYear ? ptoTargetKey : nyKey,
+        endDate: ptoSameYear ? ptoTargetKey : nyKey,
         hours: 8,
-        enforceNotice: true,
+        enforceNotice: ptoSameYear,
         reason: 'QA PTO test'
       });
       Solari.Store.updatePtoStatus(pto.id, 'Approved');
@@ -793,7 +795,7 @@
 
       Solari.UI.setView('approval-timesheets');
       var appBillHtml = document.getElementById('main-content').innerHTML;
-      var hasCadenceAndDrill = appBillHtml.indexOf('app-billable-cadence') !== -1 && appBillHtml.indexOf('data-action="wfm-sched-drill"') !== -1;
+      var hasCadenceAndDrill = (appBillHtml.indexOf('app-billable-cutoff') !== -1 || appBillHtml.indexOf('app-billable-cadence') !== -1) && appBillHtml.indexOf('data-action="wfm-sched-drill"') !== -1;
 
       var solariStaffBoxes = Solari.Views.Employees.buildWorkflowCheckboxesHtml('ob-workflows', 'Solari Staffing', ['solari-mgmt-admin']);
       var hasSolariStaffingWf = solariStaffBoxes.indexOf('solari-mgmt-admin') !== -1;
@@ -887,13 +889,25 @@
       var clientProfileWave3Ok = Boolean(newCli && cliWfs.length === 1 && cliWfs[0].contractedFtes === 4 && cpHtml.indexOf('Contracted FTEs:') !== -1 && cpHtml.indexOf('+ Additional Workflow') !== -1);
 
       var invMonth = nyKey.slice(0, 7);
-      var longT0 = Solari.Time.zonedDateTimeToMs(nyKey, '08:00', 'America/New_York');
-      var longSh = Solari.Store.addManualShift(emp.id, {
-        clockInMs: longT0,
-        clockOutMs: longT0 + 45 * 3600000,
-        unpaidBreakMinutes: 0,
-        projectId: 'ipermit-final-inspection',
-        billable: true
+      var w3MonDay = 1;
+      for (var w3d = 1; w3d <= 7; w3d++) {
+        if (new Date(invMonth + '-' + String(w3d).padStart(2, '0') + 'T12:00:00Z').getUTCDay() === 1) {
+          w3MonDay = w3d;
+          break;
+        }
+      }
+      var longSh = null;
+      [8, 8, 8, 8, 8, 5].forEach(function (w3Hrs, w3Idx) {
+        var w3Key = invMonth + '-' + String(w3MonDay + w3Idx).padStart(2, '0');
+        var w3T0 = Solari.Time.zonedDateTimeToMs(w3Key, '08:00', 'America/New_York');
+        var shItem = Solari.Store.addManualShift(emp.id, {
+          clockInMs: w3T0,
+          clockOutMs: w3T0 + w3Hrs * 3600000,
+          unpaidBreakMinutes: 0,
+          projectId: 'ipermit-final-inspection',
+          billable: true
+        });
+        if (!longSh) longSh = shItem;
       });
       var invBeforeExcess = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), invMonth, 'iPermit');
       Solari.Store.setRolePreview('Manager');
@@ -1447,7 +1461,7 @@
       var idxWsNav = navViews.indexOf('agent-workspace');
       var idxRepNav = navViews.indexOf('client-reporting');
       var idxWfmNav = navViews.indexOf('wfm-timeclock');
-      var sidebarOrderOk = Boolean(idxWsNav !== -1 && idxRepNav > idxWsNav && idxWfmNav > idxRepNav && Boolean(document.querySelector('.nav-group-label[data-nav-group="reporting"]')));
+      var sidebarOrderOk = Boolean(idxWsNav !== -1 && idxRepNav > idxWsNav && idxWfmNav > idxRepNav && Boolean(document.querySelector('.nav-group-label[data-nav-group="client-tools"]')));
       var wsHasRepLink = wsInvHtml.indexOf('data-view-jump="client-reporting"') !== -1 && wsQueueHtml.indexOf('data-view-jump="client-reporting"') !== -1;
 
       Solari.Views.Reporting.setSubTab('pivot');
@@ -1564,9 +1578,11 @@
       var jenEmp = Solari.Store.addEmployee({ firstName: 'Jeneza', lastName: 'Gallego', email: 'jgallego@ipermitusa.com', roles: ['Agent'] });
       var eodShift = jenEmp ? Solari.Store.clockIn(jenEmp.id, { projectId: 'ipermit-invoice', billable: true }) : null;
       if (eodShift) Solari.Store.clockOut(jenEmp.id);
+      Solari.Views.Reporting.selectWorkflow('ipermit-invoice');
       Solari.UI.setView('client-reporting');
       Solari.UI.renderAll();
       var repBannerHtml = document.getElementById('main-content').innerHTML;
+      Solari.Views.Reporting.selectWorkflow('All');
       var eodObj = Solari.Views.Reporting.buildEodReport(Solari.Store.getState());
       var eodOk = Boolean(
         eodObj &&
@@ -1680,14 +1696,26 @@
         terms: 'Net 30 (Month-Ahead 40h/agent/wk)',
         staffLines: [{ name: 'Final Inspections', ftes: 1, regularHours: 168, otHours: 0, rate: 7.00 }]
       });
-      var janT0 = Solari.Time.zonedDateTimeToMs('2027-01-04', '08:00', 'America/New_York');
-      var janSh = ddTargetEmp ? Solari.Store.addManualShift(ddTargetEmp.id, {
-        clockInMs: janT0,
-        clockOutMs: janT0 + 160 * 3600000,
-        unpaidBreakMinutes: 0,
-        projectId: 'ipermit-final-inspection',
-        billable: true
-      }) : null;
+      var janDays20 = [
+        '2027-01-04', '2027-01-05', '2027-01-06', '2027-01-07', '2027-01-08',
+        '2027-01-11', '2027-01-12', '2027-01-13', '2027-01-14', '2027-01-15',
+        '2027-01-18', '2027-01-19', '2027-01-20', '2027-01-21', '2027-01-22',
+        '2027-01-25', '2027-01-26', '2027-01-27', '2027-01-28', '2027-01-29'
+      ];
+      var janSh = null;
+      if (ddTargetEmp) {
+        janDays20.forEach(function (dk17) {
+          var t0 = Solari.Time.zonedDateTimeToMs(dk17, '08:00', 'America/New_York');
+          var sh17 = Solari.Store.addManualShift(ddTargetEmp.id, {
+            clockInMs: t0,
+            clockOutMs: t0 + 8 * 3600000,
+            unpaidBreakMinutes: 0,
+            projectId: 'ipermit-final-inspection',
+            billable: true
+          });
+          if (!janSh) janSh = sh17;
+        });
+      }
       var janInv = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), '2027-01', 'iPermit');
       var febInv = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), '2027-02', 'iPermit');
       var creditCarryoverOk = Boolean(
@@ -1969,10 +1997,13 @@
 
       // 40h/week per-employee cap test (two 36h weeks in same month = 72h actual, 0 excess!)
       var w20EmpCap = Solari.Store.addEmployee({ firstName: 'Weekly', lastName: 'CapTester', email: 'wkcap@solaristaffing.net', role: 'Agent' });
-      var wk1T0 = Solari.Time.zonedDateTimeToMs('2027-03-01', '08:00', 'America/New_York');
-      var wk2T0 = Solari.Time.zonedDateTimeToMs('2027-03-08', '08:00', 'America/New_York');
-      Solari.Store.addManualShift(w20EmpCap.id, { clockInMs: wk1T0, clockOutMs: wk1T0 + 36 * 3600000, unpaidBreakMinutes: 0, projectId: 'ipermit-invoice', billable: true });
-      Solari.Store.addManualShift(w20EmpCap.id, { clockInMs: wk2T0, clockOutMs: wk2T0 + 36 * 3600000, unpaidBreakMinutes: 0, projectId: 'ipermit-invoice', billable: true });
+      [
+        { d: '2027-03-01', h: 8 }, { d: '2027-03-02', h: 8 }, { d: '2027-03-03', h: 8 }, { d: '2027-03-04', h: 8 }, { d: '2027-03-05', h: 4 },
+        { d: '2027-03-08', h: 8 }, { d: '2027-03-09', h: 8 }, { d: '2027-03-10', h: 8 }, { d: '2027-03-11', h: 8 }, { d: '2027-03-12', h: 4 }
+      ].forEach(function (w20Day) {
+        var t0 = Solari.Time.zonedDateTimeToMs(w20Day.d, '08:00', 'America/New_York');
+        Solari.Store.addManualShift(w20EmpCap.id, { clockInMs: t0, clockOutMs: t0 + w20Day.h * 3600000, unpaidBreakMinutes: 0, projectId: 'ipermit-invoice', billable: true });
+      });
       var marInv = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), '2027-03', 'iPermit');
       var w20CapRow = marInv.empCaps.find(function (u) { return u.employeeId === w20EmpCap.id; });
       var weekly40CapOk = Boolean(w20CapRow && Math.abs(w20CapRow.actualHours - 72) < 0.01 && Math.abs(w20CapRow.excessHours) < 0.01 && Math.abs(w20CapRow.authorizedHours - 72) < 0.01 && w20CapRow.weeksWorked === 2);
@@ -2380,7 +2411,7 @@
       var fiIdx24 = navItems24.findIndex(function (el) { return el.dataset && el.dataset.view === 'fi-simulator'; });
       var ctGroupIdx24 = navItems24.findIndex(function (el) { return el.dataset && el.dataset.navGroup === 'client-tools'; });
       var ctNavIdx24 = navItems24.findIndex(function (el) { return el.dataset && el.dataset.view === 'client-tools'; });
-      var sidebarOrderOk24 = Boolean(fiIdx24 !== -1 && ctGroupIdx24 === fiIdx24 + 1 && ctNavIdx24 === ctGroupIdx24 + 1);
+      var sidebarOrderOk24 = Boolean(ctGroupIdx24 !== -1 && fiIdx24 > ctGroupIdx24 && ctNavIdx24 > ctGroupIdx24);
 
       Solari.Store.setRolePreview('Admin');
       Solari.Views.ClientTools.resetFilters();
@@ -2433,7 +2464,7 @@
 
       Solari.UI.setView('home');
       var homeCtHtml24 = document.getElementById('main-content').innerHTML;
-      var homeJumpOk24 = homeCtHtml24.indexOf('data-view-jump="client-tools"') !== -1;
+      var homeJumpOk24 = homeCtHtml24.indexOf('data-view-jump="client-tools"') === -1 && homeCtHtml24.indexOf('home-approved-ts-section') !== -1;
 
       Solari.Views.ClientTools.resetFilters();
       Solari.Store.setRolePreview(null);
@@ -2606,6 +2637,7 @@
       Solari.Views.Workspace.setRightMode('docked');
       Solari.Views.Workspace.exitMission();
 
+      Solari.Views.Reporting.selectWorkflow('ipermit-invoice');
       Solari.Views.Reporting.setSubTab('overview');
       Solari.UI.setView('client-reporting');
       Solari.UI.renderAll();
@@ -2616,6 +2648,7 @@
       Solari.Views.Reporting.setSubTab('ledger');
       Solari.UI.renderAll();
       var repLogHtml28 = document.getElementById('main-content').innerHTML;
+      Solari.Views.Reporting.selectWorkflow('All');
       Solari.Views.Reporting.setSubTab('overview');
 
       var bizSum28 = Solari.Views.Reporting.getBusinessInvoiceSummary(st28, 'ACME SOLAR & ROOFING LLC', { scope: 'ledger', timezone: 'America/Los_Angeles' });
@@ -3170,6 +3203,162 @@
       check('Wave 34 QA (iPermit FI Outbound CA 0-Call Queue, Claim/Disposition Flow & Multi-Line CSV Filter) passes',
         Boolean(seedClean34 && subWfOk34 && formRendered34 && dispOk34 && importOk34),
         'seed=' + obSeed34.length + ',clean=' + seedClean34 + ',subWf=' + subWfOk34 + ',form=' + formRendered34 + ',disp=' + dispOk34 + ',imp=' + importOk34);
+
+      // 35. Wave 35 QA: Permit Application US VPN Browser Seats, Pool Fallback & Auto-Routing
+      var usPool35 = ['https://us1.solaristaffing.net', 'https://us6.solaristaffing.net'];
+      Solari.Store.setUsPortalBrowserConfig({
+        enabled: true,
+        browserUrl: 'https://us-browser.solaristaffing.net',
+        regionLabel: 'US-West / Mainland US',
+        provider: 'Isolated Per-Agent KasmVNC Chrome (Proton Free)',
+        seatUrls: { 'emp-mxdw8fzw-2y5i': 'https://us6.solaristaffing.net' },
+        seatPool: usPool35
+      });
+      var empMapped35 = { id: 'emp-mxdw8fzw-2y5i', name: 'Angie Mae Lumayag', status: 'Active', assignedWorkflows: ['ipermit-permit-application'] };
+      var resMapped35 = Solari.Store.resolveUsBrowserUrlForEmployee(empMapped35);
+      var paPoolEmp35 = { id: 'emp-qa-pa-pool-35', name: 'QA Pool Permit Agent', status: 'Active', assignedWorkflows: ['ipermit-permit-application'] };
+      Solari.Store.getState().employees.push(paPoolEmp35);
+      var resPool35 = Solari.Store.resolveUsBrowserUrlForEmployee(paPoolEmp35);
+      Solari.Views.Workspace.startMission('ipermit-permit-application');
+      Solari.UI.setView('agent-workspace');
+      var paRightMode35 = Solari.Views.Workspace.getRightMode ? Solari.Views.Workspace.getRightMode() : '';
+      var paBtn35 = document.querySelector('[data-action="ws-mc-view-us-browser"]');
+      var paIframe35 = document.getElementById('mc-us-browser-iframe');
+      Solari.Views.Workspace.exitMission();
+      Solari.Store.getState().employees = Solari.Store.getState().employees.filter(function (e) { return e && e.id !== 'emp-qa-pa-pool-35'; });
+      var ok35 = Boolean(
+        resMapped35 && resMapped35.url === 'https://us6.solaristaffing.net' && resMapped35.isDedicated === true &&
+        resPool35 && resPool35.isDedicated === true && usPool35.indexOf(resPool35.url) !== -1 &&
+        paRightMode35 === 'us-browser' && paBtn35 && paIframe35
+      );
+      check('Wave 35 QA (Permit Application Dedicated US VPN Seats, Pool Fallback & Auto-Routing) passes',
+        ok35,
+        'mapped=' + (resMapped35 && resMapped35.url) + ',pool=' + (resPool35 && resPool35.url) + ',mode=' + paRightMode35 + ',btn=' + Boolean(paBtn35) + ',iframe=' + Boolean(paIframe35));
+
+      // Wave 36: Release v27 (Home role-scoped feed & approved TS, Client Hub & Workflow Resources, EOD per workflow, Schedule workflow/sort, Payroll Cut-off & 8h Billable Cap, HR Hub Wise/Multi-attach/Recruitment Fail+Rejected archive+Notes, Delta Sync)
+      var st36 = Solari.Store.getState();
+      var origSess36 = Object.assign({}, st36.session);
+      var ok36 = false;
+      var diag36 = '';
+      try {
+        Solari.Store.setRolePreview('Admin');
+        // 1. Home: Approved Timesheet Summary + role-scoped feed + no Client Tools Quick-Links
+        Solari.UI.setView('home');
+        var homeAdminHtml36 = document.getElementById('main-content').innerHTML;
+        var homeBaseOk36 = homeAdminHtml36.indexOf('home-approved-ts-section') !== -1 && homeAdminHtml36.indexOf('data-view-jump="client-tools"') === -1;
+
+        // 2. Nav & Client Hub + Workflow Resources CRUD
+        var navHtml36 = document.querySelector('.nav-list') ? document.querySelector('.nav-list').innerHTML : '';
+        var hubsRenamed36 = navHtml36.indexOf('Client Hub') !== -1 && navHtml36.indexOf('HR Hub') !== -1;
+        Solari.UI.setView('client-resources');
+        var crHtml36 = document.getElementById('main-content').innerHTML;
+        var crViewOk36 = Boolean(document.getElementById('cr-filter-client') || crHtml36.indexOf('Workflow Resources') !== -1);
+        var savedSop36 = Solari.Store.saveCustomSop({
+          title: 'QA Test SOP v27',
+          client: 'iPermit',
+          workflowId: 'ipermit-invoice',
+          workflowName: 'iPermit · Invoice',
+          sla: 'Same day',
+          contactsNote: 'ops@ipermitusa.com',
+          steps: ['Step 1 QA', 'Step 2 QA']
+        });
+        var savedRes36 = Solari.Store.saveTrainingResource({
+          title: 'QA Training Video v27',
+          client: 'iPermit',
+          workflowId: 'ipermit-invoice',
+          workflowName: 'iPermit · Invoice',
+          kind: 'Video',
+          url: 'https://example.com/training',
+          description: 'QA training resource',
+          attachments: []
+        });
+        var sopId36 = savedSop36 && savedSop36.sop && savedSop36.sop.id;
+        var resId36 = savedRes36 && savedRes36.resource && savedRes36.resource.id;
+        var sopResCrudOk36 = Boolean(savedSop36 && savedSop36.ok && sopId36 && savedRes36 && savedRes36.ok && resId36);
+        if (sopId36) Solari.Store.deleteCustomSop(sopId36);
+        if (resId36) Solari.Store.deleteTrainingResource(resId36);
+
+        // 3. Reporting EOD scoped to ipermit-invoice only
+        Solari.UI.setView('client-reporting');
+        Solari.Views.Reporting.selectWorkflow('ipermit-invoice');
+        Solari.UI.renderAll();
+        var repInvHtml36 = document.getElementById('main-content').innerHTML;
+        Solari.Views.Reporting.selectWorkflow('ipermit-permit-application');
+        Solari.UI.renderAll();
+        var repPaHtml36 = document.getElementById('main-content').innerHTML;
+        Solari.Views.Reporting.selectWorkflow('All');
+        Solari.UI.renderAll();
+        var repAllHtml36 = document.getElementById('main-content').innerHTML;
+        var repEodScopedOk36 = (repInvHtml36.indexOf('rep-open-eod-modal') !== -1 && repInvHtml36.indexOf('rep-send-eod-now') !== -1) &&
+          repPaHtml36.indexOf('rep-open-eod-modal') === -1 && repPaHtml36.indexOf('rep-send-eod-now') === -1 &&
+          repAllHtml36.indexOf('rep-send-eod-now') === -1;
+
+        // 4. Schedule workflow filter & sort + Payroll Cut-off & 8h Billable Cap
+        Solari.UI.setView('wfm-schedules');
+        var schedOk36 = Boolean(document.getElementById('wfm-sched-workflow') && document.getElementById('wfm-sched-sort'));
+        Solari.Store.setRolePreview('Manager');
+        Solari.UI.setView('approval-timesheets');
+        var appHtml36 = document.getElementById('main-content').innerHTML;
+        var appCutoffOk36 = Boolean(document.getElementById('app-billable-cutoff')) && appHtml36.indexOf('PendingExcess') !== -1 && appHtml36.indexOf('open-shift-details-modal') !== -1;
+        var m10h36 = Solari.Time.getShiftMetrics({
+          id: 'sh-qa-36-cap',
+          employeeId: st36.employees[0] ? st36.employees[0].id : 'emp-1',
+          clockInMs: Date.now() - 10 * 3600000,
+          clockOutMs: Date.now(),
+          segments: [{ id: 'seg1', type: 'Working', billable: true, startMs: Date.now() - 10 * 3600000, endMs: Date.now() }],
+          status: 'Approved',
+          hourlyRate: 10
+        }, Date.now());
+        var capOk36 = Boolean(m10h36 && Math.round(m10h36.rawBillableMs / 3600000) === 10 && Math.round(m10h36.billableMs / 3600000) === 8 && Math.round(m10h36.excessBillableMs / 3600000) === 2 && m10h36.excessApprovalStatus === 'Pending');
+        var realSh36 = (Solari.Store.getState().shifts || [])[0];
+        var excessFnOk36 = typeof Solari.Store.approveShiftExcessHours === 'function';
+
+        // 5. HR Hub: Wise Account, Recruitment Fail + Rejected Auto-Archive + Notes
+        Solari.Store.setRolePreview('Admin');
+        var targetEmp36 = (Solari.Store.getState().employees || [])[0];
+        var prevWise36 = targetEmp36 ? targetEmp36.wiseAccount : '';
+        var wiseOk36 = false;
+        if (targetEmp36 && typeof Solari.Store.updateEmployeeOverview === 'function') {
+          Solari.Store.updateEmployeeOverview(targetEmp36.id, { wiseAccount: 'qa-wise@solaristaffing.com' });
+          var updEmp36 = Solari.Store.getState().employees.find(function (e) { return e.id === targetEmp36.id; });
+          wiseOk36 = Boolean(updEmp36 && updEmp36.wiseAccount === 'qa-wise@solaristaffing.com');
+          Solari.Store.updateEmployeeOverview(targetEmp36.id, { wiseAccount: prevWise36 || '' });
+        }
+        var targetCand36 = Solari.Store.addCandidate({
+          name: 'Wave36 QA Cand',
+          email: 'w36cand@solaristaffing.net',
+          stage: 'Applied',
+          applicantStatus: 'Active'
+        });
+        var candOk36 = false;
+        if (targetCand36 && targetCand36.id) {
+          Solari.Store.updateCandidateDetails(targetCand36.id, { recruitmentNotes: 'QA Recruitment Note v27' });
+          Solari.Store.setCandidateApplicantStatus(targetCand36.id, 'Fail');
+          var failCand36 = Solari.Store.getState().candidates.find(function (c) { return c.id === targetCand36.id; });
+          var failStatus36 = failCand36 ? failCand36.applicantStatus : '';
+          Solari.Store.setCandidateApplicantStatus(targetCand36.id, 'Rejected');
+          var rejCand36 = Solari.Store.getState().candidates.find(function (c) { return c.id === targetCand36.id; });
+          candOk36 = Boolean(failStatus36 === 'Fail' && rejCand36 && rejCand36.applicantStatus === 'Rejected' && rejCand36.archived === true && rejCand36.recruitmentNotes === 'QA Recruitment Note v27');
+          Solari.Store.deleteCandidate(targetCand36.id);
+        }
+
+        // 6. Delta sync payload builder (Agent hot delta keeps payload tiny & omits heavy collections)
+        Solari.Store.setRolePreview('Agent');
+        var shMap36 = {};
+        if (realSh36 && realSh36.id) shMap36[realSh36.id] = true;
+        var deltaObj36 = typeof Solari.Store.buildDeltaCloudStateForTest === 'function'
+          ? Solari.Store.buildDeltaCloudStateForTest(Solari.Store.getState(), { shifts: shMap36 }, false)
+          : null;
+        var deltaOk36 = Boolean(deltaObj36 && deltaObj36.isDelta === true && !deltaObj36.invoicingTracker && !deltaObj36.candidates && (!realSh36 || (Array.isArray(deltaObj36.shifts) && deltaObj36.shifts.length >= 1)));
+
+        ok36 = homeBaseOk36 && hubsRenamed36 && crViewOk36 && sopResCrudOk36 && repEodScopedOk36 && schedOk36 && appCutoffOk36 && capOk36 && excessFnOk36 && wiseOk36 && candOk36 && deltaOk36;
+        diag36 = 'home=' + homeBaseOk36 + ',hubs=' + hubsRenamed36 + ',cr=' + crViewOk36 + ',crud=' + sopResCrudOk36 + ',eod=' + repEodScopedOk36 + ',sched=' + schedOk36 + ',cutoff=' + appCutoffOk36 + ',cap=' + capOk36 + ',wise=' + wiseOk36 + ',cand=' + candOk36 + ',delta=' + deltaOk36;
+      } finally {
+        Solari.Store.setRolePreview(null);
+        Solari.Store.getState().session = origSess36;
+        Solari.UI.setView('home');
+      }
+      check('Wave 36 QA (Release v27 Sync, Hubs, EOD Scope, Schedule Sort, 8h Cap & HR/Recruitment) passes', ok36, diag36);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

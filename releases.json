@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "latestReleaseId": "rel-v26-fi-outbound-call-queue",
-  "updatedAt": "2026-12-12T07:30:00.000Z",
+  "latestReleaseId": "rel-v27-sync-hubs-billables-eod",
+  "updatedAt": "2026-12-18T02:00:00.000Z",
   "releases": [
     {
       "id": "ann-rel-day1",
@@ -291,13 +291,25 @@
       "id": "ann-rel-v26",
       "releaseId": "rel-v26-fi-outbound-call-queue",
       "dateKey": "2026-12-12",
-      "pinned": true,
+      "pinned": false,
       "category": "ERP Releases",
       "title": "Release v26 — iPermit Final Inspection California Outbound Call Queue (0 Calls)",
       "body": "Operations Hub · iPermit Final Inspection Outbound Queue:\n• Workflow Dropdown & Quick Launch: Switched seamlessly between Standard Final Inspection and `📞 Outbound Call Queue — CA (0 Calls)` directly inside Operations Hub → iPermit Final Inspection.\n• Strict California 0-Call Seed & CSV Import: Preloaded 529 unique California `0`-call Assigned City jobs from the ARS Jobs attachment, with multi-line CSV re-import automatically filtering out non-zero calls, non-CA addresses, and blank Assigned Cities.\n• Multi-App Ready Card & 1-Click Dispositions: Displays copyable Job # & Street Address, Assigned City, Homeowner, Company, readiness pills, and a clean 3-input form (`Scheduled / Callback Date`, `Textline SMS Sent ✓`, short note) plus 1-click disposition buttons that increment call count (`0 → 1`), log AHT, sync to cloud, and claim the next CA job.",
       "author": "Solari ERP Team · Release Notes",
       "createdAt": 1797031800000,
       "updatedAt": 1797031800000
+    },
+    {
+      "id": "ann-rel-v27",
+      "releaseId": "rel-v27-sync-hubs-billables-eod",
+      "dateKey": "2026-12-18",
+      "pinned": true,
+      "category": "ERP Releases",
+      "title": "Release v27 — Live Sync Fix, Client Hub & HR Hub, 8h Billable Cap, EOD Fix & US VPN Seats",
+      "body": "Platform Release v27 Highlights:\n• Permanent Live Sync & Auth Fix: Delta-only state uploads (`PUT /api/state`), conditional `?since=` reads, KV `/api/blobs` offloading for attachments/resumes, proactive <25s Clerk JWT refresh, and 90s Worker leeway eliminate Token Expired retry loops.\n• Home & Navigation Overhaul: Scoped Recent Activity Feed to own updates (all updates visible to Admin/CEO only), removed Client Tools Quick-Links, added My Approved Timesheet Summary, renamed Client Tools → Client Hub (moving FI02 Simulation & adding Workflow Resources with SOP Builder and Client Training Materials), and renamed Employee Management → HR Hub.\n• Reporting, Schedules & 8h Billable Cap: Scoped Automated EOD to Invoice workflow with server-side clock-out dispatch, added Schedule workflow filter & sort, replaced cadence with Payroll Cut-off & All Statuses filter, added 8-hour daily billable cap with Manager >8h excess approval + Shift Details modal.\n• HR Hub, Team Chat & US VPN Seats: Added Wise Account & multi-file attachment uploads on Employees, Recruitment Fail status, Rejected auto-archive, HR Recruitment Notes, stripped salary details from `/apply`, disabled unused Rocket.Chat VideoConf banners, and provisioned us6–us11 dedicated US VPN browser seats.",
+      "author": "Solari ERP Team · Release Notes",
+      "createdAt": 1797559200000,
+      "updatedAt": 1797559200000
     }
   ]
 }

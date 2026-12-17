@@ -3904,6 +3904,64 @@
         var delToolRes = Solari.Store.deleteClientTool(target.dataset.toolId || '');
         Solari.UI.showToast(delToolRes && delToolRes.ok ? 'Removed client tool link.' : ((delToolRes && delToolRes.error) || 'Could not remove tool.'));
       }
+    } else if (action === 'cr-tab') {
+      if (Solari.Views.ClientTools && Solari.Views.ClientTools.setCrTab) {
+        Solari.Views.ClientTools.setCrTab(target.dataset.tab || 'sops');
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'open-sop-builder') {
+      var sopIdOpen = target.dataset.sopId || '';
+      if (Solari.Views.ClientTools && Solari.Views.ClientTools.renderSopBuilderModalHtml) {
+        Solari.UI.openModal(sopIdOpen ? 'Edit Workflow SOP' : 'Build New Workflow SOP', Solari.Views.ClientTools.renderSopBuilderModalHtml(sopIdOpen, Solari.Store.getState()));
+      }
+    } else if (action === 'sop-add-step' || action === 'sop-remove-step' || action === 'sop-move-step') {
+      if (Solari.Views.ClientTools) {
+        var curInputs = Array.prototype.map.call(document.querySelectorAll('.sop-step-input'), function (el) { return el.value; });
+        Solari.Views.ClientTools.setBuilderSteps(curInputs);
+        var sIdx = Number(target.dataset.stepIdx || 0);
+        if (action === 'sop-add-step') Solari.Views.ClientTools.addBuilderStep();
+        else if (action === 'sop-remove-step') Solari.Views.ClientTools.removeBuilderStep(sIdx);
+        else Solari.Views.ClientTools.moveBuilderStep(sIdx, Number(target.dataset.dir || 0));
+        var sbWrap = document.getElementById('sb-steps-wrap');
+        if (sbWrap) {
+          var nextSteps = Solari.Views.ClientTools.getBuilderSteps();
+          sbWrap.innerHTML = nextSteps.map(function (stTxt, idx2) {
+            return '<div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">' +
+              '<span class="tabular muted" style="width:22px; font-weight:700;">' + (idx2 + 1) + '.</span>' +
+              '<input class="input sop-step-input" data-step-idx="' + idx2 + '" type="text" value="' + String(stTxt || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '" placeholder="Describe SOP step..." required style="flex:1;" />' +
+              '<button type="button" class="btn-ghost btn-xs" data-action="sop-move-step" data-step-idx="' + idx2 + '" data-dir="-1" title="Move Up">↑</button>' +
+              '<button type="button" class="btn-ghost btn-xs" data-action="sop-move-step" data-step-idx="' + idx2 + '" data-dir="1" title="Move Down">↓</button>' +
+              '<button type="button" class="btn-ghost btn-xs danger-text" data-action="sop-remove-step" data-step-idx="' + idx2 + '">✕</button>' +
+            '</div>';
+          }).join('');
+        }
+      }
+    } else if (action === 'sop-delete') {
+      var sopDelRes = Solari.Store.deleteCustomSop ? Solari.Store.deleteCustomSop(target.dataset.sopId || '') : null;
+      Solari.UI.showToast(sopDelRes && sopDelRes.ok ? 'Deleted custom SOP.' : ((sopDelRes && sopDelRes.error) || 'Could not delete SOP.'));
+    } else if (action === 'open-training-resource-modal') {
+      var resIdOpen = target.dataset.resId || '';
+      if (Solari.Views.ClientTools && Solari.Views.ClientTools.renderTrainingResourceModalHtml) {
+        Solari.UI.openModal(resIdOpen ? 'Edit Training Material' : 'Add Client Training Material', Solari.Views.ClientTools.renderTrainingResourceModalHtml(resIdOpen, Solari.Store.getState()));
+      }
+    } else if (action === 'tr-remove-att') {
+      if (Solari.Views.ClientTools && Solari.Views.ClientTools.removePendingTrainingAtt) {
+        Solari.Views.ClientTools.removePendingTrainingAtt(Number(target.dataset.idx || 0));
+        var trAttWrap = document.getElementById('tr-att-list');
+        if (trAttWrap) {
+          var remAtts = Solari.Views.ClientTools.getPendingTrainingAtts();
+          trAttWrap.innerHTML = remAtts.map(function (a, idx3) {
+            return '<span class="status-pill status-billable" style="font-size:11px;">📎 ' + String(a.name || 'file').replace(/</g, '&lt;') + ' <button type="button" class="btn-ghost btn-xs danger-text" data-action="tr-remove-att" data-idx="' + idx3 + '">×</button></span>';
+          }).join(' ') || '<span class="muted" style="font-size:12px;">No files attached yet.</span>';
+        }
+      }
+    } else if (action === 'res-delete') {
+      var resDel = Solari.Store.deleteTrainingResource ? Solari.Store.deleteTrainingResource(target.dataset.resId || '') : null;
+      Solari.UI.showToast(resDel && resDel.ok ? 'Removed training material.' : ((resDel && resDel.error) || 'Could not remove material.'));
+    } else if (action === 'open-blob-att') {
+      if (Solari.Store.openBlobAttachment) {
+        Solari.Store.openBlobAttachment(target.dataset.blobId || '', target.dataset.fileName || 'attachment', target.dataset.fallbackUrl || '');
+      }
     } else if (action === 'open-announcement-modal') {
       openAnnouncementModal();
     } else if (action === 'open-edit-announcement-modal') {
@@ -3994,6 +4052,14 @@
     } else if (action === 'ts-reject') {
       Solari.Store.setShiftApprovalStatus(target.dataset.shiftId, 'Rejected');
       Solari.UI.showToast('Timesheet rejected.');
+    } else if (action === 'ts-approve-excess' || action === 'ts-decline-excess') {
+      var exApproved = action === 'ts-approve-excess';
+      var exRes = Solari.Store.approveShiftExcessHours
+        ? Solari.Store.approveShiftExcessHours(target.dataset.shiftId, exApproved)
+        : { ok: false, error: 'Excess approval helper unavailable.' };
+      Solari.UI.showToast(exRes && exRes.ok
+        ? (exApproved ? 'Approved billable hours exceeding 8h.' : 'Excess hours declined (capped at 8h).')
+        : ((exRes && exRes.error) || 'Could not update excess approval.'));
     } else if (action === 'toggle-billable') {
       if (!Solari.Store.hasPermission('edit_billable')) return Solari.UI.showToast('Permission denied.');
       Solari.Store.toggleShiftBillable(target.dataset.shiftId);
@@ -5657,6 +5723,7 @@
           email: document.getElementById('ob-email').value,
           location: document.getElementById('ob-loc').value,
           country: document.getElementById('ob-country').value,
+          wiseAccount: document.getElementById('ob-wise') ? document.getElementById('ob-wise').value : '',
           role: document.getElementById('ob-title').value,
           department: document.getElementById('ob-dept').value,
           manager: document.getElementById('ob-mgr').value,
@@ -5700,6 +5767,7 @@
           approvalCadence: document.getElementById('eo-cadence') ? document.getElementById('eo-cadence').value : undefined,
           manager: document.getElementById('eo-mgr') ? document.getElementById('eo-mgr').value : undefined,
           assignedClient: document.getElementById('eo-client') ? document.getElementById('eo-client').value : undefined,
+          wiseAccount: document.getElementById('eo-wise') ? document.getElementById('eo-wise').value : undefined,
           assignedWorkflows: eoWorkflows
         });
         if (updatedOv) Solari.UI.showToast('Updated Employee Overview, Identity & Workflow Assignments.');
@@ -5791,6 +5859,60 @@
         }
         Solari.UI.closeModal();
         Solari.UI.showToast(editId ? 'Client tool updated.' : 'Client tool added.');
+      } else if (e.target && e.target.id === 'form-sop-builder') {
+        e.preventDefault();
+        var sbId = e.target.dataset.sopId || '';
+        var sbWfEl = document.getElementById('sb-workflow');
+        var sbWfOpt = sbWfEl && sbWfEl.options && sbWfEl.selectedIndex >= 0 ? sbWfEl.options[sbWfEl.selectedIndex] : null;
+        var sbSteps = Array.prototype.map.call(document.querySelectorAll('.sop-step-input'), function (el) { return el.value.trim(); }).filter(Boolean);
+        var sbRes = Solari.Store.saveCustomSop ? Solari.Store.saveCustomSop({
+          id: sbId,
+          title: (document.getElementById('sb-title') || {}).value || '',
+          client: (document.getElementById('sb-client') || {}).value || 'iPermit',
+          workflowId: sbWfEl ? sbWfEl.value : '',
+          workflowName: sbWfOpt ? sbWfOpt.textContent : '',
+          sla: (document.getElementById('sb-sla') || {}).value || '',
+          contactsNote: (document.getElementById('sb-contacts') || {}).value || '',
+          steps: sbSteps
+        }) : null;
+        if (!sbRes || !sbRes.ok) {
+          return Solari.UI.showToast((sbRes && sbRes.error) || 'Could not save SOP.');
+        }
+        Solari.UI.closeModal();
+        Solari.UI.showToast(sbId ? 'Workflow SOP updated.' : 'Published new Workflow SOP.');
+      } else if (e.target && e.target.id === 'form-training-resource') {
+        e.preventDefault();
+        var trId = e.target.dataset.resId || '';
+        var trWfEl = document.getElementById('tr-workflow');
+        var trWfOpt = trWfEl && trWfEl.options && trWfEl.selectedIndex >= 0 ? trWfEl.options[trWfEl.selectedIndex] : null;
+        var trAtts = Solari.Views.ClientTools && Solari.Views.ClientTools.getPendingTrainingAtts
+          ? Solari.Views.ClientTools.getPendingTrainingAtts()
+          : [];
+        var trSave = Solari.Store.saveTrainingResource ? Solari.Store.saveTrainingResource({
+          id: trId,
+          title: (document.getElementById('tr-title') || {}).value || '',
+          kind: (document.getElementById('tr-kind') || {}).value || 'Guide',
+          client: (document.getElementById('tr-client') || {}).value || 'iPermit',
+          workflowId: trWfEl ? trWfEl.value : '',
+          workflowName: trWfOpt ? trWfOpt.textContent : '',
+          url: (document.getElementById('tr-url') || {}).value || '',
+          description: (document.getElementById('tr-desc') || {}).value || '',
+          attachments: trAtts
+        }) : null;
+        if (!trSave || !trSave.ok) {
+          return Solari.UI.showToast((trSave && trSave.error) || 'Could not save training material.');
+        }
+        Solari.UI.closeModal();
+        Solari.UI.showToast(trId ? 'Training material updated.' : 'Training material added.');
+      } else if (e.target && e.target.id === 'form-cand-hr-notes') {
+        e.preventDefault();
+        var hrCandId = e.target.dataset.candId || '';
+        var hrNotesVal = (document.getElementById('cand-detail-hr-notes') || {}).value || '';
+        if (hrCandId && Solari.Store.updateCandidateDetails) {
+          Solari.Store.updateCandidateDetails(hrCandId, { recruitmentNotes: hrNotesVal });
+          Solari.UI.showToast('Saved HR Recruitment Notes.');
+          refreshOpenCandidateDetailsModal(hrCandId);
+        }
       } else if (e.target && e.target.id === 'form-fi-bot') {
         e.preventDefault();
         var botInp = document.getElementById('fi-bot-input');
@@ -5965,6 +6087,12 @@
           targetChk.disabled = !!isMgmtSw;
           targetChk.checked = isMgmtSw ? false : !!proj.defaultBillable;
         }
+      } else if (t.id === 'wfm-sched-workflow') {
+        if (Solari.Views.WFM && Solari.Views.WFM.setScheduleWorkflowFilter) Solari.Views.WFM.setScheduleWorkflowFilter(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'wfm-sched-sort') {
+        if (Solari.Views.WFM && Solari.Views.WFM.setScheduleSort) Solari.Views.WFM.setScheduleSort(t.value);
+        Solari.UI.renderAll();
       } else if (t.id === 'wfm-sched-emp') {
         if (t.value) {
           openScheduleDrillDownPopup(t.value);
@@ -5989,8 +6117,15 @@
       } else if (t.id === 'app-billable-workflow' && Solari.Views.Approvals) {
         if (Solari.Views.Approvals.setBillableWorkflow) Solari.Views.Approvals.setBillableWorkflow(t.value);
         Solari.UI.renderAll();
-      } else if (t.id === 'app-billable-cadence' && Solari.Views.Approvals) {
-        Solari.Views.Approvals.setBillableCadence(t.value);
+      } else if (t.id === 'cr-filter-client' && Solari.Views.ClientTools) {
+        if (Solari.Views.ClientTools.setCrClient) Solari.Views.ClientTools.setCrClient(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'cr-filter-wf' && Solari.Views.ClientTools) {
+        if (Solari.Views.ClientTools.setCrWorkflow) Solari.Views.ClientTools.setCrWorkflow(t.value);
+        Solari.UI.renderAll();
+      } else if ((t.id === 'app-billable-cutoff' || t.id === 'app-billable-cadence') && Solari.Views.Approvals) {
+        if (Solari.Views.Approvals.setBillableCutoff) Solari.Views.Approvals.setBillableCutoff(t.value);
+        else Solari.Views.Approvals.setBillableCadence(t.value);
         Solari.UI.renderAll();
       } else if (t.id === 'app-billable-filter' && Solari.Views.Approvals) {
         Solari.Views.Approvals.setBillableFilter(t.value);
@@ -6283,6 +6418,7 @@
         if (obCycEl) obCycEl.value = String(autoCyc);
       } else if (t.id === 'ob-attachments') {
         var filesList = Array.prototype.slice.call(t.files || []);
+        t.value = '';
         if (filesList.length) {
           var existingAtts = ((Solari.Views.Employees.getOnboardDraft && Solari.Views.Employees.getOnboardDraft()) || {}).requirementAttachments || [];
           var nextAtts = existingAtts.slice();
@@ -6290,18 +6426,30 @@
           filesList.forEach(function (file) {
             var reader = new FileReader();
             reader.onload = function () {
-              nextAtts.push({
-                id: 'att-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 5),
-                name: file.name,
-                category: 'Requirement Doc',
-                size: file.size || 0,
-                data: (typeof reader.result === 'string' && reader.result.length <= 220000) ? reader.result : ''
-              });
-              pending--;
-              if (pending === 0) {
-                Solari.Views.Employees.updateOnboardDraft('requirementAttachments', nextAtts);
-                Solari.UI.renderAll();
-                Solari.UI.showToast('Attached ' + filesList.length + ' requirement file(s).');
+              var dataStr = typeof reader.result === 'string' ? reader.result : '';
+              var finalizeOb = function (blobId) {
+                nextAtts.push({
+                  id: 'att-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 5),
+                  name: file.name,
+                  category: 'Requirement Doc',
+                  mimeType: file.type || 'application/octet-stream',
+                  size: file.size || 0,
+                  blobId: blobId || '',
+                  data: (!blobId && dataStr.length <= 220000) ? dataStr : ''
+                });
+                pending--;
+                if (pending === 0) {
+                  Solari.Views.Employees.updateOnboardDraft('requirementAttachments', nextAtts);
+                  Solari.UI.renderAll();
+                  Solari.UI.showToast('Attached ' + filesList.length + ' requirement file(s).');
+                }
+              };
+              if (dataStr && Solari.Store.uploadBlobFile) {
+                Solari.Store.uploadBlobFile(dataStr, { name: file.name, mimeType: file.type, size: file.size })
+                  .then(function (up) { finalizeOb(up && up.ok && up.blobId ? up.blobId : ''); })
+                  .catch(function () { finalizeOb(''); });
+              } else {
+                finalizeOb('');
               }
             };
             reader.readAsDataURL(file);
@@ -6310,6 +6458,7 @@
       } else if (t.id === 'eo-attach-input') {
         var eoEmpId = t.dataset.empId;
         var eoFiles = Array.prototype.slice.call(t.files || []);
+        t.value = '';
         var eoEmp = eoEmpId ? Solari.Store.getState().employees.find(function (x) { return x.id === eoEmpId; }) : null;
         if (eoEmp && eoFiles.length) {
           var eoAtts = Array.isArray(eoEmp.requirementAttachments) ? eoEmp.requirementAttachments.slice() : [];
@@ -6317,20 +6466,73 @@
           eoFiles.forEach(function (file) {
             var r = new FileReader();
             r.onload = function () {
-              eoAtts.push({
-                id: 'att-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 5),
-                name: file.name,
-                category: 'Requirement Doc',
-                size: file.size || 0,
-                data: (typeof r.result === 'string' && r.result.length <= 220000) ? r.result : ''
-              });
-              eoPend--;
-              if (eoPend === 0) {
-                Solari.Store.updateEmployeeOverview(eoEmp.id, { requirementAttachments: eoAtts });
-                Solari.UI.showToast('Uploaded ' + eoFiles.length + ' requirement attachment(s).');
+              var dataStr = typeof r.result === 'string' ? r.result : '';
+              var finalizeEo = function (blobId) {
+                eoAtts.push({
+                  id: 'att-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 5),
+                  name: file.name,
+                  category: 'Requirement Doc',
+                  mimeType: file.type || 'application/octet-stream',
+                  size: file.size || 0,
+                  blobId: blobId || '',
+                  data: (!blobId && dataStr.length <= 220000) ? dataStr : ''
+                });
+                eoPend--;
+                if (eoPend === 0) {
+                  Solari.Store.updateEmployeeOverview(eoEmp.id, { requirementAttachments: eoAtts });
+                  Solari.UI.showToast('Uploaded ' + eoFiles.length + ' requirement attachment(s).');
+                }
+              };
+              if (dataStr && Solari.Store.uploadBlobFile) {
+                Solari.Store.uploadBlobFile(dataStr, { name: file.name, mimeType: file.type, size: file.size })
+                  .then(function (up) { finalizeEo(up && up.ok && up.blobId ? up.blobId : ''); })
+                  .catch(function () { finalizeEo(''); });
+              } else {
+                finalizeEo('');
               }
             };
             r.readAsDataURL(file);
+          });
+        }
+      } else if (t.id === 'tr-attach-input') {
+        var trFiles = Array.prototype.slice.call(t.files || []);
+        t.value = '';
+        if (trFiles.length && Solari.Views.ClientTools) {
+          var trPend = trFiles.length;
+          trFiles.forEach(function (file) {
+            var trR = new FileReader();
+            trR.onload = function () {
+              var dUrl = typeof trR.result === 'string' ? trR.result : '';
+              var doneTr = function (blobId) {
+                Solari.Views.ClientTools.addPendingTrainingAtt({
+                  id: 'tratt-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 5),
+                  name: file.name,
+                  mimeType: file.type || 'application/octet-stream',
+                  size: file.size || 0,
+                  blobId: blobId || '',
+                  data: (!blobId && dUrl.length <= 220000) ? dUrl : ''
+                });
+                trPend--;
+                if (trPend === 0) {
+                  var trListEl = document.getElementById('tr-att-list');
+                  if (trListEl) {
+                    var attsNow = Solari.Views.ClientTools.getPendingTrainingAtts();
+                    trListEl.innerHTML = attsNow.map(function (a, i2) {
+                      return '<span class="status-pill status-billable" style="font-size:11px;">📎 ' + String(a.name || 'file').replace(/</g, '&lt;') + ' <button type="button" class="btn-ghost btn-xs danger-text" data-action="tr-remove-att" data-idx="' + i2 + '">×</button></span>';
+                    }).join(' ');
+                  }
+                  Solari.UI.showToast('Attached ' + trFiles.length + ' training file(s).');
+                }
+              };
+              if (dUrl && Solari.Store.uploadBlobFile) {
+                Solari.Store.uploadBlobFile(dUrl, { name: file.name, mimeType: file.type, size: file.size })
+                  .then(function (up) { doneTr(up && up.ok && up.blobId ? up.blobId : ''); })
+                  .catch(function () { doneTr(''); });
+              } else {
+                doneTr('');
+              }
+            };
+            trR.readAsDataURL(file);
           });
         }
       } else if (t.dataset && t.dataset.obField) {
@@ -6439,6 +6641,13 @@
         preserveInputFocus('ct-search-input', function (v) {
           if (Solari.Views.ClientTools && Solari.Views.ClientTools.setSearch) {
             Solari.Views.ClientTools.setSearch(v);
+            Solari.UI.renderAll();
+          }
+        });
+      } else if (t.id === 'cr-search-input') {
+        preserveInputFocus('cr-search-input', function (v) {
+          if (Solari.Views.ClientTools && Solari.Views.ClientTools.setCrSearch) {
+            Solari.Views.ClientTools.setCrSearch(v);
             Solari.UI.renderAll();
           }
         });
