@@ -34,6 +34,8 @@
   var dirtyWorkspaceLogIds = {};
   var dirtyCandidateIds = {};
   var dirtyRequisitionIds = {};
+  var dirtyFullSync = false;
+  var lastServerUpdatedAt = '';
   var recentLocalShifts = {};
   var localStateMutationSeq = 0;
   var lastRemoteSignature = '';
@@ -148,6 +150,10 @@
     dirtyRequisitionIds[r.id] = r.updatedAt;
     return r;
   }
+  function markFullSyncDirty() {
+    dirtyFullSync = true;
+    localStateMutationSeq++;
+  }
   var cloudSyncStatus = { state: 'idle', lastSyncedAt: null, error: null };
   var crossWindowChannel = null;
   var windowInstanceId = 'win-' + Math.random().toString(36).slice(2, 8);
@@ -240,7 +246,7 @@
     var arrayKeys = [
       'schedules', 'scheduleSwaps', 'announcements', 'clientTools', 'compensationRequests',
       'auditTrail', 'requisitions', 'candidates', 'contracts', 'workspaceLogs', 'simAttempts', 'chatChannels', 'chatMessages', 'slackImportHistory',
-      'crmStages', 'crmDeals', 'workorders', 'customWorkflows', 'customClients',
+      'crmStages', 'crmDeals', 'workorders', 'customWorkflows', 'customClients', 'customSops', 'trainingResources',
       'deletedWorkflowIds', 'deletedShiftIds', 'deletedScheduleIds', 'deletedAnnouncementIds', 'deletedInvoicingIds',
       'deletedCandidateIds', 'deletedRequisitionIds',
       'customHolidays', 'deletedHolidayIds', 'executiveActivityLogs', 'invoicingTracker', 'fiOutboundQueue', 'eodEmailLogs',
@@ -248,6 +254,13 @@
     ];
     arrayKeys.forEach(function (k) {
       if (!Array.isArray(parsed[k])) parsed[k] = seed[k] || [];
+    });
+    (parsed.candidates || []).forEach(function (c) {
+      if (c && c.applicantStatus === 'Rejected' && !c.archived && !c.manuallyUnarchived) {
+        c.archived = true;
+        c.archivedReason = 'Rejected';
+        c.archivedAt = c.archivedAt || nowMs();
+      }
     });
     if (isLegacyPlaceholderToolList(parsed.clientTools) && Solari.Data && Array.isArray(Solari.Data.DEFAULT_CLIENT_TOOLS)) {
       parsed.clientTools = JSON.parse(JSON.stringify(Solari.Data.DEFAULT_CLIENT_TOOLS));
@@ -790,8 +803,155 @@
     var removed = s.clientTools.splice(idx, 1)[0];
     recordClientToolAudit(s, 'Removed Client Tool', (removed.client || '') + ' · ' + (removed.name || id));
     emitAction('deleteClientTool', removed.name || id);
+    markFullSyncDirty();
     notifyListeners();
     return { ok: true, removed: removed };
+  }
+
+  function saveCustomSop(payload) {
+    if (!isSupervisorOrUp() && !hasPermission('manage_clients')) {
+      return { ok: false, error: 'Supervisor+ access required to build or edit SOPs.' };
+    }
+    var p = payload || {};
+    var title = String(p.title || '').trim();
+    if (!title) return { ok: false, error: 'SOP title is required.' };
+    var clientName = String(p.client || 'iPermit').trim() || 'iPermit';
+    var wfId = String(p.workflowId || '').trim();
+    var wfName = String(p.workflowName || '').trim();
+    var sla = String(p.sla || '').trim();
+    var contactsNote = String(p.contactsNote || '').trim();
+    var steps = Array.isArray(p.steps)
+      ? p.steps.map(function (st) { return String(st || '').trim(); }).filter(Boolean)
+      : [];
+    if (!steps.length) return { ok: false, error: 'Add at least one SOP step.' };
+    var s = getState();
+    s.customSops = Array.isArray(s.customSops) ? s.customSops : [];
+    var actor = getActiveEmployee();
+    var now = nowMs();
+    var idx = p.id ? s.customSops.findIndex(function (x) { return x && x.id === p.id; }) : -1;
+    var item;
+    if (idx >= 0) {
+      item = Object.assign({}, s.customSops[idx], {
+        title: title,
+        client: clientName,
+        workflowId: wfId,
+        workflowName: wfName,
+        sla: sla,
+        contactsNote: contactsNote,
+        steps: steps,
+        updatedBy: (actor && actor.name) || 'Manager',
+        updatedAt: now
+      });
+      s.customSops[idx] = item;
+    } else {
+      item = {
+        id: uid('sop'),
+        title: title,
+        client: clientName,
+        workflowId: wfId,
+        workflowName: wfName,
+        sla: sla,
+        contactsNote: contactsNote,
+        steps: steps,
+        createdBy: (actor && actor.name) || 'Manager',
+        createdAt: now,
+        updatedBy: (actor && actor.name) || 'Manager',
+        updatedAt: now
+      };
+      s.customSops.unshift(item);
+    }
+    markFullSyncDirty();
+    emitAction('saveCustomSop', item.title);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, sop: item };
+  }
+
+  function deleteCustomSop(sopId) {
+    if (!isSupervisorOrUp() && !hasPermission('manage_clients')) {
+      return { ok: false, error: 'Supervisor+ access required.' };
+    }
+    var s = getState();
+    var before = (s.customSops || []).length;
+    s.customSops = (s.customSops || []).filter(function (x) { return x && x.id !== sopId; });
+    if (s.customSops.length === before) return { ok: false, error: 'SOP not found.' };
+    markFullSyncDirty();
+    emitAction('deleteCustomSop', sopId);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true };
+  }
+
+  function saveTrainingResource(payload) {
+    if (!isSupervisorOrUp() && !hasPermission('manage_clients')) {
+      return { ok: false, error: 'Supervisor+ access required to add training materials.' };
+    }
+    var p = payload || {};
+    var title = String(p.title || '').trim();
+    if (!title) return { ok: false, error: 'Resource title is required.' };
+    var url = String(p.url || '').trim();
+    var atts = Array.isArray(p.attachments) ? p.attachments.filter(Boolean) : [];
+    if (!url && !atts.length) {
+      return { ok: false, error: 'Provide a training URL or attach at least one file.' };
+    }
+    var s = getState();
+    s.trainingResources = Array.isArray(s.trainingResources) ? s.trainingResources : [];
+    var actor = getActiveEmployee();
+    var now = nowMs();
+    var idx = p.id ? s.trainingResources.findIndex(function (x) { return x && x.id === p.id; }) : -1;
+    var rec;
+    if (idx >= 0) {
+      rec = Object.assign({}, s.trainingResources[idx], {
+        title: title,
+        client: String(p.client || 'iPermit').trim() || 'iPermit',
+        workflowId: String(p.workflowId || '').trim(),
+        workflowName: String(p.workflowName || '').trim(),
+        kind: String(p.kind || 'Guide').trim() || 'Guide',
+        url: url,
+        description: String(p.description || '').trim(),
+        attachments: atts,
+        updatedBy: (actor && actor.name) || 'Manager',
+        updatedAt: now
+      });
+      s.trainingResources[idx] = rec;
+    } else {
+      rec = {
+        id: uid('res'),
+        title: title,
+        client: String(p.client || 'iPermit').trim() || 'iPermit',
+        workflowId: String(p.workflowId || '').trim(),
+        workflowName: String(p.workflowName || '').trim(),
+        kind: String(p.kind || 'Guide').trim() || 'Guide',
+        url: url,
+        description: String(p.description || '').trim(),
+        attachments: atts,
+        createdBy: (actor && actor.name) || 'Manager',
+        createdAt: now,
+        updatedBy: (actor && actor.name) || 'Manager',
+        updatedAt: now
+      };
+      s.trainingResources.unshift(rec);
+    }
+    markFullSyncDirty();
+    emitAction('saveTrainingResource', rec.title);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, resource: rec };
+  }
+
+  function deleteTrainingResource(resId) {
+    if (!isSupervisorOrUp() && !hasPermission('manage_clients')) {
+      return { ok: false, error: 'Supervisor+ access required.' };
+    }
+    var s = getState();
+    var before = (s.trainingResources || []).length;
+    s.trainingResources = (s.trainingResources || []).filter(function (x) { return x && x.id !== resId; });
+    if (s.trainingResources.length === before) return { ok: false, error: 'Resource not found.' };
+    markFullSyncDirty();
+    emitAction('deleteTrainingResource', resId);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true };
   }
 
   function getClients() {
@@ -1514,7 +1674,7 @@
           eodCfg.lastSentDateKey = shiftDkEod;
           var builtEod = Solari.Views.Reporting.buildEodReport(getState(), { dateKey: shiftDkEod, timezone: eodTz });
           pushPromOut.catch(function () {}).then(function () {
-            return sendEodReportEmail(Object.assign({}, builtEod, { autoTriggered: true, trigger: 'clock-out', reportFormatVersion: 22 }));
+            return sendEodReportEmail(Object.assign({}, builtEod, { autoTriggered: true, trigger: 'clock-out', shiftId: shift.id, reportFormatVersion: 22 }));
           }).then(function (eodRes) {
             if (!eodRes || !eodRes.emailSent) {
               var stNow = getState();
@@ -1928,8 +2088,10 @@
       email: (payload.email || '').trim() || (name.toLowerCase().replace(/\s+/g, '.') + '@solaristaffing.net'),
       certifications: Array.isArray(payload.certifications) ? payload.certifications : [],
       requirementAttachments: Array.isArray(payload.requirementAttachments) ? payload.requirementAttachments.slice() : [],
+      wiseAccount: String(payload.wiseAccount || '').trim(),
       allocations: Array.isArray(payload.allocations) ? payload.allocations : []
     };
+    markFullSyncDirty();
     s.employees.push(emp);
     s.auditTrail = s.auditTrail || [];
     s.auditTrail.unshift({
@@ -2234,6 +2396,36 @@
     if (!sh) return { ok: false, error: 'Shift not found.' };
     setShiftApprovalStatus(shiftId, 'Approved', { signOff: true, note: note });
     return { ok: true, shift: sh };
+  }
+
+  function approveShiftExcessHours(shiftId, approved, note) {
+    if (!isManagerOrUp()) {
+      return { ok: false, error: 'Only Managers and up can approve billable hours exceeding 8h.' };
+    }
+    var s = getState();
+    var sh = (s.shifts || []).find(function (item) { return item && item.id === shiftId; });
+    if (!sh) return { ok: false, error: 'Shift not found.' };
+    var actor = getActiveEmployee();
+    var nextStatus = approved ? 'Approved' : 'Rejected';
+    sh.excessApprovalStatus = nextStatus;
+    sh.excessApprovedBy = actor ? actor.name : 'Manager';
+    sh.excessApprovedAt = nowMs();
+    sh.excessApprovalNote = String(note || '').trim();
+    markShiftDirty(sh);
+    s.auditTrail = Array.isArray(s.auditTrail) ? s.auditTrail : [];
+    var emp = (s.employees || []).find(function (e) { return e && e.id === sh.employeeId; });
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: sh.employeeId || '',
+      action: 'Excess Billable Hours ' + nextStatus,
+      detail: ((emp && emp.name) || sh.employeeId) + ' (>8h shift excess): ' + nextStatus + (sh.excessApprovalNote ? (' · ' + sh.excessApprovalNote) : ''),
+      actor: (actor && actor.name) || 'Manager',
+      at: nowMs()
+    });
+    emitAction('approveShiftExcessHours', shiftId + ' -> ' + nextStatus);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, shift: sh, status: nextStatus };
   }
 
   function approveMonthlyExcessHours(monthKey, employeeId, totalHours, weekOf) {
@@ -2737,8 +2929,10 @@
     }
     if (payload.manager !== undefined) emp.manager = String(payload.manager || '—').trim();
     if (payload.assignedClient !== undefined) emp.assignedClient = String(payload.assignedClient || getDefaultClientName()).trim();
+    if (payload.wiseAccount !== undefined) emp.wiseAccount = String(payload.wiseAccount || '').trim();
     if (Array.isArray(payload.assignedWorkflows)) emp.assignedWorkflows = payload.assignedWorkflows.slice();
     if (Array.isArray(payload.requirementAttachments)) emp.requirementAttachments = payload.requirementAttachments.slice();
+    markFullSyncDirty();
     s.auditTrail = s.auditTrail || [];
     s.auditTrail.unshift({
       id: uid('aud'),
@@ -3419,6 +3613,12 @@
       c.trainingStartDate = String(patch.trainingStartDate || '').trim();
       delete c.manuallyUnarchived;
     }
+    if (patch.recruitmentNotes !== undefined) {
+      c.recruitmentNotes = String(patch.recruitmentNotes || '').trim();
+      var noteActor = getActiveEmployee();
+      c.recruitmentNotesUpdatedBy = (noteActor && noteActor.name) || 'HR';
+      c.recruitmentNotesUpdatedAt = nowMs();
+    }
     if (patch.archived !== undefined) {
       c.archived = !!patch.archived;
       if (c.archived) {
@@ -3434,6 +3634,7 @@
     syncRequisitionOpenings(null);
     syncCandidateTrainingArchives(s);
     markCandidateDirty(c);
+    markFullSyncDirty();
     emitAction('updateCandidateDetails', c.name);
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
@@ -3461,6 +3662,7 @@
       wfhSetup: (payload.wfhSetup || '').trim(),
       linkedinUrl: (payload.linkedinUrl || '').trim(),
       coverNote: (payload.coverNote || '').trim(),
+      recruitmentNotes: (payload.recruitmentNotes || '').trim(),
       source: (payload.source || '').trim(),
       stage: payload.stage || 'Applied',
       applicantStatus: payload.applicantStatus || 'Active',
@@ -3474,7 +3676,8 @@
       examScore: '',
       examReviewedBy: '',
       linkedEmployeeId: '',
-      archived: !!payload.archived,
+      archived: !!payload.archived || payload.applicantStatus === 'Rejected',
+      archivedReason: payload.applicantStatus === 'Rejected' ? 'Rejected' : '',
       contract: null,
       appliedDate: Solari.Time.getDateKeyInZone(nowMs(), s.selectedTimezone),
       updatedAt: nowMs()
@@ -3484,6 +3687,7 @@
       s.deletedCandidateIds = s.deletedCandidateIds.filter(function (id) { return id !== c.id; });
     }
     markCandidateDirty(c);
+    markFullSyncDirty();
     s.candidates.unshift(c);
     syncRequisitionOpenings(c.reqId);
     syncCandidateTrainingArchives(s);
@@ -3497,21 +3701,32 @@
     var s = getState();
     var c = (s.candidates || []).find(function (item) { return item && item.id === candId; });
     if (!c) return { ok: false, error: 'Candidate not found.' };
-    var allowed = ['Active', 'Accepted', 'Rejected', 'No Show', 'Reprofiled'];
+    var allowed = ['Active', 'Accepted', 'Fail', 'Rejected', 'No Show', 'Reprofiled'];
     var clean = allowed.indexOf(status) !== -1 ? status : 'Active';
     c.applicantStatus = clean;
+    if (clean === 'Rejected') {
+      c.archived = true;
+      c.archivedReason = 'Rejected';
+      c.archivedAt = nowMs();
+      delete c.manuallyUnarchived;
+    } else if (c.archivedReason === 'Rejected' && c.stage !== 'Hired') {
+      c.archived = false;
+      delete c.archivedReason;
+      delete c.archivedAt;
+    }
     c.updatedAt = nowMs();
     s.auditTrail = Array.isArray(s.auditTrail) ? s.auditTrail : [];
     s.auditTrail.unshift({
       id: uid('aud'),
       employeeId: getActiveEmployee().id,
       action: 'Applicant Status Updated',
-      detail: c.name + ' status set to ' + clean,
+      detail: c.name + ' status set to ' + clean + (clean === 'Rejected' ? ' (Archived)' : ''),
       actor: getActiveEmployee().name,
       at: nowMs()
     });
     emitAction('candidateApplicantStatus', c.name + ' -> ' + clean);
     markCandidateDirty(c);
+    markFullSyncDirty();
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return { ok: true, candidate: c, applicantStatus: clean };
@@ -3915,12 +4130,14 @@
         isDedicated: true
       };
     }
-    var hasFi = target && Array.isArray(target.assignedWorkflows) && target.assignedWorkflows.indexOf('ipermit-final-inspection') !== -1;
-    if (hasFi && cfg.seatPool && cfg.seatPool.length) {
+    var isUsSeatWf = target && Array.isArray(target.assignedWorkflows) &&
+      (target.assignedWorkflows.indexOf('ipermit-final-inspection') !== -1 || target.assignedWorkflows.indexOf('ipermit-permit-application') !== -1);
+    if (isUsSeatWf && cfg.seatPool && cfg.seatPool.length) {
       var s = getState();
       var fiEmps = (s.employees || []).filter(function (e) {
         return e && e.status !== 'Inactive' && e.status !== 'Terminated' &&
-          Array.isArray(e.assignedWorkflows) && e.assignedWorkflows.indexOf('ipermit-final-inspection') !== -1;
+          Array.isArray(e.assignedWorkflows) &&
+          (e.assignedWorkflows.indexOf('ipermit-final-inspection') !== -1 || e.assignedWorkflows.indexOf('ipermit-permit-application') !== -1);
       });
       var idx = fiEmps.findIndex(function (e) { return e.id === target.id; });
       if (idx >= 0) {
@@ -4951,7 +5168,7 @@
           });
         }
         s.eodEmailLogs = s.eodEmailLogs.slice(0, 50);
-        if (res.emailSent && s.integrations && s.integrations.eodReportConfig) {
+        if (res.emailSent && !body.sampleOnly && s.integrations && s.integrations.eodReportConfig) {
           s.integrations.eodReportConfig.lastSentDateKey = body.dateKey;
         }
         emitAction('sendEodReportEmail', (res.emailSent ? 'Sent -> ' : 'Queued -> ') + (res.recipients || body.recipients || []).join(', '));
@@ -6572,6 +6789,8 @@
     cloudUserSyncInFlight = false;
     cloudTokenProvider = null;
     cloudProfile = null;
+    lastServerUpdatedAt = '';
+    dirtyFullSync = false;
     if (Solari.ChatRealtime && typeof Solari.ChatRealtime.disconnect === 'function') {
       Solari.ChatRealtime.disconnect();
     }
@@ -6628,6 +6847,8 @@
       deletedHolidayIds: s.deletedHolidayIds || [],
       customWorkflows: s.customWorkflows || [],
       customClients: s.customClients || [],
+      customSops: s.customSops || [],
+      trainingResources: s.trainingResources || [],
       workflowOverrides: s.workflowOverrides || {},
       rolePermissionOverrides: s.rolePermissionOverrides || {},
       monthlyBillableApprovals: s.monthlyBillableApprovals || {},
@@ -6753,6 +6974,9 @@
   function applyRemoteState(remoteState, options) {
     if (!remoteState || !Array.isArray(remoteState.employees) || !remoteState.employees.length) {
       return getState();
+    }
+    if (remoteState.updatedAt) {
+      lastServerUpdatedAt = String(remoteState.updatedAt);
     }
     var opts = options || {};
     var current = getState();
@@ -6933,6 +7157,18 @@
     syncRequisitionOpenings(null, normalized);
     syncCandidateTrainingArchives(normalized);
     normalizeAllContractsCeo(normalized);
+    var localSopById = {};
+    (current.customSops || []).forEach(function (sp) { if (sp && sp.id) localSopById[sp.id] = sp; });
+    normalized.customSops = (normalized.customSops || []).map(function (rSp) {
+      var lSp = rSp && localSopById[rSp.id];
+      return (lSp && (Number(lSp.updatedAt) || 0) > (Number(rSp.updatedAt) || 0)) ? lSp : rSp;
+    });
+    var localResById = {};
+    (current.trainingResources || []).forEach(function (tr) { if (tr && tr.id) localResById[tr.id] = tr; });
+    normalized.trainingResources = (normalized.trainingResources || []).map(function (rTr) {
+      var lTr = rTr && localResById[rTr.id];
+      return (lTr && (Number(lTr.updatedAt) || 0) > (Number(rTr.updatedAt) || 0)) ? lTr : rTr;
+    });
     var sig = buildRemoteSignature(normalized);
 
     if (!opts.forceRender && sig === lastRemoteSignature) {
@@ -7168,7 +7404,171 @@
     }, 350);
   }
 
-  function pushStateToCloud() {
+  function uploadBlobFile(fileOrDataUrl, meta) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not configured' });
+    }
+    var m = meta || {};
+    var sendDataUrl = function (dataUrl, fileName, mimeType, fileSize) {
+      if (!dataUrl) return Promise.resolve({ ok: false, error: 'Missing file data.' });
+      return cloudFetchJson('/api/blobs', 'POST', {
+        name: fileName || 'attachment',
+        mimeType: mimeType || 'application/octet-stream',
+        size: fileSize || 0,
+        data: dataUrl
+      });
+    };
+    if (typeof fileOrDataUrl === 'string') {
+      return sendDataUrl(fileOrDataUrl, m.name, m.mimeType, m.size || fileOrDataUrl.length);
+    }
+    if (fileOrDataUrl && typeof FileReader === 'function') {
+      return new Promise(function (resolve) {
+        var r = new FileReader();
+        r.onload = function () {
+          sendDataUrl(typeof r.result === 'string' ? r.result : '', fileOrDataUrl.name || m.name, fileOrDataUrl.type || m.mimeType, fileOrDataUrl.size || m.size)
+            .then(resolve)
+            .catch(function (err) { resolve({ ok: false, error: (err && err.message) || 'Upload failed' }); });
+        };
+        r.onerror = function () { resolve({ ok: false, error: 'Could not read file' }); };
+        r.readAsDataURL(fileOrDataUrl);
+      });
+    }
+    return Promise.resolve({ ok: false, error: 'Unsupported file input' });
+  }
+
+  function openBlobAttachment(blobId, fileName, fallbackDataUrl) {
+    var triggerHref = function (href, name) {
+      if (!href || typeof document === 'undefined') return false;
+      var a = document.createElement('a');
+      a.href = href;
+      a.download = name || 'attachment';
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return true;
+    };
+    if (!blobId) {
+      return Promise.resolve(triggerHref(fallbackDataUrl || '', fileName));
+    }
+    var base = getApiBaseUrl();
+    if (!base || typeof cloudTokenProvider !== 'function') {
+      return Promise.resolve(triggerHref(fallbackDataUrl || '', fileName));
+    }
+    return Promise.resolve(cloudTokenProvider()).then(function (tok) {
+      var headers = {};
+      if (tok && tok !== 'cf-access-cookie') headers['Authorization'] = 'Bearer ' + tok;
+      return fetch(base + '/api/blobs/' + encodeURIComponent(blobId), { headers: headers, credentials: 'same-origin' });
+    }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    }).then(function (json) {
+      var urlOrData = (json && json.data) || fallbackDataUrl || '';
+      return triggerHref(urlOrData, (json && json.name) || fileName);
+    }).catch(function () {
+      return triggerHref(fallbackDataUrl || '', fileName);
+    });
+  }
+
+  function stripHeavyBlobData(s) {
+    if (!s || typeof s !== 'object') return s;
+    var clone = Object.assign({}, s);
+    if (Array.isArray(s.candidates)) {
+      clone.candidates = s.candidates.map(function (c) {
+        if (!c || typeof c !== 'object') return c;
+        if (!c.resumeBlobId && !c.examAttachmentBlobId) return c;
+        var cc = Object.assign({}, c);
+        if (cc.resumeBlobId && cc.resumeData) cc.resumeData = '';
+        if (cc.examAttachmentBlobId && cc.examAttachmentData) cc.examAttachmentData = '';
+        return cc;
+      });
+    }
+    if (Array.isArray(s.employees)) {
+      clone.employees = s.employees.map(function (e) {
+        if (!e || !Array.isArray(e.requirementAttachments)) return e;
+        var hasBlob = e.requirementAttachments.some(function (a) { return a && a.blobId && a.data; });
+        if (!hasBlob) return e;
+        var ee = Object.assign({}, e);
+        ee.requirementAttachments = e.requirementAttachments.map(function (a) {
+          return (a && a.blobId && a.data) ? Object.assign({}, a, { data: '' }) : a;
+        });
+        return ee;
+      });
+    }
+    return clone;
+  }
+
+  function buildDeltaCloudState(currentState, dirtySnaps, forceFull) {
+    var ds = dirtySnaps || {};
+    var shiftMap = ds.shifts || {};
+    var invMap = ds.inv || {};
+    var obMap = ds.ob || {};
+    var wsMap = ds.ws || {};
+    var candMap = ds.cand || {};
+    var reqMap = ds.req || {};
+    var activeEmp = getActiveEmployee();
+    var myId = activeEmp ? activeEmp.id : '';
+    var isPriv = isSupervisorOrUp();
+    var hasDirtyBuckets = Boolean(
+      Object.keys(shiftMap).length || Object.keys(invMap).length ||
+      Object.keys(obMap).length || Object.keys(wsMap).length ||
+      Object.keys(candMap).length || Object.keys(reqMap).length
+    );
+    var useHotDelta = Boolean(!forceFull && (!isPriv || (!dirtyFullSync && hasDirtyBuckets)));
+    if (useHotDelta) {
+      var delta = {
+        isDelta: true,
+        version: currentState.version || 3,
+        updatedAt: currentState.updatedAt || new Date().toISOString(),
+        activeEmployeeId: currentState.activeEmployeeId,
+        selectedTimezone: currentState.selectedTimezone,
+        auditTrail: (currentState.auditTrail || []).slice(0, 30),
+        notifications: (currentState.notifications || []).slice(0, 40),
+        executiveActivityLogs: (currentState.executiveActivityLogs || []).slice(0, 25)
+      };
+      if (myId && activeEmp) {
+        delta.employees = [{ id: activeEmp.id, timezone: activeEmp.timezone, updatedAt: nowMs() }];
+      }
+      var pickedShifts = (currentState.shifts || []).filter(function (sh) {
+        if (!sh || !sh.id) return false;
+        if (shiftMap[sh.id]) return true;
+        return !isPriv && myId && sh.employeeId === myId && !sh.clockOutMs;
+      });
+      if (pickedShifts.length || Object.keys(shiftMap).length) delta.shifts = pickedShifts;
+      if (Object.keys(invMap).length) {
+        delta.invoicingTracker = (currentState.invoicingTracker || []).filter(function (r) { return r && invMap[r.id]; });
+      }
+      if (Object.keys(obMap).length) {
+        delta.fiOutboundQueue = (currentState.fiOutboundQueue || []).filter(function (j) { return j && obMap[j.id]; });
+      }
+      if (Object.keys(wsMap).length) {
+        delta.workspaceLogs = (currentState.workspaceLogs || []).filter(function (w) { return w && wsMap[w.id]; });
+      }
+      if (Object.keys(candMap).length) {
+        delta.candidates = stripHeavyBlobData({ candidates: (currentState.candidates || []).filter(function (c) { return c && candMap[c.id]; }) }).candidates;
+      }
+      if (Object.keys(reqMap).length) {
+        delta.requisitions = (currentState.requisitions || []).filter(function (r) { return r && reqMap[r.id]; });
+      }
+      if (!isPriv && myId) {
+        delta.ptoRequests = (currentState.ptoRequests || []).filter(function (p) { return p && p.employeeId === myId; }).slice(0, 25);
+        delta.scheduleSwaps = (currentState.scheduleSwaps || []).filter(function (sw) { return sw && sw.employeeId === myId; }).slice(0, 25);
+        delta.payrollDisputes = (currentState.payrollDisputes || []).filter(function (d) { return d && d.employeeId === myId; }).slice(0, 25);
+        delta.chatMessages = (currentState.chatMessages || []).slice(0, 35);
+      }
+      return delta;
+    }
+    var trimmed = stripHeavyBlobData(currentState);
+    trimmed.isDelta = true;
+    if (!Object.keys(invMap).length && !pendingDeletedInvoicingIds.length) delete trimmed.invoicingTracker;
+    if (!Object.keys(obMap).length) delete trimmed.fiOutboundQueue;
+    if (!Object.keys(candMap).length && !pendingDeletedCandidateIds.length) delete trimmed.candidates;
+    if (!Object.keys(reqMap).length && !pendingDeletedRequisitionIds.length) delete trimmed.requisitions;
+    return trimmed;
+  }
+
+  function pushStateToCloud(options) {
     if (!isCloudSyncEnabled()) return Promise.resolve({ skipped: true });
     if (global.SOLARI_REQUIRE_AUTH === true && !cloudUserSynced) {
       return Promise.resolve({ skipped: 'awaiting-user-sync' });
@@ -7198,8 +7598,17 @@
     var dirtyWsSnapshot = Object.assign({}, dirtyWorkspaceLogIds);
     var dirtyCandSnapshot = Object.assign({}, dirtyCandidateIds);
     var dirtyReqSnapshot = Object.assign({}, dirtyRequisitionIds);
+    var wasFullSync = dirtyFullSync;
     var currentState = getState();
     var activeEmp = getActiveEmployee();
+    var payloadState = buildDeltaCloudState(currentState, {
+      shifts: dirtyStampSnapshot,
+      inv: dirtyInvSnapshot,
+      ob: dirtyObSnapshot,
+      ws: dirtyWsSnapshot,
+      cand: dirtyCandSnapshot,
+      req: dirtyReqSnapshot
+    }, Boolean(options && options.full));
     return cloudFetchJson('/api/state', 'PUT', {
       callerEmail: (cloudProfile && cloudProfile.email) || (activeEmp && activeEmp.email) || '',
       deletedEmployeeIds: deletedCopy,
@@ -7212,8 +7621,12 @@
       dirtyCandidateIds: Object.keys(dirtyCandSnapshot),
       dirtyRequisitionIds: Object.keys(dirtyReqSnapshot),
       dirtyFiOutboundIds: Object.keys(dirtyObSnapshot),
-      state: currentState
+      state: payloadState
     }).then(function (res) {
+      if (wasFullSync) dirtyFullSync = false;
+      if (res && (res.updatedAt || (res.state && res.state.updatedAt))) {
+        lastServerUpdatedAt = String(res.updatedAt || res.state.updatedAt);
+      }
       Object.keys(dirtyStampSnapshot).forEach(function (sid) {
         if (dirtyShiftIds[sid] === dirtyStampSnapshot[sid]) {
           delete dirtyShiftIds[sid];
@@ -7375,8 +7788,15 @@
     }
     cloudFetchInFlight = true;
     var seqAtStart = localStateMutationSeq;
-    return cloudFetchJson('/api/state', 'GET').then(function (res) {
+    var fetchPath = '/api/state';
+    if (lastServerUpdatedAt && !(options && options.full)) {
+      fetchPath += '?since=' + encodeURIComponent(lastServerUpdatedAt);
+    }
+    return cloudFetchJson(fetchPath, 'GET').then(function (res) {
       cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
+      if (res && res.unchanged) {
+        return res;
+      }
       if (res && res.state && localStateMutationSeq === seqAtStart && !cloudPushInFlight && !cloudPushTimer) {
         applyRemoteState(res.state, options);
       }
@@ -7651,6 +8071,14 @@
     addClientTool: addClientTool,
     updateClientTool: updateClientTool,
     deleteClientTool: deleteClientTool,
+    saveCustomSop: saveCustomSop,
+    deleteCustomSop: deleteCustomSop,
+    saveTrainingResource: saveTrainingResource,
+    deleteTrainingResource: deleteTrainingResource,
+    uploadBlobFile: uploadBlobFile,
+    openBlobAttachment: openBlobAttachment,
+    buildDeltaCloudStateForTest: buildDeltaCloudState,
+    markFullSyncDirty: markFullSyncDirty,
     addClient: addClient,
     updateClient: updateClient,
     getAllProjects: getAllProjects,
@@ -7723,6 +8151,7 @@
     toggleSidebarCollapsed: toggleSidebarCollapsed,
     setShiftApprovalStatus: setShiftApprovalStatus,
     signOffBillableShift: signOffBillableShift,
+    approveShiftExcessHours: approveShiftExcessHours,
     approveMonthlyExcessHours: approveMonthlyExcessHours,
     revokeMonthlyExcessHours: revokeMonthlyExcessHours,
     saveAdvanceInvoiceConfig: saveAdvanceInvoiceConfig,

@@ -181,6 +181,7 @@
       };
       var m = Solari.Time.getShiftMetrics(sh, now);
       var weekOf = getWeekOfMondayKey(dk);
+      var shCapScale = (m.rawBillableMs > 0 && m.billableMs < m.rawBillableMs) ? (m.billableMs / m.rawBillableMs) : 1;
       var shWfBucket = {};
 
       (sh.segments || []).forEach(function (seg) {
@@ -194,6 +195,7 @@
         if (m.grossMs > 0 && m.unpaidBreakMs > 0) {
           segDur = segDur * (m.netWorkedMs / m.grossMs);
         }
+        segDur = segDur * shCapScale;
         var hrs = segDur / 3600000;
         if (hrs <= 0) return;
 
@@ -623,6 +625,7 @@
       if (dk < minKey) return;
       var emp = state.employees.find(function (e) { return e.id === sh.employeeId; }) || { name: sh.employeeId, hourlyRate: 95 };
       var m = Solari.Time.getShiftMetrics(sh, now);
+      var shCapScale = (m.rawBillableMs > 0 && m.billableMs < m.rawBillableMs) ? (m.billableMs / m.rawBillableMs) : 1;
 
       (sh.segments || []).forEach(function (seg) {
         var proj = Solari.Store.getProjectById(seg.projectId);
@@ -635,6 +638,7 @@
         if (m.grossMs > 0 && m.unpaidBreakMs > 0) {
           segDur = segDur * (m.netWorkedMs / m.grossMs);
         }
+        segDur = segDur * shCapScale;
         var fallbackRate = Number(emp.billableRate !== undefined ? emp.billableRate : emp.hourlyRate) || Number(seg.rate) || 0;
         var rate = Solari.Store.getEffectiveWorkflowRate
           ? Solari.Store.getEffectiveWorkflowRate(seg.projectId, fallbackRate)
@@ -651,6 +655,8 @@
           client: proj.client,
           workflow: proj.name,
           durMs: segDur,
+          excessMs: m.excessBillableMs,
+          excessStatus: m.excessApprovalStatus,
           rate: rate,
           rev: rev,
           status: sh.approvalStatus || 'Pending'
@@ -682,16 +688,23 @@
     var effectiveRate = totalHours > 0 ? totalRevenue / totalHours : 0;
 
     var rowsHtml = rows.map(function (r) {
+      var excessTag = r.excessMs > 0
+        ? (' <span class="status-pill ' + (r.excessStatus === 'Approved' ? 'status-in' : 'status-break') + '" style="font-size:10px; padding:1px 6px;">+' + Solari.Time.formatDuration(r.excessMs, false) + ' ' + esc(r.excessStatus === 'Approved' ? 'excess ✓' : 'excess >8h') + '</span>')
+        : '';
       return '<tr>' +
         '<td class="tabular">' + esc(r.dateKey) + '</td>' +
         '<td><strong>' + esc(r.employee) + '</strong></td>' +
         '<td>' + esc(r.client) + '</td>' +
         '<td>' + esc(r.workflow) + '</td>' +
-        '<td class="tabular">' + esc(Solari.Time.formatDuration(r.durMs, false)) + ' (' + (r.durMs / 3600000).toFixed(2) + 'h)</td>' +
+        '<td class="tabular">' + esc(Solari.Time.formatDuration(r.durMs, false)) + ' (' + (r.durMs / 3600000).toFixed(2) + 'h)' + excessTag + '</td>' +
         '<td class="tabular">$' + r.rate.toFixed(2) + '/hr <span style="font-size:10.5px; color:var(--text-muted);">(Workflow)</span></td>' +
         '<td class="tabular"><strong>' + esc(formatUsd(r.rev)) + '</strong></td>' +
         '<td style="white-space:nowrap;">' +
           '<span class="status-pill ' + (r.status === 'Approved' ? 'status-in' : 'status-break') + '" style="margin-right:6px;">' + esc(r.status) + '</span>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="open-shift-details-modal" data-shift-id="' + esc(r.shiftId) + '">Details</button> ' +
+          (isManager && r.excessMs > 0 && r.excessStatus !== 'Approved'
+            ? '<button type="button" class="btn btn-primary btn-xs" data-action="ts-approve-excess" data-shift-id="' + esc(r.shiftId) + '">Approve &gt;8h</button> '
+            : '') +
           '<button type="button" class="btn-ghost btn-xs" data-action="bill-open-timesheet" data-emp-id="' + esc(r.employeeId) + '">Timesheet →</button>' +
         '</td>' +
       '</tr>';
@@ -1161,6 +1174,7 @@
         var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
         if (dk.slice(0, 7) !== monthPrefix) return;
         var m = Solari.Time.getShiftMetrics(sh, now);
+        var mtdCapScale = (m.rawBillableMs > 0 && m.billableMs < m.rawBillableMs) ? (m.billableMs / m.rawBillableMs) : 1;
         var emp = employees.find(function (e) { return e.id === sh.employeeId; }) || {};
         (sh.segments || []).forEach(function (seg) {
           var proj = Solari.Store.getProjectById(seg.projectId);
@@ -1168,6 +1182,7 @@
           var sEnd = seg.endMs || sh.clockOutMs || now;
           var dur = Math.max(0, sEnd - seg.startMs);
           if (m.grossMs > 0 && m.unpaidBreakMs > 0) dur = dur * (m.netWorkedMs / m.grossMs);
+          dur = dur * mtdCapScale;
           var hrs = dur / 3600000;
           var rate = Solari.Store.getEffectiveWorkflowRate
             ? Solari.Store.getEffectiveWorkflowRate(seg.projectId, Number(emp.billableRate || client.defaultRate || seg.rate || 0))
