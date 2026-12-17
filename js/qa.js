@@ -3359,6 +3359,62 @@
         Solari.UI.setView('home');
       }
       check('Wave 36 QA (Release v27 Sync, Hubs, EOD Scope, Schedule Sort, 8h Cap & HR/Recruitment) passes', ok36, diag36);
+
+      // Wave 37: Release v28 Personal US WireGuard VPN in HR Hub
+      var vpnApiOk37 = Boolean(
+        typeof Solari.Store.provisionEmployeeVpn === 'function' &&
+        typeof Solari.Store.getEmployeeVpnConfig === 'function' &&
+        typeof Solari.Store.toggleEmployeeVpn === 'function' &&
+        typeof Solari.Store.revokeEmployeeVpn === 'function'
+      );
+      var vpnEmp37 = (Solari.Store.getState().employees || [])[0];
+      var origVpn37 = vpnEmp37 ? {
+        id: vpnEmp37.vpnClientId,
+        name: vpnEmp37.vpnClientName,
+        addr: vpnEmp37.vpnAddress,
+        en: vpnEmp37.vpnEnabled
+      } : null;
+      var ok37 = false;
+      var diag37 = '';
+      try {
+        Solari.Store.setRolePreview('Admin');
+        if (vpnEmp37) {
+          vpnEmp37.vpnClientId = '';
+          vpnEmp37.vpnAddress = '';
+          vpnEmp37.vpnEnabled = false;
+          Solari.Views.Employees.openProfile(vpnEmp37.id);
+          Solari.UI.setView('emp-directory');
+          var unprovHtml37 = document.getElementById('main-content').innerHTML;
+          var hasProvBtn37 = unprovHtml37.indexOf('id="emp-vpn-card"') !== -1 && unprovHtml37.indexOf('data-action="emp-vpn-provision"') !== -1;
+
+          vpnEmp37.vpnClientId = 'wg-qa-test-37';
+          vpnEmp37.vpnClientName = vpnEmp37.name;
+          vpnEmp37.vpnAddress = '10.8.0.99';
+          vpnEmp37.vpnEnabled = true;
+          Solari.UI.renderAll();
+          var provHtml37 = document.getElementById('main-content').innerHTML;
+          var hasCtrlBtns37 = (
+            provHtml37.indexOf('data-action="emp-vpn-download"') !== -1 &&
+            provHtml37.indexOf('data-action="emp-vpn-toggle"') !== -1 &&
+            provHtml37.indexOf('data-action="emp-vpn-revoke"') !== -1 &&
+            provHtml37.indexOf('10.8.0.99') !== -1 &&
+            provHtml37.indexOf('🇺🇸 VPN') !== -1
+          );
+          ok37 = vpnApiOk37 && hasProvBtn37 && hasCtrlBtns37;
+          diag37 = 'api=' + vpnApiOk37 + ',provBtn=' + hasProvBtn37 + ',ctrls=' + hasCtrlBtns37;
+        }
+      } finally {
+        if (vpnEmp37 && origVpn37) {
+          vpnEmp37.vpnClientId = origVpn37.id || '';
+          vpnEmp37.vpnClientName = origVpn37.name || '';
+          vpnEmp37.vpnAddress = origVpn37.addr || '';
+          vpnEmp37.vpnEnabled = Boolean(origVpn37.en);
+        }
+        if (Solari.Views.Employees && Solari.Views.Employees.closeProfile) Solari.Views.Employees.closeProfile();
+        Solari.Store.setRolePreview(null);
+        Solari.UI.setView('home');
+      }
+      check('Wave 37 QA (Release v28 HR Hub WireGuard VPN Card, Provision/Download/Toggle/Revoke & Badge) passes', ok37, diag37);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
