@@ -44,6 +44,7 @@
   var lastRemoteStatusAlertStamp = {};
   var lastTimeclockAttempt = null;
   var lastSyncFailureAlertAt = 0;
+  var syncFailureAlertSent = false;
 
   function recordTimeclockAttempt(employeeId, actionLabel, detail, shiftId) {
     var s = state || null;
@@ -6959,6 +6960,7 @@
           clerkUserId: p.clerkUserId || (emp && emp.clerkUserId) || (cloudProfile && cloudProfile.clerkUserId) || '',
           fromStatus: p.fromStatus || '',
           toStatus: p.toStatus || '',
+          message: detail,
           detail: detail,
           title: title
         });
@@ -7397,10 +7399,46 @@
     }
     return doRequest(false).catch(function (err) {
       if (err && err.status === 401) {
-        return doRequest(true);
+        return doRequest(true).catch(function (err2) {
+          if (err2 && err2.status === 401) {
+            return new Promise(function (resolve) { global.setTimeout(resolve, 700); }).then(function () {
+              return doRequest(true);
+            });
+          }
+          throw err2;
+        });
+      }
+      var isTransient = !err || !err.status || err.status === 409 || err.status === 502 || err.status === 503 || err.status === 504;
+      if (isTransient) {
+        return new Promise(function (resolve) { global.setTimeout(resolve, 800); }).then(function () {
+          return doRequest(false).catch(function (err2) {
+            if (err2 && err2.status === 401) {
+              return doRequest(true);
+            }
+            throw err2;
+          });
+        });
       }
       throw err;
     });
+  }
+
+  function isTimeclockOnlyPush(meta) {
+    if (!meta || meta.forceFull || meta.wasFullSync) return false;
+    var hasShiftWork = (meta.dirtyShiftIds && meta.dirtyShiftIds.length > 0) || (meta.deletedShiftIds && meta.deletedShiftIds.length > 0);
+    if (!hasShiftWork) return false;
+    return !(
+      (meta.dirtyInvIds && meta.dirtyInvIds.length) ||
+      (meta.dirtyObIds && meta.dirtyObIds.length) ||
+      (meta.dirtyWsIds && meta.dirtyWsIds.length) ||
+      (meta.dirtyCandIds && meta.dirtyCandIds.length) ||
+      (meta.dirtyReqIds && meta.dirtyReqIds.length) ||
+      (meta.deletedEmployeeIds && meta.deletedEmployeeIds.length) ||
+      (meta.deletedScheduleIds && meta.deletedScheduleIds.length) ||
+      (meta.deletedInvIds && meta.deletedInvIds.length) ||
+      (meta.deletedCandIds && meta.deletedCandIds.length) ||
+      (meta.deletedReqIds && meta.deletedReqIds.length)
+    );
   }
 
   function scheduleCloudPush() {
@@ -7611,28 +7649,61 @@
     var wasFullSync = dirtyFullSync;
     var currentState = getState();
     var activeEmp = getActiveEmployee();
-    var payloadState = buildDeltaCloudState(currentState, {
-      shifts: dirtyStampSnapshot,
-      inv: dirtyInvSnapshot,
-      ob: dirtyObSnapshot,
-      ws: dirtyWsSnapshot,
-      cand: dirtyCandSnapshot,
-      req: dirtyReqSnapshot
-    }, Boolean(options && options.full));
-    return cloudFetchJson('/api/state', 'PUT', {
-      callerEmail: (cloudProfile && cloudProfile.email) || (activeEmp && activeEmp.email) || '',
-      deletedEmployeeIds: deletedCopy,
+    var callerEmailStr = (cloudProfile && cloudProfile.email) || (activeEmp && activeEmp.email) || '';
+    var dirtyShiftKeys = Object.keys(dirtyStampSnapshot);
+    var useFastTimeclock = isTimeclockOnlyPush({
+      forceFull: Boolean(options && options.full),
+      wasFullSync: wasFullSync,
+      dirtyShiftIds: dirtyShiftKeys,
       deletedShiftIds: deletedShiftCopy,
+      dirtyInvIds: Object.keys(dirtyInvSnapshot),
+      dirtyObIds: Object.keys(dirtyObSnapshot),
+      dirtyWsIds: Object.keys(dirtyWsSnapshot),
+      dirtyCandIds: Object.keys(dirtyCandSnapshot),
+      dirtyReqIds: Object.keys(dirtyReqSnapshot),
+      deletedEmployeeIds: deletedCopy,
       deletedScheduleIds: deletedScheduleCopy,
-      deletedInvoicingIds: deletedInvCopy,
-      deletedCandidateIds: deletedCandCopy,
-      deletedRequisitionIds: deletedReqCopy,
-      dirtyShiftIds: Object.keys(dirtyStampSnapshot),
-      dirtyCandidateIds: Object.keys(dirtyCandSnapshot),
-      dirtyRequisitionIds: Object.keys(dirtyReqSnapshot),
-      dirtyFiOutboundIds: Object.keys(dirtyObSnapshot),
-      state: payloadState
-    }).then(function (res) {
+      deletedInvIds: deletedInvCopy,
+      deletedCandIds: deletedCandCopy,
+      deletedReqIds: deletedReqCopy
+    });
+    function sendFullPutState() {
+      var payloadState = buildDeltaCloudState(currentState, {
+        shifts: dirtyStampSnapshot,
+        inv: dirtyInvSnapshot,
+        ob: dirtyObSnapshot,
+        ws: dirtyWsSnapshot,
+        cand: dirtyCandSnapshot,
+        req: dirtyReqSnapshot
+      }, Boolean(options && options.full));
+      return cloudFetchJson('/api/state', 'PUT', {
+        callerEmail: callerEmailStr,
+        deletedEmployeeIds: deletedCopy,
+        deletedShiftIds: deletedShiftCopy,
+        deletedScheduleIds: deletedScheduleCopy,
+        deletedInvoicingIds: deletedInvCopy,
+        deletedCandidateIds: deletedCandCopy,
+        deletedRequisitionIds: deletedReqCopy,
+        dirtyShiftIds: dirtyShiftKeys,
+        dirtyCandidateIds: Object.keys(dirtyCandSnapshot),
+        dirtyRequisitionIds: Object.keys(dirtyReqSnapshot),
+        dirtyFiOutboundIds: Object.keys(dirtyObSnapshot),
+        state: payloadState
+      });
+    }
+    var pushPromise = useFastTimeclock
+      ? cloudFetchJson('/api/timeclock/sync', 'POST', {
+          callerEmail: callerEmailStr,
+          shifts: (currentState.shifts || []).filter(function (s) { return s && s.id && dirtyStampSnapshot[s.id]; }),
+          deletedShiftIds: deletedShiftCopy
+        }).catch(function (tcErr) {
+          if (tcErr && tcErr.status === 404) {
+            return sendFullPutState();
+          }
+          throw tcErr;
+        })
+      : sendFullPutState();
+    return pushPromise.then(function (res) {
       if (wasFullSync) dirtyFullSync = false;
       if (res && (res.updatedAt || (res.state && res.state.updatedAt))) {
         lastServerUpdatedAt = String(res.updatedAt || res.state.updatedAt);
@@ -7698,7 +7769,8 @@
           return deletedReqCopy.indexOf(id) === -1;
         });
       }
-      var wasFailedShiftPush = Boolean(cloudPushNeedsRetry && Object.keys(dirtyStampSnapshot).length > 0);
+      var wasFailedShiftPush = Boolean(syncFailureAlertSent && Object.keys(dirtyStampSnapshot).length > 0);
+      syncFailureAlertSent = false;
       cloudPushNeedsRetry = false;
       cloudPushRetryCount = 0;
       cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
@@ -7735,8 +7807,9 @@
       cloudPushNeedsRetry = true;
       cloudPushRetryCount++;
       cloudSyncStatus = { state: 'error', lastSyncedAt: cloudSyncStatus.lastSyncedAt, error: err && err.message };
-      if (Object.keys(dirtyStampSnapshot).length > 0 && (Date.now() - lastSyncFailureAlertAt > 30000)) {
+      if (Object.keys(dirtyStampSnapshot).length > 0 && cloudPushRetryCount >= 3 && (Date.now() - lastSyncFailureAlertAt > 45000)) {
         lastSyncFailureAlertAt = Date.now();
+        syncFailureAlertSent = true;
         var errStr = (err && err.message) || 'Network / sync error';
         var att = lastTimeclockAttempt || {
           employeeId: activeEmp ? activeEmp.id : '',
@@ -8355,6 +8428,7 @@
     toggleEmployeeVpn: toggleEmployeeVpn,
     revokeEmployeeVpn: revokeEmployeeVpn,
     reportSentinelAlert: reportSentinelAlert,
-    logFailedTimeclockAction: logFailedTimeclockAction
+    logFailedTimeclockAction: logFailedTimeclockAction,
+    isTimeclockOnlyPushForTest: isTimeclockOnlyPush
   };
 })(window);

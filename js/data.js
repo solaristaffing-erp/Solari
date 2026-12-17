@@ -1876,12 +1876,23 @@
       id: 'ann-rel-v28',
       releaseId: 'rel-v28-wireguard-vpn-hr-hub',
       dateKey: '2026-12-18',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v28 — Self-Hosted US WireGuard VPN Integration in HR Hub & Auto-Revocation',
       body: 'Platform Release v28 Highlights:\n• Personal US VPN Card in HR Hub: HR, Managers & Admins can provision dedicated WireGuard peers (`us-vpn.solaristaffing.net:51820`), download individual `.conf` profiles, toggle Enable/Disable live, or revoke peers from Employee Profile → Overview without interrupting any other agent.\n• Self-Service Employee `.conf` Download: Active employees with an assigned US WireGuard peer can securely download their own `.conf` profile directly from their Overview profile.\n• Auto-Revocation & HTTPS Admin: Setting an employee to Terminated or Suspended automatically disables their WireGuard tunnel server-side; VPN Admin console is reachable at `https://vpn-admin.solaristaffing.net`.',
       author: 'Solari ERP Team · Release Notes',
       createdAt: Date.UTC(2026, 11, 18, 6, 0, 0)
+    },
+    {
+      id: 'ann-rel-v29',
+      releaseId: 'rel-v29-bulletproof-timeclock-sync',
+      dateKey: '2026-12-18',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v29 — Dedicated Timeclock Sync Endpoint, Wake-From-Sleep JWT Recovery & Sentinel Precision',
+      body: 'Platform Release v29 Highlights:\n• Dedicated Timeclock Fast-Path (`POST /api/timeclock/sync`): Clock In, Breaks, Workflow switches, and Clock Out now upload only dirty shifts (~2 KB) to an isolated shift-only endpoint, completely decoupled from full-state HR/VPN/CRM merges.\n• Wake-From-Sleep & Reconnect Auto-Recovery: Automatically refreshes Clerk sessions and flushes queued timeclock punches on laptop wake or Wi-Fi reconnect, backed by 180s JWT leeway, double 401 token retry, and transparent 409/network auto-retry.\n• Accurate `#systemlogs` Sentinel Alerts: Eliminated false-positive single-blip spam (alerts only after 3 consecutive failed sync cycles) and ensured Rocket.Chat `#systemlogs` always prints exact failure diagnostics.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 18, 6, 30, 0)
     }
   ];
 
