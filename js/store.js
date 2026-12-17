@@ -1336,6 +1336,11 @@
     return roles.indexOf('Admin') !== -1 || roles.indexOf('CEO') !== -1;
   }
 
+  function isCommandCenterOwner() {
+    var roles = getEffectiveRoles();
+    return roles.indexOf('Admin') !== -1 || roles.indexOf('Executive') !== -1 || roles.indexOf('CEO') !== -1;
+  }
+
   function getEffectiveRoles() {
     var s = getState();
     if (s.rolePreview && canSwitchAccess()) return [s.rolePreview];
@@ -8115,6 +8120,42 @@
     });
   }
 
+  function getSystemControlStatus() {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/system/status', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to fetch Command Center status.' };
+    });
+  }
+
+  function setVpnRoutingMode(payload) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/system/vpn-mode', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to update VPN routing mode.' };
+    });
+  }
+
+  function bulkToggleVpnPeers(action) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/system/vpn-peers-bulk', 'POST', { action: action }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to toggle WireGuard peers.' };
+    });
+  }
+
+  function testResidentialProxy() {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/system/proxy-test', 'POST', {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to run Residential Proxy live test.' };
+    });
+  }
+
   var lastExecLogStamp = {};
   var execSessionOptOutMap = {};
 
@@ -8254,6 +8295,7 @@
     getActualRoles: getActualRoles,
     canSwitchAccess: canSwitchAccess,
     isAdminOrCeo: isAdminOrCeo,
+    isCommandCenterOwner: isCommandCenterOwner,
     getEffectiveRoles: getEffectiveRoles,
     getPrimaryEffectiveRole: getPrimaryEffectiveRole,
     getRolePermissions: getRolePermissions,
@@ -8427,6 +8469,10 @@
     getEmployeeVpnConfig: getEmployeeVpnConfig,
     toggleEmployeeVpn: toggleEmployeeVpn,
     revokeEmployeeVpn: revokeEmployeeVpn,
+    getSystemControlStatus: getSystemControlStatus,
+    setVpnRoutingMode: setVpnRoutingMode,
+    bulkToggleVpnPeers: bulkToggleVpnPeers,
+    testResidentialProxy: testResidentialProxy,
     reportSentinelAlert: reportSentinelAlert,
     logFailedTimeclockAction: logFailedTimeclockAction,
     isTimeclockOnlyPushForTest: isTimeclockOnlyPush

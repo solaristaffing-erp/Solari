@@ -425,6 +425,7 @@
     if (view === 'client-billables') return Solari.Store.hasPermission('view_billables');
     if (view === 'client-workorders') return Solari.Store.hasPermission('view_workorders');
     if (view === 'access') return Solari.Store.hasPermission('view_access_management');
+    if (view === 'system-control') return Boolean(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner());
     if (extraViews[view]) return true;
     return false;
   }
@@ -1194,6 +1195,8 @@
       main.innerHTML = Solari.Views.Clients.renderWorkorders(state);
     } else if (currentView === 'access') {
       main.innerHTML = Solari.Views.Admin.renderAccessManagement(state);
+    } else if (currentView === 'system-control' && Solari.Views.Admin && Solari.Views.Admin.renderSystemControlBox) {
+      main.innerHTML = Solari.Views.Admin.renderSystemControlBox(state);
     } else if (currentView === 'notifications') {
       main.innerHTML = Solari.Views.Admin.renderNotifications(state);
     } else if (extraViews[currentView]) {
