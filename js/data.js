@@ -1887,12 +1887,23 @@
       id: 'ann-rel-v29',
       releaseId: 'rel-v29-bulletproof-timeclock-sync',
       dateKey: '2026-12-18',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v29 — Dedicated Timeclock Sync Endpoint, Wake-From-Sleep JWT Recovery & Sentinel Precision',
       body: 'Platform Release v29 Highlights:\n• Dedicated Timeclock Fast-Path (`POST /api/timeclock/sync`): Clock In, Breaks, Workflow switches, and Clock Out now upload only dirty shifts (~2 KB) to an isolated shift-only endpoint, completely decoupled from full-state HR/VPN/CRM merges.\n• Wake-From-Sleep & Reconnect Auto-Recovery: Automatically refreshes Clerk sessions and flushes queued timeclock punches on laptop wake or Wi-Fi reconnect, backed by 180s JWT leeway, double 401 token retry, and transparent 409/network auto-retry.\n• Accurate `#systemlogs` Sentinel Alerts: Eliminated false-positive single-blip spam (alerts only after 3 consecutive failed sync cycles) and ensured Rocket.Chat `#systemlogs` always prints exact failure diagnostics.',
       author: 'Solari ERP Team · Release Notes',
       createdAt: Date.UTC(2026, 11, 18, 6, 30, 0)
+    },
+    {
+      id: 'ann-rel-v30',
+      releaseId: 'rel-v30-command-center-killswitch',
+      dateKey: '2026-12-18',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v30 — Personal Executive Command Center, Auto-Failover Watchdog & Emergency Killswitch',
+      body: 'Platform Release v30 Highlights:\n• Personal Command Center (Executive / Admin Only): Consolidated all Solari operational infrastructure into a single control panel under Access Level → Command Center with live health status and 1-click ON/OFF toggles for WireGuard VPN, Los Angeles Residential ISP Proxy, Legacy US Browser Seats, Team Chat & Jitsi Video, Automated Invoice EOD, and Cloud Sync.\n• 30-Second Auto-Failover Watchdog & Emergency Killswitch: Automatically reverts WireGuard agents from Residential Proxy to Direct Vultr US if the proxy fails health checks (and auto-heals on recovery), plus 1-click Emergency Killswitch to revert routing and pause all VPN peers with instant restore.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 18, 7, 0, 0)
     }
   ];
 

@@ -3422,10 +3422,50 @@
       var mixedFalse38 = fnOk38 && Solari.Store.isTimeclockOnlyPushForTest({ dirtyShiftIds: ['sh-1'], dirtyCandIds: ['c-1'], wasFullSync: false }) === false;
       var forceFullFalse38 = fnOk38 && Solari.Store.isTimeclockOnlyPushForTest({ dirtyShiftIds: ['sh-1'], forceFull: true }) === false;
       var rel29Obj38 = (Solari.Data.ERP_RELEASE_CATALOG || []).find(function (r) { return r && r.id === 'ann-rel-v29'; });
-      var rel29Ok38 = Boolean(rel29Obj38 && rel29Obj38.pinned === true);
-      check('Wave 38 QA (Release v29 Dedicated Timeclock Sync Fast-Path & Pinned Release Catalog) passes',
+      var rel29Ok38 = Boolean(rel29Obj38);
+      check('Wave 38 QA (Release v29 Dedicated Timeclock Sync Fast-Path & Release Catalog) passes',
         Boolean(fnOk38 && shiftOnlyTrue38 && mixedFalse38 && forceFullFalse38 && rel29Ok38),
         'fn=' + fnOk38 + ',shiftOnly=' + shiftOnlyTrue38 + ',mixedFalse=' + mixedFalse38 + ',fullFalse=' + forceFullFalse38 + ',rel29=' + rel29Ok38);
+
+      // Wave 39: Release v30 Personal Executive Command Center & Killswitch
+      var sysApiOk39 = Boolean(
+        typeof Solari.Store.isCommandCenterOwner === 'function' &&
+        typeof Solari.Store.getSystemControlStatus === 'function' &&
+        typeof Solari.Store.setVpnRoutingMode === 'function' &&
+        typeof Solari.Store.bulkToggleVpnPeers === 'function' &&
+        typeof Solari.Store.testResidentialProxy === 'function'
+      );
+      var adminRenderOk39 = false;
+      var mgrBlockedOk39 = false;
+      var agentBlockedOk39 = false;
+      try {
+        Solari.Store.setRolePreview('Admin');
+        var isOwnerAdm39 = Solari.Store.isCommandCenterOwner();
+        Solari.UI.setView('system-control');
+        var ccHtml39 = document.getElementById('main-content').innerHTML;
+        adminRenderOk39 = Boolean(
+          isOwnerAdm39 &&
+          ccHtml39.indexOf('id="sysctl-killswitch-card"') !== -1 &&
+          ccHtml39.indexOf('data-action="sysctl-mode-residential"') !== -1 &&
+          ccHtml39.indexOf('data-action="sysctl-mode-direct"') !== -1 &&
+          ccHtml39.indexOf('data-action="sysctl-killswitch"') !== -1 &&
+          ccHtml39.indexOf('data-action="sysctl-restore-peers"') !== -1 &&
+          ccHtml39.indexOf('data-action="sysctl-toggle-us-browser"') !== -1 &&
+          ccHtml39.indexOf('data-action="sysctl-toggle-eod"') !== -1
+        );
+        Solari.Store.setRolePreview('Manager');
+        Solari.UI.setView('system-control');
+        mgrBlockedOk39 = !Solari.Store.isCommandCenterOwner() && document.getElementById('main-content').innerHTML.indexOf('id="sysctl-killswitch-card"') === -1;
+        Solari.Store.setRolePreview('Agent');
+        Solari.UI.setView('system-control');
+        agentBlockedOk39 = !Solari.Store.isCommandCenterOwner() && document.getElementById('main-content').innerHTML.indexOf('id="sysctl-killswitch-card"') === -1;
+      } finally {
+        Solari.Store.setRolePreview(null);
+        Solari.UI.setView('home');
+      }
+      check('Wave 39 QA (Release v30 Executive Command Center, Killswitch UI & Strict RBAC Lock) passes',
+        Boolean(sysApiOk39 && adminRenderOk39 && mgrBlockedOk39 && agentBlockedOk39),
+        'api=' + sysApiOk39 + ',admin=' + adminRenderOk39 + ',mgrBlk=' + mgrBlockedOk39 + ',agentBlk=' + agentBlockedOk39);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

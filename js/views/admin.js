@@ -10,6 +10,15 @@
     selectedUserId: null
   };
 
+  var sysCtlUi = {
+    loading: false,
+    status: null,
+    error: '',
+    proxyTest: null,
+    testingProxy: false,
+    lastFetchedAt: 0
+  };
+
   function esc(str) {
     return String(str == null ? '' : str)
       .replace(/&/g, '&amp;')
@@ -45,6 +54,9 @@
             '<button type="button" class="am-tab' + (accessUi.tab === 'directory' ? ' active' : '') + '" data-action="am-tab" data-tab="directory">Users Directory</button>' +
             '<button type="button" class="am-tab' + (accessUi.tab === 'policies' ? ' active' : '') + '" data-action="am-tab" data-tab="policies">Roles &amp; Permissions</button>' +
           '</div>' +
+          (Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner()
+            ? '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="system-control">🎛 Command Center</button>'
+            : '') +
           (canAdd ? '<button type="button" class="btn btn-primary btn-sm" data-view-jump="emp-add">+ Add User</button>' : '') +
         '</div>' +
       '</div>';
@@ -255,10 +267,193 @@
       '</div>';
   }
 
+  function renderSystemControlBox(state) {
+    if (!(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())) {
+      return '<div class="card"><div class="empty-state">Command Center is strictly restricted to Executive / Admin access.</div></div>';
+    }
+    var st = sysCtlUi.status || {};
+    var vps = st.vpsCtl || null;
+    var wg = st.wgEasy || null;
+    var chat = st.chat || null;
+    var integ = (state && state.integrations) || {};
+    var usBrowser = integ.usPortalBrowser || { enabled: false, browserUrl: 'https://us-browser.solaristaffing.net', seatUrls: {} };
+    var eodCfg = integ.eodReportConfig || { enabled: true, sendOnClockOut: true };
+    var pausedIds = Array.isArray(st.pausedPeerIds) ? st.pausedPeerIds : (Array.isArray(integ.vpnKillswitchPausedIds) ? integ.vpnKillswitchPausedIds : []);
+
+    var vpsOnline = Boolean(vps && vps.ok !== false && vps.mode);
+    var curMode = vpsOnline ? String(vps.mode) : 'unknown';
+    var autoFailover = vpsOnline ? (vps.autoFailover !== false) : true;
+    var proxyHealthy = vpsOnline ? Boolean(vps.proxyHealthy) : null;
+
+    var modeBadgeCls = 'status-out';
+    var modeBadgeTxt = sysCtlUi.loading ? '⚪ Checking Live Status…' : '⚪ Control Agent Connecting / Unreachable';
+    if (curMode === 'residential') {
+      modeBadgeCls = 'status-in';
+      modeBadgeTxt = '🟢 Residential ISP Active (207.97.186.236)';
+    } else if (curMode === 'direct') {
+      modeBadgeCls = 'status-break';
+      modeBadgeTxt = '🟡 Direct Vultr US Bypass (149.28.85.209)';
+    } else if (curMode === 'failover_direct') {
+      modeBadgeCls = 'status-break';
+      modeBadgeTxt = '🟠 Auto-Failover Active → Direct Vultr US';
+    } else if (curMode === 'killswitch' || curMode === 'killswitch_revert' || pausedIds.length > 0) {
+      modeBadgeCls = 'status-late';
+      modeBadgeTxt = pausedIds.length > 0 ? ('🔴 Killswitch Engaged (' + pausedIds.length + ' peers paused)') : '🔴 Killswitch Bypass Active';
+    }
+
+    var localVpnCount = (state.employees || []).filter(function (e) { return e && e.vpnClientId; }).length;
+    var localVpnActive = (state.employees || []).filter(function (e) { return e && e.vpnClientId && e.vpnEnabled !== false; }).length;
+    var wgTotal = (wg && wg.ok) ? wg.total : localVpnCount;
+    var wgEnabled = (wg && wg.ok) ? wg.enabled : localVpnActive;
+
+    var pTest = sysCtlUi.proxyTest;
+    var pTestHtml = sysCtlUi.testingProxy
+      ? '<span style="font-size:12px; color:var(--text-muted);">Testing 207.97.186.236 against villagebeverlyhills.com &amp; eTRAKiT…</span>'
+      : (pTest
+          ? '<div style="margin-top:8px; padding:6px 10px; border-radius:6px; background:var(--surface-subtle); font-size:12px;">' +
+              '<strong>Live Probe:</strong> IP <code>' + esc(pTest.exitIp || '—') + '</code> · ' +
+              'VBH <strong>' + esc(pTest.vbhStatus || 'ERR') + '</strong> · ' +
+              'eTRAKiT <strong>' + esc(pTest.etrakitStatus || 'ERR') + '</strong>' +
+              (pTest.error ? ' · <span style="color:var(--rose);">' + esc(pTest.error) + '</span>' : '') +
+            '</div>'
+          : '');
+
+    var lastSyncLabel = sysCtlUi.lastFetchedAt ? new Date(sysCtlUi.lastFetchedAt).toLocaleTimeString() : 'Not fetched yet';
+
+    return '' +
+      '<div class="page-header">' +
+        '<div>' +
+          '<h1 class="page-title">Command Center</h1>' +
+          '<p class="page-subtitle">Personal executive infrastructure control box — master ON/OFF switches, live health, Auto-Failover Watchdog &amp; Emergency VPN Killswitch.</p>' +
+        '</div>' +
+        '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+          '<span style="font-size:12px; color:var(--text-muted);">Updated: ' + esc(lastSyncLabel) + '</span>' +
+          '<button type="button" class="btn btn-primary btn-sm" data-action="sysctl-refresh"' + (sysCtlUi.loading ? ' disabled' : '') + '>' + (sysCtlUi.loading ? 'Refreshing…' : '🔄 Refresh All Systems') + '</button>' +
+        '</div>' +
+      '</div>' +
+
+      (sysCtlUi.error
+        ? '<div class="card" style="margin-bottom:14px; border-left:4px solid var(--rose);"><strong>Status warning:</strong> ' + esc(sysCtlUi.error) + '</div>'
+        : '') +
+
+      '<div class="card" id="sysctl-killswitch-card" style="margin-bottom:16px; border:1px solid var(--border-strong);">' +
+        '<div class="card-header">' +
+          '<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">' +
+            '<h2 class="card-title">🛑 Emergency Killswitch &amp; Routing Failover</h2>' +
+            '<span class="status-pill ' + modeBadgeCls + '">' + esc(modeBadgeTxt) + '</span>' +
+          '</div>' +
+          '<button type="button" class="btn btn-xs ' + (autoFailover ? 'btn-emerald' : 'btn-ghost') + '" data-action="sysctl-toggle-autofailover">' +
+            'Auto-Failover Watchdog: ' + (autoFailover ? 'ON' : 'OFF') +
+          '</button>' +
+        '</div>' +
+        '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 12px; line-height:1.5;">' +
+          'If the Los Angeles Residential Proxy breaks or drops, the 30-second Auto-Failover Watchdog automatically reverts WireGuard agents back to Direct Vultr US (<code>149.28.85.209</code>) so nobody loses internet access, and auto-heals once healthy. Use the buttons below for instant manual override or full pause.' +
+          (vps && vps.lastSwitchReason ? ' <br/><strong>Last failover event:</strong> ' + esc(vps.lastSwitchReason) : '') +
+        '</p>' +
+        '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+          '<button type="button" class="btn btn-emerald btn-sm" data-action="sysctl-mode-residential">🟢 Residential ISP Mode (207.97.186.236)</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="sysctl-mode-direct">🟡 Revert to Direct US (Bypass Proxy)</button>' +
+          '<button type="button" class="btn btn-danger btn-sm" data-action="sysctl-killswitch">🔴 Emergency Killswitch (Revert &amp; Pause All VPN)</button>' +
+          '<button type="button" class="btn btn-primary btn-sm" data-action="sysctl-restore-peers">' +
+            '▶ Restore Paused VPN Peers' + (pausedIds.length ? ' (' + pausedIds.length + ')' : '') +
+          '</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="grid-2" style="gap:14px;">' +
+        '<div class="card">' +
+          '<div class="card-header">' +
+            '<h3 class="card-title">🇺🇸 US WireGuard VPN</h3>' +
+            '<span class="status-pill ' + (wg && wg.ok === false ? 'status-late' : (wgEnabled > 0 ? 'status-in' : 'status-out')) + '">' +
+              (wg && wg.ok === false ? 'Unreachable' : (wgEnabled + ' / ' + wgTotal + ' Peers Enabled')) +
+            '</span>' +
+          '</div>' +
+          '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 10px;">Endpoint: <code>us-vpn.solaristaffing.net:51820</code> · Vultr CA (<code>149.28.85.209</code>). Dedicated per-agent tunnels managed in HR Hub.</p>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+            '<button type="button" class="btn btn-danger btn-xs" data-action="sysctl-pause-peers">⏸ Pause All Peers</button>' +
+            '<button type="button" class="btn btn-emerald btn-xs" data-action="sysctl-restore-peers">▶ Restore Peers</button>' +
+            '<a href="https://vpn-admin.solaristaffing.net" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs" style="margin-left:auto;">Open VPN Admin ↗</a>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="card">' +
+          '<div class="card-header">' +
+            '<h3 class="card-title">🏠 US Residential ISP Proxy</h3>' +
+            '<span class="status-pill ' + (proxyHealthy === true ? 'status-in' : (proxyHealthy === false ? 'status-late' : 'status-out')) + '">' +
+              (proxyHealthy === true ? 'Healthy · 207.97.186.236' : (proxyHealthy === false ? 'Unhealthy / Bypassed' : 'Click Refresh')) +
+            '</span>' +
+          '</div>' +
+          '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 10px;">Dedicated Los Angeles SOCKS5 gateway (`207.97.186.236:12324`) for AWS-WAF / F5 portals (`villagebeverlyhills.com`, `eTRAKiT`).</p>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+            '<button type="button" class="btn btn-emerald btn-xs" data-action="sysctl-mode-residential">ON (Residential)</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-mode-direct">OFF (Bypass)</button>' +
+            '<button type="button" class="btn btn-primary btn-xs" data-action="sysctl-test-proxy"' + (sysCtlUi.testingProxy ? ' disabled' : '') + '>🧪 Test VBH &amp; eTRAKiT</button>' +
+          '</div>' +
+          pTestHtml +
+        '</div>' +
+
+        '<div class="card">' +
+          '<div class="card-header">' +
+            '<h3 class="card-title">🌐 Legacy US Browser Seats</h3>' +
+            '<span class="status-pill ' + (usBrowser.enabled ? 'status-in' : 'status-out') + '">' + (usBrowser.enabled ? 'ON' : 'OFF') + '</span>' +
+          '</div>' +
+          '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 10px;">In-ERP KasmVNC iframe portal (<code>us1–us11.solaristaffing.net</code>, ' + Object.keys(usBrowser.seatUrls || {}).length + ' assigned seats).</p>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+            '<button type="button" class="btn btn-xs ' + (usBrowser.enabled ? 'btn-danger' : 'btn-emerald') + '" data-action="sysctl-toggle-us-browser">' +
+              (usBrowser.enabled ? 'Turn OFF Browser Seats' : 'Turn ON Browser Seats') +
+            '</button>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="card">' +
+          '<div class="card-header">' +
+            '<h3 class="card-title">💬 Team Chat &amp; Jitsi Video</h3>' +
+            '<span class="status-pill ' + (chat && chat.ok ? 'status-in' : (chat && chat.ok === false ? 'status-late' : 'status-out')) + '">' +
+              (chat && chat.ok ? ('Online · v' + esc(chat.version || 'Live')) : (chat && chat.ok === false ? 'Unreachable' : 'Embedded Live')) +
+            '</span>' +
+          '</div>' +
+          '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 10px;">Rocket.Chat (`chat.solaristaffing.net`) with Jitsi VideoConf enabled and `#systemlogs` Sentinel webhooks.</p>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="emp-chat">Open Team Chat ↗</button>' +
+            '<a href="https://chat.solaristaffing.net" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs" style="margin-left:auto;">Open Chat Direct ↗</a>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="card">' +
+          '<div class="card-header">' +
+            '<h3 class="card-title">📧 Automated Invoice EOD Dispatch</h3>' +
+            '<span class="status-pill ' + (eodCfg.enabled !== false ? 'status-in' : 'status-out') + '">' + (eodCfg.enabled !== false ? 'ON (Auto on Clock-Out)' : 'OFF') + '</span>' +
+          '</div>' +
+          '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 10px;">Server-side clock-out EOD email trigger for iPermit Invoice (' + esc(eodCfg.timezone || 'America/Los_Angeles') + '). Last sent: <strong>' + esc(eodCfg.lastSentDateKey || 'None') + '</strong>.</p>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+            '<button type="button" class="btn btn-xs ' + (eodCfg.enabled !== false ? 'btn-danger' : 'btn-emerald') + '" data-action="sysctl-toggle-eod">' +
+              (eodCfg.enabled !== false ? 'Turn OFF Auto EOD' : 'Turn ON Auto EOD') +
+            '</button>' +
+            '<button type="button" class="btn btn-ghost btn-xs" data-view-jump="client-reporting">Open Reporting ↗</button>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="card">' +
+          '<div class="card-header">' +
+            '<h3 class="card-title">⚡ ERP Cloud Sync &amp; Timeclock Engine</h3>' +
+            '<span class="status-pill status-in">Active · Release v30</span>' +
+          '</div>' +
+          '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 10px;">Isolated <code>POST /api/timeclock/sync</code> fast-path on Cloudflare D1/KV + KV blobs + 180s JWT leeway + wake-from-sleep auto-recovery.</p>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="emp-directory">Open HR Hub ↗</button>' +
+            '<button type="button" class="btn btn-ghost btn-xs" data-view-jump="notifications">Inspect System Alerts ↗</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+  }
+
   Solari.Views = Solari.Views || {};
   Solari.Views.Admin = {
     renderAccessManagement: renderAccessManagement,
     renderNotifications: renderNotifications,
+    renderSystemControlBox: renderSystemControlBox,
+    setSystemControlState: function (patch) { sysCtlUi = Object.assign({}, sysCtlUi, patch || {}); },
+    getSystemControlState: function () { return sysCtlUi; },
     setAccessTab: function (tab) { accessUi.tab = tab; },
     setAccessSearch: function (q) { accessUi.search = q; },
     setShowRevoked: function (v) { accessUi.showRevoked = !!v; },

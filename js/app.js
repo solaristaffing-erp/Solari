@@ -4503,6 +4503,83 @@
       Solari.UI.setAccessTab(target.dataset.tab);
     } else if (action === 'am-select-user') {
       Solari.UI.selectAccessUser(target.dataset.empId);
+    } else if (action && action.indexOf('sysctl-') === 0) {
+      if (!(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())) {
+        return Solari.UI.showToast('Command Center is restricted to Executive / Admin access.');
+      }
+      if (action === 'sysctl-refresh') {
+        refreshSystemControlBox();
+      } else if (action === 'sysctl-mode-residential') {
+        target.disabled = true;
+        Solari.Store.setVpnRoutingMode({ mode: 'residential', autoFailover: true }).then(function (res) {
+          target.disabled = false;
+          Solari.UI.showToast(res && res.ok ? 'Switched WireGuard outbound routing to Residential ISP (207.97.186.236).' : ((res && res.error) || 'Failed to switch routing mode.'));
+          refreshSystemControlBox();
+        });
+      } else if (action === 'sysctl-mode-direct') {
+        target.disabled = true;
+        Solari.Store.setVpnRoutingMode({ mode: 'direct' }).then(function (res) {
+          target.disabled = false;
+          Solari.UI.showToast(res && res.ok ? 'Reverted WireGuard traffic to Direct Vultr US (Proxy Bypassed).' : ((res && res.error) || 'Failed to revert routing mode.'));
+          refreshSystemControlBox();
+        });
+      } else if (action === 'sysctl-killswitch') {
+        if (!global.confirm('ENGAGE EMERGENCY KILLSWITCH? This will immediately revert proxy routing and PAUSE all enabled WireGuard VPN peers.')) return;
+        target.disabled = true;
+        Solari.Store.setVpnRoutingMode({ mode: 'killswitch_revert', autoFailover: false, pauseAllPeers: true }).then(function (res) {
+          target.disabled = false;
+          Solari.UI.showToast(res && res.ok ? ('Emergency Killswitch engaged' + (typeof res.pausedCount === 'number' ? (' (' + res.pausedCount + ' peers paused).') : '.')) : ((res && res.error) || 'Killswitch call failed.'));
+          refreshSystemControlBox();
+        });
+      } else if (action === 'sysctl-toggle-autofailover') {
+        var curSys = (Solari.Views.Admin && Solari.Views.Admin.getSystemControlState) ? Solari.Views.Admin.getSystemControlState() : {};
+        var curAuto = !(curSys.status && curSys.status.vpsCtl && curSys.status.vpsCtl.autoFailover === false);
+        target.disabled = true;
+        Solari.Store.setVpnRoutingMode({ autoFailover: !curAuto }).then(function (res) {
+          target.disabled = false;
+          Solari.UI.showToast(res && res.ok ? ('Auto-Failover Watchdog turned ' + (!curAuto ? 'ON.' : 'OFF.')) : ((res && res.error) || 'Failed to toggle Auto-Failover.'));
+          refreshSystemControlBox();
+        });
+      } else if (action === 'sysctl-pause-peers') {
+        if (!global.confirm('Pause all currently active WireGuard VPN peers?')) return;
+        target.disabled = true;
+        Solari.Store.bulkToggleVpnPeers('pause_all').then(function (res) {
+          target.disabled = false;
+          Solari.UI.showToast(res && res.ok ? ('Paused ' + (res.pausedCount || 0) + ' WireGuard peer(s).') : ((res && res.error) || 'Failed to pause peers.'));
+          refreshSystemControlBox();
+        });
+      } else if (action === 'sysctl-restore-peers') {
+        target.disabled = true;
+        Solari.Store.bulkToggleVpnPeers('restore_all').then(function (res) {
+          target.disabled = false;
+          Solari.UI.showToast(res && res.ok ? ('Restored ' + (res.restoredCount || 0) + ' WireGuard peer(s).') : ((res && res.error) || 'Failed to restore peers.'));
+          refreshSystemControlBox();
+        });
+      } else if (action === 'sysctl-test-proxy') {
+        if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+          Solari.Views.Admin.setSystemControlState({ testingProxy: true });
+          Solari.UI.renderAll();
+        }
+        Solari.Store.testResidentialProxy().then(function (res) {
+          if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+            Solari.Views.Admin.setSystemControlState({ testingProxy: false, proxyTest: res });
+          }
+          Solari.UI.renderAll();
+          Solari.UI.showToast(res && res.ok ? ('Proxy test: VBH=' + (res.vbhStatus || 'ERR') + ', eTRAKiT=' + (res.etrakitStatus || 'ERR')) : ((res && res.error) || 'Proxy test failed.'));
+        });
+      } else if (action === 'sysctl-toggle-us-browser') {
+        var curBrowser = (Solari.Store.getState().integrations && Solari.Store.getState().integrations.usPortalBrowser) || {};
+        var nextBrowserEnabled = !curBrowser.enabled;
+        Solari.Store.setUsPortalBrowserConfig({ enabled: nextBrowserEnabled });
+        Solari.UI.showToast('Legacy US Browser Seats turned ' + (nextBrowserEnabled ? 'ON.' : 'OFF.'));
+        Solari.UI.renderAll();
+      } else if (action === 'sysctl-toggle-eod') {
+        var curEod = Solari.Store.getEodReportConfig ? Solari.Store.getEodReportConfig() : {};
+        var nextEodEnabled = (curEod.enabled === false);
+        Solari.Store.setEodReportConfig({ enabled: nextEodEnabled });
+        Solari.UI.showToast('Automated Invoice EOD Dispatch turned ' + (nextEodEnabled ? 'ON.' : 'OFF.'));
+        Solari.UI.renderAll();
+      }
     } else if (action === 'am-close-drawer') {
       Solari.UI.selectAccessUser(null);
     } else if (action === 'am-toggle-status') {
@@ -5637,6 +5714,25 @@
     });
   }
 
+  function refreshSystemControlBox() {
+    if (!(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())) return;
+    if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+      Solari.Views.Admin.setSystemControlState({ loading: true, error: '' });
+      Solari.UI.renderAll();
+    }
+    Solari.Store.getSystemControlStatus().then(function (res) {
+      if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+        Solari.Views.Admin.setSystemControlState({
+          loading: false,
+          status: (res && res.ok) ? res : null,
+          error: (res && !res.ok && res.reason !== 'disabled') ? (res.error || 'Unable to query VPS Command Center.') : '',
+          lastFetchedAt: Date.now()
+        });
+      }
+      Solari.UI.renderAll();
+    });
+  }
+
   function init() {
     var publicSignToken = getPublicSignTokenFromUrl();
     if (publicSignToken) {
@@ -5661,6 +5757,9 @@
           Solari.UI.requestDesktopNotificationPermission({ autoOnce: true, silent: true });
         }
         Solari.UI.setView(btn.dataset.view);
+        if (btn.dataset.view === 'system-control') {
+          refreshSystemControlBox();
+        }
       });
     });
 
@@ -5778,6 +5877,9 @@
       var jump = e.target.closest('[data-view-jump]');
       if (jump) {
         Solari.UI.setView(jump.dataset.viewJump);
+        if (jump.dataset.viewJump === 'system-control') {
+          refreshSystemControlBox();
+        }
         return;
       }
       var btn = e.target.closest('[data-action]');
