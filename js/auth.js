@@ -18,6 +18,7 @@
   var signedOutConfirmTimer = null;
   var userInitiatedSignOut = false;
   var lastSignedInProfile = null;
+  var wakeListenersBound = false;
 
   function getAuthProvider() {
     var raw = (global.SOLARI_AUTH_PROVIDER || 'clerk').toString().trim().toLowerCase();
@@ -45,14 +46,29 @@
       var force = Boolean(options && options.forceRefresh);
       var prom = force ? clerkInstance.session.getToken({ skipCache: true }) : clerkInstance.session.getToken();
       return Promise.resolve(prom).then(function (tok) {
-        if (!force && tok && tok !== 'cf-access-cookie') {
-          var expSec = getJwtExpSec(tok);
-          var nowSec = Math.floor(Date.now() / 1000);
-          if (expSec && (expSec - nowSec) < 25) {
-            return clerkInstance.session.getToken({ skipCache: true }).then(function (freshTok) {
-              return freshTok || tok;
-            }).catch(function () { return tok; });
+        var expSec = tok && tok !== 'cf-access-cookie' ? getJwtExpSec(tok) : 0;
+        var nowSec = Math.floor(Date.now() / 1000);
+        if (force) {
+          if (tok && tok !== 'cf-access-cookie' && (!expSec || (expSec - nowSec) >= 10)) {
+            return tok;
           }
+          var touchProm = typeof clerkInstance.session.touch === 'function'
+            ? Promise.resolve(clerkInstance.session.touch()).catch(function () {})
+            : Promise.resolve();
+          return touchProm.then(function () {
+            return new Promise(function (resolve) { global.setTimeout(resolve, 350); });
+          }).then(function () {
+            return clerkInstance.session.getToken({ skipCache: true });
+          }).then(function (freshTok) {
+            return freshTok || tok || null;
+          }).catch(function () {
+            return tok || null;
+          });
+        }
+        if (tok && tok !== 'cf-access-cookie' && expSec && (expSec - nowSec) < 25) {
+          return clerkInstance.session.getToken({ skipCache: true }).then(function (freshTok) {
+            return freshTok || tok;
+          }).catch(function () { return tok; });
         }
         return tok;
       });
@@ -69,6 +85,29 @@
 
   function startCloudSyncPolling() {
     stopCloudSyncPolling();
+    if (!wakeListenersBound && typeof document !== 'undefined') {
+      wakeListenersBound = true;
+      var onWakeOrReconnect = function () {
+        var hasSession = getAuthProvider() === 'cloudflare'
+          ? Boolean(cfCurrentUser)
+          : Boolean(clerkInstance && clerkInstance.user);
+        if (!hasSession) return;
+        getSessionToken({ forceRefresh: true }).catch(function () {}).then(function () {
+          if (Solari.Store) {
+            if (typeof Solari.Store.hasPendingCloudMutations === 'function' && Solari.Store.hasPendingCloudMutations() && typeof Solari.Store.pushStateToCloud === 'function') {
+              Solari.Store.pushStateToCloud();
+            }
+            if (typeof Solari.Store.fetchCloudState === 'function') {
+              Solari.Store.fetchCloudState();
+            }
+          }
+        });
+      };
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') onWakeOrReconnect();
+      });
+      global.addEventListener('online', onWakeOrReconnect);
+    }
     syncPollTimer = global.setInterval(function () {
       var hasSession = getAuthProvider() === 'cloudflare'
         ? Boolean(cfCurrentUser)

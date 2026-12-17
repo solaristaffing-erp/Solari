@@ -3415,6 +3415,17 @@
         Solari.UI.setView('home');
       }
       check('Wave 37 QA (Release v28 HR Hub WireGuard VPN Card, Provision/Download/Toggle/Revoke & Badge) passes', ok37, diag37);
+
+      // Wave 38: Release v29 Dedicated Timeclock Sync Fast-Path & Catalog
+      var fnOk38 = typeof Solari.Store.isTimeclockOnlyPushForTest === 'function';
+      var shiftOnlyTrue38 = fnOk38 && Solari.Store.isTimeclockOnlyPushForTest({ dirtyShiftIds: ['sh-1'], wasFullSync: false }) === true;
+      var mixedFalse38 = fnOk38 && Solari.Store.isTimeclockOnlyPushForTest({ dirtyShiftIds: ['sh-1'], dirtyCandIds: ['c-1'], wasFullSync: false }) === false;
+      var forceFullFalse38 = fnOk38 && Solari.Store.isTimeclockOnlyPushForTest({ dirtyShiftIds: ['sh-1'], forceFull: true }) === false;
+      var rel29Obj38 = (Solari.Data.ERP_RELEASE_CATALOG || []).find(function (r) { return r && r.id === 'ann-rel-v29'; });
+      var rel29Ok38 = Boolean(rel29Obj38 && rel29Obj38.pinned === true);
+      check('Wave 38 QA (Release v29 Dedicated Timeclock Sync Fast-Path & Pinned Release Catalog) passes',
+        Boolean(fnOk38 && shiftOnlyTrue38 && mixedFalse38 && forceFullFalse38 && rel29Ok38),
+        'fn=' + fnOk38 + ',shiftOnly=' + shiftOnlyTrue38 + ',mixedFalse=' + mixedFalse38 + ',fullFalse=' + forceFullFalse38 + ',rel29=' + rel29Ok38);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
