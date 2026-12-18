@@ -46,7 +46,7 @@
     fiObShowAll: false,
     fiEditingLogId: '',
     fiSelectedTags: [],
-    fiCodebookTab: 'search',
+    fiCodebookTab: 'overview',
     fiCodebookFilter: 'all',
     fiCodebookSearch: '',
     fiLedgerFilter: 'all',
@@ -57,9 +57,19 @@
     fiDraftAddress: '',
     fiDraftContractorCode: '',
     fiDraftPrefDate: '',
+    fiDraftBackupDate: '',
     fiDraftLadder: 'No Ladder Needed',
     fiDraftPermitStatus: 'On Hand (Ready)',
     fiDraftDisposition: 'Final Scheduled',
+    fiDraftJobSource: 'Phone Call',
+    fiDraftInspectionType: 'Final',
+    fiDraftSchedulingChannel: 'Portal Scheduling',
+    fiDraftTemplateKey: 'phone-call',
+    fiDraftSummaryNotes: '',
+    fiSummaryNotesEdited: false,
+    fiSectionHoOpen: true,
+    fiSectionDetailsOpen: true,
+    fiSectionSummaryOpen: true,
     fiLastSavedBanner: null,
     fiContractorMatches: [],
     fiContractorSearchLoading: false,
@@ -234,6 +244,8 @@
     var portals = getPortalsForWorkflow(wsUi.selectedWfId);
     wsUi.activePortalUrl = (portals[0] && portals[0].url) || '';
     if (wsUi.selectedWfId === 'ipermit-final-inspection') {
+      resetFiDrafts();
+      wsUi.fiCodebookTab = 'overview';
       wsUi.rightMode = 'airtable';
       resetAht(false);
       if (!wsUi.fiAtLiveLoaded && !wsUi.fiAtLiveLoading && Solari.Store && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled()) {
@@ -859,6 +871,81 @@
     return best;
   }
 
+  function buildFiTemplateNotes(templateKey, vals, matchedCity) {
+    var v = vals || {};
+    var tpl = String(templateKey || 'phone-call');
+    var nameVal = String(v.homeownerName || '').trim() || '[NAME]';
+    var addrVal = String(v.address || '').trim() || '[ADDRESS]';
+    var phoneVal = String(v.phoneNumber || '').trim() || '[PHONE NUMBER]';
+    var emailVal = String(v.email || '').trim() || '[EMAIL ADDRESS]';
+    var inspTypeUpper = String(v.inspectionType || 'Final').trim().toUpperCase();
+    var schedDate = String(v.preferredDate || '').trim() || '[INSPECTION DATE SCHEDULED]';
+    var futureDate = String(v.backupDate || v.preferredDate || '').trim() || '[FUTURE SCHEDULED DATE]';
+    var schedSite = (matchedCity && matchedCity.city)
+      ? String(matchedCity.city).toUpperCase()
+      : (String(v.schedulingChannel || 'Portal Scheduling').trim().toUpperCase() || '[SCHEDULING SITE]');
+    var ladderRaw = String(v.ladder || 'No Ladder Needed').trim();
+    var ladderStatus = /no ladder/i.test(ladderRaw) ? 'NO LADDER NEEDED' : 'LADDER IS NEEDED';
+    var gateRaw = String(v.gateCode || '').trim();
+    if (tpl === 'future-date') {
+      var gateStatusFuture = gateRaw ? ('GATE CODE ' + gateRaw.toUpperCase()) : 'NO GATE CODE';
+      return 'PER JOTFORM, HOMEOWNER (' + nameVal + ', ' + addrVal + ', ' + emailVal + ') WILL SCHEDULE THE INSPECTION FOR ' + (String(v.preferredDate || '').trim() || '[INSPECTION SCHEDULED DATE]') + ' WHEN DATE IS AVAILABLE. SET FUTURE DATE ' + futureDate + ', WILL SEND THE PERMIT VIA EMAIL (' + emailVal + '), ' + ladderStatus + ', ' + gateStatusFuture + ', TEXT CONF - ' + phoneVal + '.';
+    }
+    var gateValPhone = gateRaw ? gateRaw.toUpperCase() : 'NONE';
+    return 'PER PHONE CALL, (' + nameVal + ', ' + addrVal + ', ' + phoneVal + '), SCHED ' + inspTypeUpper + ' INSPECTION ' + schedDate + ' (' + schedSite + '), ' + ladderStatus + ', GATE CODE ' + gateValPhone + ', WILL SEND CONF: TEXT CONF TO ' + phoneVal + ', EMAIL CONF TO ' + emailVal + '.';
+  }
+
+  function buildFiInspectionSummaryText(vals) {
+    var v = vals || {};
+    var srcRaw = String(v.jobSource || 'Phone Call').trim();
+    var srcFormatted = srcRaw === 'Phone Call' ? 'Per Phone Call' : (srcRaw || 'Per Phone Call');
+    var hoDetails = [String(v.homeownerName || '').trim(), String(v.address || '').trim(), String(v.phoneNumber || '').trim()].filter(Boolean).join(', ') || '—';
+    var permRaw = String(v.permitStatus || '').trim();
+    var permLabel = (/on hand|og physical/i.test(permRaw) ? 'H/O has permit'
+      : (/online pdf/i.test(permRaw) ? 'Will email permit'
+      : (/needs mailing/i.test(permRaw) ? 'Will mail permit' : (permRaw || 'H/O has permit'))));
+    var ladderRaw = String(v.ladder || 'No Ladder Needed').trim();
+    var ladderLabel = (/no ladder/i.test(ladderRaw) ? 'No ladder needed'
+      : (/homeowner/i.test(ladderRaw) ? 'H/O will provide'
+      : (/contractor|ipermit/i.test(ladderRaw) ? 'Contractor will provide' : ladderRaw)));
+    var hasPhone = Boolean(String(v.phoneNumber || '').trim());
+    var hasEmail = Boolean(String(v.email || '').trim());
+    var confLabel = (hasPhone && hasEmail) ? 'Via Text / Via Email' : (hasEmail ? 'Via Email' : 'Via Text');
+    return [
+      '1. Job Number: ' + (String(v.jobNumber || '').trim() || '—'),
+      '2. Job Source: ' + srcFormatted,
+      '3. Inspection Details (H/O): ' + hoDetails,
+      '4. Inspection Type: ' + (String(v.inspectionType || 'Final').trim() || 'Final'),
+      '5. Scheduling Channel: ' + (String(v.schedulingChannel || 'Portal Scheduling').trim() || 'Portal Scheduling'),
+      '6. Permit Status: ' + permLabel,
+      '7. Ladder Status: ' + ladderLabel,
+      '8. Gate Code / Access Instructions: ' + (String(v.gateCode || '').trim() || 'N/A'),
+      '9. Homeowner Confirmation: ' + confLabel
+    ].join('\n');
+  }
+
+  function resetFiDrafts() {
+    wsUi.fiEditingLogId = '';
+    wsUi.fiSelectedTags = [];
+    wsUi.fiDraftAddress = '';
+    wsUi.fiDraftContractorCode = '';
+    wsUi.fiContractorMatches = [];
+    wsUi.fiContractorSearchError = '';
+    wsUi.fiDraftPrefDate = '';
+    wsUi.fiDraftBackupDate = '';
+    wsUi.fiDraftLadder = 'No Ladder Needed';
+    wsUi.fiDraftPermitStatus = 'On Hand (Ready)';
+    wsUi.fiDraftDisposition = 'Final Scheduled';
+    wsUi.fiDraftJobSource = 'Phone Call';
+    wsUi.fiDraftInspectionType = 'Final';
+    wsUi.fiDraftSchedulingChannel = 'Portal Scheduling';
+    wsUi.fiDraftTemplateKey = 'phone-call';
+    wsUi.fiDraftSummaryNotes = '';
+    wsUi.fiSummaryNotesEdited = false;
+    wsUi.fiLastInspectorSyncAt = 0;
+    wsUi.fiLastSavedBanner = null;
+  }
+
   function buildFiComplianceSignals(todayPtKey) {
     var msgs = [];
     var ptKey = /^\d{4}-\d{2}-\d{2}$/.test(String(todayPtKey || ''))
@@ -1158,8 +1245,8 @@
           }).join('') +
         '</div>' +
         searchResultLinkBar +
-        contractorMatchSectionHtml +
         (matchedFromAddr ? cityCardHtml(matchedFromAddr, true) : '') +
+        contractorMatchSectionHtml +
         (visibleCities.length
           ? '<div style="display:flex; flex-direction:column; gap:12px;">' + visibleCities.map(function (c) { return cityCardHtml(c, false); }).join('') + '</div>'
           : '') +
@@ -1344,9 +1431,19 @@
               : '') +
           '</div>' +
         '</div>' +
+        '<div class="fi-overview-section" id="ws-fi-overview-address">' +
+          '<div class="fi-overview-head">' +
+            '<span class="fi-overview-title">Auto-Match Address' + (matchedFromAddr ? (' · ' + esc(matchedFromAddr.city)) : '') + '</span>' +
+          '</div>' +
+          (String(wsUi.fiDraftAddress || '').trim()
+            ? (matchedFromAddr
+                ? cityCardHtml(matchedFromAddr, true)
+                : '<div class="fi-overview-empty">No city/county guide auto-matched <strong>' + esc(wsUi.fiDraftAddress) + '</strong> yet. Include the city name (and state if out-of-state).</div>')
+            : '<div class="fi-overview-empty">Enter a <strong>Job Address</strong> with city name on the left to show only its auto-matched jurisdiction rules, logins &amp; inspector contacts here.</div>') +
+        '</div>' +
         '<div class="fi-overview-section" id="ws-fi-overview-contractor">' +
           '<div class="fi-overview-head">' +
-            '<span class="fi-overview-title">Auto-Matched Contractor' + (contractorCodeVal ? (' · Code "' + esc(contractorCodeVal) + '"') : '') + ' (' + codeMatchedContractors.length + ')</span>' +
+            '<span class="fi-overview-title">Contractor Notes' + (contractorCodeVal ? (' · Code "' + esc(contractorCodeVal) + '"') : '') + ' (' + codeMatchedContractors.length + ')</span>' +
             (wsUi.fiContractorSearchLoading ? '<span class="status-pill status-break" style="font-size:10px;">Searching Airtable...</span>' : '') +
           '</div>' +
           (contractorCodeVal
@@ -1358,16 +1455,6 @@
                       : ('No Contractor Notes matched code <strong>' + esc(contractorCodeVal) + '</strong>. Verify the ID or check the Search &amp; Find tab.')) +
                   '</div>')
             : '<div class="fi-overview-empty">Enter a <strong>Contractor Code</strong> (e.g., <code>CS-103140</code>) on the left to show only its auto-matched contractor details &amp; notes here.</div>') +
-        '</div>' +
-        '<div class="fi-overview-section" id="ws-fi-overview-address">' +
-          '<div class="fi-overview-head">' +
-            '<span class="fi-overview-title">Auto-Matched Address / Jurisdiction Rules' + (matchedFromAddr ? (' · ' + esc(matchedFromAddr.city)) : '') + '</span>' +
-          '</div>' +
-          (String(wsUi.fiDraftAddress || '').trim()
-            ? (matchedFromAddr
-                ? cityCardHtml(matchedFromAddr, true)
-                : '<div class="fi-overview-empty">No city/county guide auto-matched <strong>' + esc(wsUi.fiDraftAddress) + '</strong> yet. Include the city name (and state if out-of-state).</div>')
-            : '<div class="fi-overview-empty">Enter a <strong>Job Address</strong> with city name on the left to show only its auto-matched jurisdiction rules, logins &amp; inspector contacts here.</div>') +
         '</div>' +
       '</div>';
 
@@ -1791,6 +1878,25 @@
       var curLadderVal = fiEditingLog ? (fiEditingLog.ladder || 'No Ladder Needed') : (wsUi.fiDraftLadder || 'No Ladder Needed');
       var curInspReqVal = fiEditingLog ? (fiEditingLog.inspectorRequired || 'Standard (No Tech)') : 'Standard (No Tech)';
       var curPermStVal = fiEditingLog ? (fiEditingLog.permitStatus || 'On Hand (Ready)') : (wsUi.fiDraftPermitStatus || 'On Hand (Ready)');
+      var curJobSrcVal = fiEditingLog ? (fiEditingLog.jobSource || 'Phone Call') : (wsUi.fiDraftJobSource || 'Phone Call');
+      var curInspTypeVal = fiEditingLog ? (fiEditingLog.inspectionType || 'Final') : (wsUi.fiDraftInspectionType || 'Final');
+      var curSchedChanVal = fiEditingLog ? (fiEditingLog.schedulingChannel || 'Portal Scheduling') : (wsUi.fiDraftSchedulingChannel || 'Portal Scheduling');
+      var curTplKey = fiEditingLog ? (fiEditingLog.summaryTemplate || wsUi.fiDraftTemplateKey || 'phone-call') : (wsUi.fiDraftTemplateKey || 'phone-call');
+      var autoSummaryDefault = buildFiTemplateNotes(curTplKey, {
+        homeownerName: fiEditingLog ? (fiEditingLog.homeownerName || '') : '',
+        address: fiEditingLog ? (fiEditingLog.address || '') : (wsUi.fiDraftAddress || ''),
+        phoneNumber: fiEditingLog ? (fiEditingLog.phoneNumber || '') : '',
+        email: fiEditingLog ? (fiEditingLog.email || '') : '',
+        inspectionType: curInspTypeVal,
+        preferredDate: fiEditingLog ? (fiEditingLog.preferredDate || '') : (wsUi.fiDraftPrefDate || ''),
+        backupDate: fiEditingLog ? (fiEditingLog.backupDate || '') : (wsUi.fiDraftBackupDate || ''),
+        schedulingChannel: curSchedChanVal,
+        ladder: curLadderVal,
+        gateCode: fiEditingLog ? (fiEditingLog.gateCode || '') : ''
+      }, fiCompliance.matchedCity);
+      var curSummaryNotesVal = wsUi.fiSummaryNotesEdited
+        ? (wsUi.fiDraftSummaryNotes || '')
+        : (fiEditingLog && fiEditingLog.summaryNotes ? fiEditingLog.summaryNotes : (wsUi.fiDraftSummaryNotes || autoSummaryDefault));
       var tagPillsHtml = fiTagsCatalog.map(function (tg) {
         var activeTag = (wsUi.fiSelectedTags || []).indexOf(tg.id) !== -1;
         return '<button type="button" class="fi-tag-pill' + (activeTag ? ' active' : '') + '" data-action="ws-fi-toggle-tag" data-tag="' + esc(tg.id) + '">' +
@@ -1806,83 +1912,147 @@
           '</div>'
         : '<div id="ws-fi-compliance-alerts" style="display:none;"></div>';
 
-      fiFormHtml = '<form id="form-ws-fi" style="display:flex; flex-direction:column; gap:8px;">' +
+      fiFormHtml = '<form id="form-ws-fi" style="display:flex; flex-direction:column; gap:10px;">' +
         '<datalist id="ws-fi-sys-loc-list">' +
           '<option value="Attic"></option><option value="Roof"></option><option value="Garage"></option><option value="Garage Closet"></option><option value="Exterior Side Yard"></option><option value="Crawlspace"></option><option value="Utility Room"></option>' +
         '</datalist>' +
-        (fiEditingLog
-          ? '<div style="padding:6px 10px; border-radius:7px; background:#eff6ff; border:1px solid #bfdbfe; font-size:11.5px; color:#1e3a8a; display:flex; justify-content:space-between; align-items:center; gap:6px;">' +
-              '<span>Editing follow-up record: <strong>Job #' + esc(fiEditingLog.jobNumber || fiEditingLog.caseNumber) + '</strong> (Locked Date: <strong>' + esc(fiLockedDisplayDate) + '</strong>)</span>' +
-              '<button type="button" class="btn-ghost btn-xs" data-action="ws-fi-clear-edit">New Job</button>' +
-            '</div>'
-          : '') +
-        '<div class="grid-2" style="gap:8px;">' +
-          '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-name">Name (Homeowner) *</label><input id="ws-fi-name" class="input" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.homeownerName || '') : '') + '" placeholder="Full homeowner name" /></div>' +
-          '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-email">Email (Confirmation / Docs)</label><input id="ws-fi-email" class="input" type="email" value="' + esc(fiEditingLog ? (fiEditingLog.email || '') : '') + '" placeholder="homeowner@email.com" /></div>' +
-        '</div>' +
-        '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-address">Address *</label><input id="ws-fi-address" class="input" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.address || '') : (wsUi.fiDraftAddress || '')) + '" placeholder="34250 east ..." /></div>' +
-        '<div class="grid-2" style="gap:8px;">' +
-          '<div class="form-group" style="margin:0;"><div style="display:flex; justify-content:space-between; align-items:center;"><label class="form-label" for="ws-fi-pref-date">Preferred date</label><span style="font-size:10px; color:var(--text-muted);">+7d min: ' + esc(fiMin7Date) + '</span></div><input id="ws-fi-pref-date" class="input tabular" type="date" value="' + esc(fiEditingLog ? (fiEditingLog.preferredDate || '') : (wsUi.fiDraftPrefDate || '')) + '" /></div>' +
-          '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-backup-date">Backup date (SOP Sec 4)</label><input id="ws-fi-backup-date" class="input tabular" type="date" value="' + esc(fiEditingLog ? (fiEditingLog.backupDate || '') : '') + '" /></div>' +
-        '</div>' +
-        '<div class="grid-2" style="gap:8px;">' +
-          '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-ladder">Ladder</label>' +
-            '<select id="ws-fi-ladder" class="select">' +
-              ['No Ladder Needed', 'Homeowner Ladder', 'Contractor Ladder', 'iPermit-Provided Ladder (Email Robert Magana)'].map(function (opt) {
-                return '<option value="' + esc(opt) + '"' + (curLadderVal === opt ? ' selected' : '') + '>' + esc(opt) + '</option>';
-              }).join('') +
-            '</select>' +
-          '</div>' +
-          '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-sys-loc">System Location</label><input id="ws-fi-sys-loc" class="input" list="ws-fi-sys-loc-list" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.systemLocation || '') : '') + '" placeholder="Attic, Garage, Exterior Wall, Roof..." /></div>' +
-        '</div>' +
-        '<div class="grid-2" style="gap:8px;">' +
-          '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-gate-code">Gate code / Access / Pets</label><input id="ws-fi-gate-code" class="input" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.gateCode || '') : '') + '" placeholder="e.g., #4021, unlocked side yard, dog indoors" /></div>' +
-          '<div class="form-group" style="margin:0;">' +
-            '<div style="display:flex; justify-content:space-between; align-items:center;"><label class="form-label" for="ws-fi-inspector-req">Inspector required</label>' +
-              (wsUi.fiLastInspectorSyncAt ? '<span class="fi-readonly-badge" id="ws-fi-insp-sync-badge">✓ Synced</span>' : '') +
+        '<div class="fi-section-card" id="ws-fi-sec-ho">' +
+          '<button type="button" class="fi-section-head' + (wsUi.fiSectionHoOpen === false ? ' is-collapsed' : '') + '" data-action="ws-fi-toggle-section" data-section="ho">' +
+            '<span>👤 1. H/O Information Page</span>' +
+            '<span>' + (wsUi.fiSectionHoOpen === false ? '▸' : '▾') + '</span>' +
+          '</button>' +
+          (wsUi.fiSectionHoOpen === false ? '' : '<div class="fi-section-body">' +
+            (fiEditingLog
+              ? '<div style="padding:6px 10px; border-radius:7px; background:#eff6ff; border:1px solid #bfdbfe; font-size:11.5px; color:#1e3a8a; display:flex; justify-content:space-between; align-items:center; gap:6px;">' +
+                  '<span>Editing follow-up record: <strong>Job #' + esc(fiEditingLog.jobNumber || fiEditingLog.caseNumber) + '</strong> (Locked Date: <strong>' + esc(fiLockedDisplayDate) + '</strong>)</span>' +
+                  '<button type="button" class="btn-ghost btn-xs" data-action="ws-fi-clear-edit">New Job</button>' +
+                '</div>'
+              : '') +
+            '<div class="grid-2" style="gap:8px;">' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-name">Name (Homeowner) *</label><input id="ws-fi-name" class="input" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.homeownerName || '') : '') + '" placeholder="Full homeowner name" /></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-email">Email (Confirmation / Docs)</label><input id="ws-fi-email" class="input" type="email" value="' + esc(fiEditingLog ? (fiEditingLog.email || '') : '') + '" placeholder="homeowner@email.com" /></div>' +
             '</div>' +
-            '<select id="ws-fi-inspector-req" class="select">' +
-              ['Standard (No Tech)', 'Contractor Tech On-Site', 'HCD Direct (Mobile Home)', 'Palm Desert Virtual (Christian)', 'Riverside Self-Cert Check (Robert/Mike)', 'Out-of-State Coordinator'].map(function (opt) {
-                return '<option value="' + esc(opt) + '"' + (curInspReqVal === opt ? ' selected' : '') + '>' + esc(opt) + '</option>';
-              }).join('') +
-            '</select>' +
-          '</div>' +
+            '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-address">Address *</label><input id="ws-fi-address" class="input" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.address || '') : (wsUi.fiDraftAddress || '')) + '" placeholder="34250 east ..." /></div>' +
+          '</div>') +
         '</div>' +
-        '<div class="grid-2" style="gap:8px;">' +
-          '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-permit">Permit #</label><input id="ws-fi-permit" class="input tabular" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.permitNumber || '') : '') + '" placeholder="e.g., LEX-MCH-4410" /></div>' +
-          '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-permit-status">Permit Readiness</label>' +
-            '<select id="ws-fi-permit-status" class="select">' +
-              ['On Hand (Ready)', 'Online PDF Sent', 'OG Physical Required', 'Needs Mailing', 'Lost OG — Duplicate Needed', 'Expired / Hold / Unpaid Fee'].map(function (opt) {
-                return '<option value="' + esc(opt) + '"' + (curPermStVal === opt ? ' selected' : '') + '>' + esc(opt) + '</option>';
-              }).join('') +
-            '</select>' +
-          '</div>' +
+        '<div class="fi-section-card" id="ws-fi-sec-details">' +
+          '<button type="button" class="fi-section-head' + (wsUi.fiSectionDetailsOpen === false ? ' is-collapsed' : '') + '" data-action="ws-fi-toggle-section" data-section="details">' +
+            '<span>📋 2. Inspection Details</span>' +
+            '<span>' + (wsUi.fiSectionDetailsOpen === false ? '▸' : '▾') + '</span>' +
+          '</button>' +
+          (wsUi.fiSectionDetailsOpen === false ? '' : '<div class="fi-section-body">' +
+            '<div class="grid-3" style="gap:8px;">' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-job-source">Job Source</label>' +
+                '<select id="ws-fi-job-source" class="select">' +
+                  ['Phone Call', 'Email', 'Jotform'].map(function (opt) {
+                    return '<option value="' + esc(opt) + '"' + (curJobSrcVal === opt ? ' selected' : '') + '>' + esc(opt) + '</option>';
+                  }).join('') +
+                '</select>' +
+              '</div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-insp-type">Inspection Type</label>' +
+                '<select id="ws-fi-insp-type" class="select">' +
+                  ['Final', 'Rough'].map(function (opt) {
+                    return '<option value="' + esc(opt) + '"' + (curInspTypeVal === opt ? ' selected' : '') + '>' + esc(opt) + '</option>';
+                  }).join('') +
+                '</select>' +
+              '</div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-sched-channel">Scheduling Channel</label>' +
+                '<select id="ws-fi-sched-channel" class="select">' +
+                  ['Portal Scheduling', 'Phone Scheduling', 'Email', 'Voicemail'].map(function (opt) {
+                    return '<option value="' + esc(opt) + '"' + (curSchedChanVal === opt ? ' selected' : '') + '>' + esc(opt) + '</option>';
+                  }).join('') +
+                '</select>' +
+              '</div>' +
+            '</div>' +
+            '<div class="grid-2" style="gap:8px;">' +
+              '<div class="form-group" style="margin:0;"><div style="display:flex; justify-content:space-between; align-items:center;"><label class="form-label" for="ws-fi-pref-date">Preferred date</label><span style="font-size:10px; color:var(--text-muted);">+7d min: ' + esc(fiMin7Date) + '</span></div><input id="ws-fi-pref-date" class="input tabular" type="date" value="' + esc(fiEditingLog ? (fiEditingLog.preferredDate || '') : (wsUi.fiDraftPrefDate || '')) + '" /></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-backup-date">Backup date (SOP Sec 4)</label><input id="ws-fi-backup-date" class="input tabular" type="date" value="' + esc(fiEditingLog ? (fiEditingLog.backupDate || '') : (wsUi.fiDraftBackupDate || '')) + '" /></div>' +
+            '</div>' +
+            '<div class="grid-2" style="gap:8px;">' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-ladder">Ladder</label>' +
+                '<select id="ws-fi-ladder" class="select">' +
+                  ['No Ladder Needed', 'Homeowner Ladder', 'Contractor Ladder', 'iPermit-Provided Ladder (Email Robert Magana)'].map(function (opt) {
+                    return '<option value="' + esc(opt) + '"' + (curLadderVal === opt ? ' selected' : '') + '>' + esc(opt) + '</option>';
+                  }).join('') +
+                '</select>' +
+              '</div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-sys-loc">System Location</label><input id="ws-fi-sys-loc" class="input" list="ws-fi-sys-loc-list" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.systemLocation || '') : '') + '" placeholder="Attic, Garage, Exterior Wall, Roof..." /></div>' +
+            '</div>' +
+            '<div class="grid-2" style="gap:8px;">' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-gate-code">Gate code / Access / Pets</label><input id="ws-fi-gate-code" class="input" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.gateCode || '') : '') + '" placeholder="e.g., #4021, unlocked side yard, dog indoors" /></div>' +
+              '<div class="form-group" style="margin:0;">' +
+                '<div style="display:flex; justify-content:space-between; align-items:center;"><label class="form-label" for="ws-fi-inspector-req">Inspector required</label>' +
+                  (wsUi.fiLastInspectorSyncAt ? '<span class="fi-readonly-badge" id="ws-fi-insp-sync-badge">✓ Synced</span>' : '') +
+                '</div>' +
+                '<select id="ws-fi-inspector-req" class="select">' +
+                  ['Standard (No Tech)', 'Contractor Tech On-Site', 'HCD Direct (Mobile Home)', 'Palm Desert Virtual (Christian)', 'Riverside Self-Cert Check (Robert/Mike)', 'Out-of-State Coordinator'].map(function (opt) {
+                    return '<option value="' + esc(opt) + '"' + (curInspReqVal === opt ? ' selected' : '') + '>' + esc(opt) + '</option>';
+                  }).join('') +
+                '</select>' +
+              '</div>' +
+            '</div>' +
+            '<div class="grid-2" style="gap:8px;">' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-permit">Permit #</label><input id="ws-fi-permit" class="input tabular" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.permitNumber || '') : '') + '" placeholder="e.g., LEX-MCH-4410" /></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-permit-status">Permit Readiness</label>' +
+                '<select id="ws-fi-permit-status" class="select">' +
+                  ['On Hand (Ready)', 'Online PDF Sent', 'OG Physical Required', 'Needs Mailing', 'Lost OG — Duplicate Needed', 'Expired / Hold / Unpaid Fee'].map(function (opt) {
+                    return '<option value="' + esc(opt) + '"' + (curPermStVal === opt ? ' selected' : '') + '>' + esc(opt) + '</option>';
+                  }).join('') +
+                '</select>' +
+              '</div>' +
+            '</div>' +
+            '<div class="grid-2" style="gap:8px;">' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-disposition">Disposition *</label>' +
+                '<select id="ws-fi-disposition" class="select">' +
+                  fiDispositionsCatalog.map(function (d) {
+                    return '<option value="' + esc(d.value) + '"' + (curDispVal === d.value ? ' selected' : '') + '>' + esc(d.label) + '</option>';
+                  }).join('') +
+                '</select>' +
+              '</div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-followup-date">Follow-Up Due Date (Auto / Optional)</label><input id="ws-fi-followup-date" class="input tabular" type="date" value="' + esc(fiEditingLog ? (fiEditingLog.followUpDueDate || '') : '') + '" /></div>' +
+            '</div>' +
+            '<div>' +
+              '<div class="form-label" style="margin-bottom:4px;">Call Tags &amp; Follow-Up Triggers</div>' +
+              '<div style="display:flex; flex-wrap:wrap; gap:5px;">' + tagPillsHtml + '</div>' +
+            '</div>' +
+            complianceBoxHtml +
+            '<div style="display:flex; flex-wrap:wrap; gap:6px; padding:7px 9px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:11px;">' +
+              '<label class="checkbox-pill"><input id="ws-fi-chk-proof" type="checkbox"' + (fiEditingLog && fiEditingLog.proofUploaded ? ' checked' : '') + ' /><span>Proof Uploaded First ✓</span></label>' +
+              '<label class="checkbox-pill"><input id="ws-fi-chk-calllog" type="checkbox"' + (fiEditingLog && fiEditingLog.callLogVerified ? ' checked' : '') + ' /><span>3-Item Call Log ✓</span></label>' +
+              '<label class="checkbox-pill"><input id="ws-fi-chk-extnotes" type="checkbox"' + (fiEditingLog && fiEditingLog.externalNotesDone ? ' checked' : '') + ' /><span>6-Item Ext Notes ✓</span></label>' +
+              '<label class="checkbox-pill"><input id="ws-fi-chk-sms" type="checkbox"' + (fiEditingLog && fiEditingLog.homeownerNotified ? ' checked' : '') + ' /><span>H/O Notified Last ✓</span></label>' +
+            '</div>' +
+          '</div>') +
         '</div>' +
-        '<div class="grid-2" style="gap:8px;">' +
-          '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-disposition">Disposition *</label>' +
-            '<select id="ws-fi-disposition" class="select">' +
-              fiDispositionsCatalog.map(function (d) {
-                return '<option value="' + esc(d.value) + '"' + (curDispVal === d.value ? ' selected' : '') + '>' + esc(d.label) + '</option>';
-              }).join('') +
-            '</select>' +
-          '</div>' +
-          '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-followup-date">Follow-Up Due Date (Auto / Optional)</label><input id="ws-fi-followup-date" class="input tabular" type="date" value="' + esc(fiEditingLog ? (fiEditingLog.followUpDueDate || '') : '') + '" /></div>' +
-        '</div>' +
-        '<div>' +
-          '<div class="form-label" style="margin-bottom:4px;">Call Tags &amp; Follow-Up Triggers</div>' +
-          '<div style="display:flex; flex-wrap:wrap; gap:5px;">' + tagPillsHtml + '</div>' +
-        '</div>' +
-        complianceBoxHtml +
-        '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-notes">Call Log / Municipal Contact &amp; Confirmation # Notes</label><input id="ws-fi-notes" class="input" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.notes || '') : '') + '" placeholder="City contact, confirmation #, voicemail timestamp, or hold reason..." /></div>' +
-        '<div style="display:flex; flex-wrap:wrap; gap:6px; padding:7px 9px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:11px;">' +
-          '<label class="checkbox-pill"><input id="ws-fi-chk-proof" type="checkbox"' + (fiEditingLog && fiEditingLog.proofUploaded ? ' checked' : '') + ' /><span>Proof Uploaded First ✓</span></label>' +
-          '<label class="checkbox-pill"><input id="ws-fi-chk-calllog" type="checkbox"' + (fiEditingLog && fiEditingLog.callLogVerified ? ' checked' : '') + ' /><span>3-Item Call Log ✓</span></label>' +
-          '<label class="checkbox-pill"><input id="ws-fi-chk-extnotes" type="checkbox"' + (fiEditingLog && fiEditingLog.externalNotesDone ? ' checked' : '') + ' /><span>6-Item Ext Notes ✓</span></label>' +
-          '<label class="checkbox-pill"><input id="ws-fi-chk-sms" type="checkbox"' + (fiEditingLog && fiEditingLog.homeownerNotified ? ' checked' : '') + ' /><span>H/O Notified Last ✓</span></label>' +
-        '</div>' +
-        '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-copy-card">📋 Copy Job Summary</button>' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-copy-ext-notes">📝 Copy 6-Item External Notes</button>' +
+        '<div class="fi-section-card" id="ws-fi-sec-summary">' +
+          '<button type="button" class="fi-section-head' + (wsUi.fiSectionSummaryOpen === false ? ' is-collapsed' : '') + '" data-action="ws-fi-toggle-section" data-section="summary">' +
+            '<span>📝 3. Summary</span>' +
+            '<span>' + (wsUi.fiSectionSummaryOpen === false ? '▸' : '▾') + '</span>' +
+          '</button>' +
+          (wsUi.fiSectionSummaryOpen === false ? '' : '<div class="fi-section-body">' +
+            '<div class="fi-tpl-bar">' +
+              '<label class="form-label" for="ws-fi-tpl-select" style="margin:0; font-size:11px; white-space:nowrap;">Notes Template:</label>' +
+              '<select id="ws-fi-tpl-select" class="select" style="flex:1 1 200px; padding:5px 8px; font-size:12px;">' +
+                '<option value="phone-call"' + (curTplKey === 'phone-call' ? ' selected' : '') + '>Template 1 — Scheduled for Phone Call</option>' +
+                '<option value="future-date"' + (curTplKey === 'future-date' ? ' selected' : '') + '>Template 2 — Future Date</option>' +
+              '</select>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-refill-tpl" title="Regenerate template notes from captured fields">↻ Re-Fill</button>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-copy-summary-notes">📋 Copy Notes</button>' +
+            '</div>' +
+            '<div class="form-group" style="margin:0;">' +
+              '<label class="form-label" for="ws-fi-summary-notes">Editable Auto-Filled Notes</label>' +
+              '<textarea id="ws-fi-summary-notes" class="input fi-summary-textarea" rows="4" placeholder="Auto-filled notes template...">' + esc(curSummaryNotesVal) + '</textarea>' +
+            '</div>' +
+            '<div class="form-group" style="margin:0;">' +
+              '<label class="form-label" for="ws-fi-notes">Call Log / Municipal Contact &amp; Confirmation # Notes</label>' +
+              '<input id="ws-fi-notes" class="input" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.notes || '') : '') + '" placeholder="City contact, confirmation #, voicemail timestamp, or hold reason..." />' +
+            '</div>' +
+            '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+              '<button type="button" class="btn btn-primary btn-xs" data-action="ws-fi-copy-inspection-summary">📋 Copy Inspection Summary</button>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-copy-card">📋 Copy Job Summary</button>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-copy-ext-notes">📝 Copy 6-Item External Notes</button>' +
+            '</div>' +
+          '</div>') +
         '</div>' +
       '</form>';
     }
@@ -2150,13 +2320,13 @@
               : '') +
           '</div>')) +
 
-          (isFiOutbound ? '' : '<div style="border:1px solid var(--border); border-radius:10px; overflow:hidden;">' +
+          (isFiOutbound ? '' : ((isFinalInsp ? fiFormHtml : ('<div style="border:1px solid var(--border); border-radius:10px; overflow:hidden;">' +
             '<button type="button" data-action="ws-mc-toggle-capture" style="width:100%; display:flex; justify-content:space-between; align-items:center; padding:9px 12px; background:var(--surface-subtle); border:none; font-weight:700; font-size:12.5px; color:var(--text); cursor:pointer;">' +
               '<span>&#9881; 1. Workflow Data Capture (' + (isInv ? '7 Fields + QA Checks' : 'Production Fields') + ')</span>' +
               '<span>' + (wsUi.captureOpen ? '▾' : '▸') + '</span>' +
             '</button>' +
             (wsUi.captureOpen ? '<div style="padding:10px 12px;">' + formHtml + '</div>' : '') +
-          '</div>' +
+          '</div>')) +
 
           (isFinalInsp ? '' : '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
             '<span style="font-size:11.5px; color:var(--text-muted); font-weight:600;">Portals &amp; Tools:</span>' +
@@ -2174,7 +2344,7 @@
                   '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-preset" data-preset="fees-ext">⚠️ Fees in Ext Preset (Jen Review)</button>' +
                 '</div>'
               : '') +
-          '</div>') +
+          '</div>')) +
         '</div>' +
 
         '<div class="mc-disp-footer">' +
@@ -2301,10 +2471,26 @@
       if (patch.address !== undefined) wsUi.fiDraftAddress = String(patch.address || '');
       if (patch.contractorCode !== undefined) wsUi.fiDraftContractorCode = String(patch.contractorCode || '');
       if (patch.prefDate !== undefined) wsUi.fiDraftPrefDate = String(patch.prefDate || '');
+      if (patch.backupDate !== undefined) wsUi.fiDraftBackupDate = String(patch.backupDate || '');
       if (patch.ladder !== undefined) wsUi.fiDraftLadder = String(patch.ladder || 'No Ladder Needed');
       if (patch.permitStatus !== undefined) wsUi.fiDraftPermitStatus = String(patch.permitStatus || 'On Hand (Ready)');
       if (patch.disposition !== undefined) wsUi.fiDraftDisposition = String(patch.disposition || 'Final Scheduled');
+      if (patch.jobSource !== undefined) wsUi.fiDraftJobSource = String(patch.jobSource || 'Phone Call');
+      if (patch.inspectionType !== undefined) wsUi.fiDraftInspectionType = String(patch.inspectionType || 'Final');
+      if (patch.schedulingChannel !== undefined) wsUi.fiDraftSchedulingChannel = String(patch.schedulingChannel || 'Portal Scheduling');
+      if (patch.summaryTemplate !== undefined) wsUi.fiDraftTemplateKey = String(patch.summaryTemplate || 'phone-call');
+      if (patch.summaryNotes !== undefined) wsUi.fiDraftSummaryNotes = String(patch.summaryNotes || '');
+      if (patch.summaryNotesEdited !== undefined) wsUi.fiSummaryNotesEdited = Boolean(patch.summaryNotesEdited);
     },
+    isFiSummaryNotesEdited: function () { return Boolean(wsUi.fiSummaryNotesEdited); },
+    getFiTemplateKey: function () { return wsUi.fiDraftTemplateKey || 'phone-call'; },
+    toggleFiSection: function (sec) {
+      if (sec === 'ho') wsUi.fiSectionHoOpen = wsUi.fiSectionHoOpen === false ? true : false;
+      else if (sec === 'details') wsUi.fiSectionDetailsOpen = wsUi.fiSectionDetailsOpen === false ? true : false;
+      else if (sec === 'summary') wsUi.fiSectionSummaryOpen = wsUi.fiSectionSummaryOpen === false ? true : false;
+    },
+    buildFiTemplateNotes: buildFiTemplateNotes,
+    buildFiInspectionSummaryText: buildFiInspectionSummaryText,
     setFiLastSavedBanner: function (rec) {
       wsUi.fiLastSavedBanner = rec ? {
         jobNumber: rec.jobNumber || rec.caseNumber || '',
@@ -2313,18 +2499,7 @@
         followUpDueDate: rec.followUpDueDate || ''
       } : null;
     },
-    resetFiDrafts: function () {
-      wsUi.fiEditingLogId = '';
-      wsUi.fiSelectedTags = [];
-      wsUi.fiDraftAddress = '';
-      wsUi.fiDraftContractorCode = '';
-      wsUi.fiContractorMatches = [];
-      wsUi.fiDraftPrefDate = '';
-      wsUi.fiDraftLadder = 'No Ladder Needed';
-      wsUi.fiDraftPermitStatus = 'On Hand (Ready)';
-      wsUi.fiDraftDisposition = 'Final Scheduled';
-      wsUi.fiLastInspectorSyncAt = 0;
-    },
+    resetFiDrafts: resetFiDrafts,
     getMode: function () { return wsUi.mode; },
     getInstanceId: function () { return wsUi.instanceId; },
     setWidthMode: function (m) { wsUi.widthMode = m || '5050'; },

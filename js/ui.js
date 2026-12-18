@@ -1101,7 +1101,7 @@
           selStart: (activeEl && typeof activeEl.selectionStart === 'number') ? activeEl.selectionStart : null,
           selEnd: (activeEl && typeof activeEl.selectionEnd === 'number') ? activeEl.selectionEnd : null
         };
-        ['ws-inv-job', 'ws-inv-company', 'ws-inv-date', 'ws-inv-qb', 'ws-inv-status', 'ws-inv-notes', 'ws-inv-review-note', 'ws-inv-search', 'ws-biz-search', 'ws-case-num', 'ws-muni', 'ws-status', 'ws-notes', 'ws-fi-job', 'ws-fi-name', 'ws-fi-phone', 'ws-fi-contractor-code', 'ws-fi-address', 'ws-fi-email', 'ws-fi-pref-date', 'ws-fi-backup-date', 'ws-fi-ladder', 'ws-fi-sys-loc', 'ws-fi-gate-code', 'ws-fi-inspector-req', 'ws-fi-permit', 'ws-fi-permit-status', 'ws-fi-disposition', 'ws-fi-followup-date', 'ws-fi-notes', 'ws-fi-cb-search', 'ws-fi-at-explorer-search', 'ws-fi-ledger-search', 'ws-fi-at-embed-url'].forEach(function (id) {
+        ['ws-inv-job', 'ws-inv-company', 'ws-inv-date', 'ws-inv-qb', 'ws-inv-status', 'ws-inv-notes', 'ws-inv-review-note', 'ws-inv-search', 'ws-biz-search', 'ws-case-num', 'ws-muni', 'ws-status', 'ws-notes', 'ws-fi-job', 'ws-fi-name', 'ws-fi-phone', 'ws-fi-contractor-code', 'ws-fi-address', 'ws-fi-email', 'ws-fi-job-source', 'ws-fi-insp-type', 'ws-fi-sched-channel', 'ws-fi-pref-date', 'ws-fi-backup-date', 'ws-fi-ladder', 'ws-fi-sys-loc', 'ws-fi-gate-code', 'ws-fi-inspector-req', 'ws-fi-permit', 'ws-fi-permit-status', 'ws-fi-disposition', 'ws-fi-followup-date', 'ws-fi-tpl-select', 'ws-fi-summary-notes', 'ws-fi-notes', 'ws-fi-cb-search', 'ws-fi-at-explorer-search', 'ws-fi-ledger-search', 'ws-fi-at-embed-url'].forEach(function (id) {
           var el = document.getElementById(id);
           if (el) wsDraftSnap.values[id] = el.value;
         });

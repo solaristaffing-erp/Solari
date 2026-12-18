@@ -5102,6 +5102,11 @@
       inspectorRequired: String(p.inspectorRequired || '').trim(),
       permitNumber: String(p.permitNumber || '').trim(),
       permitStatus: String(p.permitStatus || '').trim(),
+      jobSource: String(p.jobSource || '').trim(),
+      inspectionType: String(p.inspectionType || '').trim(),
+      schedulingChannel: String(p.schedulingChannel || '').trim(),
+      summaryTemplate: String(p.summaryTemplate || '').trim(),
+      summaryNotes: String(p.summaryNotes || '').trim(),
       municipality: String(p.municipality || '').trim(),
       status: dispVal,
       disposition: dispVal,
@@ -5167,7 +5172,7 @@
     var p = patch || {};
     var origLockedDate = item.lockedDate || Solari.Time.getDateKeyInZone(item.createdAt || nowMs(), 'America/Los_Angeles');
     var origEmployeeId = item.employeeId;
-    var fields = ['address', 'phoneNumber', 'contractorCode', 'email', 'preferredDate', 'backupDate', 'homeownerName', 'ladder', 'systemLocation', 'gateCode', 'inspectorRequired', 'permitNumber', 'permitStatus', 'municipality', 'notes'];
+    var fields = ['address', 'phoneNumber', 'contractorCode', 'email', 'preferredDate', 'backupDate', 'homeownerName', 'ladder', 'systemLocation', 'gateCode', 'inspectorRequired', 'permitNumber', 'permitStatus', 'jobSource', 'inspectionType', 'schedulingChannel', 'summaryTemplate', 'summaryNotes', 'municipality', 'notes'];
     fields.forEach(function (k) {
       if (p[k] !== undefined) item[k] = String(p[k] || '').trim();
     });

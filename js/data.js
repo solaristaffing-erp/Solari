@@ -1943,12 +1943,23 @@
       id: 'ann-rel-v32-qa-contractor-overview-fu-modal',
       releaseId: 'rel-v32-qa-contractor-overview-fu-modal',
       dateKey: '2026-12-19',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'QA Update — Contractor Overview (Auto-Matched Only) & Modal Follow-Up Ledger',
       body: 'QA Final Inspection UI Enhancements:\n• Added dedicated Contractor Overview tab showing ONLY the auto-matched outputs for the active Contractor Code and Job Address (no unrelated codebook rows).\n• Upgraded Follow-Up Ledger into a spacious wide modal with KPI summary pills, My Jobs Only toggle, filter pills, uncrowded 5-column layout, and expandable Details rows.',
       author: 'Solari ERP Team · QA Preview',
       createdAt: Date.UTC(2026, 11, 18, 20, 30, 0)
+    },
+    {
+      id: 'ann-rel-v33-qa-fi-sections-templates-summary',
+      releaseId: 'rel-v33-qa-fi-sections-templates-summary',
+      dateKey: '2026-12-19',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'QA Update — Inspection Workspace Sections, Templates, Summary & Auto-Clear',
+      body: 'QA Inspection Workspace UI & Workflow Updates:\n• Contractor Overview is now default at the top with Auto-Match Address first, followed immediately by Contractor Notes.\n• Opening a new job automatically clears/resets all fields, notes, tags, and matched contractor state.\n• Reorganized form into 3 collapsible sections: 1. H/O Information Page, 2. Inspection Details (with new Job Source, Inspection Type & Scheduling Channel fields), and 3. Summary.\n• Summary includes editable auto-filled Templates (Scheduled for Phone Call & Future Date), Call Log / Municipal Contact notes, Copy Job Summary, Copy 6-Item External Notes, and new Copy Inspection Summary (1–9 format).',
+      author: 'Solari ERP Team · QA Preview',
+      createdAt: Date.UTC(2026, 11, 18, 21, 0, 0)
     }
   ];
 

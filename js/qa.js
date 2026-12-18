@@ -3405,6 +3405,11 @@
         Solari.Views.Workspace.setFiSubWorkflow('standard');
         Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
         Solari.UI.setView('agent-workspace');
+        var fiDefaultTab41 = Solari.Views.Workspace.getFiCodebookTab ? Solari.Views.Workspace.getFiCodebookTab() : '';
+        if (Solari.Views.Workspace.setFiCodebookTab) {
+          Solari.Views.Workspace.setFiCodebookTab('search');
+          Solari.UI.renderAll();
+        }
         var todayPt41 = Solari.Time.getDateKeyInZone(Solari.Time.now(), 'America/Los_Angeles');
         var fiDateEl41 = document.getElementById('ws-fi-date');
         fiFormOk41 = Boolean(
@@ -3426,6 +3431,7 @@
         var rightPane41 = document.getElementById('ws-fi-airtable-pane');
         var rightHtml41 = rightPane41 ? rightPane41.innerHTML : '';
         fiCodebookOk41 = Boolean(
+          fiDefaultTab41 === 'overview' &&
           Solari.Views.Workspace.getRightMode() === 'airtable' &&
           rightPane41 &&
           document.getElementById('ws-fi-cb-search') &&
@@ -3528,9 +3534,9 @@
           maPortalEntries: []
         });
         Solari.Views.Workspace.setFiSubWorkflow('standard');
+        Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
         Solari.Views.Workspace.setFiCodebookTab('search');
         Solari.Views.Workspace.setFiDraftState({ address: '90210 Beverly Hills, CA' });
-        Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
         Solari.UI.setView('agent-workspace');
         var livePane42 = (document.getElementById('ws-fi-airtable-pane') || {}).innerHTML || '';
         liveBadgeOk42 = livePane42.indexOf('Live Airtable') !== -1 && livePane42.indexOf('AUTO-MATCH') !== -1;
@@ -3620,8 +3626,8 @@
           maPortalEntries: []
         });
         Solari.Views.Workspace.setFiSubWorkflow('standard');
-        Solari.Views.Workspace.setFiCodebookTab('search');
         Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
+        Solari.Views.Workspace.setFiCodebookTab('search');
         Solari.UI.setView('agent-workspace');
 
         var timerInitialOff43 = Boolean(Solari.Views.Workspace.isAhtRunning() === false);
@@ -3784,9 +3790,9 @@
           maPortalEntries: []
         });
         Solari.Views.Workspace.setFiSubWorkflow('standard');
+        Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
         Solari.Views.Workspace.setFiCodebookTab('overview');
         Solari.Views.Workspace.setFiDraftState({ address: '123 Rodeo Dr, Beverly Hills, CA', contractorCode: 'CS-103140' });
-        Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
         Solari.UI.setView('agent-workspace');
         var ovEl44 = document.getElementById('ws-fi-overview-pane');
         var ovHtml44 = ovEl44 ? ovEl44.innerHTML : '';
@@ -3850,6 +3856,130 @@
       check('Wave 44 QA (Contractor Overview Auto-Matched Only & Wide Modal Follow-Up Ledger) passes',
         Boolean(overviewOnlyOk44 && modalLedgerOk44 && modalLoadCloseOk44),
         'overview=' + overviewOnlyOk44 + ',modal=' + modalLedgerOk44 + ',loadClose=' + modalLoadCloseOk44);
+
+      // Wave 45: Inspection Workspace Sections, Order, Templates, Summary Copy & Auto-Clear on New Job
+      var orderOk45 = false;
+      var sectionsOk45 = false;
+      var templatesOk45 = false;
+      var summaryCopyOk45 = false;
+      var autoClearOk45 = false;
+      try {
+        Solari.Store.setRolePreview('Admin');
+        Solari.Views.Workspace.setFiSubWorkflow('standard');
+        Solari.Views.Workspace.startMission('ipermit-final-inspection');
+        Solari.UI.setView('agent-workspace');
+
+        var defTab45 = Solari.Views.Workspace.getFiCodebookTab ? Solari.Views.Workspace.getFiCodebookTab() : '';
+        var ovPane45 = document.getElementById('ws-fi-overview-pane');
+        var ovHtml45 = ovPane45 ? ovPane45.innerHTML : '';
+        var idxAddrOv45 = ovHtml45.indexOf('id="ws-fi-overview-address"');
+        var idxCtOv45 = ovHtml45.indexOf('id="ws-fi-overview-contractor"');
+        orderOk45 = Boolean(defTab45 === 'overview' && idxAddrOv45 !== -1 && idxCtOv45 > idxAddrOv45);
+
+        var formHtml45 = (document.getElementById('form-ws-fi') || {}).innerHTML || '';
+        var iHo45 = formHtml45.indexOf('id="ws-fi-sec-ho"');
+        var iDet45 = formHtml45.indexOf('id="ws-fi-sec-details"');
+        var iSum45 = formHtml45.indexOf('id="ws-fi-sec-summary"');
+        var hoEl45 = document.getElementById('ws-fi-sec-ho');
+        var detEl45 = document.getElementById('ws-fi-sec-details');
+        var sumEl45 = document.getElementById('ws-fi-sec-summary');
+        sectionsOk45 = Boolean(
+          iHo45 !== -1 && iDet45 > iHo45 && iSum45 > iDet45 &&
+          hoEl45 && hoEl45.innerHTML.indexOf('H/O Information Page') !== -1 &&
+          detEl45 && detEl45.innerHTML.indexOf('Inspection Details') !== -1 &&
+          detEl45.querySelector('#ws-fi-job-source') &&
+          detEl45.querySelector('#ws-fi-insp-type') &&
+          detEl45.querySelector('#ws-fi-sched-channel') &&
+          detEl45.querySelector('#ws-fi-pref-date') &&
+          detEl45.querySelector('#ws-fi-backup-date') &&
+          sumEl45 && sumEl45.querySelector('#ws-fi-tpl-select') &&
+          sumEl45.querySelector('#ws-fi-summary-notes') &&
+          sumEl45.querySelector('#ws-fi-notes') &&
+          sumEl45.querySelector('[data-action="ws-fi-copy-inspection-summary"]') &&
+          sumEl45.querySelector('[data-action="ws-fi-copy-card"]') &&
+          sumEl45.querySelector('[data-action="ws-fi-copy-ext-notes"]')
+        );
+
+        var sampleVals45 = {
+          jobNumber: '2500999',
+          jobSource: 'Phone Call',
+          homeownerName: 'Jane Doe',
+          address: '34250 East St, Beverly Hills, CA',
+          phoneNumber: '(310) 555-0199',
+          email: 'jane@example.com',
+          inspectionType: 'Final',
+          schedulingChannel: 'Portal Scheduling',
+          preferredDate: '2026-12-22',
+          backupDate: '2026-12-29',
+          permitStatus: 'On Hand (Ready)',
+          ladder: 'Contractor Ladder',
+          gateCode: '78221'
+        };
+        var tpl1Text45 = Solari.Views.Workspace.buildFiTemplateNotes('phone-call', sampleVals45, { city: 'Beverly Hills, CA' });
+        var tpl2Text45 = Solari.Views.Workspace.buildFiTemplateNotes('future-date', Object.assign({}, sampleVals45, { ladder: 'No Ladder Needed', gateCode: '' }), { city: 'Beverly Hills, CA' });
+        var tplSel45 = document.getElementById('ws-fi-tpl-select');
+        var sumNotesEl45 = document.getElementById('ws-fi-summary-notes');
+        if (sumNotesEl45) {
+          sumNotesEl45.value = 'Agent custom edited note';
+          sumNotesEl45.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        var editedPersisted45 = Boolean(Solari.Views.Workspace.isFiSummaryNotesEdited && Solari.Views.Workspace.isFiSummaryNotesEdited() === true);
+        if (tplSel45) {
+          tplSel45.value = 'future-date';
+          tplSel45.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        templatesOk45 = Boolean(
+          tpl1Text45.indexOf('PER PHONE CALL, (Jane Doe, 34250 East St, Beverly Hills, CA, (310) 555-0199), SCHED FINAL INSPECTION 2026-12-22 (BEVERLY HILLS, CA), LADDER IS NEEDED, GATE CODE 78221, WILL SEND CONF: TEXT CONF TO (310) 555-0199, EMAIL CONF TO jane@example.com.') !== -1 &&
+          tpl2Text45.indexOf('PER JOTFORM, HOMEOWNER (Jane Doe, 34250 East St, Beverly Hills, CA, jane@example.com) WILL SCHEDULE THE INSPECTION FOR 2026-12-22 WHEN DATE IS AVAILABLE. SET FUTURE DATE 2026-12-29, WILL SEND THE PERMIT VIA EMAIL (jane@example.com), NO LADDER NEEDED, NO GATE CODE, TEXT CONF - (310) 555-0199.') !== -1 &&
+          editedPersisted45 &&
+          document.getElementById('ws-fi-summary-notes') &&
+          document.getElementById('ws-fi-summary-notes').value.indexOf('PER JOTFORM, HOMEOWNER') !== -1
+        );
+
+        var copy9Text45 = Solari.Views.Workspace.buildFiInspectionSummaryText(sampleVals45);
+        summaryCopyOk45 = Boolean(
+          copy9Text45.indexOf('1. Job Number: 2500999') !== -1 &&
+          copy9Text45.indexOf('2. Job Source: Per Phone Call') !== -1 &&
+          copy9Text45.indexOf('3. Inspection Details (H/O): Jane Doe, 34250 East St, Beverly Hills, CA, (310) 555-0199') !== -1 &&
+          copy9Text45.indexOf('4. Inspection Type: Final') !== -1 &&
+          copy9Text45.indexOf('5. Scheduling Channel: Portal Scheduling') !== -1 &&
+          copy9Text45.indexOf('6. Permit Status: H/O has permit') !== -1 &&
+          copy9Text45.indexOf('7. Ladder Status: Contractor will provide') !== -1 &&
+          copy9Text45.indexOf('8. Gate Code / Access Instructions: 78221') !== -1 &&
+          copy9Text45.indexOf('9. Homeowner Confirmation: Via Text / Via Email') !== -1
+        );
+
+        var jobEl45 = document.getElementById('ws-fi-job');
+        var nameEl45 = document.getElementById('ws-fi-name');
+        var addrEl45 = document.getElementById('ws-fi-address');
+        var codeEl45 = document.getElementById('ws-fi-contractor-code');
+        var notesEl45 = document.getElementById('ws-fi-notes');
+        if (jobEl45) jobEl45.value = '2500999';
+        if (nameEl45) nameEl45.value = 'Dirty Name';
+        if (addrEl45) addrEl45.value = '999 Dirty Blvd, Beverly Hills, CA';
+        if (codeEl45) codeEl45.value = 'CS-103140';
+        if (notesEl45) notesEl45.value = 'Dirty Call Note';
+        Solari.Views.Workspace.setFiDraftState({ address: '999 Dirty Blvd, Beverly Hills, CA', contractorCode: 'CS-103140' });
+        var newBtn45 = document.querySelector('[data-action="ws-mc-new"]');
+        if (newBtn45) newBtn45.click();
+        autoClearOk45 = Boolean(
+          (!document.getElementById('ws-fi-job') || document.getElementById('ws-fi-job').value === '') &&
+          (!document.getElementById('ws-fi-name') || document.getElementById('ws-fi-name').value === '') &&
+          (!document.getElementById('ws-fi-address') || document.getElementById('ws-fi-address').value === '') &&
+          (!document.getElementById('ws-fi-contractor-code') || document.getElementById('ws-fi-contractor-code').value === '') &&
+          (!document.getElementById('ws-fi-notes') || document.getElementById('ws-fi-notes').value === '') &&
+          Solari.Views.Workspace.isFiSummaryNotesEdited() === false &&
+          (Solari.Views.Workspace.getFiSelectedTags ? Solari.Views.Workspace.getFiSelectedTags().length === 0 : true)
+        );
+      } finally {
+        Solari.Views.Workspace.resetFiDrafts();
+        Solari.Views.Workspace.exitMission();
+        Solari.Store.setRolePreview(null);
+        Solari.UI.setView('home');
+      }
+      check('Wave 45 QA (Inspection Workspace Order, Sections, Templates, 9-Item Summary Copy & Auto-Clear) passes',
+        Boolean(orderOk45 && sectionsOk45 && templatesOk45 && summaryCopyOk45 && autoClearOk45),
+        'order=' + orderOk45 + ',sec=' + sectionsOk45 + ',tpl=' + templatesOk45 + ',copy9=' + summaryCopyOk45 + ',clear=' + autoClearOk45);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
