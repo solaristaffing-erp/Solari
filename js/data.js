@@ -1921,12 +1921,23 @@
       id: 'ann-rel-v32-qa',
       releaseId: 'rel-v32-fi-workspace-airtable-qa',
       dateKey: '2026-12-18',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v32 (QA Preview) — Operations Hub: Final Inspections Flight Path, Locked Date, Follow-Up Alerts & Airtable Codebook',
       body: 'QA Preview Release v32 Highlights:\n• Structured Final Inspections Flight Path: Dedicated intake form with Locked Today PT Date (non-editable), Job#, Address, Phone number, Preferred & Backup Dates, Homeowner Name, Ladder, System Location, Gate Code, Inspector Required, Permit#, Permit Status, Disposition dropdown, and Call Tags.\n• Automatic Follow-Up Alerts & 1-Week Rule Guardrails: Tagging or dispositioning a job for callback, HERS hold, ladder confirmation, or OG permit duplicate automatically flags an actionable Follow-Up Alert strip inside Operations Hub.\n• Right-Panel Airtable Codebook (Search & Find + Call Script + Embed): Instant city/contractor rule lookup (including Out-of-State VPN checks like Lexington, MA OpenGov), Sample Call Flow script, and 1-click auto-filled SMS/Voicemail/Email/External Notes templates.',
       author: 'Solari ERP Team · QA Preview',
       createdAt: Date.UTC(2026, 11, 18, 9, 30, 0)
+    },
+    {
+      id: 'ann-rel-v31-qa-airtable-fi-fix',
+      releaseId: 'rel-v31-qa-airtable-fi-fix',
+      dateKey: '2026-12-19',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'QA Update — Final Inspection Contractor Lookup (CS-103140) & Airtable View Deep-Links',
+      body: 'QA Final Inspection & Airtable Read-Only Fixes:\n• Exported Solari.Store.isCloudSyncEnabled and getApiBaseUrl so live 5s Airtable sync and Contractor Code search always run on qa.solaristaffing.net.\n• Added prefix-tolerant Contractor Code matching (e.g. CS-103140 ↔ 103140) and secondary read-only fallback to CONTRACTORS GUIDE.\n• Added Airtable view IDs (/viw.../) to every generated Airtable record URL so clicking Open in Airtable loads directly without 404s.',
+      author: 'Solari ERP Team · QA Preview',
+      createdAt: Date.UTC(2026, 11, 18, 19, 35, 0)
     }
   ];
 

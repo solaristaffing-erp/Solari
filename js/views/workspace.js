@@ -973,7 +973,7 @@
       var windowTxt = c.timeframeInstructions || c.timeframe || '';
       var portalHref = c.portalUrl || '';
       var mustDoTxt = c.mustDo || '';
-      var airtableRecLink = c.recordUrl || 'https://airtable.com/app2IR5bEsg3r9FHh/tblv0k58UhysHhnBa';
+      var airtableRecLink = c.recordUrl || 'https://airtable.com/app2IR5bEsg3r9FHh/tblv0k58UhysHhnBa/viwJEuf1f8UnMMFKn';
       var kvHtml = [
         kvCell('Phone / IVR', c.phone ? (c.phone + (c.ivrCode ? (' (IVR: ' + c.ivrCode + ')') : '')) : '', true),
         kvCell('Request Cut Off', c.cutoff),
@@ -1049,7 +1049,7 @@
 
     function contractorCardHtml(ct, isCodeHighlight) {
       var summary = ct.rule || '';
-      var atLink = ct.recordUrl || 'https://airtable.com/app2IR5bEsg3r9FHh/tbleB7x3CGKbV9wNc';
+      var atLink = ct.recordUrl || 'https://airtable.com/app2IR5bEsg3r9FHh/tbleB7x3CGKbV9wNc/viwD9IFEpRFr7Zcbr';
       var kvHtml = [
         kvCell('Provide Ladder', ct.provideLadder),
         kvCell('# Ladders / Day', ct.laddersPerDay),
@@ -1091,8 +1091,8 @@
     var directAirtableHref = (topMatchRecord && topMatchRecord.recordUrl)
       ? topMatchRecord.recordUrl
       : (codeMatchedContractors.length || flt === 'contractors'
-          ? 'https://airtable.com/app2IR5bEsg3r9FHh/tbleB7x3CGKbV9wNc'
-          : 'https://airtable.com/app2IR5bEsg3r9FHh/tblv0k58UhysHhnBa');
+          ? 'https://airtable.com/app2IR5bEsg3r9FHh/tbleB7x3CGKbV9wNc/viwD9IFEpRFr7Zcbr'
+          : 'https://airtable.com/app2IR5bEsg3r9FHh/tblv0k58UhysHhnBa/viwJEuf1f8UnMMFKn');
 
     var hasSearchOrCode = Boolean(q || contractorCodeVal || matchedFromAddr);
     var searchResultLinkBar = hasSearchOrCode
@@ -1340,7 +1340,7 @@
           '<button type="button" class="am-tab' + (curTab === 'explorer' || curTab === 'embed' ? ' active' : '') + '" data-action="ws-fi-cb-tab" data-tab="explorer">📚 All Bases</button>' +
         '</div>' +
         '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
-          '<span id="ws-fi-at-sync-stamp" class="status-pill ' + (cb.isLive ? 'status-in' : 'status-out') + ' tabular" style="font-size:10.5px;">' + esc(syncStampText) + '</span>' +
+          '<span id="ws-fi-at-sync-stamp" class="status-pill ' + (cb.isLive ? 'status-in' : (wsUi.fiAtLiveError ? 'status-late' : 'status-out')) + ' tabular" style="font-size:10.5px;"' + (wsUi.fiAtLiveError ? (' title="' + esc(wsUi.fiAtLiveError) + '"') : '') + '>' + esc(wsUi.fiAtLiveError && !cb.isLive ? ('Sync Issue · ' + syncStampText) : syncStampText) + '</span>' +
           '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-at-sync"' + (wsUi.fiAtLiveLoading ? ' disabled' : '') + '>↻ Sync</button>' +
         '</div>' +
       '</div>' +
