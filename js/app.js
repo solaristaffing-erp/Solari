@@ -7212,7 +7212,13 @@
         if (fiContractorDebounceTimer) clearTimeout(fiContractorDebounceTimer);
         if (ccTrim && Solari.Store && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled() && Solari.Store.fetchLiveAirtableContractorSearch) {
           if (Solari.Views.Workspace && Solari.Views.Workspace.setFiContractorMatchState) {
-            Solari.Views.Workspace.setFiContractorMatchState({ loading: true });
+            Solari.Views.Workspace.setFiContractorMatchState({ loading: true, error: '' });
+          }
+          if (Solari.Views.Workspace && Solari.Views.Workspace.getCombinedFiCodebook && Solari.Views.Workspace.fetchLiveFiAirtable) {
+            var curCbSnap = Solari.Views.Workspace.getCombinedFiCodebook();
+            if (!curCbSnap || !curCbSnap.isLive) {
+              Solari.Views.Workspace.fetchLiveFiAirtable(false, { silent: true });
+            }
           }
           fiContractorDebounceTimer = setTimeout(function () {
             var latestCode = ((document.getElementById('ws-fi-contractor-code') || {}).value || ccTrim).trim();
@@ -7222,6 +7228,7 @@
               Solari.Views.Workspace.setFiContractorMatchState({
                 matches: (res && res.ok && Array.isArray(res.contractors)) ? res.contractors : [],
                 loading: false,
+                error: (res && res.ok) ? '' : ((res && res.error) || ''),
                 syncedAt: (res && res.syncedAt) || Date.now()
               });
               var activeNow = document.activeElement;
@@ -7230,10 +7237,17 @@
               } else {
                 Solari.UI.renderAll();
               }
+            }).catch(function (err) {
+              if (!Solari.Views.Workspace || !Solari.Views.Workspace.setFiContractorMatchState) return;
+              Solari.Views.Workspace.setFiContractorMatchState({
+                loading: false,
+                error: (err && err.message) || 'Failed to search Airtable contractor notes.'
+              });
+              Solari.UI.renderAll();
             });
           }, 250);
         } else if (!ccTrim && Solari.Views.Workspace && Solari.Views.Workspace.setFiContractorMatchState) {
-          Solari.Views.Workspace.setFiContractorMatchState({ matches: [], loading: false });
+          Solari.Views.Workspace.setFiContractorMatchState({ matches: [], loading: false, error: '' });
         }
       } else if (t.id === 'ws-fi-address') {
         var prevCityMatch = '';

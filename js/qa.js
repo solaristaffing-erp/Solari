@@ -3599,6 +3599,19 @@
               hotTip: 'NOTIFY CONTRACTOR OF ALL INSPECTIONS',
               notes: 'Notify contractor info@hvacallianceexpert.com',
               state: 'CA'
+            },
+            {
+              id: 'recYaKR2Qh7bBF59V',
+              recordUrl: 'https://airtable.com/app2IR5bEsg3r9FHh/tbleB7x3CGKbV9wNc/recYaKR2Qh7bBF59V',
+              contractor: 'JETSON HOME - MASSACHUSETTS (cs-103140)',
+              contractorCode: 'cs-103140',
+              contractorCodes: ['cs-103140'],
+              provideLadder: 'YES - CONTR. WILL SET UP LADDER',
+              laddersPerDay: '1 Ladder',
+              advanceNotice: '1 Week',
+              hotTip: 'NO MAIL CERTIFIED LETTER',
+              notes: 'Main Contact: Joseph DeNatale',
+              state: 'MA'
             }
           ],
           portalLogins: [],
@@ -3649,11 +3662,22 @@
         codeEl43.dispatchEvent(new Event('input', { bubbles: true }));
         var matchBoxHtml43 = (document.getElementById('ws-fi-contractor-match-box') || {}).innerHTML || '';
         var linkBarHtml43 = (document.getElementById('ws-fi-at-direct-link-bar') || {}).innerHTML || '';
+        var csMatch1 = Solari.Views.Workspace.findMatchedContractorsByCode('CS-103140');
+        var csMatch2 = Solari.Views.Workspace.findMatchedContractorsByCode('103140');
+        var jetsonPrefixOk43 = Boolean(
+          typeof Solari.Store.isCloudSyncEnabled === 'function' &&
+          typeof Solari.Store.getApiBaseUrl === 'function' &&
+          csMatch1.length && csMatch1[0].contractor === 'JETSON HOME - MASSACHUSETTS (cs-103140)' &&
+          String(csMatch1[0].recordUrl || '').indexOf('recYaKR2Qh7bBF59V') !== -1 &&
+          csMatch2.length && csMatch2[0].contractor === 'JETSON HOME - MASSACHUSETTS (cs-103140)'
+        );
+
         contractorAutoOk43 = Boolean(
           matchBoxHtml43.indexOf('HVAC ALLIANCE EXPERT') !== -1 &&
           matchBoxHtml43.indexOf('NOTIFY CONTRACTOR OF ALL INSPECTIONS') !== -1 &&
           matchBoxHtml43.indexOf('https://airtable.com/app2IR5bEsg3r9FHh/tbleB7x3CGKbV9wNc/recCt43') !== -1 &&
-          linkBarHtml43.indexOf('https://airtable.com/app2IR5bEsg3r9FHh/tbleB7x3CGKbV9wNc/recCt43') !== -1
+          linkBarHtml43.indexOf('https://airtable.com/app2IR5bEsg3r9FHh/tbleB7x3CGKbV9wNc/recCt43') !== -1 &&
+          jetsonPrefixOk43
         );
 
         var inspEl43 = document.getElementById('ws-fi-inspector-req');

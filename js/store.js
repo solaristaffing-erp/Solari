@@ -7172,6 +7172,9 @@
     if (typeof global.SOLARI_API_BASE_URL === 'string') {
       return global.SOLARI_API_BASE_URL.replace(/\/+$/, '');
     }
+    if (global.SOLARI_ENV === 'qa' && global.location && global.location.hostname === 'qa.solaristaffing.net') {
+      return global.location.origin.replace(/\/+$/, '');
+    }
     var cfg = global.SOLARI_CLERK_CONFIG || {};
     return (cfg.apiBaseUrl || '').replace(/\/+$/, '');
   }
@@ -8909,6 +8912,8 @@
     callBackendApi: callBackendApi,
     syncAuthenticatedUser: syncAuthenticatedUser,
     configureCloudSync: configureCloudSync,
+    isCloudSyncEnabled: isCloudSyncEnabled,
+    getApiBaseUrl: getApiBaseUrl,
     isCloudUserSynced: isCloudUserSynced,
     resetCloudSyncSession: resetCloudSyncSession,
     applyRemoteState: applyRemoteState,

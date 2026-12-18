@@ -61,6 +61,7 @@
     fiLastSavedBanner: null,
     fiContractorMatches: [],
     fiContractorSearchLoading: false,
+    fiContractorSearchError: '',
     fiContractorSearchSyncedAt: 0,
     fiLastInspectorSyncAt: 0,
     fiAtLiveLoading: false,
@@ -350,9 +351,12 @@
     var raw = String(codeQuery || '').trim().toLowerCase();
     if (!raw) return [];
     var norm = raw.replace(/[^a-z0-9]/g, '');
+    var rawStripped = raw.replace(/^[a-z]{1,4}[-\s_]+/i, '').replace(/[^a-z0-9]/g, '');
+    var stripped = rawStripped.length >= 3 ? rawStripped : '';
     var seen = {};
     var pool = [];
-    (wsUi.fiContractorMatches || []).concat(contractorsList || []).forEach(function (ct) {
+    var listToSearch = Array.isArray(contractorsList) ? contractorsList : getCombinedFiCodebook().contractors;
+    (wsUi.fiContractorMatches || []).concat(listToSearch || []).forEach(function (ct) {
       if (!ct || !ct.contractor) return;
       var k = String(ct.id || ct.contractor).toLowerCase();
       if (seen[k]) return;
@@ -362,6 +366,7 @@
     var scored = [];
     pool.forEach(function (ct) {
       var nameLow = String(ct.contractor || '').toLowerCase();
+      var nameNorm = nameLow.replace(/[^a-z0-9]/g, '');
       var codePrimary = String(ct.contractorCode || '').toLowerCase();
       var codesArr = Array.isArray(ct.contractorCodes) ? ct.contractorCodes.map(function (c) { return String(c || '').toLowerCase(); }) : [];
       if (!codePrimary) {
@@ -374,11 +379,34 @@
         codesArr.unshift(codePrimary);
       }
       var score = 0;
-      if (codesArr.some(function (c) { return c === raw || (norm && c.replace(/[^a-z0-9]/g, '') === norm); })) {
-        score = 100;
-      } else if (codesArr.some(function (c) { return c.indexOf(raw) !== -1 || (norm && c.replace(/[^a-z0-9]/g, '').indexOf(norm) !== -1); })) {
-        score = 70;
-      } else if (nameLow.indexOf(raw) !== -1) {
+      var exact = false;
+      var strippedExact = false;
+      var partial = false;
+      for (var i = 0; i < codesArr.length; i++) {
+        var c = codesArr[i];
+        var cNorm = c.replace(/[^a-z0-9]/g, '');
+        var cStrippedRaw = c.replace(/^[a-z]{1,4}[-\s_]+/i, '').replace(/[^a-z0-9]/g, '');
+        var cStripped = cStrippedRaw.length >= 3 ? cStrippedRaw : '';
+        if (c === raw || (norm && cNorm === norm)) {
+          exact = true;
+          break;
+        }
+        if ((stripped && (cNorm === stripped || (cStripped && cStripped === stripped))) || (cStripped && norm && cStripped === norm)) {
+          strippedExact = true;
+        }
+        if (
+          c.indexOf(raw) !== -1 ||
+          (norm && cNorm.indexOf(norm) !== -1) ||
+          (stripped && cNorm.indexOf(stripped) !== -1) ||
+          (cStripped && norm && cStripped.indexOf(norm) !== -1)
+        ) {
+          partial = true;
+        }
+      }
+      if (exact) score = 100;
+      else if (strippedExact) score = 90;
+      else if (partial) score = 70;
+      else if (nameLow.indexOf(raw) !== -1 || (norm && nameNorm.indexOf(norm) !== -1) || (stripped && nameNorm.indexOf(stripped) !== -1)) {
         score = 40;
       }
       if (score > 0) scored.push({ score: score, ct: ct });
@@ -905,15 +933,23 @@
       return true;
     });
 
+    var qNorm = q.replace(/[^a-z0-9]/g, '');
+    var qStrippedRaw = q.replace(/^[a-z]{1,4}[-\s_]+/i, '').replace(/[^a-z0-9]/g, '');
+    var qStripped = qStrippedRaw.length >= 3 ? qStrippedRaw : '';
+
     var filteredContractors = cb.contractors.filter(function (ct) {
       if (!ct) return false;
       if (flt === 'ca' || flt === 'oos') return false;
       if (q) {
         var hay = [
-          ct.contractor, ct.contractorCode, ct.rule, ct.hotTip, ct.provideLadder, ct.notes,
+          ct.contractor, ct.contractorCode, (ct.contractorCodes || []).join(' '), ct.rule, ct.hotTip, ct.provideLadder, ct.notes,
           ct.followUpNotes, ct.state, ct.contactBy, ct.whoCanSchedule, ct.owner, ct.backup, ct.correctionContacts
         ].join(' ').toLowerCase();
-        if (hay.indexOf(q) === -1) return false;
+        if (hay.indexOf(q) === -1) {
+          var hayNorm = hay.replace(/[^a-z0-9]/g, '');
+          var normMatch = Boolean((qNorm && hayNorm.indexOf(qNorm) !== -1) || (qStripped && hayNorm.indexOf(qStripped) !== -1));
+          if (!normMatch) return false;
+        }
       }
       return true;
     });
@@ -1079,7 +1115,11 @@
         '</div>' +
         (codeMatchedContractors.length
           ? codeMatchedContractors.slice(0, 5).map(function (ct) { return contractorCardHtml(ct, true); }).join('')
-          : '<div class="empty-state" style="padding:12px;">No Contractor Notes match code "' + esc(contractorCodeVal) + '" yet. Verify the contractor ID or click "↗ Open Record in Airtable".</div>') +
+          : '<div class="empty-state" style="padding:12px;">' +
+              (wsUi.fiContractorSearchError
+                ? ('<span class="danger-text">' + esc(wsUi.fiContractorSearchError) + '</span>')
+                : ('No Contractor Notes match code "' + esc(contractorCodeVal) + '" yet. Verify the contractor ID or click "↗ Open Record in Airtable".')) +
+            '</div>') +
       '</div>';
     } else {
       contractorMatchSectionHtml = '<div id="ws-fi-contractor-match-box" style="display:none;"></div>';
@@ -1986,7 +2026,7 @@
                   '</div>' +
                   '<div class="form-group" style="margin:0;">' +
                     '<label class="form-label" for="ws-fi-contractor-code">Contractor Code (Auto-Searches Notes)</label>' +
-                    '<input id="ws-fi-contractor-code" class="input tabular" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.contractorCode || '') : (wsUi.fiDraftContractorCode || '')) + '" placeholder="e.g., 1041772, 1039820, 200485..." />' +
+                    '<input id="ws-fi-contractor-code" class="input tabular" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.contractorCode || '') : (wsUi.fiDraftContractorCode || '')) + '" placeholder="e.g., CS-103140, 1041772, 1039820..." />' +
                   '</div>' +
                 '</div>'
               : '') +
@@ -2136,6 +2176,7 @@
       if (!patch || typeof patch !== 'object') return;
       if (patch.matches !== undefined) wsUi.fiContractorMatches = Array.isArray(patch.matches) ? patch.matches : [];
       if (patch.loading !== undefined) wsUi.fiContractorSearchLoading = Boolean(patch.loading);
+      if (patch.error !== undefined) wsUi.fiContractorSearchError = String(patch.error || '');
       if (patch.syncedAt !== undefined) wsUi.fiContractorSearchSyncedAt = Number(patch.syncedAt) || 0;
     },
     setFiInspectorSynced: function (ts) { wsUi.fiLastInspectorSyncAt = Number(ts) || Date.now(); },
