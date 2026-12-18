@@ -1954,12 +1954,23 @@
       id: 'ann-rel-v33-qa-fi-sections-templates-summary',
       releaseId: 'rel-v33-qa-fi-sections-templates-summary',
       dateKey: '2026-12-19',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'QA Update — Inspection Workspace Sections, Templates, Summary & Auto-Clear',
       body: 'QA Inspection Workspace UI & Workflow Updates:\n• Contractor Overview is now default at the top with Auto-Match Address first, followed immediately by Contractor Notes.\n• Opening a new job automatically clears/resets all fields, notes, tags, and matched contractor state.\n• Reorganized form into 3 collapsible sections: 1. H/O Information Page, 2. Inspection Details (with new Job Source, Inspection Type & Scheduling Channel fields), and 3. Summary.\n• Summary includes editable auto-filled Templates (Scheduled for Phone Call & Future Date), Call Log / Municipal Contact notes, Copy Job Summary, Copy 6-Item External Notes, and new Copy Inspection Summary (1–9 format).',
       author: 'Solari ERP Team · QA Preview',
       createdAt: Date.UTC(2026, 11, 18, 21, 0, 0)
+    },
+    {
+      id: 'ann-rel-v34-qa-permit-app-siteplan-pdf',
+      releaseId: 'rel-v34-qa-permit-app-siteplan-pdf',
+      dateKey: '2026-12-19',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'QA Update — Permit Application Airtable Auto-Match, Site Plan Generator & PDF Reader/Editor',
+      body: 'QA Permit Application Reconstruction:\n• Rebuilt Permit Application with Job ID, Contractor ID, and Address connected to the same 5s read-only Airtable auto-search & Contractor Overview (Auto-Match Address first, Contractor Notes second) as Final Inspection.\n• Built interactive Site Plan Generator with Photo Upload, Clipboard Paste (Ctrl+V), Image URL, Google Maps link, and Satellite Auto-Fetch. Clicking Done Import auto-traces roof geometry & red markers into an editable architectural plan (REAR/FRONT/SIDE PL, SFR, Equipment units + leader callout, 4 setback arrows, North arrow, Street curb lines) and saves directly as US Letter PDF.\n• Integrated Permit Policies PDF Reader & Editor supporting Open/Upload PDF, Sample Policy Guide, Text, Highlight, Whiteout, Freehand/Signature, Checkmark/X/Date stamps, Rotate, Zoom, Print, and Save Edited PDF.',
+      author: 'Solari ERP Team · QA Preview',
+      createdAt: Date.UTC(2026, 11, 18, 22, 0, 0)
     }
   ];
 

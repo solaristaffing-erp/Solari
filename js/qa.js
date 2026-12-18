@@ -3980,6 +3980,164 @@
       check('Wave 45 QA (Inspection Workspace Order, Sections, Templates, 9-Item Summary Copy & Auto-Clear) passes',
         Boolean(orderOk45 && sectionsOk45 && templatesOk45 && summaryCopyOk45 && autoClearOk45),
         'order=' + orderOk45 + ',sec=' + sectionsOk45 + ',tpl=' + templatesOk45 + ',copy9=' + summaryCopyOk45 + ',clear=' + autoClearOk45);
+
+      // Wave 46: Permit Application Reconstruction (Airtable Auto-Match, Site Plan Generator PDF & PDF Reader/Editor)
+      var paLayoutOk46 = false;
+      var paAirtableMatchOk46 = false;
+      var paSitePlanOk46 = false;
+      var paPdfEditorOk46 = false;
+      var paSaveLogOk46 = false;
+      try {
+        Solari.Store.setRolePreview('Admin');
+        Solari.Views.Workspace.setLiveAirtableData({
+          ok: true,
+          syncedAt: Date.now(),
+          cities: [
+            {
+              id: 'recCityBH46',
+              recordUrl: 'https://airtable.com/app2IR5bEsg3r9FHh/tblv0k58UhysHhnBa/viwJEuf1f8UnMMFKn/recCityBH46',
+              city: 'Beverly Hills, CA',
+              state: 'CA',
+              channel: 'portal',
+              mustDo: 'BH PERMIT APP RULE'
+            }
+          ],
+          contractors: [
+            {
+              id: 'recYaKR2Qh7bBF59V',
+              recordUrl: 'https://airtable.com/app2IR5bEsg3r9FHh/tbleB7x3CGKbV9wNc/viwD9IFEpRFr7Zcbr/recYaKR2Qh7bBF59V',
+              contractor: 'JETSON HOME - MASSACHUSETTS (cs-103140)',
+              contractorCode: 'cs-103140',
+              contractorCodes: ['cs-103140'],
+              state: 'MA',
+              hotTip: 'PA JETSON MATCH'
+            }
+          ],
+          portalLogins: [],
+          inspectors: [],
+          procedures: [],
+          maPortalEntries: []
+        });
+        Solari.Views.Workspace.selectWorkflow('ipermit-permit-application');
+        Solari.UI.setView('agent-workspace');
+        paLayoutOk46 = Boolean(
+          Solari.Views.Workspace.getRightMode() === 'airtable' &&
+          Solari.Views.Workspace.getFiCodebookTab() === 'overview' &&
+          document.getElementById('ws-pa-job') &&
+          document.getElementById('ws-pa-contractor-code') &&
+          document.getElementById('ws-pa-address') &&
+          document.getElementById('ws-pa-sec-siteplan') &&
+          document.getElementById('ws-pa-sec-pdf') &&
+          !document.getElementById('mc-us-browser-iframe')
+        );
+
+        var paCodeEl46 = document.getElementById('ws-pa-contractor-code');
+        if (paCodeEl46) {
+          paCodeEl46.value = 'CS-103140';
+          paCodeEl46.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        var paAddrEl46 = document.getElementById('ws-pa-address');
+        if (paAddrEl46) {
+          paAddrEl46.value = '1045 23rd Street, Beverly Hills, CA';
+          paAddrEl46.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        Solari.UI.renderAll();
+        var paOvHtml46 = (document.getElementById('ws-fi-overview-pane') || {}).innerHTML || '';
+        var idxPaAddr46 = paOvHtml46.indexOf('id="ws-fi-overview-address"');
+        var idxPaCt46 = paOvHtml46.indexOf('id="ws-fi-overview-contractor"');
+        paAirtableMatchOk46 = Boolean(
+          idxPaAddr46 !== -1 && idxPaCt46 > idxPaAddr46 &&
+          paOvHtml46.indexOf('Beverly Hills, CA') !== -1 &&
+          paOvHtml46.indexOf('JETSON HOME - MASSACHUSETTS (cs-103140)') !== -1
+        );
+
+        // Synthetic aerial photo with bright white roof + red X marker
+        var synCanvas46 = document.createElement('canvas');
+        synCanvas46.width = 240;
+        synCanvas46.height = 240;
+        var synCtx46 = synCanvas46.getContext('2d');
+        synCtx46.fillStyle = '#3f5c3a';
+        synCtx46.fillRect(0, 0, 240, 240);
+        synCtx46.fillStyle = '#f8fafc';
+        synCtx46.fillRect(60, 45, 120, 140);
+        synCtx46.strokeStyle = '#dc2626';
+        synCtx46.lineWidth = 6;
+        synCtx46.beginPath();
+        synCtx46.moveTo(110, 95); synCtx46.lineTo(132, 117);
+        synCtx46.moveTo(132, 95); synCtx46.lineTo(110, 117);
+        synCtx46.stroke();
+        var synUrl46 = synCanvas46.toDataURL('image/png');
+        Solari.Views.Workspace.setPaDraftState({
+          jobId: '2280961',
+          homeowner: 'STEVEN CHEN',
+          scope: 'CHANGEOUT (2) HEAT PUMP PACKAGE UNITS ON ROOF',
+          siteImageDataUrl: synUrl46,
+          siteImageMeta: { label: 'QA Synthetic Satellite', width: 240, height: 240 }
+        });
+
+        var spBytes46 = Solari.PermitTools.exportSitePlanPdfBytes();
+        var spIsPdf46 = Boolean(
+          spBytes46 && spBytes46.length > 500 &&
+          spBytes46[0] === 37 && spBytes46[1] === 80 && spBytes46[2] === 68 && spBytes46[3] === 70
+        );
+        var spHtmlCheck46 = false;
+        Solari.PermitTools.openSitePlanModal({
+          jobId: '2280961',
+          homeowner: 'STEVEN CHEN',
+          address: '1045 23rd Street, Santa Monica, CA, 90403',
+          scope: 'CHANGEOUT (2) HEAT PUMP PACKAGE UNITS ON ROOF',
+          imageDataUrl: synUrl46
+        });
+        // Also test blank modal synchronously + PDF bytes check
+        var spSampleBytes46 = Solari.PermitTools.buildSamplePermitPolicyPdfBytes();
+        spHtmlCheck46 = Boolean(
+          spSampleBytes46 && spSampleBytes46.length > 500 &&
+          spSampleBytes46[0] === 37 && spSampleBytes46[1] === 80 && spSampleBytes46[2] === 68 && spSampleBytes46[3] === 70
+        );
+        paSitePlanOk46 = Boolean(spIsPdf46 && spHtmlCheck46 && typeof Solari.PermitTools.openSitePlanModal === 'function');
+
+        Solari.PermitTools.openPdfEditorModal({ loadSample: true });
+        var pdfRoot46 = document.getElementById('ws-pdf-editor-modal-root');
+        var pdfBase46 = document.getElementById('ws-pdf-base-canvas');
+        var pdfAnnot46 = document.getElementById('ws-pdf-annot-canvas');
+        var addedAnnot46 = Solari.PermitTools.addPdfAnnotationForTest({ type: 'text', x: 100, y: 120, text: 'QA Approved' });
+        var addedCheck46 = Solari.PermitTools.addPdfAnnotationForTest({ type: 'check', x: 70, y: 560 });
+        var edFallback46 = Solari.PermitTools.getPdfEditorState();
+        paPdfEditorOk46 = Boolean(
+          pdfRoot46 && pdfBase46 && pdfAnnot46 &&
+          addedAnnot46 && addedCheck46 &&
+          edFallback46 && edFallback46.pageCount >= 1
+        );
+        Solari.UI.closeModal();
+
+        var logsBefore46 = (Solari.Store.getState().workspaceLogs || []).length;
+        var paJobIn46 = document.getElementById('ws-pa-job');
+        if (paJobIn46) paJobIn46.value = '2280961';
+        var paSubBtn46 = document.querySelector('[data-action="ws-mc-submit-disp"][data-disp="Submitted"]');
+        if (paSubBtn46) paSubBtn46.click();
+        var logsAfter46 = Solari.Store.getState().workspaceLogs || [];
+        var savedPa46 = logsAfter46[0];
+        paSaveLogOk46 = Boolean(
+          logsAfter46.length === logsBefore46 + 1 &&
+          savedPa46 &&
+          savedPa46.workflowId === 'ipermit-permit-application' &&
+          savedPa46.jobNumber === '2280961' &&
+          savedPa46.contractorCode === 'CS-103140' &&
+          String(savedPa46.address || '').indexOf('Beverly Hills') !== -1 &&
+          (!document.getElementById('ws-pa-job') || document.getElementById('ws-pa-job').value === '')
+        );
+      } finally {
+        Solari.UI.closeModal();
+        Solari.Views.Workspace.setLiveAirtableData(null);
+        Solari.Views.Workspace.resetPaDrafts();
+        Solari.Views.Workspace.resetFiDrafts();
+        Solari.Views.Workspace.exitMission();
+        Solari.Store.setRolePreview(null);
+        Solari.UI.setView('home');
+      }
+      check('Wave 46 QA (Permit Application Airtable Auto-Match, Site Plan Generator PDF & PDF Reader/Editor) passes',
+        Boolean(paLayoutOk46 && paAirtableMatchOk46 && paSitePlanOk46 && paPdfEditorOk46 && paSaveLogOk46),
+        'layout=' + paLayoutOk46 + ',match=' + paAirtableMatchOk46 + ',sp=' + paSitePlanOk46 + ',pdf=' + paPdfEditorOk46 + ',save=' + paSaveLogOk46);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

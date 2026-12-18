@@ -91,8 +91,26 @@
     fiAtExplorerRecords: [],
     fiAtExplorerSearch: '',
     fiAtExplorerLoading: false,
-    fiAtExplorerError: ''
+    fiAtExplorerError: '',
+    paDraftJobId: '',
+    paDraftHomeowner: '',
+    paDraftScope: '',
+    paDraftStatus: 'Submitted',
+    paDraftNotes: '',
+    paSectionSitePlanOpen: true,
+    paSectionPdfOpen: true,
+    paSectionNotesOpen: true,
+    paLastSavedBanner: null,
+    paSiteImageUrl: '',
+    paSiteImageDataUrl: '',
+    paSiteImageMeta: null,
+    paSitePlanReady: false,
+    paSitePlanFileName: ''
   };
+
+  function usesAirtableCodebook(wfId) {
+    return wfId === 'ipermit-final-inspection' || wfId === 'ipermit-permit-application';
+  }
 
   function esc(str) {
     return String(str == null ? '' : str)
@@ -156,6 +174,38 @@
           label: 'RingCentral & Textline',
           url: 'https://app.ringcentral.com',
           note: '855-742-8171 calls, voicemails & homeowner SMS confirmations'
+        }
+      ];
+    }
+    if (wfId === 'ipermit-permit-application') {
+      return [
+        {
+          id: 'tool-pa-ipermit-pro',
+          shortLabel: 'iPermit Pro',
+          label: 'iPermit Pro Portal',
+          url: 'https://ipermitpro.com',
+          note: 'Permit application intake, status boxes & document upload'
+        },
+        {
+          id: 'tool-pa-airtable',
+          shortLabel: 'Airtable',
+          label: 'Airtable Codebook',
+          url: 'https://airtable.com/app2IR5bEsg3r9FHh',
+          note: 'City & contractor permitting guides, rules & checklists'
+        },
+        {
+          id: 'tool-pa-zoho',
+          shortLabel: 'Zoho CRM',
+          label: 'Zoho CRM (Job Records)',
+          url: 'https://one.zoho.com/zohoone/ipermit/home/cxapp/crm-194813000000002071/org746745924',
+          note: 'Job records & site photos'
+        },
+        {
+          id: 'tool-pa-gmaps',
+          shortLabel: 'Google Maps',
+          label: 'Google Maps Satellite',
+          url: 'https://www.google.com/maps',
+          note: 'Aerial house / site imagery for Site Plan Generator'
         }
       ];
     }
@@ -251,6 +301,14 @@
       if (!wsUi.fiAtLiveLoaded && !wsUi.fiAtLiveLoading && Solari.Store && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled()) {
         fetchLiveFiAirtable(false);
       }
+    } else if (wsUi.selectedWfId === 'ipermit-permit-application') {
+      resetPaDrafts();
+      wsUi.fiCodebookTab = 'overview';
+      wsUi.rightMode = 'airtable';
+      resetAht(false);
+      if (!wsUi.fiAtLiveLoaded && !wsUi.fiAtLiveLoading && Solari.Store && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled()) {
+        fetchLiveFiAirtable(false);
+      }
     } else {
       if (wsUi.rightMode === 'airtable') {
         wsUi.rightMode = 'docked';
@@ -304,7 +362,7 @@
       } else {
         wsUi.fiAtLiveError = (res && res.error) || 'Failed to load live Airtable codebook.';
       }
-      if (wsUi.mode === 'active' && wsUi.selectedWfId === 'ipermit-final-inspection') {
+      if (wsUi.mode === 'active' && usesAirtableCodebook(wsUi.selectedWfId)) {
         if (silent && !changed) {
           var stampEl = document.getElementById('ws-fi-at-sync-stamp');
           if (stampEl && wsUi.fiAtLiveSyncedAt) {
@@ -318,7 +376,7 @@
     }).catch(function (err) {
       wsUi.fiAtLiveLoading = false;
       wsUi.fiAtLiveError = (err && err.message) || 'Failed to load live Airtable codebook.';
-      if (!silent && wsUi.mode === 'active' && wsUi.selectedWfId === 'ipermit-final-inspection' && Solari.UI && Solari.UI.renderAll) {
+      if (!silent && wsUi.mode === 'active' && usesAirtableCodebook(wsUi.selectedWfId) && Solari.UI && Solari.UI.renderAll) {
         Solari.UI.renderAll();
       }
       return null;
@@ -944,6 +1002,24 @@
     wsUi.fiSummaryNotesEdited = false;
     wsUi.fiLastInspectorSyncAt = 0;
     wsUi.fiLastSavedBanner = null;
+  }
+
+  function resetPaDrafts() {
+    wsUi.paDraftJobId = '';
+    wsUi.paDraftHomeowner = '';
+    wsUi.paDraftScope = '';
+    wsUi.paDraftStatus = 'Submitted';
+    wsUi.paDraftNotes = '';
+    wsUi.paLastSavedBanner = null;
+    wsUi.paSiteImageUrl = '';
+    wsUi.paSiteImageDataUrl = '';
+    wsUi.paSiteImageMeta = null;
+    wsUi.paSitePlanReady = false;
+    wsUi.paSitePlanFileName = '';
+    wsUi.fiDraftAddress = '';
+    wsUi.fiDraftContractorCode = '';
+    wsUi.fiContractorMatches = [];
+    wsUi.fiContractorSearchError = '';
   }
 
   function buildFiComplianceSignals(todayPtKey) {
@@ -1634,7 +1710,9 @@
     var currentProj = workflows.find(function (w) { return w.id === wsUi.selectedWfId; }) || workflows[0] || { id: 'ipermit-invoice', client: 'iPermit', name: 'Invoice' };
     var isInv = currentProj.id === 'ipermit-invoice';
     var isFinalInsp = currentProj.id === 'ipermit-final-inspection';
+    var isPermitApp = currentProj.id === 'ipermit-permit-application';
     var isFiOutbound = isFinalInsp && wsUi.fiSubWorkflow === 'outbound';
+    var paLockedDate = Solari.Time.getDateKeyInZone(Solari.Time.now(), 'America/Los_Angeles');
     var tz = state.selectedTimezone || (emp && emp.timezone) || 'America/Los_Angeles';
     var todayUs = getUsTodayDate(tz);
     var elapsedSec = getAhtElapsedSec();
@@ -2118,6 +2196,90 @@
           '</div>' +
         '</form>');
 
+    var paFormHtml = '';
+    if (isPermitApp) {
+      var paImgMeta = wsUi.paSiteImageMeta || {};
+      var paImgPreviewHtml = wsUi.paSiteImageDataUrl
+        ? '<div class="pa-img-preview-row">' +
+            '<img src="' + esc(wsUi.paSiteImageDataUrl) + '" alt="Imported site image" class="pa-img-thumb" />' +
+            '<div style="flex:1; min-width:0; font-size:11.5px;">' +
+              '<div><strong>' + esc(paImgMeta.label || 'Imported Site Image') + '</strong></div>' +
+              (paImgMeta.width ? '<div class="muted tabular">' + esc(paImgMeta.width + ' × ' + paImgMeta.height + ' px') + '</div>' : '') +
+              '<div class="muted">Ready — click <strong>Done Import</strong> to auto-trace &amp; edit Site Plan.</div>' +
+            '</div>' +
+            '<button type="button" class="btn btn-ghost btn-xs danger-text" data-action="ws-pa-site-clear">Clear</button>' +
+          '</div>'
+        : '<div class="muted" style="font-size:11.5px;">No site photo imported yet. Upload an aerial/house photo, paste a screenshot (<code>Ctrl+V</code>), load an image URL, or auto-fetch satellite imagery from the Address above.</div>';
+
+      paFormHtml = '<form id="form-ws-pa" style="display:flex; flex-direction:column; gap:10px;">' +
+        '<div class="fi-section-card" id="ws-pa-sec-siteplan">' +
+          '<button type="button" class="fi-section-head' + (wsUi.paSectionSitePlanOpen === false ? ' is-collapsed' : '') + '" data-action="ws-pa-toggle-section" data-section="siteplan">' +
+            '<span>📐 1. Site Plan Importer &amp; Auto-Generator</span>' +
+            '<span>' + (wsUi.paSectionSitePlanOpen === false ? '▸' : '▾') + '</span>' +
+          '</button>' +
+          (wsUi.paSectionSitePlanOpen === false ? '' : '<div class="fi-section-body">' +
+            '<div class="grid-2" style="gap:8px;">' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-pa-homeowner">Homeowner Name (for Site Plan)</label><input id="ws-pa-homeowner" class="input" type="text" value="' + esc(wsUi.paDraftHomeowner || '') + '" placeholder="e.g., STEVEN CHEN" /></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-pa-scope">Scope of Work (for Site Plan)</label><input id="ws-pa-scope" class="input" type="text" value="' + esc(wsUi.paDraftScope || '') + '" placeholder="e.g., Changeout (2) heat pump package units on roof..." /></div>' +
+            '</div>' +
+            '<div class="pa-importer-zone">' +
+              '<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">' +
+                '<label class="btn btn-secondary btn-xs" style="cursor:pointer;">📁 Upload House / Site Photo<input id="ws-pa-site-file" type="file" accept="image/*" style="display:none;" /></label>' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-pa-site-paste">📋 Paste Image</button>' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-pa-open-gmaps">🗺️ Google Maps</button>' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-pa-fetch-sat">🛰️ Auto-Fetch Map</button>' +
+              '</div>' +
+              '<div style="display:flex; gap:6px; align-items:center;">' +
+                '<input id="ws-pa-site-url" class="input" type="url" style="flex:1; padding:5px 9px; font-size:12px;" value="' + esc(wsUi.paSiteImageUrl || '') + '" placeholder="Paste Google / aerial image URL (https://...)" />' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-pa-site-load-url">Load URL</button>' +
+              '</div>' +
+              paImgPreviewHtml +
+            '</div>' +
+            '<div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">' +
+              '<button type="button" class="btn btn-primary btn-xs" data-action="ws-pa-done-import">✓ Done Import — Generate Site Plan</button>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-pa-open-blank-siteplan">📐 Open Site Plan Editor</button>' +
+              (wsUi.paSitePlanReady
+                ? '<button type="button" class="status-pill status-in" style="border:none; cursor:pointer; font-size:11px;" data-action="ws-pa-download-siteplan">✓ Site Plan Ready · Download PDF</button>'
+                : '') +
+            '</div>' +
+          '</div>') +
+        '</div>' +
+        '<div class="fi-section-card" id="ws-pa-sec-pdf">' +
+          '<button type="button" class="fi-section-head' + (wsUi.paSectionPdfOpen === false ? ' is-collapsed' : '') + '" data-action="ws-pa-toggle-section" data-section="pdf">' +
+            '<span>📄 2. Permit Policies · PDF Reader &amp; Editor</span>' +
+            '<span>' + (wsUi.paSectionPdfOpen === false ? '▸' : '▾') + '</span>' +
+          '</button>' +
+          (wsUi.paSectionPdfOpen === false ? '' : '<div class="fi-section-body">' +
+            '<div class="muted" style="font-size:11.5px;">Open municipal permit policy PDFs to read, annotate, highlight, whiteout, add text/checkmarks/dates, draw signatures, rotate pages, print, or save edited PDFs.</div>' +
+            '<div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">' +
+              '<label class="btn btn-secondary btn-xs" style="cursor:pointer;">📂 Upload Policy PDF<input id="ws-pa-pdf-file" type="file" accept="application/pdf" style="display:none;" /></label>' +
+              '<button type="button" class="btn btn-primary btn-xs" data-action="ws-pa-open-pdf-editor">📄 Open PDF Reader &amp; Editor</button>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-pa-open-sample-pdf">📋 Sample Policy PDF</button>' +
+              (wsUi.paSitePlanReady ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-pa-edit-siteplan-pdf">📐 Edit Site Plan PDF</button>' : '') +
+            '</div>' +
+          '</div>') +
+        '</div>' +
+        '<div class="fi-section-card" id="ws-pa-sec-notes">' +
+          '<button type="button" class="fi-section-head' + (wsUi.paSectionNotesOpen === false ? ' is-collapsed' : '') + '" data-action="ws-pa-toggle-section" data-section="notes">' +
+            '<span>📋 3. Application Status &amp; Notes</span>' +
+            '<span>' + (wsUi.paSectionNotesOpen === false ? '▸' : '▾') + '</span>' +
+          '</button>' +
+          (wsUi.paSectionNotesOpen === false ? '' : '<div class="fi-section-body">' +
+            '<div class="grid-2" style="gap:8px;">' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-pa-status">Application Status</label>' +
+                '<select id="ws-pa-status" class="select">' +
+                  ['Submitted', 'Site Plan Ready', 'In Progress', 'Corrections Needed', 'Approved / Issued', 'On Hold'].map(function (opt) {
+                    return '<option value="' + esc(opt) + '"' + ((wsUi.paDraftStatus || 'Submitted') === opt ? ' selected' : '') + '>' + esc(opt) + '</option>';
+                  }).join('') +
+                '</select>' +
+              '</div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-pa-notes">Notes / Portal Ref #</label><input id="ws-pa-notes" class="input" type="text" value="' + esc(wsUi.paDraftNotes || '') + '" placeholder="Confirmation #, municipal note, or hold reason..." /></div>' +
+            '</div>' +
+          '</div>') +
+        '</div>' +
+      '</form>';
+    }
+
     var dispFooterHtml = isInv
       ? '<div class="mc-disp-grid mc-disp-grid-4">' +
           '<button type="button" class="mc-disp-btn mc-disp-green" data-action="ws-mc-submit-disp" data-disp="Invoiced">&#10003; Invoiced</button>' +
@@ -2140,11 +2302,17 @@
                   '<button type="button" class="mc-disp-btn mc-disp-amber-solid" data-action="ws-mc-submit-disp" data-disp="Follow-Up Required">🔔 Follow-Up Req.</button>' +
                   '<button type="button" class="mc-disp-btn mc-disp-red" data-action="ws-mc-submit-disp" data-disp="OG / Permit Issue (Needs Attention)">&#9888; Hold / Attention</button>' +
                 '</div>'
+          : (isPermitApp
+              ? '<div class="mc-disp-grid">' +
+                  '<button type="button" class="mc-disp-btn mc-disp-green" data-action="ws-mc-submit-disp" data-disp="Submitted">&#10003; Submitted</button>' +
+                  '<button type="button" class="mc-disp-btn mc-disp-indigo" data-action="ws-mc-submit-disp" data-disp="Site Plan Ready">📐 Site Plan Ready</button>' +
+                  '<button type="button" class="mc-disp-btn mc-disp-amber-solid" data-action="ws-mc-submit-disp" data-disp="On Hold">&#9208; On Hold / Corrections</button>' +
+                '</div>'
               : '<div class="mc-disp-grid">' +
                   '<button type="button" class="mc-disp-btn mc-disp-green" data-action="ws-mc-submit-disp" data-disp="Completed">&#10003; Completed</button>' +
                   '<button type="button" class="mc-disp-btn mc-disp-indigo" data-action="ws-mc-submit-disp" data-disp="Submitted">&#8635; Submitted</button>' +
                   '<button type="button" class="mc-disp-btn mc-disp-red" data-action="ws-mc-submit-disp" data-disp="Exception / Hold">&#8855; Exception / Hold</button>' +
-                '</div>'));
+                '</div>')));
 
     var totalLedgerCount = isInv
       ? (state.invoicingTracker || []).length
@@ -2199,7 +2367,7 @@
         '<div class="mc-browser-bar">' +
           '<div class="mc-url-box tabular" title="' + esc(wsUi.activePortalUrl || 'https://airtable.com/app2IR5bEsg3r9FHh') + '">' + esc(wsUi.rightMode === 'airtable' ? 'Airtable Codebook · Search & Portal Sidecar (Read-Only)' : (wsUi.activePortalUrl || 'https://ipermitpro.com')) + '</div>' +
           '<select id="ws-mc-right-mode" class="select" style="width:auto; padding:4px 8px; font-size:12px;">' +
-            (isFinalInsp ? '<option value="airtable"' + (wsUi.rightMode === 'airtable' ? ' selected' : '') + '>🔍 Airtable Codebook (Search &amp; Find)</option>' : '') +
+            ((isFinalInsp || isPermitApp) ? '<option value="airtable"' + (wsUi.rightMode === 'airtable' ? ' selected' : '') + '>🔍 Airtable Codebook (Search &amp; Find)</option>' : '') +
             '<option value="docked"' + (wsUi.rightMode === 'docked' ? ' selected' : '') + '>Docked Right-Half Window</option>' +
             '<option value="embed"' + (wsUi.rightMode === 'embed' ? ' selected' : '') + '>Embedded Right Pane Frame</option>' +
             '<option value="ledger"' + (wsUi.rightMode === 'ledger' ? ' selected' : '') + '>Tracker Ledger (' + totalLedgerCount + ' Records)</option>' +
@@ -2274,7 +2442,7 @@
           (isFiOutbound
             ? fiOutboundFormHtml
             : ('<div class="mc-ref-box">' +
-            '<label class="form-label" for="' + (isInv ? 'ws-inv-job' : (isFinalInsp ? 'ws-fi-job' : 'ws-case-num')) + '" style="margin:0;">' + (isInv ? 'Zoho Job ID * &amp; Invoice # (Recorded to Client Reporting)' : (isFinalInsp ? 'Job# * &amp; Locked Date (Pacific Real-Time — Read-Only)' : 'Case / Permit / Reference # *')) + '</label>' +
+            '<label class="form-label" for="' + (isInv ? 'ws-inv-job' : (isFinalInsp ? 'ws-fi-job' : (isPermitApp ? 'ws-pa-job' : 'ws-case-num'))) + '" style="margin:0;">' + (isInv ? 'Zoho Job ID * &amp; Invoice # (Recorded to Client Reporting)' : (isFinalInsp ? 'Job# * &amp; Locked Date (Pacific Real-Time — Read-Only)' : (isPermitApp ? 'Job ID * &amp; Locked Date (Pacific Real-Time — Read-Only)' : 'Case / Permit / Reference # *'))) + '</label>' +
             '<div class="mc-ref-row">' +
               (isInv
                 ? '<input id="ws-inv-job" class="input tabular" type="text" placeholder="Zoho Job ID (e.g., 2278550)..." required />' +
@@ -2282,8 +2450,11 @@
                 : (isFinalInsp
                     ? '<input id="ws-fi-job" class="input tabular" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.jobNumber || fiEditingLog.caseNumber || '') : '') + '" placeholder="Copy Job# (e.g., 2409112)..." required />' +
                       '<input id="ws-fi-date" class="input tabular" type="text" style="max-width:140px; background:var(--surface-subtle); cursor:not-allowed; color:var(--text-secondary);" value="' + esc(fiLockedDisplayDate) + '" readonly aria-readonly="true" title="Date is locked to real-time Pacific date and cannot be modified" />'
-                    : '<input id="ws-case-num" class="input tabular" type="text" placeholder="Paste Case / Permit # (e.g., PERM-2026-4418)..." required />')) +
-              '<button type="button" class="btn btn-secondary btn-xs" style="white-space:nowrap;" data-action="ws-mc-complete-next">' + (isInv ? 'Invoiced &amp; Next' : 'Complete &amp; Next') + '</button>' +
+                    : (isPermitApp
+                        ? '<input id="ws-pa-job" class="input tabular" type="text" value="' + esc(wsUi.paDraftJobId || '') + '" placeholder="Job ID (e.g., 2280961)..." required />' +
+                          '<input id="ws-pa-date" class="input tabular" type="text" style="max-width:140px; background:var(--surface-subtle); cursor:not-allowed; color:var(--text-secondary);" value="' + esc(paLockedDate) + '" readonly aria-readonly="true" />'
+                        : '<input id="ws-case-num" class="input tabular" type="text" placeholder="Paste Case / Permit # (e.g., PERM-2026-4418)..." required />'))) +
+              '<button type="button" class="btn btn-secondary btn-xs" style="white-space:nowrap;" data-action="ws-mc-complete-next">' + (isInv ? 'Invoiced &amp; Next' : (isPermitApp ? 'Submit &amp; Next' : 'Complete &amp; Next')) + '</button>' +
             '</div>' +
             (isFinalInsp
               ? '<div class="grid-2" style="gap:8px; margin-top:2px;">' +
@@ -2296,7 +2467,18 @@
                     '<input id="ws-fi-contractor-code" class="input tabular" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.contractorCode || '') : (wsUi.fiDraftContractorCode || '')) + '" placeholder="e.g., CS-103140, 1041772, 1039820..." />' +
                   '</div>' +
                 '</div>'
-              : '') +
+              : (isPermitApp
+                  ? '<div class="grid-2" style="gap:8px; margin-top:2px;">' +
+                      '<div class="form-group" style="margin:0;">' +
+                        '<label class="form-label" for="ws-pa-contractor-code">Contractor ID (Auto-Searches Airtable)</label>' +
+                        '<input id="ws-pa-contractor-code" class="input tabular" type="text" value="' + esc(wsUi.fiDraftContractorCode || '') + '" placeholder="e.g., CS-103140, 1041772..." />' +
+                      '</div>' +
+                      '<div class="form-group" style="margin:0;">' +
+                        '<label class="form-label" for="ws-pa-address">Address * (Auto-Matches City Guide)</label>' +
+                        '<input id="ws-pa-address" class="input" type="text" value="' + esc(wsUi.fiDraftAddress || '') + '" placeholder="e.g., 1045 23rd Street, Santa Monica, CA, 90403" />' +
+                      '</div>' +
+                    '</div>'
+                  : '')) +
             '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:11.5px;">' +
               '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
                 '<button type="button" class="btn-ghost btn-xs" data-action="ws-mc-copy-instance">Quick Copy: <code class="tabular">instanceId: ' + esc(wsUi.instanceId) + '</code></button>' +
@@ -2318,17 +2500,23 @@
                   '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-view-ledger">View Ledger &rarr;</button>' +
                 '</div>'
               : '') +
+            ((isPermitApp && wsUi.paLastSavedBanner)
+              ? '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; padding:6px 9px; border-radius:7px; background:#ecfdf5; border:1px solid #a7f3d0; font-size:11.5px; color:#065f46;">' +
+                  '<span>&#10003; Logged Permit App <strong>Job #' + esc(wsUi.paLastSavedBanner.jobNumber) + '</strong> &middot; ' + esc(wsUi.paLastSavedBanner.status) + (wsUi.paLastSavedBanner.sitePlanGenerated ? ' &middot; 📐 Site Plan PDF' : '') + '</span>' +
+                  '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-view-ledger">View Ledger &rarr;</button>' +
+                '</div>'
+              : '') +
           '</div>')) +
 
-          (isFiOutbound ? '' : ((isFinalInsp ? fiFormHtml : ('<div style="border:1px solid var(--border); border-radius:10px; overflow:hidden;">' +
+          (isFiOutbound ? '' : ((isFinalInsp ? fiFormHtml : (isPermitApp ? paFormHtml : ('<div style="border:1px solid var(--border); border-radius:10px; overflow:hidden;">' +
             '<button type="button" data-action="ws-mc-toggle-capture" style="width:100%; display:flex; justify-content:space-between; align-items:center; padding:9px 12px; background:var(--surface-subtle); border:none; font-weight:700; font-size:12.5px; color:var(--text); cursor:pointer;">' +
               '<span>&#9881; 1. Workflow Data Capture (' + (isInv ? '7 Fields + QA Checks' : 'Production Fields') + ')</span>' +
               '<span>' + (wsUi.captureOpen ? '▾' : '▸') + '</span>' +
             '</button>' +
             (wsUi.captureOpen ? '<div style="padding:10px 12px;">' + formHtml + '</div>' : '') +
-          '</div>')) +
+          '</div>'))) +
 
-          (isFinalInsp ? '' : '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
+          ((isFinalInsp || isPermitApp) ? '' : '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
             '<span style="font-size:11.5px; color:var(--text-muted); font-weight:600;">Portals &amp; Tools:</span>' +
             portalLinksHtml +
           '</div>') +
@@ -2500,6 +2688,49 @@
       } : null;
     },
     resetFiDrafts: resetFiDrafts,
+    resetPaDrafts: resetPaDrafts,
+    usesAirtableCodebook: usesAirtableCodebook,
+    setPaDraftState: function (patch) {
+      if (!patch || typeof patch !== 'object') return;
+      if (patch.jobId !== undefined) wsUi.paDraftJobId = String(patch.jobId || '');
+      if (patch.homeowner !== undefined) wsUi.paDraftHomeowner = String(patch.homeowner || '');
+      if (patch.scope !== undefined) wsUi.paDraftScope = String(patch.scope || '');
+      if (patch.status !== undefined) wsUi.paDraftStatus = String(patch.status || 'Submitted');
+      if (patch.notes !== undefined) wsUi.paDraftNotes = String(patch.notes || '');
+      if (patch.siteImageUrl !== undefined) wsUi.paSiteImageUrl = String(patch.siteImageUrl || '');
+      if (patch.siteImageDataUrl !== undefined) wsUi.paSiteImageDataUrl = String(patch.siteImageDataUrl || '');
+      if (patch.siteImageMeta !== undefined) wsUi.paSiteImageMeta = patch.siteImageMeta || null;
+      if (patch.sitePlanReady !== undefined) wsUi.paSitePlanReady = Boolean(patch.sitePlanReady);
+      if (patch.sitePlanFileName !== undefined) wsUi.paSitePlanFileName = String(patch.sitePlanFileName || '');
+    },
+    getPaDraftState: function () {
+      return {
+        jobId: wsUi.paDraftJobId,
+        contractorCode: wsUi.fiDraftContractorCode,
+        address: wsUi.fiDraftAddress,
+        homeowner: wsUi.paDraftHomeowner,
+        scope: wsUi.paDraftScope,
+        status: wsUi.paDraftStatus,
+        notes: wsUi.paDraftNotes,
+        siteImageUrl: wsUi.paSiteImageUrl,
+        siteImageDataUrl: wsUi.paSiteImageDataUrl,
+        siteImageMeta: wsUi.paSiteImageMeta,
+        sitePlanReady: wsUi.paSitePlanReady,
+        sitePlanFileName: wsUi.paSitePlanFileName
+      };
+    },
+    setPaLastSavedBanner: function (rec) {
+      wsUi.paLastSavedBanner = rec ? {
+        jobNumber: rec.jobNumber || rec.caseNumber || '',
+        status: rec.status || rec.disposition || 'Submitted',
+        sitePlanGenerated: Boolean(rec.sitePlanGenerated)
+      } : null;
+    },
+    togglePaSection: function (sec) {
+      if (sec === 'siteplan') wsUi.paSectionSitePlanOpen = wsUi.paSectionSitePlanOpen === false ? true : false;
+      else if (sec === 'pdf') wsUi.paSectionPdfOpen = wsUi.paSectionPdfOpen === false ? true : false;
+      else if (sec === 'notes') wsUi.paSectionNotesOpen = wsUi.paSectionNotesOpen === false ? true : false;
+    },
     getMode: function () { return wsUi.mode; },
     getInstanceId: function () { return wsUi.instanceId; },
     setWidthMode: function (m) { wsUi.widthMode = m || '5050'; },
