@@ -3624,6 +3624,89 @@
       check('Wave 41 QA (Final Inspections SOP Workspace, Locked PT Date, Follow-Up Alerts & Airtable Codebook) passes',
         Boolean(fiFormOk41 && fiDateLocked41 && fiCodebookOk41 && fiFollowUpOk41 && fiOutboundOk41),
         'form=' + fiFormOk41 + ',lockedDate=' + fiDateLocked41 + ',cb=' + fiCodebookOk41 + ',followUp=' + fiFollowUpOk41 + ',ob=' + fiOutboundOk41);
+
+      // Wave 42: Live Read-Only Airtable Integration (City MUST DO, Contractor Notes, Logins & Contacts, All Bases Explorer)
+      var liveBadgeOk42 = false;
+      var liveRichFieldsOk42 = false;
+      var liveLoginsOk42 = false;
+      var liveExplorerOk42 = false;
+      try {
+        Solari.Store.setRolePreview('Admin');
+        Solari.Store.setUsPortalBrowserConfig({ enabled: false, browserUrl: '', seatUrls: {}, seatPool: [] });
+        Solari.Views.Workspace.setLiveAirtableData({
+          ok: true,
+          syncedAt: Date.now(),
+          cities: [
+            {
+              city: 'Beverly Hills, CA',
+              state: 'CA',
+              county: 'Los Angeles',
+              channel: 'portal',
+              scheduleBy: 'Online Portal',
+              mustDo: 'ALWAYS verify OG job card signed prior to final.',
+              cityStep: 'Submit portal request 2 days out',
+              contractorStep: 'Homeowner ladder required',
+              cutoff: '3:00 PM',
+              hours: '8 AM - 4 PM',
+              phone: '310-555-0199',
+              portalUrl: 'https://www.beverlyhills.org/permits',
+              notes: 'Live Airtable city test note.'
+            }
+          ],
+          contractors: [
+            {
+              contractor: 'ARS Rescue Rooter QA',
+              state: 'CA',
+              provideLadder: 'Yes',
+              laddersPerDay: '4',
+              advanceNotice: '1 week',
+              hotTip: 'Call dispatch 48h prior for roof access.',
+              notes: 'Live Airtable contractor note.'
+            }
+          ],
+          portalLogins: [
+            { city: 'Beverly Hills, CA', contractor: 'ARS', link: 'https://www.beverlyhills.org/permits', username: 'ipermit_bh', password: 'secret_qa_pass_42', notes: 'City portal login' }
+          ],
+          inspectors: [
+            { name: 'Inspector Alex', city: 'Beverly Hills', email: 'alex@bh.gov', phone: '310-555-0112', notes: 'Morning slot' }
+          ],
+          procedures: [
+            { name: 'Attic Access Verification', category: 'Final Inspections', notes: 'Never assume attic access.' }
+          ],
+          maPortalEntries: []
+        });
+        Solari.Views.Workspace.setFiSubWorkflow('standard');
+        Solari.Views.Workspace.setFiCodebookTab('search');
+        Solari.Views.Workspace.setFiDraftState({ address: '90210 Beverly Hills, CA' });
+        Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
+        Solari.UI.setView('agent-workspace');
+        var livePane42 = (document.getElementById('ws-fi-airtable-pane') || {}).innerHTML || '';
+        liveBadgeOk42 = livePane42.indexOf('Live Airtable') !== -1 && livePane42.indexOf('AUTO-MATCH') !== -1;
+        liveRichFieldsOk42 = Boolean(
+          livePane42.indexOf('ALWAYS verify OG job card signed prior to final.') !== -1 &&
+          livePane42.indexOf('3:00 PM') !== -1 &&
+          livePane42.indexOf('Call dispatch 48h prior for roof access.') !== -1 &&
+          livePane42.indexOf('Inspector Alex') !== -1
+        );
+        Solari.Views.Workspace.setFiCodebookTab('logins');
+        Solari.UI.renderAll();
+        var loginsHtml42 = (document.getElementById('ws-fi-airtable-pane') || {}).innerHTML || '';
+        liveLoginsOk42 = loginsHtml42.indexOf('ipermit_bh') !== -1 && loginsHtml42.indexOf('Copy User') !== -1 && loginsHtml42.indexOf('Copy Pass') !== -1 && loginsHtml42.indexOf('secret_qa_pass_42') !== -1 && loginsHtml42.indexOf('••••••••') !== -1;
+
+        Solari.Views.Workspace.setFiCodebookTab('explorer');
+        Solari.UI.renderAll();
+        liveExplorerOk42 = Boolean(document.getElementById('ws-fi-at-base-sel') && document.getElementById('ws-fi-at-table-sel') && document.getElementById('ws-fi-at-explorer-search'));
+      } finally {
+        Solari.Views.Workspace.setLiveAirtableData(null);
+        Solari.Views.Workspace.setFiCodebookTab('search');
+        Solari.Views.Workspace.resetFiDrafts();
+        Solari.Views.Workspace.exitMission();
+        Solari.Store.setRolePreview(null);
+        Solari.UI.setView('home');
+      }
+      check('Wave 42 QA (Live Read-Only Airtable Integration, City/Contractor Schemas, Logins & All Bases Explorer) passes',
+        Boolean(liveBadgeOk42 && liveRichFieldsOk42 && liveLoginsOk42 && liveExplorerOk42),
+        'badge=' + liveBadgeOk42 + ',rich=' + liveRichFieldsOk42 + ',logins=' + liveLoginsOk42 + ',explorer=' + liveExplorerOk42);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

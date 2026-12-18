@@ -8547,6 +8547,45 @@
     });
   }
 
+  function fetchLiveAirtableFiCodebook(forceRefresh) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/airtable/fi-codebook' + (forceRefresh ? '?refresh=1' : ''), 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load live Airtable Final Inspections Codebook.' };
+    });
+  }
+
+  function fetchLiveAirtableBases(forceRefresh) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/airtable/bases' + (forceRefresh ? '?refresh=1' : ''), 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load Airtable bases list.' };
+    });
+  }
+
+  function fetchLiveAirtableTables(baseId) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/airtable/base-tables?baseId=' + encodeURIComponent(String(baseId || '')), 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load Airtable base tables.' };
+    });
+  }
+
+  function fetchLiveAirtableRecords(baseId, tableId, query) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    var qs = 'baseId=' + encodeURIComponent(String(baseId || '')) +
+      '&tableId=' + encodeURIComponent(String(tableId || '')) +
+      (query ? ('&q=' + encodeURIComponent(String(query))) : '');
+    return cloudFetchJson('/api/airtable/table-records?' + qs, 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load Airtable table records.' };
+    });
+  }
+
   var lastExecLogStamp = {};
   var execSessionOptOutMap = {};
 
@@ -8875,6 +8914,10 @@
     setVpnRoutingMode: setVpnRoutingMode,
     bulkToggleVpnPeers: bulkToggleVpnPeers,
     testResidentialProxy: testResidentialProxy,
+    fetchLiveAirtableFiCodebook: fetchLiveAirtableFiCodebook,
+    fetchLiveAirtableBases: fetchLiveAirtableBases,
+    fetchLiveAirtableTables: fetchLiveAirtableTables,
+    fetchLiveAirtableRecords: fetchLiveAirtableRecords,
     reportSentinelAlert: reportSentinelAlert,
     logFailedTimeclockAction: logFailedTimeclockAction,
     isTimeclockOnlyPushForTest: isTimeclockOnlyPush

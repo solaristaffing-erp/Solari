@@ -58,6 +58,20 @@
     fiDraftPermitStatus: 'On Hand (Ready)',
     fiDraftDisposition: 'Final Scheduled',
     fiLastSavedBanner: null,
+    fiAtLiveLoading: false,
+    fiAtLiveLoaded: false,
+    fiAtLiveError: '',
+    fiAtLiveSyncedAt: 0,
+    fiAtLiveData: null,
+    fiAtStateFilter: 'all',
+    fiAtExplorerBases: [],
+    fiAtExplorerBaseId: 'app2IR5bEsg3r9FHh',
+    fiAtExplorerTables: [],
+    fiAtExplorerTableId: '',
+    fiAtExplorerRecords: [],
+    fiAtExplorerSearch: '',
+    fiAtExplorerLoading: false,
+    fiAtExplorerError: '',
     geoStatus: {
       loading: false,
       checked: false,
@@ -226,6 +240,9 @@
       if (!wsUi.geoStatus.checked && !wsUi.geoStatus.loading) {
         fetchGeoStatus(false);
       }
+      if (!wsUi.fiAtLiveLoaded && !wsUi.fiAtLiveLoading && Solari.Store && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled()) {
+        fetchLiveFiAirtable(false);
+      }
     } else if (isUsBrowserWf) {
       if (Solari.Store && Solari.Store.isUsPortalBrowserActive && Solari.Store.isUsPortalBrowserActive()) {
         wsUi.rightMode = 'us-browser';
@@ -240,6 +257,35 @@
     }
     resetAht(true);
     return wsUi.selectedWfId;
+  }
+
+  function fetchLiveFiAirtable(forceRefresh) {
+    if (wsUi.fiAtLiveLoading) return Promise.resolve(wsUi.fiAtLiveData);
+    if (!Solari.Store || !Solari.Store.fetchLiveAirtableFiCodebook) return Promise.resolve(null);
+    wsUi.fiAtLiveLoading = true;
+    wsUi.fiAtLiveError = '';
+    return Solari.Store.fetchLiveAirtableFiCodebook(Boolean(forceRefresh)).then(function (res) {
+      wsUi.fiAtLiveLoading = false;
+      if (res && res.ok) {
+        wsUi.fiAtLiveData = res;
+        wsUi.fiAtLiveLoaded = true;
+        wsUi.fiAtLiveSyncedAt = res.syncedAt || Date.now();
+        wsUi.fiAtLiveError = '';
+      } else {
+        wsUi.fiAtLiveError = (res && res.error) || 'Failed to load live Airtable codebook.';
+      }
+      if (wsUi.mode === 'active' && wsUi.selectedWfId === 'ipermit-final-inspection' && Solari.UI && Solari.UI.renderAll) {
+        Solari.UI.renderAll();
+      }
+      return res;
+    }).catch(function (err) {
+      wsUi.fiAtLiveLoading = false;
+      wsUi.fiAtLiveError = (err && err.message) || 'Failed to load live Airtable codebook.';
+      if (wsUi.mode === 'active' && wsUi.selectedWfId === 'ipermit-final-inspection' && Solari.UI && Solari.UI.renderAll) {
+        Solari.UI.renderAll();
+      }
+      return null;
+    });
   }
 
   function fetchGeoStatus(force) {
@@ -717,23 +763,75 @@
     var baseCities = (Solari.Fi02Data && Array.isArray(Solari.Fi02Data.CITY_GUIDES)) ? Solari.Fi02Data.CITY_GUIDES : [];
     var baseContractors = (Solari.Fi02Data && Array.isArray(Solari.Fi02Data.CONTRACTOR_GUIDES)) ? Solari.Fi02Data.CONTRACTOR_GUIDES : [];
     var cfg = (Solari.Store && Solari.Store.getFiAirtableConfig) ? Solari.Store.getFiAirtableConfig() : { embedUrl: '', customCities: [], customContractors: [] };
+    var live = wsUi.fiAtLiveData || null;
+    var seenCities = {};
+    var mergedCities = [];
+    function pushCity(item, isLiveRec) {
+      if (!item || !item.city) return;
+      var k = String(item.city).trim().toLowerCase();
+      if (!k || seenCities[k]) return;
+      seenCities[k] = true;
+      mergedCities.push(isLiveRec ? Object.assign({ isLive: true }, item) : item);
+    }
+    if (live && Array.isArray(live.cities)) {
+      live.cities.forEach(function (c) { pushCity(c, true); });
+    }
+    (cfg.customCities || []).forEach(function (c) { pushCity(c, false); });
+    baseCities.forEach(function (c) { pushCity(c, false); });
+
+    var seenContractors = {};
+    var mergedContractors = [];
+    function pushContractor(item, isLiveRec) {
+      if (!item || !item.contractor) return;
+      var k = String(item.contractor).trim().toLowerCase();
+      if (!k || seenContractors[k]) return;
+      seenContractors[k] = true;
+      mergedContractors.push(isLiveRec ? Object.assign({ isLive: true }, item) : item);
+    }
+    if (live && Array.isArray(live.contractors)) {
+      live.contractors.forEach(function (ct) { pushContractor(ct, true); });
+    }
+    (cfg.customContractors || []).forEach(function (ct) { pushContractor(ct, false); });
+    baseContractors.forEach(function (ct) { pushContractor(ct, false); });
+
     return {
       embedUrl: cfg.embedUrl || '',
-      cities: (cfg.customCities || []).concat(baseCities),
-      contractors: (cfg.customContractors || []).concat(baseContractors)
+      isLive: Boolean(live),
+      syncedAt: wsUi.fiAtLiveSyncedAt || (live && live.syncedAt) || 0,
+      cities: mergedCities,
+      contractors: mergedContractors,
+      portalLogins: (live && Array.isArray(live.portalLogins)) ? live.portalLogins : [],
+      inspectors: (live && Array.isArray(live.inspectors)) ? live.inspectors : [],
+      procedures: (live && Array.isArray(live.procedures)) ? live.procedures : [],
+      maPortalEntries: (live && Array.isArray(live.maPortalEntries)) ? live.maPortalEntries : []
     };
   }
 
   function findMatchedCityFromAddress(addr, cities) {
     var q = String(addr || '').trim().toLowerCase();
     if (!q || !Array.isArray(cities)) return null;
+    var stateHintMatch = q.match(/(?:^|[\s,])(ca|california|ma|massachusetts|tx|texas|fl|florida|nv|nevada|az|arizona|md|maryland|va|virginia|wa|washington|co|colorado|il|illinois|ct|connecticut|ok|oklahoma)\b/i);
+    var stateHint = stateHintMatch ? String(stateHintMatch[1] || '').toUpperCase().slice(0, 2) : '';
+    if (stateHint === 'CA' && q.indexOf('california') !== -1) stateHint = 'CA';
+    var best = null;
+    var bestScore = -1;
     for (var i = 0; i < cities.length; i++) {
       var c = cities[i];
       if (!c || !c.city) continue;
       var baseName = String(c.city).split(',')[0].replace(/\(.*?\)/g, '').trim().toLowerCase();
-      if (baseName && baseName.length >= 4 && q.indexOf(baseName) !== -1) return c;
+      if (!baseName || baseName.length < 4 || q.indexOf(baseName) === -1) continue;
+      var score = baseName.length;
+      var cState = String(c.state || '').trim().toUpperCase();
+      var cityStrUp = String(c.city || '').toUpperCase();
+      if (stateHint && (cState === stateHint || cityStrUp.indexOf(', ' + stateHint) !== -1)) {
+        score += 100;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = c;
+      }
     }
-    return null;
+    return best;
   }
 
   function buildFiComplianceSignals(todayPtKey) {
@@ -781,24 +879,43 @@
     var curTab = wsUi.fiCodebookTab || 'search';
     var q = String(wsUi.fiCodebookSearch || '').trim().toLowerCase();
     var flt = wsUi.fiCodebookFilter || 'all';
+    var stFlt = wsUi.fiAtStateFilter || 'all';
     var matchedFromAddr = findMatchedCityFromAddress(wsUi.fiDraftAddress, cb.cities);
+
+    var stateSet = {};
+    cb.cities.forEach(function (c) {
+      var st = String((c && c.state) || '').trim();
+      if (st) stateSet[st] = true;
+    });
+    var stateOpts = Object.keys(stateSet).sort().map(function (st) {
+      return '<option value="' + esc(st) + '"' + (stFlt === st ? ' selected' : '') + '>' + esc(st) + '</option>';
+    }).join('');
 
     var filteredCities = cb.cities.filter(function (c) {
       if (!c) return false;
       if (flt === 'contractors') return false;
       if (flt === 'ca' && c.outOfState) return false;
       if (flt === 'oos' && !c.outOfState) return false;
+      if (stFlt !== 'all' && String(c.state || '').trim() !== stFlt) return false;
       if (q) {
-        var hay = [c.city, c.channel, c.notes, c.ladderRule, c.timeframeInstructions, c.phone].join(' ').toLowerCase();
+        var hay = [
+          c.city, c.state, c.county, c.channel, c.scheduleBy, c.mustDo, c.cityStep,
+          c.contractorStep, c.requiredDocs, c.notes, c.ladderRule, c.timeframeInstructions,
+          c.timeframe, c.phone, c.contact, c.howToSchedule, c.cutoff, c.hours
+        ].join(' ').toLowerCase();
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
     });
+
     var filteredContractors = cb.contractors.filter(function (ct) {
       if (!ct) return false;
       if (flt === 'ca' || flt === 'oos') return false;
       if (q) {
-        var hay = [ct.contractor, ct.rule].join(' ').toLowerCase();
+        var hay = [
+          ct.contractor, ct.rule, ct.hotTip, ct.provideLadder, ct.notes,
+          ct.followUpNotes, ct.state, ct.contactBy, ct.whoCanSchedule, ct.owner, ct.backup
+        ].join(' ').toLowerCase();
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
@@ -806,76 +923,197 @@
 
     function cityCardHtml(c, isHighlight) {
       var chBadge = c.vpnRequired ? 'status-late' : (c.channel === 'portal' ? 'status-in' : 'status-break');
-      return '<div class="fi-cb-card' + (isHighlight ? ' is-matched' : '') + '">' +
+      var schedLabel = c.scheduleBy || c.channel || 'portal';
+      var windowTxt = c.timeframeInstructions || c.timeframe || '';
+      var portalHref = c.portalUrl || '';
+      var mustDoTxt = c.mustDo || '';
+      var cardHtml = '<div class="fi-cb-card' + (isHighlight ? ' is-matched' : '') + '">' +
         '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
           '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
             (isHighlight ? '<span class="status-pill status-in" style="font-size:10px;">AUTO-MATCH</span>' : '') +
             '<strong>' + esc(c.city) + '</strong>' +
-            '<span class="status-pill ' + chBadge + '" style="font-size:10px;">' + esc(c.channel || 'portal') + '</span>' +
+            (c.county ? '<span class="muted" style="font-size:11px;">(' + esc(c.county) + ')</span>' : '') +
+            '<span class="status-pill ' + chBadge + '" style="font-size:10px;">' + esc(schedLabel) + '</span>' +
             (c.vpnRequired ? '<span class="status-pill status-late" style="font-size:10px;">🔒 US VPN Required</span>' : '') +
+            (c.isLive ? '<span class="fi-readonly-badge">Airtable RO</span>' : '') +
             (c.advanceLimitDays ? '<span class="status-pill status-out tabular" style="font-size:10px;">Notice: ' + c.advanceLimitDays + 'd</span>' : '') +
           '</div>' +
           '<div style="display:flex; gap:5px; flex-wrap:wrap;">' +
-            (c.portalUrl ? '<a href="' + esc(c.portalUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">↗ Portal</a>' : '') +
-            '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-cb-apply" data-city="' + esc(c.city) + '" data-vpn="' + (c.vpnRequired ? '1' : '0') + '" data-portal="' + esc(c.portalUrl || '') + '">Apply Rules</button>' +
+            (portalHref ? '<a href="' + esc(portalHref) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">↗ Portal</a>' : '') +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-cb-apply" data-city="' + esc(c.city) + '" data-vpn="' + (c.vpnRequired ? '1' : '0') + '" data-portal="' + esc(portalHref) + '">Apply Rules</button>' +
           '</div>' +
         '</div>' +
+        (mustDoTxt ? '<div class="fi-cb-mustdo"><strong>MUST DO:</strong> ' + esc(mustDoTxt) + '</div>' : '') +
+        (c.cityStep ? '<div class="fi-cb-substep"><strong>City Step:</strong> ' + esc(c.cityStep) + '</div>' : '') +
+        (c.contractorStep ? '<div class="fi-cb-substep"><strong>Contractor Step:</strong> ' + esc(c.contractorStep) + '</div>' : '') +
         '<div class="fi-cb-meta">' +
           (c.phone ? '<span><strong>Phone:</strong> <code>' + esc(c.phone) + '</code>' + (c.ivrCode ? (' (IVR: ' + esc(c.ivrCode) + ')') : '') + '</span>' : '') +
-          (c.timeframeInstructions ? '<span><strong>Window:</strong> ' + esc(c.timeframeInstructions) + '</span>' : '') +
+          (c.contact && c.contact !== c.phone ? '<span><strong>Contact/Link:</strong> ' + esc(c.contact) + '</span>' : '') +
+          (c.cutoff ? '<span><strong>Cut Off:</strong> ' + esc(c.cutoff) + '</span>' : '') +
+          (c.hours ? '<span><strong>Hours:</strong> ' + esc(c.hours) + '</span>' : '') +
+          (c.contractorOnsite ? '<span><strong>Contractor Onsite:</strong> ' + esc(c.contractorOnsite) + '</span>' : '') +
+          (c.ogRequired ? '<span><strong>OG Permit / Plans:</strong> ' + esc(c.ogRequired) + '</span>' : '') +
+          (c.requiredDocs ? '<span><strong>Docs:</strong> ' + esc(c.requiredDocs) + '</span>' : '') +
+          (windowTxt ? '<span><strong>Timeframe:</strong> ' + esc(windowTxt) + '</span>' : '') +
           (c.ladderRule ? '<span><strong>Ladder:</strong> ' + esc(c.ladderRule) + '</span>' : '') +
         '</div>' +
-        (c.notes ? '<div style="font-size:11.5px; color:var(--text-secondary); margin-top:4px; line-height:1.4;">' + esc(c.notes) + '</div>' : '') +
+        (c.howToSchedule ? '<div style="font-size:11.5px; color:var(--text-secondary); margin-top:4px; line-height:1.4;"><strong>How to Schedule:</strong> ' + esc(c.howToSchedule) + '</div>' : '') +
+        (c.notes ? '<div style="font-size:11.5px; color:var(--text-secondary); margin-top:4px; line-height:1.4;"><strong>Notes:</strong> ' + esc(c.notes) + '</div>' : '') +
+        ((c.loginRef || c.loginCreds) ? '<div style="font-size:11px; color:var(--text-muted); margin-top:3px;"><strong>Login Note:</strong> ' + esc([c.loginRef, c.loginCreds].filter(Boolean).join(' · ')) + '</div>' : '') +
+      '</div>';
+
+      if (isHighlight) {
+        var baseMatch = String(c.city || '').split(',')[0].replace(/\(.*?\)/g, '').trim().toLowerCase();
+        var matchingLogins = (cb.portalLogins || []).concat(cb.maPortalEntries || []).filter(function (lg) {
+          return lg && baseMatch && String(lg.city || '').toLowerCase().indexOf(baseMatch) !== -1;
+        }).slice(0, 3);
+        var matchingInsp = (cb.inspectors || []).filter(function (ins) {
+          return ins && baseMatch && String(ins.city || '').toLowerCase().indexOf(baseMatch) !== -1;
+        }).slice(0, 2);
+        if (matchingLogins.length || matchingInsp.length) {
+          cardHtml += '<div class="fi-login-row" style="margin-top:-2px;">' +
+            matchingLogins.map(function (lg) {
+              return '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; font-size:11.5px;">' +
+                '<span>🔑 <strong>' + esc(lg.city) + '</strong>' + (lg.contractor ? ' (' + esc(lg.contractor) + ')' : '') + '</span>' +
+                '<div style="display:flex; gap:5px; flex-wrap:wrap;">' +
+                  (lg.link ? '<a href="' + esc(lg.link) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">↗ Portal</a>' : '') +
+                  (lg.username ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-at-copy" data-copy-label="Username" data-copy-val="' + esc(lg.username) + '">Copy User</button>' : '') +
+                  (lg.password ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-at-copy" data-copy-label="Password" data-copy-val="' + esc(lg.password) + '">Copy Pass</button>' : '') +
+                '</div>' +
+              '</div>';
+            }).join('') +
+            matchingInsp.map(function (ins) {
+              return '<div style="font-size:11.5px; color:var(--text-secondary);">👷 Inspector: <strong>' + esc(ins.name) + '</strong>' +
+                (ins.phone ? (' · <code>' + esc(ins.phone) + '</code>') : '') +
+                (ins.email ? (' · ' + esc(ins.email)) : '') +
+              '</div>';
+            }).join('') +
+          '</div>';
+        }
+      }
+      return cardHtml;
+    }
+
+    function contractorCardHtml(ct) {
+      var summary = ct.rule || [ct.hotTip, ct.notes].filter(Boolean).join(' · ');
+      return '<div class="fi-cb-card">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">' +
+          '<strong>' + esc(ct.contractor) + '</strong>' +
+          '<div style="display:flex; gap:4px; align-items:center;">' +
+            (ct.state ? '<span class="status-pill status-out" style="font-size:10px;">' + esc(ct.state) + '</span>' : '') +
+            '<span class="status-pill status-billable" style="font-size:10px;">Contractor</span>' +
+          '</div>' +
+        '</div>' +
+        (ct.hotTip ? '<div class="fi-cb-mustdo"><strong>HOT TIP:</strong> ' + esc(ct.hotTip) + '</div>' : '') +
+        (ct.provideLadder || ct.laddersPerDay || ct.advanceNotice || ct.onsiteDays || ct.whoCanSchedule
+          ? '<div class="fi-cb-meta">' +
+              (ct.provideLadder ? '<span><strong>Ladder:</strong> ' + esc(ct.provideLadder) + (ct.laddersPerDay ? (' (' + esc(ct.laddersPerDay) + '/day)') : '') + '</span>' : '') +
+              (ct.advanceNotice ? '<span><strong>Notice:</strong> ' + esc(ct.advanceNotice) + '</span>' : '') +
+              (ct.onsiteDays ? '<span><strong>Onsite Days:</strong> ' + esc(ct.onsiteDays) + '</span>' : '') +
+              (ct.contactBy ? '<span><strong>Contact By:</strong> ' + esc(ct.contactBy) + '</span>' : '') +
+              (ct.whoCanSchedule ? '<span><strong>Who Schedules:</strong> ' + esc(ct.whoCanSchedule) + '</span>' : '') +
+              (ct.owner ? '<span><strong>Owner:</strong> ' + esc(ct.owner) + (ct.backup ? (' / Backup: ' + esc(ct.backup)) : '') + '</span>' : '') +
+            '</div>'
+          : '') +
+        (summary ? '<div style="font-size:11.5px; color:var(--text-secondary); margin-top:3px;">' + esc(summary) + '</div>' : '') +
       '</div>';
     }
 
+    var syncStatusHtml = '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding:6px 10px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:11.5px;">' +
+      '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
+        (cb.isLive
+          ? '<span class="status-pill status-in" style="font-size:10px;">🟢 Live Airtable · Read-Only</span>' +
+            '<span class="muted tabular">' + cb.cities.length + ' cities · ' + cb.contractors.length + ' contractors · ' + cb.portalLogins.length + ' logins</span>'
+          : (wsUi.fiAtLiveLoading
+              ? '<span class="status-pill status-break" style="font-size:10px;">Syncing Live Airtable...</span>'
+              : '<span class="status-pill status-out" style="font-size:10px;">Offline / Seeded Codebook (' + cb.cities.length + ' cities)</span>')) +
+        (wsUi.fiAtLiveError ? '<span class="danger-text" style="font-size:11px;">' + esc(wsUi.fiAtLiveError) + '</span>' : '') +
+      '</div>' +
+      '<div style="display:flex; gap:5px; align-items:center;">' +
+        '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-at-sync"' + (wsUi.fiAtLiveLoading ? ' disabled' : '') + '>↻ Sync Live</button>' +
+      '</div>' +
+    '</div>';
+
+    var visibleCities = filteredCities.filter(function (c) { return !matchedFromAddr || matchedFromAddr.city !== c.city; }).slice(0, 40);
+    var visibleContractors = filteredContractors.slice(0, 30);
+
     var searchTabHtml = '' +
-      '<div style="display:flex; flex-direction:column; gap:10px; padding:12px; overflow-y:auto; flex:1 1 auto;">' +
+      '<div style="display:flex; flex-direction:column; gap:9px; padding:12px; overflow-y:auto; flex:1 1 auto;">' +
+        syncStatusHtml +
         '<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">' +
-          '<input id="ws-fi-cb-search" class="input" type="search" style="flex:1 1 200px; padding:6px 10px; font-size:12.5px;" placeholder="Search city, state, portal, contractor, IVR code, ladder rule..." value="' + esc(wsUi.fiCodebookSearch || '') + '" autocomplete="off" />' +
-          (canAdmin ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-cb-add-modal">+ Add Rule</button>' : '') +
+          '<input id="ws-fi-cb-search" class="input" type="search" style="flex:1 1 180px; padding:6px 10px; font-size:12.5px;" placeholder="Search city, MUST DO, contractor, phone, notes..." value="' + esc(wsUi.fiCodebookSearch || '') + '" autocomplete="off" />' +
+          (stateOpts ? '<select id="ws-fi-at-state-filter" class="select" style="width:auto; padding:5px 8px; font-size:11.5px;" aria-label="State filter"><option value="all">All States</option>' + stateOpts + '</select>' : '') +
+          (canAdmin ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-cb-add-modal">+ Local Note</button>' : '') +
           (canAdmin ? '<label class="btn btn-secondary btn-xs" style="cursor:pointer; margin:0;">📥 CSV<input id="ws-fi-cb-csv-file" type="file" accept=".csv" hidden /></label>' : '') +
-          '<a href="https://airtable.com" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs">↗ Airtable</a>' +
+          '<a href="https://airtable.com/app2IR5bEsg3r9FHh" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs">↗ Airtable</a>' +
         '</div>' +
         '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
-          ['all:All (' + (cb.cities.length + cb.contractors.length) + ')', 'ca:CA Cities', 'oos:Out-of-State (VPN)', 'contractors:Contractors / Accounts'].map(function (pair) {
+          ['all:All (' + (cb.cities.length + cb.contractors.length) + ')', 'ca:CA Cities', 'oos:Out-of-State (VPN)', 'contractors:Contractors (' + cb.contractors.length + ')'].map(function (pair) {
             var pts = pair.split(':');
             return '<button type="button" class="am-tab' + (flt === pts[0] ? ' active' : '') + '" style="font-size:11px; padding:4px 9px;" data-action="ws-fi-cb-filter" data-filter="' + pts[0] + '">' + esc(pts[1]) + '</button>';
           }).join('') +
         '</div>' +
         (matchedFromAddr ? cityCardHtml(matchedFromAddr, true) : '') +
-        (filteredCities.length
-          ? '<div style="display:flex; flex-direction:column; gap:8px;">' + filteredCities.map(function (c) { return (matchedFromAddr && matchedFromAddr.city === c.city) ? '' : cityCardHtml(c, false); }).join('') + '</div>'
+        (visibleCities.length
+          ? '<div style="display:flex; flex-direction:column; gap:8px;">' + visibleCities.map(function (c) { return cityCardHtml(c, false); }).join('') + '</div>'
           : '') +
-        (filteredContractors.length
-          ? '<div style="margin-top:4px;"><div style="font-size:11px; font-weight:800; color:var(--text-muted); margin-bottom:6px; text-transform:uppercase;">Contractor Cheat Sheets (' + filteredContractors.length + ')</div>' +
-              '<div style="display:flex; flex-direction:column; gap:6px;">' +
-                filteredContractors.map(function (ct) {
-                  return '<div class="fi-cb-card">' +
-                    '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px;"><strong>' + esc(ct.contractor) + '</strong><span class="status-pill status-billable" style="font-size:10px;">Contractor</span></div>' +
-                    '<div style="font-size:11.5px; color:var(--text-secondary); margin-top:3px;">' + esc(ct.rule) + '</div>' +
-                  '</div>';
-                }).join('') +
-              '</div></div>'
+        (filteredCities.length > 40 ? '<div class="muted" style="font-size:11px; text-align:center;">Showing top 40 of ' + filteredCities.length + ' matching cities — refine search or pick a State to narrow.</div>' : '') +
+        (visibleContractors.length
+          ? '<div style="margin-top:4px;"><div style="font-size:11px; font-weight:800; color:var(--text-muted); margin-bottom:6px; text-transform:uppercase;">Contractor Notes &amp; Ladders (' + filteredContractors.length + ')</div>' +
+              '<div style="display:flex; flex-direction:column; gap:6px;">' + visibleContractors.map(contractorCardHtml).join('') + '</div></div>'
           : '') +
         ((!filteredCities.length && !filteredContractors.length) ? '<div class="empty-state">No city or contractor rules match "' + esc(wsUi.fiCodebookSearch) + '".</div>' : '') +
       '</div>';
 
-    var embedTabHtml = '' +
-      '<div style="display:flex; flex-direction:column; flex:1 1 auto; overflow:hidden;">' +
-        '<div style="padding:8px 12px; background:var(--surface-subtle); border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
-          '<span style="font-size:11.5px;"><strong>Read-Only Airtable Embed View</strong> (prevents accidental master edits per SOP Sec 4)</span>' +
-          '<a href="https://airtable.com" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">↗ Open Airtable Full Tab</a>' +
-        '</div>' +
-        (canAdmin
-          ? '<div style="padding:8px 12px; border-bottom:1px solid var(--border); display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
-              '<input id="ws-fi-at-embed-url" class="input" type="url" style="flex:1 1 240px; padding:5px 9px; font-size:12px;" placeholder="Paste Airtable shared view URL (https://airtable.com/app.../shr...)" value="' + esc(cb.embedUrl) + '" />' +
-              '<button type="button" class="btn btn-primary btn-xs" data-action="ws-fi-at-save-embed">Save Embed URL</button>' +
-            '</div>'
+    var combinedLogins = (cb.portalLogins || []).concat(cb.maPortalEntries || []).filter(function (lg) {
+      if (!lg) return false;
+      if (!q) return true;
+      return [lg.city, lg.contractor, lg.username, lg.notes, lg.source].join(' ').toLowerCase().indexOf(q) !== -1;
+    });
+    var filteredInspectors = (cb.inspectors || []).filter(function (ins) {
+      if (!ins) return false;
+      if (!q) return true;
+      return [ins.name, ins.city, ins.email, ins.phone, ins.notes].join(' ').toLowerCase().indexOf(q) !== -1;
+    });
+
+    var loginsTabHtml = '' +
+      '<div style="display:flex; flex-direction:column; gap:9px; padding:12px; overflow-y:auto; flex:1 1 auto;">' +
+        syncStatusHtml +
+        '<input id="ws-fi-cb-search" class="input" type="search" style="padding:6px 10px; font-size:12.5px;" placeholder="Filter portal logins, MA towns, or inspectors..." value="' + esc(wsUi.fiCodebookSearch || '') + '" autocomplete="off" />' +
+        '<div style="font-size:11px; font-weight:800; color:var(--text-muted); text-transform:uppercase;">Online Portal Logins &amp; MA Codebook (' + combinedLogins.length + ')</div>' +
+        (combinedLogins.length
+          ? combinedLogins.slice(0, 45).map(function (lg) {
+              return '<div class="fi-login-row">' +
+                '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                  '<div><strong>' + esc(lg.city || 'Portal') + '</strong>' + (lg.contractor ? ' · <span class="muted">' + esc(lg.contractor) + '</span>' : '') + (lg.source ? ' <span class="fi-readonly-badge">' + esc(lg.source) + '</span>' : '') + '</div>' +
+                  '<div style="display:flex; gap:5px; flex-wrap:wrap;">' +
+                    (lg.link ? '<a href="' + esc(lg.link) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">↗ Portal</a>' : '') +
+                    (lg.username ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-at-copy" data-copy-label="Username" data-copy-val="' + esc(lg.username) + '">Copy User</button>' : '') +
+                    (lg.password ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-at-copy" data-copy-label="Password" data-copy-val="' + esc(lg.password) + '">Copy Pass</button>' : '') +
+                  '</div>' +
+                '</div>' +
+                '<div style="font-size:11px; color:var(--text-secondary); margin-top:3px;">' +
+                  (lg.username ? ('User: <code>' + esc(lg.username) + '</code>') : '') +
+                  (lg.password ? (' · Pass: <code>••••••••</code>') : '') +
+                  (lg.phone ? (' · Phone: <code>' + esc(lg.phone) + '</code>') : '') +
+                  (lg.notes ? (' · ' + esc(lg.notes)) : '') +
+                '</div>' +
+              '</div>';
+            }).join('')
+          : '<div class="empty-state">No live Airtable portal logins loaded yet. Click "↻ Sync Live" above (when signed into Cloud Sync) to load City/County Online Portal Logins &amp; MA portals.</div>') +
+        (filteredInspectors.length
+          ? '<div style="font-size:11px; font-weight:800; color:var(--text-muted); text-transform:uppercase; margin-top:6px;">Inspector Contacts (' + filteredInspectors.length + ')</div>' +
+            filteredInspectors.slice(0, 30).map(function (ins) {
+              return '<div class="fi-cb-card">' +
+                '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;"><strong>' + esc(ins.name) + '</strong><span class="muted" style="font-size:11px;">' + esc(ins.city || '') + '</span></div>' +
+                '<div class="fi-cb-meta">' +
+                  (ins.phone ? '<span><strong>Phone:</strong> <code>' + esc(ins.phone) + '</code></span>' : '') +
+                  (ins.email ? '<span><strong>Email:</strong> ' + esc(ins.email) + '</span>' : '') +
+                '</div>' +
+                (ins.notes ? '<div style="font-size:11.5px; color:var(--text-secondary); margin-top:3px;">' + esc(ins.notes) + '</div>' : '') +
+              '</div>';
+            }).join('')
           : '') +
-        (cb.embedUrl
-          ? '<iframe class="mc-portal-iframe" src="' + esc(cb.embedUrl) + '" style="flex:1 1 auto;" title="Airtable Codebook Read-Only View"></iframe>'
-          : '<div class="mc-docked-wrap"><div class="mc-docked-center" style="max-width:460px;"><div class="mc-docked-icon">📊</div><div style="font-size:15px; font-weight:800;">Connect Live Read-Only Airtable View</div><div style="font-size:12px; color:var(--text-muted); line-height:1.5;">Share your Airtable City/Contractor Codebook view (Read-Only Share Link) and paste it above to embed it right here, or use the instant <strong>Search &amp; Find</strong> tab for zero-latency lookups during live calls.</div></div></div>') +
       '</div>';
 
     var scriptList = (Solari.Fi02Data && Array.isArray(Solari.Fi02Data.FI_CALL_SCRIPT)) ? Solari.Fi02Data.FI_CALL_SCRIPT : [];
@@ -898,18 +1136,107 @@
           '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-copy-tpl" data-tpl="techEmail">🔧 Copy Tech On-Site Email</button>' +
           '<button type="button" class="btn btn-primary btn-xs" data-action="ws-fi-copy-ext-notes">📋 Copy 6-Item External Notes</button>' +
         '</div>' +
+        (cb.procedures && cb.procedures.length
+          ? '<div style="font-size:12px; font-weight:800; color:var(--text-muted); text-transform:uppercase; margin-top:6px;">Procedures / Training Notes (Live Airtable · Read-Only)</div>' +
+            cb.procedures.slice(0, 20).map(function (pr) {
+              return '<div class="fi-cb-card">' +
+                '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px;"><strong>' + esc(pr.name) + '</strong>' + (pr.category ? '<span class="status-pill status-out" style="font-size:10px;">' + esc(pr.category) + '</span>' : '') + '</div>' +
+                (pr.notes ? '<div style="font-size:11.5px; color:var(--text-secondary); margin-top:3px; white-space:pre-line;">' + esc(pr.notes) + '</div>' : '') +
+              '</div>';
+            }).join('')
+          : '') +
         (tpls.hoConfirmNoLadder ? '<div style="font-size:11px; color:var(--text-muted); padding:8px 10px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border);"><strong>Mandatory Non-Guarantee Disclaimer:</strong> "Requested dates and inspection time frames are not guaranteed and remain subject to city inspector availability."</div>' : '') +
       '</div>';
+
+    var expBases = Array.isArray(wsUi.fiAtExplorerBases) ? wsUi.fiAtExplorerBases : [];
+    var expTables = Array.isArray(wsUi.fiAtExplorerTables) ? wsUi.fiAtExplorerTables : [];
+    var expRecs = Array.isArray(wsUi.fiAtExplorerRecords) ? wsUi.fiAtExplorerRecords : [];
+    var expSearch = String(wsUi.fiAtExplorerSearch || '').trim().toLowerCase();
+    var filteredExpRecs = expSearch
+      ? expRecs.filter(function (rec) { return JSON.stringify((rec && rec.fields) || rec || {}).toLowerCase().indexOf(expSearch) !== -1; })
+      : expRecs;
+
+    var baseOptsHtml = (expBases.length ? expBases : [
+      { id: 'app2IR5bEsg3r9FHh', name: 'Final Inspections Code Book (Copy)' },
+      { id: 'appaAklEaONxeTwJn', name: 'MASSACHUSETTS Code Book' },
+      { id: 'appLktFVCrxGaM7oa', name: 'CALIFORNIA MASTER CODE BOOK' },
+      { id: 'appUjyqBny7zCFd5U', name: 'CONTRACTORS GUIDE (August 21, 2025)' }
+    ]).map(function (b) {
+      return '<option value="' + esc(b.id) + '"' + (wsUi.fiAtExplorerBaseId === b.id ? ' selected' : '') + '>' + esc(b.name) + '</option>';
+    }).join('');
+    var tableOptsHtml = expTables.length
+      ? expTables.map(function (tb) {
+          return '<option value="' + esc(tb.id) + '"' + (wsUi.fiAtExplorerTableId === tb.id ? ' selected' : '') + '>' + esc(tb.name) + '</option>';
+        }).join('')
+      : '<option value="">Select Base or click Load Bases...</option>';
+
+    var explorerTabHtml = '' +
+      '<div style="display:flex; flex-direction:column; gap:9px; padding:12px; overflow-y:auto; flex:1 1 auto;">' +
+        '<div style="padding:7px 10px; border-radius:8px; background:#eff6ff; border:1px solid #bfdbfe; font-size:11.5px; color:#1e3a8a; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">' +
+          '<span>🔒 <strong>Read-Only Airtable Explorer</strong> — Browse any base &amp; table without write permissions.</span>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-at-explorer-load-bases">↻ Load All Bases</button>' +
+        '</div>' +
+        '<div class="grid-2" style="gap:6px;">' +
+          '<select id="ws-fi-at-base-sel" class="select" style="font-size:12px; padding:5px 8px;" aria-label="Airtable Base">' + baseOptsHtml + '</select>' +
+          '<select id="ws-fi-at-table-sel" class="select" style="font-size:12px; padding:5px 8px;" aria-label="Airtable Table">' + tableOptsHtml + '</select>' +
+        '</div>' +
+        '<div style="display:flex; gap:6px; align-items:center;">' +
+          '<input id="ws-fi-at-explorer-search" class="input" type="search" style="flex:1; padding:6px 10px; font-size:12px;" placeholder="Filter / search any field in selected table..." value="' + esc(wsUi.fiAtExplorerSearch || '') + '" />' +
+          '<button type="button" class="btn btn-primary btn-xs" data-action="ws-fi-at-explorer-search-btn">Search Server</button>' +
+        '</div>' +
+        (wsUi.fiAtExplorerError ? '<div class="danger-text" style="font-size:11.5px;">' + esc(wsUi.fiAtExplorerError) + '</div>' : '') +
+        (wsUi.fiAtExplorerLoading
+          ? '<div class="empty-state">Loading read-only Airtable records...</div>'
+          : (filteredExpRecs.length
+              ? filteredExpRecs.slice(0, 40).map(function (rec) {
+                  var flds = (rec && rec.fields) || {};
+                  var keys = Object.keys(flds).filter(function (k) {
+                    var v = flds[k];
+                    return v !== null && v !== undefined && String(v).trim() !== '';
+                  });
+                  var titleKey = keys[0] || '';
+                  var titleVal = titleKey ? String(flds[titleKey]) : (rec.id || 'Record');
+                  return '<div class="fi-cb-card">' +
+                    '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px;"><strong>' + esc(titleVal) + '</strong><span class="fi-readonly-badge">Read-Only</span></div>' +
+                    '<div class="fi-cb-meta" style="margin-top:4px;">' +
+                      keys.slice(1, 14).map(function (k) {
+                        var rawVal = Array.isArray(flds[k]) ? flds[k].map(function (x) { return (x && x.name) ? x.name : String(x); }).join(', ') : String(flds[k]);
+                        return '<span><strong>' + esc(k) + ':</strong> ' + esc(rawVal.slice(0, 220)) + '</span>';
+                      }).join('') +
+                    '</div>' +
+                  '</div>';
+                }).join('')
+              : '<div class="empty-state">Pick any Base &amp; Table above (or click "↻ Load All Bases") to inspect live Airtable records read-only.</div>')) +
+        '<details style="margin-top:6px; border:1px solid var(--border); border-radius:8px; padding:8px 10px; background:var(--surface-subtle);">' +
+          '<summary style="cursor:pointer; font-size:11.5px; font-weight:700;">Optional: Legacy Read-Only Airtable View Embed</summary>' +
+          '<div style="margin-top:8px; display:flex; flex-direction:column; gap:6px;">' +
+            (canAdmin
+              ? '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+                  '<input id="ws-fi-at-embed-url" class="input" type="url" style="flex:1 1 220px; padding:5px 9px; font-size:12px;" placeholder="https://airtable.com/app.../shr..." value="' + esc(cb.embedUrl) + '" />' +
+                  '<button type="button" class="btn btn-primary btn-xs" data-action="ws-fi-at-save-embed">Save Embed URL</button>' +
+                '</div>'
+              : '') +
+            (cb.embedUrl ? '<iframe class="mc-portal-iframe" style="height:260px;" src="' + esc(cb.embedUrl) + '" title="Airtable Codebook Read-Only View"></iframe>' : '<span class="muted" style="font-size:11px;">No shared embed URL saved.</span>') +
+          '</div>' +
+        '</details>' +
+      '</div>';
+
+    var bodyHtml = curTab === 'logins'
+      ? loginsTabHtml
+      : (curTab === 'script'
+          ? scriptTabHtml
+          : ((curTab === 'explorer' || curTab === 'embed') ? explorerTabHtml : searchTabHtml));
 
     return '<div id="ws-fi-airtable-pane" style="display:flex; flex-direction:column; flex:1 1 auto; overflow:hidden;">' +
       '<div style="padding:8px 12px; border-bottom:1px solid var(--border); background:var(--surface-subtle); display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; flex-shrink:0;">' +
         '<div class="am-tabs" style="margin:0;">' +
           '<button type="button" class="am-tab' + (curTab === 'search' ? ' active' : '') + '" data-action="ws-fi-cb-tab" data-tab="search">🔍 Search &amp; Find</button>' +
-          '<button type="button" class="am-tab' + (curTab === 'script' ? ' active' : '') + '" data-action="ws-fi-cb-tab" data-tab="script">📞 Call Script &amp; Templates</button>' +
-          '<button type="button" class="am-tab' + (curTab === 'embed' ? ' active' : '') + '" data-action="ws-fi-cb-tab" data-tab="embed">📊 Live Airtable</button>' +
+          '<button type="button" class="am-tab' + (curTab === 'logins' ? ' active' : '') + '" data-action="ws-fi-cb-tab" data-tab="logins">🔑 Logins &amp; Contacts</button>' +
+          '<button type="button" class="am-tab' + (curTab === 'script' ? ' active' : '') + '" data-action="ws-fi-cb-tab" data-tab="script">📞 Script &amp; SOP</button>' +
+          '<button type="button" class="am-tab' + (curTab === 'explorer' || curTab === 'embed' ? ' active' : '') + '" data-action="ws-fi-cb-tab" data-tab="explorer">📚 All Bases</button>' +
         '</div>' +
       '</div>' +
-      (curTab === 'embed' ? embedTabHtml : (curTab === 'script' ? scriptTabHtml : searchTabHtml)) +
+      bodyHtml +
     '</div>';
   }
 
@@ -1746,6 +2073,32 @@
     getCombinedFiCodebook: getCombinedFiCodebook,
     findMatchedCityFromAddress: findMatchedCityFromAddress,
     buildFiComplianceSignals: buildFiComplianceSignals,
+    fetchLiveFiAirtable: fetchLiveFiAirtable,
+    setLiveAirtableData: function (data) {
+      wsUi.fiAtLiveData = data || null;
+      wsUi.fiAtLiveLoaded = Boolean(data);
+      wsUi.fiAtLiveSyncedAt = (data && data.syncedAt) || (data ? Date.now() : 0);
+      wsUi.fiAtLiveError = '';
+    },
+    setFiAtStateFilter: function (st) { wsUi.fiAtStateFilter = st || 'all'; },
+    setFiAtExplorerState: function (patch) {
+      if (!patch || typeof patch !== 'object') return;
+      ['fiAtExplorerBases', 'fiAtExplorerBaseId', 'fiAtExplorerTables', 'fiAtExplorerTableId', 'fiAtExplorerRecords', 'fiAtExplorerSearch', 'fiAtExplorerLoading', 'fiAtExplorerError'].forEach(function (k) {
+        if (patch[k] !== undefined) wsUi[k] = patch[k];
+      });
+    },
+    getFiAtExplorerState: function () {
+      return {
+        bases: wsUi.fiAtExplorerBases,
+        baseId: wsUi.fiAtExplorerBaseId,
+        tables: wsUi.fiAtExplorerTables,
+        tableId: wsUi.fiAtExplorerTableId,
+        records: wsUi.fiAtExplorerRecords,
+        search: wsUi.fiAtExplorerSearch,
+        loading: wsUi.fiAtExplorerLoading,
+        error: wsUi.fiAtExplorerError
+      };
+    },
     setFiEditingLogId: function (id) { wsUi.fiEditingLogId = id || ''; },
     getFiEditingLogId: function () { return wsUi.fiEditingLogId || ''; },
     setFiSelectedTags: function (tags) { wsUi.fiSelectedTags = Array.isArray(tags) ? tags.slice() : []; },

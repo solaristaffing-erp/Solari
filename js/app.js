@@ -5167,9 +5167,40 @@
       }
     } else if (action === 'ws-fi-cb-tab') {
       if (Solari.Views.Workspace && Solari.Views.Workspace.setFiCodebookTab) {
-        Solari.Views.Workspace.setFiCodebookTab(target.dataset.tab || 'search');
+        var nextAtTab = target.dataset.tab || 'search';
+        Solari.Views.Workspace.setFiCodebookTab(nextAtTab);
         Solari.UI.renderAll();
+        if (nextAtTab === 'explorer' && Solari.Store && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled()) {
+          var expNow = Solari.Views.Workspace.getFiAtExplorerState ? Solari.Views.Workspace.getFiAtExplorerState() : null;
+          if (expNow && (!expNow.bases || !expNow.bases.length) && !expNow.loading) {
+            loadFiAirtableExplorerBases(false);
+          }
+        }
       }
+    } else if (action === 'ws-fi-at-sync') {
+      if (Solari.Views.Workspace && Solari.Views.Workspace.fetchLiveFiAirtable) {
+        Solari.UI.renderAll();
+        Solari.Views.Workspace.fetchLiveFiAirtable(true).then(function (r) {
+          if (r && r.ok) {
+            Solari.UI.showToast('Synced ' + (r.cities ? r.cities.length : 0) + ' cities & ' + (r.contractors ? r.contractors.length : 0) + ' contractors from Airtable (Read-Only).');
+          } else {
+            Solari.UI.showToast((r && r.error) || 'Could not sync live Airtable.');
+          }
+        });
+      }
+    } else if (action === 'ws-fi-at-copy') {
+      var atCopyVal = target.dataset.copyVal || '';
+      var atCopyLbl = target.dataset.copyLabel || 'value';
+      copyTextWithFallback(atCopyVal, 'Airtable ' + atCopyLbl + ' (Read-Only)', 'Copied ' + atCopyLbl + ' to clipboard.');
+    } else if (action === 'ws-fi-at-explorer-load-bases') {
+      loadFiAirtableExplorerBases(true);
+    } else if (action === 'ws-fi-at-explorer-search-btn') {
+      var expStateBtn = (Solari.Views.Workspace && Solari.Views.Workspace.getFiAtExplorerState) ? Solari.Views.Workspace.getFiAtExplorerState() : {};
+      var expQBtn = ((document.getElementById('ws-fi-at-explorer-search') || {}).value) || expStateBtn.search || '';
+      if (Solari.Views.Workspace && Solari.Views.Workspace.setFiAtExplorerState) {
+        Solari.Views.Workspace.setFiAtExplorerState({ fiAtExplorerSearch: expQBtn });
+      }
+      loadFiAirtableExplorerRecords(expStateBtn.baseId, expStateBtn.tableId, expQBtn);
     } else if (action === 'ws-fi-cb-filter') {
       if (Solari.Views.Workspace && Solari.Views.Workspace.setFiCodebookFilter) {
         Solari.Views.Workspace.setFiCodebookFilter(target.dataset.filter || 'all');
@@ -6889,6 +6920,17 @@
       } else if (t.id === 'ws-fi-ledger-filter' && Solari.Views.Workspace && Solari.Views.Workspace.setFiLedgerFilter) {
         Solari.Views.Workspace.setFiLedgerFilter(t.value);
         Solari.UI.renderAll();
+      } else if (t.id === 'ws-fi-at-state-filter' && Solari.Views.Workspace && Solari.Views.Workspace.setFiAtStateFilter) {
+        Solari.Views.Workspace.setFiAtStateFilter(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'ws-fi-at-base-sel' && Solari.Views.Workspace && Solari.Views.Workspace.setFiAtExplorerState) {
+        Solari.Views.Workspace.setFiAtExplorerState({ fiAtExplorerBaseId: t.value, fiAtExplorerTables: [], fiAtExplorerTableId: '', fiAtExplorerRecords: [] });
+        Solari.UI.renderAll();
+        loadFiAirtableExplorerTables(t.value);
+      } else if (t.id === 'ws-fi-at-table-sel' && Solari.Views.Workspace && Solari.Views.Workspace.setFiAtExplorerState) {
+        var expStTbl = Solari.Views.Workspace.getFiAtExplorerState ? Solari.Views.Workspace.getFiAtExplorerState() : {};
+        Solari.Views.Workspace.setFiAtExplorerState({ fiAtExplorerTableId: t.value });
+        loadFiAirtableExplorerRecords(expStTbl.baseId, t.value, expStTbl.search || '');
       } else if (t.id === 'ws-fi-pref-date' || t.id === 'ws-fi-ladder' || t.id === 'ws-fi-permit-status' || t.id === 'ws-fi-disposition') {
         syncFiDraftStateFromDom();
         if (t.id === 'ws-fi-disposition') {
@@ -7288,6 +7330,11 @@
       } else if (t.id === 'ws-fi-cb-search' && Solari.Views.Workspace && Solari.Views.Workspace.setFiCodebookSearch) {
         preserveInputFocus('ws-fi-cb-search', function (v) {
           Solari.Views.Workspace.setFiCodebookSearch(v);
+          Solari.UI.renderAll();
+        });
+      } else if (t.id === 'ws-fi-at-explorer-search' && Solari.Views.Workspace && Solari.Views.Workspace.setFiAtExplorerState) {
+        preserveInputFocus('ws-fi-at-explorer-search', function (v) {
+          Solari.Views.Workspace.setFiAtExplorerState({ fiAtExplorerSearch: v });
           Solari.UI.renderAll();
         });
       } else if (t.id === 'ws-fi-ledger-search' && Solari.Views.Workspace && Solari.Views.Workspace.setFiLedgerSearch) {
@@ -7710,6 +7757,80 @@
     global.addEventListener('focus', function () { checkForNewErpRelease(false); });
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible') checkForNewErpRelease(false);
+    });
+  }
+
+  function loadFiAirtableExplorerBases(forceRefresh) {
+    if (!Solari.Views.Workspace || !Solari.Store || !Solari.Store.fetchLiveAirtableBases) return;
+    Solari.Views.Workspace.setFiAtExplorerState({ fiAtExplorerLoading: true, fiAtExplorerError: '' });
+    Solari.UI.renderAll();
+    Solari.Store.fetchLiveAirtableBases(forceRefresh).then(function (res) {
+      if (res && res.ok && Array.isArray(res.bases)) {
+        var cur = Solari.Views.Workspace.getFiAtExplorerState ? Solari.Views.Workspace.getFiAtExplorerState() : {};
+        var chosenBase = cur.baseId && res.bases.some(function (b) { return b.id === cur.baseId; })
+          ? cur.baseId
+          : ((res.bases[0] && res.bases[0].id) || 'app2IR5bEsg3r9FHh');
+        Solari.Views.Workspace.setFiAtExplorerState({
+          fiAtExplorerBases: res.bases,
+          fiAtExplorerBaseId: chosenBase,
+          fiAtExplorerLoading: false,
+          fiAtExplorerError: ''
+        });
+        Solari.UI.renderAll();
+        loadFiAirtableExplorerTables(chosenBase);
+      } else {
+        Solari.Views.Workspace.setFiAtExplorerState({
+          fiAtExplorerLoading: false,
+          fiAtExplorerError: (res && res.error) || 'Could not load Airtable bases.'
+        });
+        Solari.UI.renderAll();
+      }
+    });
+  }
+
+  function loadFiAirtableExplorerTables(baseId) {
+    if (!baseId || !Solari.Views.Workspace || !Solari.Store || !Solari.Store.fetchLiveAirtableTables) return;
+    Solari.Views.Workspace.setFiAtExplorerState({ fiAtExplorerLoading: true, fiAtExplorerError: '' });
+    Solari.UI.renderAll();
+    Solari.Store.fetchLiveAirtableTables(baseId).then(function (res) {
+      if (res && res.ok && Array.isArray(res.tables)) {
+        var firstTbl = (res.tables[0] && res.tables[0].id) || '';
+        Solari.Views.Workspace.setFiAtExplorerState({
+          fiAtExplorerTables: res.tables,
+          fiAtExplorerTableId: firstTbl,
+          fiAtExplorerLoading: false,
+          fiAtExplorerError: ''
+        });
+        Solari.UI.renderAll();
+        if (firstTbl) loadFiAirtableExplorerRecords(baseId, firstTbl, '');
+      } else {
+        Solari.Views.Workspace.setFiAtExplorerState({
+          fiAtExplorerLoading: false,
+          fiAtExplorerError: (res && res.error) || 'Could not load Airtable tables.'
+        });
+        Solari.UI.renderAll();
+      }
+    });
+  }
+
+  function loadFiAirtableExplorerRecords(baseId, tableId, query) {
+    if (!baseId || !tableId || !Solari.Views.Workspace || !Solari.Store || !Solari.Store.fetchLiveAirtableRecords) return;
+    Solari.Views.Workspace.setFiAtExplorerState({ fiAtExplorerLoading: true, fiAtExplorerError: '' });
+    Solari.UI.renderAll();
+    Solari.Store.fetchLiveAirtableRecords(baseId, tableId, query).then(function (res) {
+      if (res && res.ok && Array.isArray(res.records)) {
+        Solari.Views.Workspace.setFiAtExplorerState({
+          fiAtExplorerRecords: res.records,
+          fiAtExplorerLoading: false,
+          fiAtExplorerError: ''
+        });
+      } else {
+        Solari.Views.Workspace.setFiAtExplorerState({
+          fiAtExplorerLoading: false,
+          fiAtExplorerError: (res && res.error) || 'Could not load Airtable records.'
+        });
+      }
+      Solari.UI.renderAll();
     });
   }
 
