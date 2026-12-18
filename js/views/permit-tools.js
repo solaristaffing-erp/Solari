@@ -145,7 +145,7 @@
 
   function downloadBytesAsPdf(bytes, filename) {
     if (!bytes || !bytes.length) return false;
-    var safeName = String(filename || 'document.pdf').replace(/[^a-zA-Z0-9._-]+/g, '-');
+    var safeName = String(filename || 'document.pdf').replace(/[<>:"/\\|?*]+/g, '').trim() || 'document.pdf';
     if (!/\.pdf$/i.test(safeName)) safeName += '.pdf';
     var blob = new Blob([bytes], { type: 'application/pdf' });
     var url = URL.createObjectURL(blob);
@@ -302,9 +302,63 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 1B. Site Plan Generator Engine & Interactive Editor Modal
+  // ---------------------------------------------------------------------------
+  // 1B. Digital Site Plan Module — Google Earth, Pages-Style Vector Editor,
+  //     Gemini Automated Site Plan Drawing & Clear All
   // ---------------------------------------------------------------------------
   var DEFAULT_LOT_BOX = { x: 230, y: 295, w: 310, h: 580 };
+
+  function formatSitePlanScope(rawScope, jobType) {
+    var s = String(rawScope || '').trim().replace(/^scope\s*:\s*/i, '').trim();
+    if (!s) {
+      s = jobType === 'new'
+        ? 'Install new exterior heat pump equipment'
+        : 'Change out (2) heat pump package units on roof';
+    }
+    var jt = String(jobType || '').trim().toLowerCase();
+    var looksChangeout = jt === 'changeout' || (!jt && /change[\s-]*out|replace|replacement/i.test(s));
+    if (looksChangeout && !/like\s+for\s+like/i.test(s)) {
+      s = s.replace(/[.,;\s]+$/, '') + ', like for like.';
+    } else if (!/[.!?]$/.test(s)) {
+      s += '.';
+    }
+    return 'SCOPE: ' + s;
+  }
+
+  function extractStreetName(address) {
+    var s = String(address || '').trim();
+    if (!s) return 'STREET NAME';
+    var firstPart = s.split(',')[0].trim();
+    var withoutNum = firstPart.replace(/^\d+[a-zA-Z0-9-]*\s+/, '').trim();
+    return (withoutNum || firstPart).toUpperCase();
+  }
+
+  function getGoogleEarthUrl(address) {
+    var q = String(address || '').trim();
+    return q ? ('https://earth.google.com/web/search/' + encodeURIComponent(q)) : 'https://earth.google.com/web/';
+  }
+
+  function getGoogleStreetViewUrl(address, coords) {
+    if (coords && isFinite(Number(coords.lat)) && isFinite(Number(coords.lon)) && (Number(coords.lat) !== 0 || Number(coords.lon) !== 0)) {
+      return 'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=' + Number(coords.lat) + ',' + Number(coords.lon);
+    }
+    var q = String(address || '').trim();
+    return q
+      ? ('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q) + '&layer=c')
+      : 'https://www.google.com/maps';
+  }
+
+  function getExportPdfFilename(jobId) {
+    var clean = String(jobId || '').trim().replace(/^#+/, '').replace(/[<>:"/\\|?*]+/g, '').trim();
+    return (clean || 'Draft') + ' Site Plan.pdf';
+  }
+
+  function measureAerialDistanceFt(p1, p2, ftPerPx) {
+    if (!p1 || !p2) return 0;
+    var px = Math.hypot((Number(p2.x) || 0) - (Number(p1.x) || 0), (Number(p2.y) || 0) - (Number(p1.y) || 0));
+    var scale = Number(ftPerPx) > 0 ? Number(ftPerPx) : 0.35;
+    return Math.max(0, Math.round(px * scale));
+  }
 
   function makePresetPolygon(presetName, lot) {
     var b = lot || DEFAULT_LOT_BOX;
@@ -326,7 +380,6 @@
         { x: b.x + 52, y: b.y + b.h - 115 }
       ];
     }
-    // Default stepped SFR matching architectural reference
     return [
       { x: b.x + 198, y: b.y + 118 },
       { x: b.x + 262, y: b.y + 118 },
@@ -343,65 +396,378 @@
     ];
   }
 
-  function extractStreetName(address) {
-    var s = String(address || '').trim();
-    if (!s) return 'STREET NAME';
-    var firstPart = s.split(',')[0].trim();
-    var withoutNum = firstPart.replace(/^\d+[a-zA-Z0-9-]*\s+/, '').trim();
-    return (withoutNum || firstPart).toUpperCase();
+  function makeLotPolygon(lot) {
+    var b = lot || DEFAULT_LOT_BOX;
+    return [
+      { x: b.x, y: b.y },
+      { x: b.x + b.w, y: b.y },
+      { x: b.x + b.w, y: b.y + b.h },
+      { x: b.x, y: b.y + b.h }
+    ];
+  }
+
+  function synthesizeObjectsFromPlan(spec) {
+    var s = spec || {};
+    var lot = s.lotBox || clone(DEFAULT_LOT_BOX);
+    var lotPoly = Array.isArray(s.lotPoly) && s.lotPoly.length >= 3 ? clone(s.lotPoly) : makeLotPolygon(lot);
+    var bldgPoly = Array.isArray(s.buildingPoly) && s.buildingPoly.length >= 3 ? clone(s.buildingPoly) : makePresetPolygon('stepped', lot);
+    var sfrPos = s.sfrLabelPos || { x: lot.x + 132, y: lot.y + 192 };
+    var bldgLabel = String(s.buildingType || s.buildingLabel || 'SFR').toUpperCase();
+    var eqLabel = String(s.equipmentLabel || '(2) HEAT PUMP PACKAGE UNITS').toUpperCase();
+    var streetName = String(s.streetName || extractStreetName(s.address) || 'STREET NAME').toUpperCase();
+    var northDeg = isFinite(Number(s.northAngleDeg)) ? Number(s.northAngleDeg) : -30;
+    var units = Array.isArray(s.equipmentUnits) && s.equipmentUnits.length
+      ? s.equipmentUnits
+      : [
+          { x: lot.x + 198, y: lot.y + 302, w: 26, h: 26 },
+          { x: lot.x + 206, y: lot.y + 408, w: 26, h: 26 }
+        ];
+    var cp = s.calloutPos || { x: 615, y: 558 };
+    var lotW = Math.max(10, Number(s.lotWidthFt) || 65);
+    var lotD = Math.max(20, Number(s.lotDepthFt) || 130);
+    var measured = s.measuredSetbacks || {};
+
+    // Identify extreme equipment units for setback arrows
+    var rearU = units[0], frontU = units[0], leftU = units[0], rightU = units[0];
+    units.forEach(function (u) {
+      if (u.y < rearU.y) rearU = u;
+      if (u.y > frontU.y) frontU = u;
+      if (u.x < leftU.x) leftU = u;
+      if (u.x > rightU.x) rightU = u;
+    });
+    var rearFt = measured.rearFt ? String(measured.rearFt) : String(Math.max(1, Math.round(((rearU.y - lot.y) / lot.h) * lotD)));
+    var frontFt = measured.frontFt ? String(measured.frontFt) : String(Math.max(1, Math.round(((lot.y + lot.h - frontU.y) / lot.h) * lotD)));
+    var leftFt = measured.leftFt ? String(measured.leftFt) : String(Math.max(1, Math.round(((leftU.x - lot.x) / lot.w) * lotW)));
+    var rightFt = measured.rightFt ? String(measured.rightFt) : String(Math.max(1, Math.round(((lot.x + lot.w - rightU.x) / lot.w) * lotW)));
+
+    var fmtScope = formatSitePlanScope(s.scope, s.jobType);
+    var objs = [];
+
+    // 1. Editable Job Header Block
+    objs.push({
+      id: uid('hdr'),
+      kind: 'header',
+      role: 'header',
+      x: 96,
+      y: 88,
+      w: 660,
+      jobId: String(s.jobId || '').trim(),
+      homeowner: String(s.homeowner || '').trim(),
+      address: String(s.address || '').trim(),
+      scope: fmtScope,
+      jobType: s.jobType || 'changeout',
+      fontSize: 18,
+      color: '#000000',
+      opacity: 1
+    });
+
+    // 2. Property Line Polygon + Individual PL Labels
+    objs.push({
+      id: uid('pl'),
+      kind: 'polygon',
+      role: 'propertyLine',
+      points: lotPoly,
+      stroke: '#000000',
+      fill: 'transparent',
+      lineWidth: 2.6,
+      dash: false,
+      rotation: 0,
+      opacity: 1
+    });
+    objs.push({ id: uid('txt'), kind: 'text', role: 'plLabel', x: lot.x - 10, y: lot.y - 26, text: 'REAR PL', fontSize: 16, bold: false, color: '#000000', align: 'left', maxWidth: 160, rotation: 0, opacity: 1 });
+    objs.push({ id: uid('txt'), kind: 'text', role: 'plLabel', x: lot.x - 16, y: lot.y + lot.h + 12, text: 'FRONT PL', fontSize: 16, bold: false, color: '#000000', align: 'left', maxWidth: 160, rotation: 0, opacity: 1 });
+    objs.push({ id: uid('txt'), kind: 'text', role: 'plLabel', x: lot.x - 86, y: lot.y + lot.h - 46, text: 'SIDE PL', fontSize: 15, bold: false, color: '#000000', align: 'left', maxWidth: 120, rotation: 0, opacity: 1 });
+    objs.push({ id: uid('txt'), kind: 'text', role: 'plLabel', x: lot.x + lot.w + 14, y: lot.y + lot.h - 46, text: 'SIDE PL', fontSize: 15, bold: false, color: '#000000', align: 'left', maxWidth: 120, rotation: 0, opacity: 1 });
+
+    // 3. Building Footprint Polygon + Building Designation Label
+    objs.push({
+      id: uid('bldg'),
+      kind: 'polygon',
+      role: 'building',
+      points: bldgPoly,
+      stroke: '#000000',
+      fill: '#ffffff',
+      lineWidth: 2.2,
+      dash: false,
+      rotation: 0,
+      opacity: 1
+    });
+    objs.push({
+      id: uid('blbl'),
+      kind: 'text',
+      role: 'buildingLabel',
+      x: sfrPos.x - 24,
+      y: sfrPos.y - 9,
+      text: bldgLabel,
+      fontSize: 17,
+      bold: true,
+      color: '#000000',
+      align: 'center',
+      maxWidth: 160,
+      rotation: 0,
+      opacity: 1
+    });
+
+    // 4. Four Setback Measurement Arrows + Paired Distance Labels
+    var rearSz = Number(rearU.h || rearU.size) || 26;
+    var frontSz = Number(frontU.h || frontU.size) || 26;
+    var leftSz = Number(leftU.w || leftU.size) || 26;
+    var rightSz = Number(rightU.w || rightU.size) || 26;
+    objs.push({
+      id: uid('sb-rear'),
+      kind: 'line',
+      role: 'setback',
+      side: 'rear',
+      x1: rearU.x,
+      y1: rearU.y - rearSz / 2,
+      x2: rearU.x,
+      y2: lot.y + 2,
+      stroke: '#000000',
+      lineWidth: 1.5,
+      dash: false,
+      startArrow: false,
+      endArrow: true,
+      label: rearFt.replace(/\s*FT$/i, '') + ' FT',
+      labelOffsetX: 34,
+      labelOffsetY: -60,
+      opacity: 1
+    });
+    objs.push({
+      id: uid('sb-front'),
+      kind: 'line',
+      role: 'setback',
+      side: 'front',
+      x1: frontU.x,
+      y1: frontU.y + frontSz / 2,
+      x2: frontU.x,
+      y2: lot.y + lot.h - 2,
+      stroke: '#000000',
+      lineWidth: 1.5,
+      dash: false,
+      startArrow: false,
+      endArrow: true,
+      label: frontFt.replace(/\s*FT$/i, '') + ' FT',
+      labelOffsetX: 34,
+      labelOffsetY: 50,
+      opacity: 1
+    });
+    objs.push({
+      id: uid('sb-left'),
+      kind: 'line',
+      role: 'setback',
+      side: 'left',
+      x1: leftU.x - leftSz / 2,
+      y1: leftU.y,
+      x2: lot.x + 2,
+      y2: leftU.y,
+      stroke: '#000000',
+      lineWidth: 1.5,
+      dash: false,
+      startArrow: false,
+      endArrow: true,
+      label: leftFt.replace(/\s*FT$/i, '') + ' FT',
+      labelOffsetX: -36,
+      labelOffsetY: 18,
+      opacity: 1
+    });
+    objs.push({
+      id: uid('sb-right'),
+      kind: 'line',
+      role: 'setback',
+      side: 'right',
+      x1: rightU.x + rightSz / 2,
+      y1: rightU.y,
+      x2: lot.x + lot.w - 2,
+      y2: rightU.y,
+      stroke: '#000000',
+      lineWidth: 1.5,
+      dash: false,
+      startArrow: false,
+      endArrow: true,
+      label: rightFt.replace(/\s*FT$/i, '') + ' FT',
+      labelOffsetX: 16,
+      labelOffsetY: 18,
+      opacity: 1
+    });
+
+    // 5. Callout Leader Lines + Solid Equipment Units + Equipment Callout Label
+    units.forEach(function (u) {
+      objs.push({
+        id: uid('ldr'),
+        kind: 'line',
+        role: 'leader',
+        x1: u.x,
+        y1: u.y,
+        x2: cp.x - 8,
+        y2: cp.y + 14,
+        stroke: '#000000',
+        lineWidth: 2.0,
+        dash: false,
+        startArrow: false,
+        endArrow: false,
+        label: '',
+        opacity: 1
+      });
+    });
+    units.forEach(function (u) {
+      var uw = Number(u.w || u.size) || 26;
+      var uh = Number(u.h || u.size) || 26;
+      objs.push({
+        id: uid('eq'),
+        kind: 'rect',
+        role: 'equipment',
+        x: Math.round(u.x - uw / 2),
+        y: Math.round(u.y - uh / 2),
+        w: uw,
+        h: uh,
+        fill: '#000000',
+        stroke: '#000000',
+        lineWidth: 1.5,
+        rotation: 0,
+        opacity: 1
+      });
+    });
+    objs.push({
+      id: uid('eqtxt'),
+      kind: 'text',
+      role: 'callout',
+      x: cp.x,
+      y: cp.y,
+      text: eqLabel,
+      fontSize: 16,
+      bold: false,
+      color: '#000000',
+      align: 'left',
+      maxWidth: 195,
+      rotation: 0,
+      opacity: 1
+    });
+
+    // 6. Parallel Street Curb Lines + Street Name Label
+    var stTopY = lot.y + lot.h + 48;
+    objs.push({
+      id: uid('st1'),
+      kind: 'line',
+      role: 'street',
+      x1: lot.x,
+      y1: stTopY,
+      x2: lot.x + lot.w,
+      y2: stTopY,
+      stroke: '#000000',
+      lineWidth: 2.6,
+      dash: false,
+      startArrow: false,
+      endArrow: false,
+      label: '',
+      opacity: 1
+    });
+    objs.push({
+      id: uid('st2'),
+      kind: 'line',
+      role: 'street',
+      x1: lot.x,
+      y1: stTopY + 34,
+      x2: lot.x + lot.w,
+      y2: stTopY + 34,
+      stroke: '#000000',
+      lineWidth: 2.6,
+      dash: false,
+      startArrow: false,
+      endArrow: false,
+      label: '',
+      opacity: 1
+    });
+    objs.push({
+      id: uid('stlbl'),
+      kind: 'text',
+      role: 'streetLabel',
+      x: lot.x + lot.w / 2 - 80,
+      y: stTopY + 9,
+      text: streetName,
+      fontSize: 16,
+      bold: false,
+      color: '#000000',
+      align: 'center',
+      maxWidth: 160,
+      rotation: 0,
+      opacity: 1
+    });
+
+    // 7. Rotatable Feathered North Arrow
+    objs.push({
+      id: uid('north'),
+      kind: 'north',
+      role: 'north',
+      x: 682,
+      y: 922,
+      angleDeg: northDeg,
+      scale: 1,
+      color: '#000000',
+      opacity: 1
+    });
+
+    return objs;
   }
 
   function createDefaultSitePlanState() {
-    var lot = clone(DEFAULT_LOT_BOX);
-    return {
+    var base = {
       importedImageDataUrl: '',
       importedImageWidth: 0,
       importedImageHeight: 0,
-      importedSourceLabel: '',
-      autoTracedPoly: null,
+      importedSourceLabel: 'Architectural Template',
+      propertyMapDataUrl: '',
+      propertyMapLabel: '',
+      coords: null,
+      ftPerPx: 0.35,
+      refTab: 'aerial',
+      refDrawerOpen: true,
+      inspectorTab: 'job',
+      rulerActive: false,
+      rulerP1: null,
+      rulerP2: null,
+      rulerDistFt: 0,
       showUnderlay: false,
       underlayOpacity: 0.32,
       includeUnderlayInPdf: false,
-      underlayScale: 1,
-      underlayOffsetX: 0,
-      underlayOffsetY: 0,
       jobId: '',
       homeowner: '',
       address: '',
-      scope: 'CHANGEOUT (2) HEAT PUMP PACKAGE UNITS ON ROOF, LIKE FOR LIKE.',
+      scope: 'Change out (2) heat pump package units on roof, like for like.',
+      jobType: 'changeout',
+      buildingType: 'SFR',
       streetName: 'STREET NAME',
-      buildingLabel: 'SFR',
       equipmentLabel: '(2) HEAT PUMP PACKAGE UNITS',
       lotWidthFt: 65,
       lotDepthFt: 130,
-      overrideRearFt: '',
-      overrideFrontFt: '',
-      overrideLeftFt: '',
-      overrideRightFt: '',
+      measuredSetbacks: { rearFt: '', frontFt: '', leftFt: '', rightFt: '' },
       northAngleDeg: -30,
-      lotBox: lot,
-      buildingPoly: makePresetPolygon('stepped', lot),
-      sfrLabelPos: { x: lot.x + 132, y: lot.y + 192 },
-      equipmentUnits: [
-        { id: 'eq-1', x: lot.x + 198, y: lot.y + 302, size: 26 },
-        { id: 'eq-2', x: lot.x + 206, y: lot.y + 408, size: 26 }
-      ],
-      calloutPos: { x: 615, y: 560 },
-      customItems: [],
+      lotBox: clone(DEFAULT_LOT_BOX),
+      objects: [],
+      clipboardObj: null,
+      selectedId: '',
+      selectedVertexIdx: -1,
       tool: 'select',
-      selectedRef: null,
+      aiEngineLabel: '',
+      aiBusy: false,
+      preExportOpen: false,
       history: [],
       redoStack: [],
       lastGeneratedPdfBytes: null,
       lastGeneratedFilename: ''
     };
+    base.objects = synthesizeObjectsFromPlan(base);
+    return base;
   }
 
   var sitePlanState = createDefaultSitePlanState();
   var cachedUnderlayImg = null;
   var cachedUnderlaySrc = '';
+  var cachedRulerImg = null;
+  var cachedRulerSrc = '';
   var spDrag = null;
+  var spHoverPt = null;
   var spModalOpts = null;
+  var spKeyHandlerBound = false;
 
   function ensureUnderlayImageLoaded(src, cb) {
     if (!src) {
@@ -409,35 +775,28 @@
       cachedUnderlaySrc = '';
       return;
     }
-    if (cachedUnderlaySrc === src && cachedUnderlayImg && cachedUnderlayImg.complete) {
-      return;
-    }
+    if (cachedUnderlaySrc === src && cachedUnderlayImg && cachedUnderlayImg.complete) return;
     var img = new Image();
     cachedUnderlaySrc = src;
     cachedUnderlayImg = img;
-    img.onload = function () {
-      if (cb) cb();
-    };
+    img.onload = function () { if (cb) cb(); };
     img.src = src;
   }
 
   function pushSpHistory() {
-    var snap = clone({
-      buildingPoly: sitePlanState.buildingPoly,
-      sfrLabelPos: sitePlanState.sfrLabelPos,
-      equipmentUnits: sitePlanState.equipmentUnits,
-      calloutPos: sitePlanState.calloutPos,
-      customItems: sitePlanState.customItems,
-      buildingLabel: sitePlanState.buildingLabel,
-      equipmentLabel: sitePlanState.equipmentLabel,
-      overrideRearFt: sitePlanState.overrideRearFt,
-      overrideFrontFt: sitePlanState.overrideFrontFt,
-      overrideLeftFt: sitePlanState.overrideLeftFt,
-      overrideRightFt: sitePlanState.overrideRightFt,
+    sitePlanState.history.push(clone({
+      objects: sitePlanState.objects,
+      jobId: sitePlanState.jobId,
+      homeowner: sitePlanState.homeowner,
+      address: sitePlanState.address,
+      scope: sitePlanState.scope,
+      jobType: sitePlanState.jobType,
+      buildingType: sitePlanState.buildingType,
+      streetName: sitePlanState.streetName,
+      measuredSetbacks: sitePlanState.measuredSetbacks,
       northAngleDeg: sitePlanState.northAngleDeg
-    });
-    sitePlanState.history.push(snap);
-    if (sitePlanState.history.length > 30) sitePlanState.history.shift();
+    }));
+    if (sitePlanState.history.length > 35) sitePlanState.history.shift();
     sitePlanState.redoStack = [];
   }
 
@@ -446,8 +805,152 @@
     Object.keys(snap).forEach(function (k) {
       sitePlanState[k] = clone(snap[k]);
     });
+    sitePlanState.selectedId = '';
+    sitePlanState.selectedVertexIdx = -1;
   }
 
+  function undoSitePlan() {
+    if (!sitePlanState.history.length) return false;
+    sitePlanState.redoStack.push(clone({
+      objects: sitePlanState.objects,
+      jobId: sitePlanState.jobId,
+      homeowner: sitePlanState.homeowner,
+      address: sitePlanState.address,
+      scope: sitePlanState.scope,
+      jobType: sitePlanState.jobType,
+      buildingType: sitePlanState.buildingType,
+      streetName: sitePlanState.streetName,
+      measuredSetbacks: sitePlanState.measuredSetbacks,
+      northAngleDeg: sitePlanState.northAngleDeg
+    }));
+    applySpSnapshot(sitePlanState.history.pop());
+    redrawSpModalCanvas();
+    refreshInspectorPanel();
+    return true;
+  }
+
+  function redoSitePlan() {
+    if (!sitePlanState.redoStack.length) return false;
+    sitePlanState.history.push(clone({
+      objects: sitePlanState.objects,
+      jobId: sitePlanState.jobId,
+      homeowner: sitePlanState.homeowner,
+      address: sitePlanState.address,
+      scope: sitePlanState.scope,
+      jobType: sitePlanState.jobType,
+      buildingType: sitePlanState.buildingType,
+      streetName: sitePlanState.streetName,
+      measuredSetbacks: sitePlanState.measuredSetbacks,
+      northAngleDeg: sitePlanState.northAngleDeg
+    }));
+    applySpSnapshot(sitePlanState.redoStack.pop());
+    redrawSpModalCanvas();
+    refreshInspectorPanel();
+    return true;
+  }
+
+  function clearAllSitePlanObjects(opts) {
+    var skip = Boolean(opts && opts.skipConfirm);
+    if (!skip && sitePlanState.objects.length > 0) {
+      if (!global.confirm('Clear all objects from this site plan? You can use Undo to restore them.')) {
+        return false;
+      }
+    }
+    pushSpHistory();
+    sitePlanState.objects = [];
+    sitePlanState.selectedId = '';
+    sitePlanState.selectedVertexIdx = -1;
+    sitePlanState.aiEngineLabel = '';
+    redrawSpModalCanvas();
+    refreshInspectorPanel();
+    return true;
+  }
+
+  function getSelectedObject() {
+    if (!sitePlanState.selectedId) return null;
+    return (sitePlanState.objects || []).find(function (o) { return o && o.id === sitePlanState.selectedId; }) || null;
+  }
+
+  function addSitePlanObject(obj) {
+    if (!obj || !obj.kind) return null;
+    pushSpHistory();
+    var created = Object.assign({ id: uid(obj.kind), opacity: 1 }, clone(obj));
+    sitePlanState.objects.push(created);
+    sitePlanState.selectedId = created.id;
+    sitePlanState.selectedVertexIdx = -1;
+    redrawSpModalCanvas();
+    refreshInspectorPanel();
+    return created;
+  }
+
+  function copySelectedSitePlanObject() {
+    var sel = getSelectedObject();
+    if (!sel) return null;
+    sitePlanState.clipboardObj = clone(sel);
+    return sitePlanState.clipboardObj;
+  }
+
+  function pasteSitePlanObject() {
+    if (!sitePlanState.clipboardObj) return null;
+    var c = clone(sitePlanState.clipboardObj);
+    c.id = uid(c.kind);
+    if (c.kind === 'polygon' && Array.isArray(c.points)) {
+      c.points = c.points.map(function (p) { return { x: p.x + 22, y: p.y + 22 }; });
+    } else if (c.kind === 'line') {
+      c.x1 += 22; c.y1 += 22; c.x2 += 22; c.y2 += 22;
+    } else if (c.kind === 'freehand' && Array.isArray(c.points)) {
+      c.points = c.points.map(function (p) { return { x: p.x + 22, y: p.y + 22 }; });
+    } else {
+      c.x = (Number(c.x) || 200) + 22;
+      c.y = (Number(c.y) || 200) + 22;
+    }
+    pushSpHistory();
+    sitePlanState.objects.push(c);
+    sitePlanState.selectedId = c.id;
+    sitePlanState.clipboardObj = clone(c);
+    redrawSpModalCanvas();
+    refreshInspectorPanel();
+    return c;
+  }
+
+  function syncHeaderObjectFromState() {
+    var hdr = (sitePlanState.objects || []).find(function (o) { return o && o.kind === 'header'; });
+    if (hdr) {
+      hdr.jobId = String(sitePlanState.jobId || '').trim();
+      hdr.homeowner = String(sitePlanState.homeowner || '').trim();
+      hdr.address = String(sitePlanState.address || '').trim();
+      hdr.scope = formatSitePlanScope(sitePlanState.scope, sitePlanState.jobType);
+      hdr.jobType = sitePlanState.jobType || 'changeout';
+    }
+  }
+
+  function applyMeasuredSetbackToSide(side, ftVal) {
+    var clean = String(ftVal || '').replace(/[^0-9.]/g, '');
+    if (!clean) return false;
+    var key = side + 'Ft';
+    sitePlanState.measuredSetbacks = sitePlanState.measuredSetbacks || {};
+    sitePlanState.measuredSetbacks[key] = clean;
+    pushSpHistory();
+    var lineObj = (sitePlanState.objects || []).find(function (o) { return o && o.kind === 'line' && o.role === 'setback' && o.side === side; });
+    if (lineObj) {
+      lineObj.label = clean + ' FT';
+    }
+    redrawSpModalCanvas();
+    refreshInspectorPanel();
+    return true;
+  }
+
+  function updateBuildingLabelOnCanvas(newLabel) {
+    sitePlanState.buildingType = String(newLabel || 'SFR');
+    var bLbl = (sitePlanState.objects || []).find(function (o) { return o && o.kind === 'text' && o.role === 'buildingLabel'; });
+    if (bLbl) {
+      bLbl.text = sitePlanState.buildingType.toUpperCase();
+    }
+    redrawSpModalCanvas();
+    refreshInspectorPanel();
+  }
+
+  // Image auto-analysis (crops bottom banner, clusters red X markers, traces roof polygon)
   function getAutoTraceFromImage(img) {
     var lot = clone(DEFAULT_LOT_BOX);
     var maxDim = 280;
@@ -468,101 +971,62 @@
       return {
         buildingPoly: makePresetPolygon('stepped', lot),
         equipmentUnits: [
-          { id: uid('eq'), x: lot.x + 198, y: lot.y + 302, size: 26 },
-          { id: uid('eq'), x: lot.x + 206, y: lot.y + 408, size: 26 }
+          { x: lot.x + 198, y: lot.y + 302, w: 26, h: 26 },
+          { x: lot.x + 206, y: lot.y + 408, w: 26, h: 26 }
         ],
-        croppedW: natW,
-        croppedH: natH
+        sfrLabelPos: { x: lot.x + 132, y: lot.y + 192 }
       };
     }
 
     var d = imgData.data;
-    // Detect & exclude solid black/white bottom text caption banner
     var cropH = h;
     var minCropH = Math.round(h * 0.78);
     for (var y = h - 1; y >= minCropH; y--) {
-      var darkCnt = 0;
-      var whiteCnt = 0;
-      var sumL = 0;
+      var darkCnt = 0, whiteCnt = 0;
       for (var x = 0; x < w; x++) {
         var idx = (y * w + x) * 4;
         var luma = 0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2];
-        sumL += luma;
         if (luma < 45) darkCnt++;
         else if (luma > 235) whiteCnt++;
       }
-      var fracUniform = Math.max(darkCnt, whiteCnt) / w;
-      if (fracUniform > 0.72) {
-        cropH = y;
-      } else {
-        break;
-      }
+      if (Math.max(darkCnt, whiteCnt) / w > 0.72) cropH = y;
+      else break;
     }
 
-    // 1. Detect bright red markers (e.g., red X / pin)
-    var redMask = new Uint8Array(w * cropH);
     var redPts = [];
     for (var ry = 2; ry < cropH - 2; ry++) {
       for (var rx = 2; rx < w - 2; rx++) {
         var ri = (ry * w + rx) * 4;
-        var r = d[ri], g = d[ri + 1], b = d[ri + 2];
-        if (r > 165 && g < 85 && b < 85) {
-          redMask[ry * w + rx] = 1;
-          redPts.push({ x: rx, y: ry });
-        }
+        if (d[ri] > 165 && d[ri + 1] < 85 && d[ri + 2] < 85) redPts.push({ x: rx, y: ry });
       }
     }
-
-    // Cluster nearby red pixels into centroids (simple distance clustering)
     var clusters = [];
-    for (var pi = 0; pi < redPts.length; pi++) {
-      var p = redPts[pi];
-      var found = null;
-      for (var ci = 0; ci < clusters.length; ci++) {
-        var cl = clusters[ci];
-        var dx = p.x - cl.cx;
-        var dy = p.y - cl.cy;
-        if (dx * dx + dy * dy <= 28 * 28) {
-          found = cl;
-          break;
-        }
-      }
+    redPts.forEach(function (p) {
+      var found = clusters.find(function (cl) {
+        var dx = p.x - cl.cx, dy = p.y - cl.cy;
+        return dx * dx + dy * dy <= 28 * 28;
+      });
       if (found) {
-        found.sumX += p.x;
-        found.sumY += p.y;
-        found.count++;
-        found.cx = found.sumX / found.count;
-        found.cy = found.sumY / found.count;
+        found.sumX += p.x; found.sumY += p.y; found.count++;
+        found.cx = found.sumX / found.count; found.cy = found.sumY / found.count;
       } else {
         clusters.push({ sumX: p.x, sumY: p.y, count: 1, cx: p.x, cy: p.y });
       }
-    }
+    });
     var validClusters = clusters.filter(function (cl) { return cl.count >= 4; }).slice(0, 6);
 
-    // 2. Adaptive brightness + low-saturation roof segmentation inside central 70%
-    var x0 = Math.round(w * 0.14);
-    var x1 = Math.round(w * 0.86);
-    var y0 = Math.round(cropH * 0.14);
-    var y1 = Math.round(cropH * 0.86);
+    var x0 = Math.round(w * 0.14), x1 = Math.round(w * 0.86);
+    var y0 = Math.round(cropH * 0.14), y1 = Math.round(cropH * 0.86);
     var lumas = [];
     for (var sy = y0; sy < y1; sy++) {
       for (var sx = x0; sx < x1; sx++) {
         var si = (sy * w + sx) * 4;
-        var sr = d[si], sg = d[si + 1], sb = d[si + 2];
-        var lum = 0.299 * sr + 0.587 * sg + 0.114 * sb;
-        lumas.push(lum);
+        lumas.push(0.299 * d[si] + 0.587 * d[si + 1] + 0.114 * d[si + 2]);
       }
     }
-    var mean = 0;
-    for (var li = 0; li < lumas.length; li++) mean += lumas[li];
-    mean /= Math.max(1, lumas.length);
-    var variance = 0;
-    for (var vi = 0; vi < lumas.length; vi++) {
-      var dv = lumas[vi] - mean;
-      variance += dv * dv;
-    }
-    var std = Math.sqrt(variance / Math.max(1, lumas.length));
-    var thresh = clamp(mean + 0.45 * std, 110, 220);
+    var mean = lumas.reduce(function (acc, v) { return acc + v; }, 0) / Math.max(1, lumas.length);
+    var variance = lumas.reduce(function (acc, v) { return acc + (v - mean) * (v - mean); }, 0) / Math.max(1, lumas.length);
+    var thresh = clamp(mean + 0.45 * Math.sqrt(variance), 110, 220);
 
     var bandCount = 4;
     var bandH = Math.max(1, Math.floor((y1 - y0) / bandCount));
@@ -579,62 +1043,44 @@
           var maxC = Math.max(or, og, ob);
           var minC = Math.min(or, og, ob);
           var sat = maxC > 0 ? (maxC - minC) / maxC : 0;
-          if (ol > thresh && sat < 0.35) {
-            xs.push(xCol);
-          }
+          if (ol > thresh && sat < 0.35) xs.push(xCol);
         }
       }
       if (xs.length >= 12) {
         xs.sort(function (a, b) { return a - b; });
-        var p10 = xs[Math.floor(xs.length * 0.12)];
-        var p90 = xs[Math.floor(xs.length * 0.88)];
         spans.push({
-          bandIdx: bi,
-          leftFrac: clamp((p10 - x0) / Math.max(1, x1 - x0), 0.04, 0.44),
-          rightFrac: clamp((p90 - x0) / Math.max(1, x1 - x0), 0.56, 0.96)
+          leftFrac: clamp((xs[Math.floor(xs.length * 0.12)] - x0) / Math.max(1, x1 - x0), 0.04, 0.44),
+          rightFrac: clamp((xs[Math.floor(xs.length * 0.88)] - x0) / Math.max(1, x1 - x0), 0.56, 0.96)
         });
       }
     }
 
     var poly;
     if (spans.length >= 2) {
-      // Build clean stepped orthogonal rectilinear polygon inside lotBox
-      var padX = 48;
-      var padYTop = 112;
-      var padYBot = 92;
-      var availW = lot.w - padX * 2;
-      var availH = lot.h - padYTop - padYBot;
+      var padX = 48, padYTop = 112, padYBot = 92;
+      var availW = lot.w - padX * 2, availH = lot.h - padYTop - padYBot;
       var stepH = availH / spans.length;
-      var topPts = [];
-      var botPts = [];
-      for (var sIdx = 0; sIdx < spans.length; sIdx++) {
-        var sp = spans[sIdx];
+      var topPts = [], botPts = [];
+      spans.forEach(function (sp, sIdx) {
         var syTop = Math.round(lot.y + padYTop + sIdx * stepH);
         var syBot = Math.round(lot.y + padYTop + (sIdx + 1) * stepH);
         var lx = Math.round(lot.x + padX + sp.leftFrac * availW);
         var rxP = Math.round(lot.x + padX + sp.rightFrac * availW);
-        // Right edge going downward
         if (sIdx === 0) topPts.push({ x: lx, y: syTop });
         topPts.push({ x: rxP, y: syTop });
         topPts.push({ x: rxP, y: syBot });
-        // Left edge going upward
         botPts.push({ x: lx, y: syBot });
         botPts.push({ x: lx, y: syTop });
-      }
-      poly = topPts.concat(botPts.reverse());
-      // Remove duplicate consecutive points
-      poly = poly.filter(function (pt, idx) {
-        var prev = poly[(idx - 1 + poly.length) % poly.length];
+      });
+      poly = topPts.concat(botPts.reverse()).filter(function (pt, idx, arr) {
+        var prev = arr[(idx - 1 + arr.length) % arr.length];
         return Math.abs(pt.x - prev.x) > 3 || Math.abs(pt.y - prev.y) > 3;
       });
-      if (poly.length < 4 || poly.length > 14) {
-        poly = makePresetPolygon('stepped', lot);
-      }
+      if (poly.length < 4 || poly.length > 14) poly = makePresetPolygon('stepped', lot);
     } else {
       poly = makePresetPolygon('stepped', lot);
     }
 
-    // Compute polygon bounding box to clamp equipment units cleanly inside
     var minPx = Infinity, maxPx = -Infinity, minPy = Infinity, maxPy = -Infinity;
     poly.forEach(function (pt) {
       if (pt.x < minPx) minPx = pt.x;
@@ -643,86 +1089,213 @@
       if (pt.y > maxPy) maxPy = pt.y;
     });
 
-    var units = [];
-    if (validClusters.length > 0) {
-      validClusters.forEach(function (cl) {
-        var ux = clamp(Math.round(lot.x + (cl.cx / w) * lot.w), minPx + 22, maxPx - 22);
-        var uy = clamp(Math.round(lot.y + (cl.cy / cropH) * lot.h), minPy + 22, maxPy - 22);
-        units.push({ id: uid('eq'), x: ux, y: uy, size: 26 });
-      });
-    } else {
-      units = [
-        { id: uid('eq'), x: Math.round((minPx + maxPx) / 2 + 12), y: Math.round(minPy + (maxPy - minPy) * 0.44), size: 26 },
-        { id: uid('eq'), x: Math.round((minPx + maxPx) / 2 + 18), y: Math.round(minPy + (maxPy - minPy) * 0.72), size: 26 }
-      ];
-    }
+    var units = validClusters.length
+      ? validClusters.map(function (cl) {
+          return {
+            x: clamp(Math.round(lot.x + (cl.cx / w) * lot.w), minPx + 22, maxPx - 22),
+            y: clamp(Math.round(lot.y + (cl.cy / cropH) * lot.h), minPy + 22, maxPy - 22),
+            w: 26,
+            h: 26
+          };
+        })
+      : [
+          { x: Math.round((minPx + maxPx) / 2 + 12), y: Math.round(minPy + (maxPy - minPy) * 0.44), w: 26, h: 26 },
+          { x: Math.round((minPx + maxPx) / 2 + 18), y: Math.round(minPy + (maxPy - minPy) * 0.72), w: 26, h: 26 }
+        ];
 
     return {
       buildingPoly: poly,
       sfrLabelPos: { x: Math.round(minPx + (maxPx - minPx) * 0.36), y: Math.round(minPy + (maxPy - minPy) * 0.22) },
-      equipmentUnits: units,
-      croppedW: natW,
-      croppedH: Math.round(natH * (cropH / h))
+      equipmentUnits: units
     };
   }
 
   function analyzeSiteImageToPlan(dataUrl, meta) {
     var m = meta || {};
-    var basePatch = {
+    var jobType = m.jobType || 'changeout';
+    var base = {
       jobId: String(m.jobId || '').trim(),
       homeowner: String(m.homeowner || '').trim(),
       address: String(m.address || '').trim(),
-      scope: String(m.scope || '').trim() || 'CHANGEOUT (2) HEAT PUMP PACKAGE UNITS ON ROOF, LIKE FOR LIKE.',
-      streetName: extractStreetName(m.address)
+      scope: String(m.scope || '').trim() || 'Change out (2) heat pump package units on roof, like for like.',
+      jobType: jobType,
+      buildingType: String(m.buildingType || 'SFR'),
+      streetName: extractStreetName(m.address),
+      propertyMapDataUrl: String(m.propertyMapDataUrl || ''),
+      propertyMapLabel: String(m.propertyMapLabel || ''),
+      coords: m.coords || null,
+      ftPerPx: Number(m.ftPerPx) > 0 ? Number(m.ftPerPx) : 0.35
     };
     if (!dataUrl) {
-      var defLot = clone(DEFAULT_LOT_BOX);
-      return Promise.resolve(Object.assign(basePatch, {
+      var objsDef = synthesizeObjectsFromPlan(base);
+      return Promise.resolve(Object.assign(base, {
         importedImageDataUrl: '',
-        importedImageWidth: 0,
-        importedImageHeight: 0,
         importedSourceLabel: 'Architectural Template',
-        lotBox: defLot,
-        buildingPoly: makePresetPolygon('stepped', defLot),
-        autoTracedPoly: null,
-        sfrLabelPos: { x: defLot.x + 132, y: defLot.y + 192 },
-        equipmentUnits: [
-          { id: uid('eq'), x: defLot.x + 198, y: defLot.y + 302, size: 26 },
-          { id: uid('eq'), x: defLot.x + 206, y: defLot.y + 408, size: 26 }
-        ]
+        objects: objsDef
       }));
     }
-
     return new Promise(function (resolve) {
       var img = new Image();
       img.onload = function () {
         var traced = getAutoTraceFromImage(img);
-        resolve(Object.assign(basePatch, {
-          importedImageDataUrl: dataUrl,
-          importedImageWidth: img.naturalWidth || img.width || 0,
-          importedImageHeight: img.naturalHeight || img.height || 0,
-          importedSourceLabel: String(m.sourceLabel || 'Imported Site Photo'),
-          lotBox: clone(DEFAULT_LOT_BOX),
-          buildingPoly: traced.buildingPoly,
-          autoTracedPoly: clone(traced.buildingPoly),
-          sfrLabelPos: traced.sfrLabelPos,
-          equipmentUnits: traced.equipmentUnits
-        }));
+        // If contractor Property Map was provided separately and aerial had no red markers, inspect property map too
+        var finalize = function (unitsOut) {
+          var objs = synthesizeObjectsFromPlan(Object.assign({}, base, {
+            lotBox: clone(DEFAULT_LOT_BOX),
+            buildingPoly: traced.buildingPoly,
+            sfrLabelPos: traced.sfrLabelPos,
+            equipmentUnits: unitsOut
+          }));
+          resolve(Object.assign(base, {
+            importedImageDataUrl: dataUrl,
+            importedImageWidth: img.naturalWidth || img.width || 0,
+            importedImageHeight: img.naturalHeight || img.height || 0,
+            importedSourceLabel: String(m.sourceLabel || 'Google Earth / Aerial Scan'),
+            lotBox: clone(DEFAULT_LOT_BOX),
+            objects: objs
+          }));
+        };
+        if (base.propertyMapDataUrl) {
+          var pmImg = new Image();
+          pmImg.onload = function () {
+            var pmTraced = getAutoTraceFromImage(pmImg);
+            finalize(pmTraced.equipmentUnits && pmTraced.equipmentUnits.length ? pmTraced.equipmentUnits : traced.equipmentUnits);
+          };
+          pmImg.onerror = function () { finalize(traced.equipmentUnits); };
+          pmImg.src = base.propertyMapDataUrl;
+        } else {
+          finalize(traced.equipmentUnits);
+        }
       };
       img.onerror = function () {
-        var defLot = clone(DEFAULT_LOT_BOX);
-        resolve(Object.assign(basePatch, {
+        resolve(Object.assign(base, {
           importedImageDataUrl: dataUrl,
-          importedSourceLabel: String(m.sourceLabel || 'Imported Image (Fallback Template)'),
-          lotBox: defLot,
-          buildingPoly: makePresetPolygon('stepped', defLot),
-          autoTracedPoly: null
+          importedSourceLabel: String(m.sourceLabel || 'Imported Image'),
+          objects: synthesizeObjectsFromPlan(base)
         }));
       };
       img.src = dataUrl;
     });
   }
 
+  function drawSitePlanWithGemini(opts) {
+    var cfg = opts || {};
+    if (cfg.jobId !== undefined) sitePlanState.jobId = String(cfg.jobId || '');
+    if (cfg.homeowner !== undefined) sitePlanState.homeowner = String(cfg.homeowner || '');
+    if (cfg.address !== undefined) {
+      sitePlanState.address = String(cfg.address || '');
+      sitePlanState.streetName = extractStreetName(sitePlanState.address);
+    }
+    if (cfg.scope !== undefined) sitePlanState.scope = String(cfg.scope || '');
+    if (cfg.jobType !== undefined) sitePlanState.jobType = String(cfg.jobType || 'changeout');
+    if (cfg.buildingType !== undefined) sitePlanState.buildingType = String(cfg.buildingType || 'SFR');
+    if (cfg.aerialImageDataUrl) sitePlanState.importedImageDataUrl = cfg.aerialImageDataUrl;
+    if (cfg.propertyMapDataUrl) sitePlanState.propertyMapDataUrl = cfg.propertyMapDataUrl;
+
+    pushSpHistory();
+    sitePlanState.aiBusy = true;
+    sitePlanState.aiEngineLabel = 'Analyzing imagery & generating editable objects...';
+    refreshAiStatusBadge();
+
+    var localFallback = function (reasonLabel) {
+      return analyzeSiteImageToPlan(sitePlanState.importedImageDataUrl || '', {
+        jobId: sitePlanState.jobId,
+        homeowner: sitePlanState.homeowner,
+        address: sitePlanState.address,
+        scope: sitePlanState.scope,
+        jobType: sitePlanState.jobType,
+        buildingType: sitePlanState.buildingType,
+        propertyMapDataUrl: sitePlanState.propertyMapDataUrl,
+        coords: sitePlanState.coords,
+        ftPerPx: sitePlanState.ftPerPx,
+        sourceLabel: sitePlanState.importedSourceLabel
+      }).then(function (patch) {
+        sitePlanState.objects = patch.objects;
+        sitePlanState.streetName = patch.streetName;
+        sitePlanState.aiBusy = false;
+        sitePlanState.aiEngineLabel = reasonLabel || '✨ Auto-Drawn (Vision Fallback — Ready to Edit)';
+        sitePlanState.selectedId = '';
+        redrawSpModalCanvas();
+        refreshInspectorPanel();
+        refreshAiStatusBadge();
+        return { ok: true, usedGemini: false, engine: 'local-vision-fallback', objectCount: sitePlanState.objects.length };
+      });
+    };
+
+    var canCallApi = Boolean(Solari.Store && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled());
+    if (!canCallApi) {
+      return localFallback('✨ Auto-Drawn (Local Vision — All Objects Editable)');
+    }
+
+    var apiBase = (Solari.Store.getApiBaseUrl && Solari.Store.getApiBaseUrl()) || '';
+    var tokenPromise = (Solari.Auth && typeof Solari.Auth.getToken === 'function')
+      ? Solari.Auth.getToken().catch(function () { return ''; })
+      : Promise.resolve('');
+
+    return tokenPromise.then(function (tok) {
+      var headers = { 'Content-Type': 'application/json' };
+      if (tok) headers.Authorization = 'Bearer ' + tok;
+      return fetch(apiBase + '/api/ai/generate-site-plan', {
+        method: 'POST',
+        headers: headers,
+        body: JSON.stringify({
+          jobId: sitePlanState.jobId,
+          homeowner: sitePlanState.homeowner,
+          address: sitePlanState.address,
+          scope: formatSitePlanScope(sitePlanState.scope, sitePlanState.jobType),
+          jobType: sitePlanState.jobType,
+          buildingType: sitePlanState.buildingType,
+          streetName: sitePlanState.streetName,
+          measuredSetbacks: sitePlanState.measuredSetbacks,
+          aerialImageDataUrl: (sitePlanState.importedImageDataUrl || '').slice(0, 1200000),
+          propertyMapDataUrl: (sitePlanState.propertyMapDataUrl || '').slice(0, 1200000)
+        })
+      }).then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      }).then(function (data) {
+        if (data && data.ok && data.usedGemini && data.plan) {
+          var p = data.plan;
+          sitePlanState.objects = synthesizeObjectsFromPlan({
+            jobId: sitePlanState.jobId,
+            homeowner: sitePlanState.homeowner,
+            address: sitePlanState.address,
+            scope: sitePlanState.scope,
+            jobType: sitePlanState.jobType,
+            buildingType: p.buildingType || sitePlanState.buildingType,
+            streetName: p.streetName || sitePlanState.streetName,
+            equipmentLabel: p.equipmentLabel || sitePlanState.equipmentLabel,
+            northAngleDeg: isFinite(Number(p.northAngleDeg)) ? Number(p.northAngleDeg) : sitePlanState.northAngleDeg,
+            lotBox: p.lotBox || clone(DEFAULT_LOT_BOX),
+            buildingPoly: p.buildingPoly,
+            equipmentUnits: p.equipmentUnits,
+            measuredSetbacks: p.setbacksFt || sitePlanState.measuredSetbacks
+          });
+          sitePlanState.aiBusy = false;
+          sitePlanState.aiEngineLabel = '✨ Drawn with Gemini AI (2.5 Flash)';
+          sitePlanState.selectedId = '';
+          redrawSpModalCanvas();
+          refreshInspectorPanel();
+          refreshAiStatusBadge();
+          return { ok: true, usedGemini: true, engine: data.engine || 'gemini-2.5-flash', objectCount: sitePlanState.objects.length };
+        }
+        return localFallback('✨ Auto-Drawn (Add GEMINI_API_KEY for Live AI — Vision Fallback Used)');
+      }).catch(function () {
+        return localFallback('✨ Auto-Drawn (Vision Fallback — All Objects Editable)');
+      });
+    });
+  }
+
+  function refreshAiStatusBadge() {
+    var el = document.getElementById('ws-sp-ai-badge');
+    if (!el) return;
+    el.textContent = sitePlanState.aiEngineLabel || '';
+    el.style.display = sitePlanState.aiEngineLabel ? 'inline-flex' : 'none';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Vector Object Renderer & Geometry Helpers
+  // ---------------------------------------------------------------------------
   function wrapTextLines(ctx, text, maxWidth) {
     var words = String(text || '').split(/\s+/).filter(Boolean);
     if (!words.length) return [];
@@ -730,25 +1303,16 @@
     var cur = words[0];
     for (var i = 1; i < words.length; i++) {
       var test = cur + ' ' + words[i];
-      if (ctx.measureText(test).width <= maxWidth) {
-        cur = test;
-      } else {
-        lines.push(cur);
-        cur = words[i];
-      }
+      if (ctx.measureText(test).width <= maxWidth) cur = test;
+      else { lines.push(cur); cur = words[i]; }
     }
     lines.push(cur);
     return lines;
   }
 
-  function drawArrowLine(ctx, x1, y1, x2, y2, headLen) {
-    var len = headLen || 10;
+  function drawArrowHead(ctx, x1, y1, x2, y2, headLen) {
+    var len = headLen || 9;
     var angle = Math.atan2(y2 - y1, x2 - x1);
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
-
     ctx.beginPath();
     ctx.moveTo(x2, y2);
     ctx.lineTo(x2 - len * Math.cos(angle - Math.PI / 6), y2 - len * Math.sin(angle - Math.PI / 6));
@@ -757,21 +1321,19 @@
     ctx.fill();
   }
 
-  function drawNorthArrow(ctx, cx, cy, angleDeg) {
+  function drawNorthArrowObj(ctx, obj) {
     ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate((Number(angleDeg) || 0) * Math.PI / 180);
-    ctx.strokeStyle = '#000000';
-    ctx.fillStyle = '#000000';
+    ctx.translate(obj.x, obj.y);
+    ctx.rotate((Number(obj.angleDeg) || 0) * Math.PI / 180);
+    var sc = Number(obj.scale) || 1;
+    ctx.scale(sc, sc);
+    ctx.strokeStyle = obj.color || '#000000';
+    ctx.fillStyle = obj.color || '#000000';
     ctx.lineWidth = 2.2;
-
-    // Main shaft
     ctx.beginPath();
     ctx.moveTo(0, 34);
     ctx.lineTo(0, -34);
     ctx.stroke();
-
-    // Solid pointed arrowhead
     ctx.beginPath();
     ctx.moveTo(0, -40);
     ctx.lineTo(-9, -16);
@@ -779,52 +1341,52 @@
     ctx.lineTo(9, -16);
     ctx.closePath();
     ctx.fill();
-
-    // 4 feathered tail fins
     for (var i = 0; i < 4; i++) {
       var fy = 12 + i * 6;
       ctx.beginPath();
-      ctx.moveTo(0, fy);
-      ctx.lineTo(-8, fy + 6);
-      ctx.moveTo(0, fy);
-      ctx.lineTo(8, fy + 6);
+      ctx.moveTo(0, fy); ctx.lineTo(-8, fy + 6);
+      ctx.moveTo(0, fy); ctx.lineTo(8, fy + 6);
       ctx.stroke();
     }
     ctx.restore();
-
     ctx.save();
-    ctx.fillStyle = '#000000';
+    ctx.fillStyle = obj.color || '#000000';
     ctx.font = 'bold 16px Arial, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('N', cx - 22, cy + 28);
+    ctx.fillText('N', obj.x - 24, obj.y + 26);
     ctx.restore();
   }
 
-  function computeAutoSetbacks(st) {
-    var lot = st.lotBox || DEFAULT_LOT_BOX;
-    var units = Array.isArray(st.equipmentUnits) ? st.equipmentUnits : [];
-    var lotW = Math.max(10, Number(st.lotWidthFt) || 65);
-    var lotD = Math.max(20, Number(st.lotDepthFt) || 130);
-    if (!units.length) {
-      return { rearFt: 0, frontFt: 0, leftFt: 0, rightFt: 0, rearU: null, frontU: null, leftU: null, rightU: null };
+  function getObjBounds(obj) {
+    if (!obj) return { x: 0, y: 0, w: 0, h: 0 };
+    if (obj.kind === 'header') return { x: obj.x, y: obj.y, w: obj.w || 640, h: 120 };
+    if (obj.kind === 'rect') return { x: obj.x, y: obj.y, w: obj.w || 26, h: obj.h || 26 };
+    if (obj.kind === 'north') return { x: obj.x - 36, y: obj.y - 44, w: 72, h: 88 };
+    if (obj.kind === 'text') {
+      var fz = Number(obj.fontSize) || 16;
+      var lines = String(obj.text || '').split('\n');
+      var estW = Math.min(obj.maxWidth || 240, Math.max(48, Math.max.apply(null, lines.map(function (l) { return l.length * fz * 0.6; }))));
+      return { x: obj.x, y: obj.y, w: estW, h: Math.max(fz + 6, lines.length * (fz + 5)) };
     }
-    var rearU = units[0], frontU = units[0], leftU = units[0], rightU = units[0];
-    units.forEach(function (u) {
-      if (u.y < rearU.y) rearU = u;
-      if (u.y > frontU.y) frontU = u;
-      if (u.x < leftU.x) leftU = u;
-      if (u.x > rightU.x) rightU = u;
-    });
-    return {
-      rearU: rearU,
-      frontU: frontU,
-      leftU: leftU,
-      rightU: rightU,
-      rearFt: Math.max(0, Math.round(((rearU.y - lot.y) / lot.h) * lotD)),
-      frontFt: Math.max(0, Math.round(((lot.y + lot.h - frontU.y) / lot.h) * lotD)),
-      leftFt: Math.max(0, Math.round(((leftU.x - lot.x) / lot.w) * lotW)),
-      rightFt: Math.max(0, Math.round(((lot.x + lot.w - rightU.x) / lot.w) * lotW))
-    };
+    if (obj.kind === 'line') {
+      return {
+        x: Math.min(obj.x1, obj.x2),
+        y: Math.min(obj.y1, obj.y2),
+        w: Math.abs(obj.x2 - obj.x1) || 8,
+        h: Math.abs(obj.y2 - obj.y1) || 8
+      };
+    }
+    if ((obj.kind === 'polygon' || obj.kind === 'freehand') && Array.isArray(obj.points) && obj.points.length) {
+      var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      obj.points.forEach(function (p) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      });
+      return { x: minX, y: minY, w: Math.max(8, maxX - minX), h: Math.max(8, maxY - minY) };
+    }
+    return { x: 0, y: 0, w: 0, h: 0 };
   }
 
   function renderSitePlanCanvas(canvas, st, opts) {
@@ -836,14 +1398,11 @@
 
     ctx.save();
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
-
-    // Pure white architectural sheet
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, PAGE_W, PAGE_H);
 
+    // Optional aerial photo underlay inside lotBox
     var lot = st.lotBox || DEFAULT_LOT_BOX;
-
-    // Optional faint satellite photo underlay inside lotBox
     if (st.showUnderlay && st.importedImageDataUrl && (!forPdf || st.includeUnderlayInPdf)) {
       ensureUnderlayImageLoaded(st.importedImageDataUrl, function () {
         if (!forPdf && document.getElementById('ws-sp-canvas')) {
@@ -856,233 +1415,190 @@
         ctx.beginPath();
         ctx.rect(lot.x, lot.y, lot.w, lot.h);
         ctx.clip();
-        var uScale = Number(st.underlayScale) || 1;
-        var drawW = lot.w * uScale;
-        var drawH = lot.h * uScale;
-        ctx.drawImage(
-          cachedUnderlayImg,
-          lot.x + (lot.w - drawW) / 2 + (Number(st.underlayOffsetX) || 0),
-          lot.y + (lot.h - drawH) / 2 + (Number(st.underlayOffsetY) || 0),
-          drawW,
-          drawH
-        );
+        ctx.drawImage(cachedUnderlayImg, lot.x, lot.y, lot.w, lot.h);
         ctx.restore();
       }
     }
 
-    // Header block (top-left, architectural sans-serif)
-    ctx.fillStyle = '#000000';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.font = '18px Arial, Helvetica, sans-serif';
-    var jobTxt = st.jobId ? ('JOB ID #' + String(st.jobId).replace(/^#+/, '')) : 'JOB ID #______';
-    ctx.fillText(jobTxt, 100, 96);
-
-    var ownerAddr = [st.homeowner ? String(st.homeowner).toUpperCase() : '', st.address || ''].filter(Boolean).join(' - ') || 'HOMEOWNER - PROPERTY ADDRESS';
-    var ownerLines = wrapTextLines(ctx, ownerAddr, 660);
-    var curY = 136;
-    ownerLines.slice(0, 2).forEach(function (ln) {
-      ctx.fillText(ln, 100, curY);
-      curY += 24;
-    });
-
-    curY += 16;
-    var scopeLines = wrapTextLines(ctx, 'SCOPE: ' + (st.scope || '').toUpperCase(), 660);
-    scopeLines.slice(0, 3).forEach(function (ln) {
-      ctx.fillText(ln, 100, curY);
-      curY += 24;
-    });
-
-    // Lot Property Line rectangle
-    ctx.strokeStyle = '#000000';
-    ctx.lineWidth = 2.6;
-    ctx.strokeRect(lot.x, lot.y, lot.w, lot.h);
-
-    ctx.fillStyle = '#000000';
-    ctx.font = '16px Arial, Helvetica, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('REAR PL', lot.x - 10, lot.y - 24);
-    ctx.fillText('FRONT PL', lot.x - 16, lot.y + lot.h + 12);
-    ctx.textAlign = 'right';
-    ctx.fillText('SIDE PL', lot.x - 14, lot.y + lot.h - 46);
-    ctx.textAlign = 'left';
-    ctx.fillText('SIDE PL', lot.x + lot.w + 14, lot.y + lot.h - 46);
-
-    // Building footprint polygon
-    var poly = Array.isArray(st.buildingPoly) ? st.buildingPoly : [];
-    if (poly.length >= 3) {
-      ctx.beginPath();
-      ctx.moveTo(poly[0].x, poly[0].y);
-      for (var i = 1; i < poly.length; i++) ctx.lineTo(poly[i].x, poly[i].y);
-      ctx.closePath();
-      if (!st.showUnderlay || forPdf && !st.includeUnderlayInPdf) {
-        ctx.fillStyle = '#ffffff';
-        ctx.fill();
-      }
-      ctx.strokeStyle = '#000000';
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-    }
-
-    // SFR label
-    var sfrPos = st.sfrLabelPos || { x: lot.x + 132, y: lot.y + 192 };
-    ctx.fillStyle = '#000000';
-    ctx.font = 'bold 17px Arial, Helvetica, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(st.buildingLabel || 'SFR', sfrPos.x, sfrPos.y);
-
-    // Automatic Setback Dimension Arrows (4 sides)
-    var sb = computeAutoSetbacks(st);
-    ctx.strokeStyle = '#000000';
-    ctx.fillStyle = '#000000';
-    ctx.lineWidth = 1.5;
-    ctx.font = '16px Arial, Helvetica, sans-serif';
-
-    var rearLabel = String(st.overrideRearFt || '').trim() ? (String(st.overrideRearFt).trim().replace(/\s*FT$/i, '') + ' FT') : (sb.rearFt + ' FT');
-    var frontLabel = String(st.overrideFrontFt || '').trim() ? (String(st.overrideFrontFt).trim().replace(/\s*FT$/i, '') + ' FT') : (sb.frontFt + ' FT');
-    var leftLabel = String(st.overrideLeftFt || '').trim() ? (String(st.overrideLeftFt).trim().replace(/\s*FT$/i, '') + ' FT') : (sb.leftFt + ' FT');
-    var rightLabel = String(st.overrideRightFt || '').trim() ? (String(st.overrideRightFt).trim().replace(/\s*FT$/i, '') + ' FT') : (sb.rightFt + ' FT');
-
-    if (sb.rearU) {
-      drawArrowLine(ctx, sb.rearU.x, sb.rearU.y - (sb.rearU.size / 2), sb.rearU.x, lot.y + 2, 9);
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(rearLabel, sb.rearU.x + 10, lot.y + 20);
-    }
-    if (sb.frontU) {
-      drawArrowLine(ctx, sb.frontU.x, sb.frontU.y + (sb.frontU.size / 2), sb.frontU.x, lot.y + lot.h - 2, 9);
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(frontLabel, sb.frontU.x + 10, lot.y + lot.h - 18);
-    }
-    if (sb.leftU) {
-      drawArrowLine(ctx, sb.leftU.x - (sb.leftU.size / 2), sb.leftU.y, lot.x + 2, sb.leftU.y, 9);
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(leftLabel, lot.x + 8, sb.leftU.y + 10);
-    }
-    if (sb.rightU) {
-      drawArrowLine(ctx, sb.rightU.x + (sb.rightU.size / 2), sb.rightU.y, lot.x + lot.w - 2, sb.rightU.y, 9);
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'top';
-      ctx.fillText(rightLabel, lot.x + lot.w - 8, sb.rightU.y + 10);
-    }
-
-    // Callout leader lines + equipment squares + label
-    var units = Array.isArray(st.equipmentUnits) ? st.equipmentUnits : [];
-    var cp = st.calloutPos || { x: 615, y: 560 };
-    ctx.strokeStyle = '#000000';
-    ctx.lineWidth = 2.0;
-    units.forEach(function (u) {
-      ctx.beginPath();
-      ctx.moveTo(u.x, u.y);
-      ctx.lineTo(cp.x - 8, cp.y + 14);
-      ctx.stroke();
-    });
-
-    units.forEach(function (u) {
-      var sz = Number(u.size) || 26;
-      ctx.fillStyle = '#000000';
-      ctx.fillRect(u.x - sz / 2, u.y - sz / 2, sz, sz);
-    });
-
-    ctx.fillStyle = '#000000';
-    ctx.font = '16px Arial, Helvetica, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    var eqLines = wrapTextLines(ctx, String(st.equipmentLabel || '(2) HEAT PUMP PACKAGE UNITS').toUpperCase(), 195);
-    eqLines.forEach(function (ln, idx) {
-      ctx.fillText(ln, cp.x, cp.y + idx * 21);
-    });
-
-    // Bottom street curb parallel lines + centered street name
-    var stTopY = lot.y + lot.h + 48;
-    ctx.strokeStyle = '#000000';
-    ctx.lineWidth = 2.6;
-    ctx.beginPath();
-    ctx.moveTo(lot.x, stTopY);
-    ctx.lineTo(lot.x + lot.w, stTopY);
-    ctx.moveTo(lot.x, stTopY + 34);
-    ctx.lineTo(lot.x + lot.w, stTopY + 34);
-    ctx.stroke();
-
-    ctx.fillStyle = '#000000';
-    ctx.font = '16px Arial, Helvetica, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(String(st.streetName || 'STREET NAME').toUpperCase(), lot.x + lot.w / 2, stTopY + 17);
-
-    // Feathered North Arrow (bottom-right)
-    drawNorthArrow(ctx, 682, 922, st.northAngleDeg);
-
-    // Custom drawn user items (lines, dimensions, freehand, text)
-    (st.customItems || []).forEach(function (it) {
+    var objects = Array.isArray(st.objects) ? st.objects : [];
+    objects.forEach(function (obj) {
+      if (!obj) return;
       ctx.save();
-      ctx.strokeStyle = it.color || '#000000';
-      ctx.fillStyle = it.color || '#000000';
-      if (it.type === 'line') {
-        ctx.lineWidth = 2;
+      ctx.globalAlpha = obj.opacity != null ? clamp(Number(obj.opacity), 0.05, 1) : 1;
+
+      if (obj.kind === 'header') {
+        ctx.fillStyle = obj.color || '#000000';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.font = (Number(obj.fontSize) || 18) + 'px Arial, Helvetica, sans-serif';
+        var jLine = obj.jobId ? ('JOB ID #' + String(obj.jobId).replace(/^#+/, '')) : 'JOB ID #______';
+        ctx.fillText(jLine, obj.x, obj.y);
+        var ownerAddr = [obj.homeowner ? String(obj.homeowner).toUpperCase() : '', obj.address || ''].filter(Boolean).join(' - ') || 'HOMEOWNER - PROPERTY ADDRESS';
+        var cy = obj.y + 38;
+        wrapTextLines(ctx, ownerAddr, obj.w || 660).slice(0, 2).forEach(function (ln) {
+          ctx.fillText(ln, obj.x, cy);
+          cy += 24;
+        });
+        cy += 14;
+        wrapTextLines(ctx, String(obj.scope || 'SCOPE:').toUpperCase(), obj.w || 660).slice(0, 3).forEach(function (ln) {
+          ctx.fillText(ln, obj.x, cy);
+          cy += 24;
+        });
+      } else if (obj.kind === 'polygon' && Array.isArray(obj.points) && obj.points.length >= 2) {
+        var bnd = getObjBounds(obj);
+        if (obj.rotation) {
+          ctx.translate(bnd.x + bnd.w / 2, bnd.y + bnd.h / 2);
+          ctx.rotate(Number(obj.rotation) * Math.PI / 180);
+          ctx.translate(-(bnd.x + bnd.w / 2), -(bnd.y + bnd.h / 2));
+        }
         ctx.beginPath();
-        ctx.moveTo(it.x1, it.y1);
-        ctx.lineTo(it.x2, it.y2);
+        ctx.moveTo(obj.points[0].x, obj.points[0].y);
+        for (var i = 1; i < obj.points.length; i++) ctx.lineTo(obj.points[i].x, obj.points[i].y);
+        ctx.closePath();
+        if (obj.fill && obj.fill !== 'transparent' && !(st.showUnderlay && obj.role === 'building' && (!forPdf || st.includeUnderlayInPdf))) {
+          ctx.fillStyle = obj.fill;
+          ctx.fill();
+        }
+        ctx.strokeStyle = obj.stroke || '#000000';
+        ctx.lineWidth = Number(obj.lineWidth) || 2.2;
+        if (obj.dash) ctx.setLineDash([7, 5]);
         ctx.stroke();
-      } else if (it.type === 'dim') {
-        ctx.lineWidth = 1.6;
-        drawArrowLine(ctx, it.x1, it.y1, it.x2, it.y2, 8);
-        drawArrowLine(ctx, it.x2, it.y2, it.x1, it.y1, 8);
-        var mx = (it.x1 + it.x2) / 2;
-        var my = (it.y1 + it.y2) / 2;
-        ctx.font = 'bold 14px Arial, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(mx - 28, my - 10, 56, 20);
-        ctx.fillStyle = '#000000';
-        ctx.fillText(it.label || '10 FT', mx, my + 4);
-      } else if (it.type === 'freehand' && Array.isArray(it.points) && it.points.length > 1) {
-        ctx.lineWidth = 2;
+      } else if (obj.kind === 'rect') {
+        var cxR = obj.x + obj.w / 2, cyR = obj.y + obj.h / 2;
+        if (obj.rotation) {
+          ctx.translate(cxR, cyR);
+          ctx.rotate(Number(obj.rotation) * Math.PI / 180);
+          ctx.translate(-cxR, -cyR);
+        }
+        if (obj.fill && obj.fill !== 'transparent') {
+          ctx.fillStyle = obj.fill;
+          ctx.fillRect(obj.x, obj.y, obj.w, obj.h);
+        }
+        ctx.strokeStyle = obj.stroke || '#000000';
+        ctx.lineWidth = Number(obj.lineWidth) || 1.5;
+        ctx.strokeRect(obj.x, obj.y, obj.w, obj.h);
+      } else if (obj.kind === 'line') {
+        ctx.strokeStyle = obj.stroke || '#000000';
+        ctx.fillStyle = obj.stroke || '#000000';
+        ctx.lineWidth = Number(obj.lineWidth) || 1.8;
+        if (obj.dash) ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(obj.x1, obj.y1);
+        ctx.lineTo(obj.x2, obj.y2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (obj.endArrow) drawArrowHead(ctx, obj.x1, obj.y1, obj.x2, obj.y2, 9);
+        if (obj.startArrow) drawArrowHead(ctx, obj.x2, obj.y2, obj.x1, obj.y1, 9);
+        if (obj.label) {
+          var mx = (obj.x1 + obj.x2) / 2 + (Number(obj.labelOffsetX) || 0);
+          var my = (obj.y1 + obj.y2) / 2 + (Number(obj.labelOffsetY) || 0);
+          ctx.font = '15px Arial, Helvetica, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          var tw = ctx.measureText(obj.label).width;
+          ctx.fillStyle = 'rgba(255,255,255,0.88)';
+          ctx.fillRect(mx - tw / 2 - 3, my - 9, tw + 6, 18);
+          ctx.fillStyle = obj.stroke || '#000000';
+          ctx.fillText(obj.label, mx, my);
+        }
+      } else if (obj.kind === 'north') {
+        drawNorthArrowObj(ctx, obj);
+      } else if (obj.kind === 'text') {
+        var fz = Number(obj.fontSize) || 16;
+        if (obj.rotation) {
+          var tb = getObjBounds(obj);
+          ctx.translate(tb.x + tb.w / 2, tb.y + tb.h / 2);
+          ctx.rotate(Number(obj.rotation) * Math.PI / 180);
+          ctx.translate(-(tb.x + tb.w / 2), -(tb.y + tb.h / 2));
+        }
+        ctx.fillStyle = obj.color || '#000000';
+        ctx.font = (obj.bold ? 'bold ' : '') + fz + 'px Arial, Helvetica, sans-serif';
+        ctx.textAlign = obj.align || 'left';
+        ctx.textBaseline = 'top';
+        var ax = obj.align === 'center' ? (obj.x + (obj.maxWidth || 160) / 2) : obj.x;
+        wrapTextLines(ctx, String(obj.text || ''), obj.maxWidth || 240).forEach(function (ln, li) {
+          ctx.fillText(ln, ax, obj.y + li * (fz + 5));
+        });
+      } else if (obj.kind === 'freehand' && Array.isArray(obj.points) && obj.points.length > 1) {
+        ctx.strokeStyle = obj.stroke || '#000000';
+        ctx.lineWidth = Number(obj.lineWidth) || 2;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         ctx.beginPath();
-        ctx.moveTo(it.points[0].x, it.points[0].y);
-        for (var fp = 1; fp < it.points.length; fp++) {
-          ctx.lineTo(it.points[fp].x, it.points[fp].y);
-        }
+        ctx.moveTo(obj.points[0].x, obj.points[0].y);
+        for (var fp = 1; fp < obj.points.length; fp++) ctx.lineTo(obj.points[fp].x, obj.points[fp].y);
         ctx.stroke();
-      } else if (it.type === 'text') {
-        ctx.font = 'bold 15px Arial, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        ctx.fillText(it.text || 'Note', it.x, it.y);
       }
       ctx.restore();
+
+      // Selection chrome (screen only)
+      if (!forPdf && st.selectedId && obj.id === st.selectedId) {
+        ctx.save();
+        var sb = getObjBounds(obj);
+        ctx.strokeStyle = '#2563eb';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(sb.x - 4, sb.y - 4, sb.w + 8, sb.h + 8);
+        ctx.setLineDash([]);
+
+        if (obj.kind === 'polygon') {
+          obj.points.forEach(function (pt, idx) {
+            ctx.fillStyle = st.selectedVertexIdx === idx ? '#dc2626' : '#2563eb';
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, st.selectedVertexIdx === idx ? 6 : 4.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          });
+        } else if (obj.kind === 'line') {
+          [{ x: obj.x1, y: obj.y1 }, { x: obj.x2, y: obj.y2 }].forEach(function (ep) {
+            ctx.fillStyle = '#2563eb';
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(ep.x, ep.y, 5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          });
+        } else if (obj.kind === 'rect') {
+          ctx.fillStyle = '#2563eb';
+          ctx.fillRect(obj.x + obj.w - 4, obj.y + obj.h - 4, 9, 9);
+        }
+        // Rotate handle for rect / text / north / polygon
+        if (obj.kind === 'rect' || obj.kind === 'text' || obj.kind === 'north' || obj.kind === 'polygon') {
+          var rhx = sb.x + sb.w / 2;
+          var rhy = sb.y - 22;
+          ctx.strokeStyle = '#2563eb';
+          ctx.beginPath(); ctx.moveTo(rhx, sb.y - 4); ctx.lineTo(rhx, rhy); ctx.stroke();
+          ctx.fillStyle = '#0ea5e9';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.arc(rhx, rhy, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+        ctx.restore();
+      }
     });
 
-    // Interactive blue handles when editing on screen (hidden on PDF export)
-    if (!forPdf) {
-      poly.forEach(function (pt, idx) {
-        var isSel = st.selectedRef && st.selectedRef.kind === 'vertex' && st.selectedRef.index === idx;
-        ctx.fillStyle = isSel ? '#dc2626' : '#2563eb';
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, isSel ? 6 : 4.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      });
-      units.forEach(function (u, idx) {
-        var isSelU = st.selectedRef && st.selectedRef.kind === 'equipment' && st.selectedRef.index === idx;
-        ctx.strokeStyle = isSelU ? '#dc2626' : '#2563eb';
-        ctx.lineWidth = isSelU ? 2.5 : 1.5;
-        ctx.strokeRect(u.x - u.size / 2 - 4, u.y - u.size / 2 - 4, u.size + 8, u.size + 8);
-      });
-      // Callout handle
-      ctx.fillStyle = (st.selectedRef && st.selectedRef.kind === 'callout') ? '#dc2626' : '#0284c7';
-      ctx.fillRect(cp.x - 10, cp.y + 8, 8, 8);
-      // SFR handle
-      ctx.strokeStyle = 'rgba(37, 99, 235, 0.4)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(sfrPos.x - 24, sfrPos.y - 12, 48, 24);
+    // Apple Pages-style live black coordinate pill when dragging/moving
+    if (!forPdf && spDrag && spHoverPt) {
+      var xIn = (spHoverPt.x / 100).toFixed(2);
+      var yIn = (spHoverPt.y / 100).toFixed(2);
+      var pillTxt = 'x: ' + xIn + ' in  y: ' + yIn + ' in';
+      ctx.save();
+      ctx.font = 'bold 12px ui-monospace, Menlo, monospace';
+      var pw = ctx.measureText(pillTxt).width + 16;
+      var px = clamp(spHoverPt.x + 14, 12, PAGE_W - pw - 12);
+      var py = clamp(spHoverPt.y - 28, 12, PAGE_H - 32);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(px, py, pw, 22, 6) : ctx.rect(px, py, pw, 22);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(pillTxt, px + 8, py + 11);
+      ctx.restore();
     }
 
     ctx.restore();
@@ -1095,16 +1611,14 @@
     renderSitePlanCanvas(off, sitePlanState, { forPdf: true });
     var bytes = buildPdfFromCanvases([off], { pageWidthPt: PDF_W, pageHeightPt: PDF_H, quality: 0.94 });
     sitePlanState.lastGeneratedPdfBytes = bytes;
-    var jId = String(sitePlanState.jobId || 'draft').replace(/[^a-zA-Z0-9_-]+/g, '');
-    sitePlanState.lastGeneratedFilename = 'site-plan-' + (jId || 'draft') + '.pdf';
+    sitePlanState.lastGeneratedFilename = getExportPdfFilename(sitePlanState.jobId);
     return bytes;
   }
 
   function pointInPoly(pt, poly) {
     var inside = false;
     for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      var xi = poly[i].x, yi = poly[i].y;
-      var xj = poly[j].x, yj = poly[j].y;
+      var xi = poly[i].x, yi = poly[i].y, xj = poly[j].x, yj = poly[j].y;
       var intersect = ((yi > pt.y) !== (yj > pt.y)) && (pt.x < (xj - xi) * (pt.y - yi) / ((yj - yi) || 0.0001) + xi);
       if (intersect) inside = !inside;
     }
@@ -1115,17 +1629,34 @@
     var dx = x2 - x1, dy = y2 - y1;
     var len2 = dx * dx + dy * dy;
     var t = len2 ? clamp(((px - x1) * dx + (py - y1) * dy) / len2, 0, 1) : 0;
-    var cx = x1 + t * dx, cy = y1 + t * dy;
-    return Math.hypot(px - cx, py - cy);
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  function hitTestObject(pt, obj) {
+    if (!obj) return false;
+    var b = getObjBounds(obj);
+    if (obj.kind === 'line') return distPtToSeg(pt.x, pt.y, obj.x1, obj.y1, obj.x2, obj.y2) <= 11;
+    if (obj.kind === 'polygon' && obj.role === 'propertyLine') {
+      for (var i = 0; i < obj.points.length; i++) {
+        var p1 = obj.points[i], p2 = obj.points[(i + 1) % obj.points.length];
+        if (distPtToSeg(pt.x, pt.y, p1.x, p1.y, p2.x, p2.y) <= 10) return true;
+      }
+      return false;
+    }
+    if (obj.kind === 'polygon' && obj.points.length >= 3) {
+      return pointInPoly(pt, obj.points);
+    }
+    if (obj.kind === 'freehand') {
+      return pt.x >= b.x - 8 && pt.x <= b.x + b.w + 8 && pt.y >= b.y - 8 && pt.y <= b.y + b.h + 8;
+    }
+    return pt.x >= b.x - 6 && pt.x <= b.x + b.w + 6 && pt.y >= b.y - 6 && pt.y <= b.y + b.h + 6;
   }
 
   function getCanvasLogicalCoords(canvas, ev) {
     var rect = canvas.getBoundingClientRect();
-    var sx = PAGE_W / Math.max(1, rect.width);
-    var sy = PAGE_H / Math.max(1, rect.height);
     return {
-      x: Math.round((ev.clientX - rect.left) * sx),
-      y: Math.round((ev.clientY - rect.top) * sy)
+      x: Math.round((ev.clientX - rect.left) * (PAGE_W / Math.max(1, rect.width))),
+      y: Math.round((ev.clientY - rect.top) * (PAGE_H / Math.max(1, rect.height)))
     };
   }
 
@@ -1134,11 +1665,329 @@
     if (canvas) renderSitePlanCanvas(canvas, sitePlanState, { forPdf: false });
   }
 
+  function renderRulerCanvas() {
+    var c = document.getElementById('ws-sp-ruler-canvas');
+    if (!c) return;
+    var ctx = c.getContext('2d');
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, c.width, c.height);
+    var src = sitePlanState.refTab === 'propmap' ? sitePlanState.propertyMapDataUrl : sitePlanState.importedImageDataUrl;
+    if (!src) {
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '13px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(sitePlanState.refTab === 'propmap' ? 'No Property Map uploaded yet.' : 'No aerial image loaded yet.', c.width / 2, c.height / 2 - 8);
+      ctx.fillText('Use Google Earth ↗ or Auto-Fetch Aerial.', c.width / 2, c.height / 2 + 14);
+      return;
+    }
+    if (cachedRulerSrc !== src) {
+      cachedRulerSrc = src;
+      cachedRulerImg = new Image();
+      cachedRulerImg.onload = renderRulerCanvas;
+      cachedRulerImg.src = src;
+      return;
+    }
+    if (cachedRulerImg && cachedRulerImg.complete && cachedRulerImg.naturalWidth > 0) {
+      var scale = Math.min(c.width / cachedRulerImg.naturalWidth, c.height / cachedRulerImg.naturalHeight);
+      var dw = cachedRulerImg.naturalWidth * scale;
+      var dh = cachedRulerImg.naturalHeight * scale;
+      ctx.drawImage(cachedRulerImg, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
+    }
+    // Draw yellow ruler measurement line if active
+    if (sitePlanState.rulerP1 && sitePlanState.rulerP2) {
+      var p1 = sitePlanState.rulerP1, p2 = sitePlanState.rulerP2;
+      ctx.save();
+      ctx.strokeStyle = '#facc15';
+      ctx.fillStyle = '#facc15';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+      [p1, p2].forEach(function (pt) {
+        ctx.beginPath(); ctx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2); ctx.fill();
+      });
+      var distFt = measureAerialDistanceFt(p1, p2, sitePlanState.ftPerPx);
+      sitePlanState.rulerDistFt = distFt;
+      var mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      ctx.fillRect(mx - 28, my - 12, 56, 20);
+      ctx.fillStyle = '#facc15';
+      ctx.font = 'bold 12px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(distFt + ' ft', mx, my - 2);
+      ctx.restore();
+    } else if (sitePlanState.rulerP1) {
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath(); ctx.arc(sitePlanState.rulerP1.x, sitePlanState.rulerP1.y, 4.5, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  function buildRefDrawerHtml() {
+    var st = sitePlanState;
+    var tab = st.refTab || 'aerial';
+    var geUrl = getGoogleEarthUrl(st.address);
+    var svUrl = getGoogleStreetViewUrl(st.address, st.coords);
+    var body = '';
+    if (tab === 'aerial') {
+      body = '<div style="display:flex; flex-direction:column; gap:7px;">' +
+        '<div style="display:flex; gap:5px; flex-wrap:wrap;">' +
+          '<a href="' + esc(geUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs" style="flex:1; text-align:center;">🌍 Open Google Earth ↗</a>' +
+          '<button type="button" class="btn btn-secondary btn-xs" id="ws-sp-ruler-toggle">' + (st.rulerActive ? '📏 Ruler: ON' : '📏 Ruler') + '</button>' +
+        '</div>' +
+        '<canvas id="ws-sp-ruler-canvas" width="256" height="256" style="width:100%; height:auto; border-radius:8px; border:1px solid var(--border); cursor:' + (st.rulerActive ? 'crosshair' : 'default') + ';"></canvas>' +
+        '<div class="sp-ruler-bar">' +
+          '<span style="font-size:11px;">Scale (ft/px):</span>' +
+          '<input id="ws-sp-ft-per-px" class="input tabular" type="number" step="0.01" style="width:68px; padding:3px 6px; font-size:11px;" value="' + esc((Number(st.ftPerPx) || 0.35).toFixed(2)) + '" />' +
+          '<strong id="ws-sp-ruler-readout" class="tabular" style="margin-left:auto; font-size:12px;">' + (st.rulerDistFt || 0) + ' ft</strong>' +
+        '</div>' +
+        '<div style="display:grid; grid-template-columns:1fr 1fr; gap:4px;">' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-sp-apply-sb="rear">Apply Rear</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-sp-apply-sb="front">Apply Front</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-sp-apply-sb="left">Apply Left</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-sp-apply-sb="right">Apply Right</button>' +
+        '</div>' +
+      '</div>';
+    } else if (tab === 'street') {
+      body = '<div style="display:flex; flex-direction:column; gap:8px;">' +
+        '<div class="muted" style="font-size:11.5px;">Verify building type via Google Street View (e.g. Single Family Residence vs. apartment/commercial):</div>' +
+        '<a href="' + esc(svUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs" style="text-align:center;">🚗 Open Google Street View ↗</a>' +
+        '<a href="' + esc(geUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs" style="text-align:center;">🌍 Open Google Earth ↗</a>' +
+        '<div style="font-size:11px; font-weight:700; color:var(--text-muted); margin-top:4px;">Set Building Designation on Plan:</div>' +
+        '<div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">' +
+          ['SFR', 'APARTMENT', 'DUPLEX', 'COMMERCIAL'].map(function (bt) {
+            return '<button type="button" class="btn btn-xs ' + (String(st.buildingType).toUpperCase() === bt ? 'btn-primary' : 'btn-secondary') + '" data-sp-set-bldg="' + bt + '">' + bt + '</button>';
+          }).join('') +
+        '</div>' +
+      '</div>';
+    } else {
+      body = '<div style="display:flex; flex-direction:column; gap:7px;">' +
+        '<div class="muted" style="font-size:11.5px;">Contractor-provided Property Map (exterior equipment locations):</div>' +
+        '<canvas id="ws-sp-ruler-canvas" width="256" height="256" style="width:100%; height:auto; border-radius:8px; border:1px solid var(--border);"></canvas>' +
+        '<label class="btn btn-secondary btn-xs" style="cursor:pointer; text-align:center;">📁 Upload / Replace Property Map<input id="ws-sp-propmap-in" type="file" accept="image/*" style="display:none;" /></label>' +
+      '</div>';
+    }
+    return '<div class="sp-ref-drawer" id="ws-sp-ref-drawer">' +
+      '<div class="sp-inspector-tabs">' +
+        '<button type="button" class="' + (tab === 'aerial' ? 'active' : '') + '" data-sp-ref-tab="aerial">🛰️ Aerial</button>' +
+        '<button type="button" class="' + (tab === 'street' ? 'active' : '') + '" data-sp-ref-tab="street">🚗 Street</button>' +
+        '<button type="button" class="' + (tab === 'propmap' ? 'active' : '') + '" data-sp-ref-tab="propmap">🗺️ Prop Map</button>' +
+      '</div>' +
+      body +
+    '</div>';
+  }
+
+  function buildInspectorHtml() {
+    var st = sitePlanState;
+    var tab = st.inspectorTab || 'job';
+    var sel = getSelectedObject();
+    var body = '';
+
+    if (tab === 'job') {
+      body = '<div class="sp-prop-group">' +
+        '<label class="form-label">Job ID</label><input id="ws-sp-job" class="input tabular" type="text" value="' + esc(st.jobId) + '" placeholder="2280961" />' +
+        '<label class="form-label">Homeowner Name</label><input id="ws-sp-owner" class="input" type="text" value="' + esc(st.homeowner) + '" placeholder="STEVEN CHEN" />' +
+        '<label class="form-label">Property Address</label><input id="ws-sp-address" class="input" type="text" value="' + esc(st.address) + '" placeholder="1045 23rd Street, Santa Monica, CA, 90403" />' +
+        '<label class="form-label">Job Type</label>' +
+        '<select id="ws-sp-job-type" class="select">' +
+          '<option value="changeout"' + (st.jobType !== 'new' ? ' selected' : '') + '>Change-Out (auto "like for like")</option>' +
+          '<option value="new"' + (st.jobType === 'new' ? ' selected' : '') + '>New Installation</option>' +
+        '</select>' +
+        '<label class="form-label">Scope of Work</label><textarea id="ws-sp-scope" class="input" rows="3">' + esc(st.scope) + '</textarea>' +
+        '<label class="form-label">Building Type</label>' +
+        '<select id="ws-sp-bldg-type" class="select">' +
+          ['SFR', 'APARTMENT', 'DUPLEX', 'COMMERCIAL'].map(function (b) {
+            return '<option value="' + b + '"' + (String(st.buildingType).toUpperCase() === b ? ' selected' : '') + '>' + b + '</option>';
+          }).join('') +
+        '</select>' +
+        '<label class="form-label">Street Name</label><input id="ws-sp-street" class="input" type="text" value="' + esc(st.streetName) + '" />' +
+      '</div>' +
+      (st.importedImageDataUrl
+        ? '<div class="sp-prop-group">' +
+            '<div class="sp-prop-title">Aerial Photo Underlay</div>' +
+            '<label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="ws-sp-show-underlay" type="checkbox"' + (st.showUnderlay ? ' checked' : '') + ' /><span>Show underlay while tracing</span></label>' +
+            '<input id="ws-sp-underlay-op" type="range" min="10" max="85" value="' + Math.round((st.underlayOpacity || 0.32) * 100) + '" style="width:100%;" />' +
+            '<label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="ws-sp-pdf-underlay" type="checkbox"' + (st.includeUnderlayInPdf ? ' checked' : '') + ' /><span>Include photo in PDF</span></label>' +
+          '</div>'
+        : '');
+    } else if (tab === 'style') {
+      if (!sel) {
+        body = '<div class="muted" style="font-size:12px; padding:12px; text-align:center;">Select any object on the canvas (line, building, equipment box, arrow, North arrow, or text) to edit its style.</div>';
+      } else {
+        var col = sel.stroke || sel.color || sel.fill || '#000000';
+        body = '<div class="sp-prop-group">' +
+          '<div class="sp-prop-title">Selected: ' + esc(sel.kind.toUpperCase() + (sel.role ? (' · ' + sel.role) : '')) + '</div>' +
+          ((sel.kind === 'text' || sel.kind === 'line') ? '<label class="form-label">' + (sel.kind === 'line' ? 'Distance / Arrow Label' : 'Text Content') + '</label><textarea id="ws-sp-sel-text" class="input" rows="2">' + esc(sel.kind === 'line' ? (sel.label || '') : (sel.text || '')) + '</textarea>' : '') +
+          '<div class="grid-2" style="gap:6px;">' +
+            '<div><label class="form-label">Stroke / Text</label><input id="ws-sp-sel-stroke" type="color" class="input" style="height:30px; padding:2px;" value="' + esc(/^#[0-9a-f]{6}$/i.test(sel.stroke || sel.color || '') ? (sel.stroke || sel.color) : '#000000') + '" /></div>' +
+            ((sel.kind === 'rect' || sel.kind === 'polygon') ? '<div><label class="form-label">Fill</label><input id="ws-sp-sel-fill" type="color" class="input" style="height:30px; padding:2px;" value="' + esc(/^#[0-9a-f]{6}$/i.test(sel.fill || '') ? sel.fill : '#ffffff') + '" /></div>' : '<div></div>') +
+          '</div>' +
+          ((sel.kind === 'line' || sel.kind === 'polygon' || sel.kind === 'rect' || sel.kind === 'freehand') ? '<label class="form-label">Line Weight (' + (sel.lineWidth || 2) + ' pt)</label><input id="ws-sp-sel-lw" type="range" min="1" max="8" step="0.5" value="' + (sel.lineWidth || 2) + '" />' : '') +
+          (sel.kind === 'line' ? '<label style="display:flex; gap:6px; align-items:center; font-size:12px;"><input id="ws-sp-sel-dash" type="checkbox"' + (sel.dash ? ' checked' : '') + ' /><span>Dashed Line</span></label>' +
+            '<div style="display:flex; gap:8px; font-size:12px;"><label><input id="ws-sp-sel-sarr" type="checkbox"' + (sel.startArrow ? ' checked' : '') + ' /> Start Arrow</label><label><input id="ws-sp-sel-earr" type="checkbox"' + (sel.endArrow ? ' checked' : '') + ' /> End Arrow</label></div>' : '') +
+          (sel.kind === 'text' ? '<div class="grid-2" style="gap:6px;"><div><label class="form-label">Font Size</label><input id="ws-sp-sel-fz" class="input tabular" type="number" min="9" max="48" value="' + (sel.fontSize || 16) + '" /></div><label style="display:flex; align-items:flex-end; gap:5px; font-size:12px; padding-bottom:6px;"><input id="ws-sp-sel-bold" type="checkbox"' + (sel.bold ? ' checked' : '') + ' /> Bold</label></div>' : '') +
+          '<label class="form-label">Opacity (' + Math.round((sel.opacity != null ? sel.opacity : 1) * 100) + '%)</label>' +
+          '<input id="ws-sp-sel-op" type="range" min="10" max="100" value="' + Math.round((sel.opacity != null ? sel.opacity : 1) * 100) + '" />' +
+        '</div>';
+      }
+    } else {
+      if (!sel) {
+        body = '<div class="muted" style="font-size:12px; padding:12px; text-align:center;">Select an object to arrange position, size, rotation, or layer order.</div>';
+      } else {
+        var b = getObjBounds(sel);
+        var rotVal = sel.kind === 'north' ? (sel.angleDeg || 0) : (sel.rotation || 0);
+        body = '<div class="sp-prop-group">' +
+          '<div class="sp-prop-title">Position &amp; Size (inches)</div>' +
+          '<div class="grid-2" style="gap:6px;">' +
+            '<div><label class="form-label">X (in)</label><input id="ws-sp-arr-x" class="input tabular" type="number" step="0.1" value="' + (b.x / 100).toFixed(2) + '" /></div>' +
+            '<div><label class="form-label">Y (in)</label><input id="ws-sp-arr-y" class="input tabular" type="number" step="0.1" value="' + (b.y / 100).toFixed(2) + '" /></div>' +
+          '</div>' +
+          (sel.kind === 'rect' ? '<div class="grid-2" style="gap:6px;"><div><label class="form-label">Width (in)</label><input id="ws-sp-arr-w" class="input tabular" type="number" step="0.05" value="' + (sel.w / 100).toFixed(2) + '" /></div><div><label class="form-label">Height (in)</label><input id="ws-sp-arr-h" class="input tabular" type="number" step="0.05" value="' + (sel.h / 100).toFixed(2) + '" /></div></div>' : '') +
+          '<label class="form-label">Rotation (<span id="ws-sp-arr-rot-lbl">' + Math.round(rotVal) + '</span>°)</label>' +
+          '<input id="ws-sp-arr-rot" type="range" min="-180" max="180" value="' + Math.round(rotVal) + '" />' +
+          '<div class="grid-2" style="gap:5px; margin-top:4px;">' +
+            '<button type="button" class="btn btn-secondary btn-xs" id="ws-sp-bring-front">Bring Front</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" id="ws-sp-send-back">Send Back</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" id="ws-sp-dup-sel">⧉ Duplicate</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs danger-text" id="ws-sp-del-sel">🗑 Delete</button>' +
+          '</div>' +
+        '</div>';
+      }
+    }
+
+    return '<div class="sp-props-panel" id="ws-sp-inspector">' +
+      '<div class="sp-inspector-tabs">' +
+        '<button type="button" class="' + (tab === 'job' ? 'active' : '') + '" data-sp-insp-tab="job">Job Info</button>' +
+        '<button type="button" class="' + (tab === 'style' ? 'active' : '') + '" data-sp-insp-tab="style">Style</button>' +
+        '<button type="button" class="' + (tab === 'arrange' ? 'active' : '') + '" data-sp-insp-tab="arrange">Arrange</button>' +
+      '</div>' +
+      body +
+    '</div>';
+  }
+
+  function refreshInspectorPanel() {
+    var old = document.getElementById('ws-sp-inspector');
+    if (!old || !old.parentNode) return;
+    var tmp = document.createElement('div');
+    tmp.innerHTML = buildInspectorHtml();
+    old.parentNode.replaceChild(tmp.firstChild, old);
+    wireInspectorEvents();
+  }
+
+  function refreshRefDrawer() {
+    var old = document.getElementById('ws-sp-ref-drawer');
+    if (!old || !old.parentNode) return;
+    var tmp = document.createElement('div');
+    tmp.innerHTML = buildRefDrawerHtml();
+    old.parentNode.replaceChild(tmp.firstChild, old);
+    wireRefDrawerEvents();
+    renderRulerCanvas();
+  }
+
+  function buildPreExportCheckHtml() {
+    var st = sitePlanState;
+    var fname = getExportPdfFilename(st.jobId);
+    var scopeFmt = formatSitePlanScope(st.scope, st.jobType);
+    var hasLfl = /like\s+for\s+like/i.test(scopeFmt);
+    return '<div class="sp-preexport-box" id="ws-sp-preexport-box">' +
+      '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
+        '<strong>Pre-Export Job Order Check → <code>' + esc(fname) + '</code></strong>' +
+        '<button type="button" class="btn-ghost btn-xs" id="ws-sp-preexport-cancel">Cancel</button>' +
+      '</div>' +
+      '<div style="display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:4px 12px; font-size:11.5px; margin-top:6px;">' +
+        '<div>' + (st.jobId ? '✅' : '⚠️') + ' <strong>Job ID:</strong> ' + esc(st.jobId || 'Missing') + '</div>' +
+        '<div>' + (st.homeowner ? '✅' : '⚠️') + ' <strong>Homeowner:</strong> ' + esc(st.homeowner || 'Missing') + '</div>' +
+        '<div>' + (st.address ? '✅' : '⚠️') + ' <strong>Address:</strong> ' + esc(st.address || 'Missing') + '</div>' +
+        '<div>' + (st.jobType === 'new' || hasLfl ? '✅' : '⚠️') + ' <strong>Scope:</strong> ' + esc(scopeFmt) + '</div>' +
+      '</div>' +
+      '<div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">' +
+        '<button type="button" class="btn btn-primary btn-xs" id="ws-sp-confirm-export-pdf">✓ Confirm &amp; Download "' + esc(fname) + '"</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function buildSitePlanModalHtml() {
+    var st = sitePlanState;
+    var tools = [
+      ['select', '↖ Select'],
+      ['lot', '⬜ Lot/Poly'],
+      ['building', '🏠 Building'],
+      ['equipment', '⬛ Equip'],
+      ['setback', '➡ Arrow'],
+      ['line', '➖ Line'],
+      ['north', '🧭 North'],
+      ['text', 'T Text'],
+      ['freehand', '✏ Draw']
+    ];
+    var presets = [
+      ['front-pl', '+ Front PL'],
+      ['rear-pl', '+ Rear PL'],
+      ['side-pl', '+ Side PL'],
+      ['sfr', '+ SFR'],
+      ['apt', '+ Apartment'],
+      ['comm', '+ Commercial'],
+      ['street', '+ Street'],
+      ['eq-lbl', '+ Callout'],
+      ['dist', '+ Dist (ft)']
+    ];
+    return '<div id="ws-siteplan-modal-root" class="sp-modal-shell">' +
+      '<div class="sp-toolbar">' +
+        '<div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center;">' +
+          '<button type="button" class="btn btn-primary btn-xs" id="ws-sp-gemini-draw">✨ Draw Site Plan with Gemini</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs danger-text" id="ws-sp-clear-all">🧹 Clear All</button>' +
+          '<span id="ws-sp-ai-badge" class="status-pill status-in" style="font-size:10.5px; display:' + (st.aiEngineLabel ? 'inline-flex' : 'none') + ';">' + esc(st.aiEngineLabel || '') + '</span>' +
+        '</div>' +
+        '<div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' +
+          '<button type="button" class="btn btn-secondary btn-xs" id="ws-sp-copy">📋 Copy</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" id="ws-sp-paste">📌 Paste</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" id="ws-sp-undo">↩ Undo</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" id="ws-sp-redo">↪ Redo</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs danger-text" id="ws-sp-del">🗑 Delete</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="sp-toolbar sp-preset-strip">' +
+        '<div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' +
+          tools.map(function (t) {
+            return '<button type="button" class="btn btn-xs ' + (st.tool === t[0] ? 'btn-primary' : 'btn-secondary') + '" data-sp-tool="' + t[0] + '">' + esc(t[1]) + '</button>';
+          }).join('') +
+        '</div>' +
+        '<div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' +
+          presets.map(function (p) {
+            return '<button type="button" class="btn btn-ghost btn-xs" style="border:1px solid var(--border); font-size:10.5px;" data-sp-add-preset="' + p[0] + '">' + esc(p[1]) + '</button>';
+          }).join('') +
+        '</div>' +
+      '</div>' +
+      '<div class="sp-editor-grid-3">' +
+        buildRefDrawerHtml() +
+        '<div class="sp-canvas-stage">' +
+          '<canvas id="ws-sp-canvas" width="850" height="1100" class="sp-canvas"></canvas>' +
+          '<div class="muted" style="font-size:11px; margin-top:6px;">Drag any object to move · Drag blue dots to resize/reshape · Double-click text/distance to edit · Ctrl+C/V/Z/Delete supported.</div>' +
+        '</div>' +
+        buildInspectorHtml() +
+      '</div>' +
+      '<div id="ws-sp-preexport-host">' + (st.preExportOpen ? buildPreExportCheckHtml() : '') + '</div>' +
+      '<div class="sp-footer-bar">' +
+        '<span class="muted" style="font-size:11.5px;">File: <strong id="ws-sp-fname-lbl">' + esc(getExportPdfFilename(st.jobId)) + '</strong> · Objects: <strong id="ws-sp-obj-count">' + st.objects.length + '</strong></span>' +
+        '<div style="display:flex; gap:7px; flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary btn-xs" id="ws-sp-save-png">🖼 PNG</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" id="ws-sp-open-pdf-editor">📄 Open in PDF Editor</button>' +
+          '<button type="button" class="btn btn-primary btn-xs" id="ws-sp-save-pdf">💾 Export PDF</button>' +
+          '<button type="button" class="btn btn-emerald btn-xs" id="ws-sp-attach-close">✓ Done &amp; Attach to Job</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function updateFooterMeta() {
+    var fl = document.getElementById('ws-sp-fname-lbl');
+    var cl = document.getElementById('ws-sp-obj-count');
+    if (fl) fl.textContent = getExportPdfFilename(sitePlanState.jobId);
+    if (cl) cl.textContent = String((sitePlanState.objects || []).length);
+  }
+
   function notifySitePlanAttached() {
     if (Solari.Views && Solari.Views.Workspace && Solari.Views.Workspace.setPaDraftState) {
       Solari.Views.Workspace.setPaDraftState({
         sitePlanReady: true,
-        sitePlanFileName: sitePlanState.lastGeneratedFilename || 'site-plan.pdf'
+        sitePlanFileName: sitePlanState.lastGeneratedFilename || getExportPdfFilename(sitePlanState.jobId)
       });
     }
     if (spModalOpts && typeof spModalOpts.onAttached === 'function') {
@@ -1149,96 +1998,236 @@
     }
   }
 
-  function buildSitePlanModalHtml() {
-    var st = sitePlanState;
-    var tools = [
-      ['select', '↖ Select / Move'],
-      ['equipment', '■ Add Unit'],
-      ['dim', '↔ Dimension'],
-      ['line', '／ Line'],
-      ['freehand', '✏ Freehand'],
-      ['text', 'T Text']
-    ];
-    return '<div id="ws-siteplan-modal-root" class="sp-modal-shell">' +
-      '<div class="sp-toolbar">' +
-        '<div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center;">' +
-          tools.map(function (t) {
-            return '<button type="button" class="btn btn-xs ' + (st.tool === t[0] ? 'btn-primary' : 'btn-secondary') + '" data-sp-tool="' + t[0] + '">' + esc(t[1]) + '</button>';
-          }).join('') +
-        '</div>' +
-        '<div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center;">' +
-          '<span class="muted" style="font-size:11px;">Footprint:</span>' +
-          (st.autoTracedPoly ? '<button type="button" class="btn btn-secondary btn-xs" data-sp-preset="auto">Auto-Traced</button>' : '') +
-          '<button type="button" class="btn btn-secondary btn-xs" data-sp-preset="stepped">Stepped SFR</button>' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-sp-preset="l-shape">L-Shape</button>' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-sp-preset="rect">Rectangle</button>' +
-          '<button type="button" class="btn btn-secondary btn-xs" id="ws-sp-undo">↩ Undo</button>' +
-          '<button type="button" class="btn btn-secondary btn-xs" id="ws-sp-redo">↪ Redo</button>' +
-          '<button type="button" class="btn btn-secondary btn-xs danger-text" id="ws-sp-del">🗑 Delete</button>' +
-        '</div>' +
-      '</div>' +
-      '<div class="sp-modal-layout">' +
-        '<div class="sp-canvas-stage">' +
-          '<canvas id="ws-sp-canvas" width="850" height="1100" class="sp-canvas"></canvas>' +
-          '<div class="muted" style="font-size:11px; margin-top:6px;">Tip: Drag blue corner dots to reshape SFR, drag inside building to shift, double-click an edge to add a corner, or drag black squares / callout label.</div>' +
-        '</div>' +
-        '<div class="sp-props-panel">' +
-          '<div class="sp-prop-group">' +
-            '<div class="sp-prop-title">Plan Header</div>' +
-            '<label class="form-label">Job ID</label><input id="ws-sp-job" class="input tabular" type="text" value="' + esc(st.jobId) + '" placeholder="2280961" />' +
-            '<label class="form-label">Homeowner Name</label><input id="ws-sp-owner" class="input" type="text" value="' + esc(st.homeowner) + '" placeholder="STEVEN CHEN" />' +
-            '<label class="form-label">Property Address</label><input id="ws-sp-address" class="input" type="text" value="' + esc(st.address) + '" placeholder="1045 23rd Street, Santa Monica, CA, 90403" />' +
-            '<label class="form-label">Scope of Work</label><textarea id="ws-sp-scope" class="input" rows="2">' + esc(st.scope) + '</textarea>' +
-          '</div>' +
-          '<div class="sp-prop-group">' +
-            '<div class="sp-prop-title">Labels &amp; Street</div>' +
-            '<label class="form-label">Street Name</label><input id="ws-sp-street" class="input" type="text" value="' + esc(st.streetName) + '" />' +
-            '<label class="form-label">Building Label</label><input id="ws-sp-bldg-lbl" class="input" type="text" value="' + esc(st.buildingLabel) + '" />' +
-            '<label class="form-label">Equipment Callout</label><textarea id="ws-sp-eq-lbl" class="input" rows="2">' + esc(st.equipmentLabel) + '</textarea>' +
-          '</div>' +
-          '<div class="sp-prop-group">' +
-            '<div class="sp-prop-title">Lot &amp; Setback Dimensions (FT)</div>' +
-            '<div class="grid-2" style="gap:6px;">' +
-              '<div><label class="form-label">Lot Width</label><input id="ws-sp-lot-w" class="input tabular" type="number" value="' + esc(st.lotWidthFt) + '" /></div>' +
-              '<div><label class="form-label">Lot Depth</label><input id="ws-sp-lot-d" class="input tabular" type="number" value="' + esc(st.lotDepthFt) + '" /></div>' +
-            '</div>' +
-            '<div class="grid-2" style="gap:6px;">' +
-              '<div><label class="form-label">Rear Override</label><input id="ws-sp-ov-rear" class="input tabular" type="text" value="' + esc(st.overrideRearFt) + '" placeholder="Auto" /></div>' +
-              '<div><label class="form-label">Front Override</label><input id="ws-sp-ov-front" class="input tabular" type="text" value="' + esc(st.overrideFrontFt) + '" placeholder="Auto" /></div>' +
-            '</div>' +
-            '<div class="grid-2" style="gap:6px;">' +
-              '<div><label class="form-label">Left Override</label><input id="ws-sp-ov-left" class="input tabular" type="text" value="' + esc(st.overrideLeftFt) + '" placeholder="Auto" /></div>' +
-              '<div><label class="form-label">Right Override</label><input id="ws-sp-ov-right" class="input tabular" type="text" value="' + esc(st.overrideRightFt) + '" placeholder="Auto" /></div>' +
-            '</div>' +
-            '<label class="form-label">North Arrow Angle (<span id="ws-sp-north-val">' + esc(st.northAngleDeg) + '</span>°)</label>' +
-            '<input id="ws-sp-north" type="range" min="-180" max="180" value="' + esc(st.northAngleDeg) + '" style="width:100%;" />' +
-          '</div>' +
-          (st.importedImageDataUrl
-            ? '<div class="sp-prop-group">' +
-                '<div class="sp-prop-title">Photo Underlay (' + esc(st.importedSourceLabel || 'Imported') + ')</div>' +
-                '<label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="ws-sp-show-underlay" type="checkbox"' + (st.showUnderlay ? ' checked' : '') + ' /><span>Show satellite photo underlay</span></label>' +
-                '<label class="form-label">Opacity</label><input id="ws-sp-underlay-op" type="range" min="10" max="85" value="' + Math.round((st.underlayOpacity || 0.32) * 100) + '" style="width:100%;" />' +
-                '<label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;"><input id="ws-sp-pdf-underlay" type="checkbox"' + (st.includeUnderlayInPdf ? ' checked' : '') + ' /><span>Include photo underlay in PDF</span></label>' +
-              '</div>'
-            : '') +
-        '</div>' +
-      '</div>' +
-      '<div class="sp-footer-bar">' +
-        '<span class="muted" style="font-size:11.5px;">Source: <strong>' + esc(st.importedSourceLabel || 'Architectural Template') + '</strong> · Output: US Letter PDF (612 × 792 pt)</span>' +
-        '<div style="display:flex; gap:7px; flex-wrap:wrap;">' +
-          '<button type="button" class="btn btn-secondary btn-xs" id="ws-sp-save-png">🖼 Download PNG</button>' +
-          '<button type="button" class="btn btn-secondary btn-xs" id="ws-sp-open-pdf-editor">📄 Open in PDF Editor</button>' +
-          '<button type="button" class="btn btn-primary btn-xs" id="ws-sp-save-pdf">💾 Save as PDF</button>' +
-          '<button type="button" class="btn btn-emerald btn-xs" id="ws-sp-attach-close">✓ Done &amp; Attach to Job</button>' +
-        '</div>' +
-      '</div>' +
-    '</div>';
+  function wireRefDrawerEvents() {
+    var dr = document.getElementById('ws-sp-ref-drawer');
+    if (!dr) return;
+    dr.querySelectorAll('[data-sp-ref-tab]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        sitePlanState.refTab = b.getAttribute('data-sp-ref-tab') || 'aerial';
+        refreshRefDrawer();
+      });
+    });
+    dr.querySelectorAll('[data-sp-set-bldg]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        updateBuildingLabelOnCanvas(b.getAttribute('data-sp-set-bldg'));
+        refreshRefDrawer();
+      });
+    });
+    dr.querySelectorAll('[data-sp-apply-sb]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var side = b.getAttribute('data-sp-apply-sb');
+        var val = sitePlanState.rulerDistFt || 0;
+        if (!val) return Solari.UI.showToast('Measure a distance on the Aerial image first (click Ruler, then click 2 points).');
+        applyMeasuredSetbackToSide(side, val);
+        Solari.UI.showToast('Applied ' + val + ' FT to ' + side.toUpperCase() + ' setback arrow.');
+      });
+    });
+    var rTog = document.getElementById('ws-sp-ruler-toggle');
+    if (rTog) rTog.addEventListener('click', function () {
+      sitePlanState.rulerActive = !sitePlanState.rulerActive;
+      if (sitePlanState.rulerActive) {
+        sitePlanState.rulerP1 = null;
+        sitePlanState.rulerP2 = null;
+        sitePlanState.rulerDistFt = 0;
+      }
+      refreshRefDrawer();
+    });
+    var fpIn = document.getElementById('ws-sp-ft-per-px');
+    if (fpIn) fpIn.addEventListener('input', function () {
+      sitePlanState.ftPerPx = Math.max(0.01, Number(fpIn.value) || 0.35);
+      renderRulerCanvas();
+      var rd = document.getElementById('ws-sp-ruler-readout');
+      if (rd) rd.textContent = (sitePlanState.rulerDistFt || 0) + ' ft';
+    });
+    var rc = document.getElementById('ws-sp-ruler-canvas');
+    if (rc) rc.addEventListener('click', function (ev) {
+      if (!sitePlanState.rulerActive || sitePlanState.refTab !== 'aerial') return;
+      var r = rc.getBoundingClientRect();
+      var pt = {
+        x: (ev.clientX - r.left) * (rc.width / Math.max(1, r.width)),
+        y: (ev.clientY - r.top) * (rc.height / Math.max(1, r.height))
+      };
+      if (!sitePlanState.rulerP1 || sitePlanState.rulerP2) {
+        sitePlanState.rulerP1 = pt;
+        sitePlanState.rulerP2 = null;
+        sitePlanState.rulerDistFt = 0;
+      } else {
+        sitePlanState.rulerP2 = pt;
+        sitePlanState.rulerDistFt = measureAerialDistanceFt(sitePlanState.rulerP1, pt, sitePlanState.ftPerPx);
+      }
+      renderRulerCanvas();
+      var rd = document.getElementById('ws-sp-ruler-readout');
+      if (rd) rd.textContent = (sitePlanState.rulerDistFt || 0) + ' ft';
+    });
+    var pmIn = document.getElementById('ws-sp-propmap-in');
+    if (pmIn) pmIn.addEventListener('change', function () {
+      var f = pmIn.files && pmIn.files[0];
+      if (!f) return;
+      var reader = new FileReader();
+      reader.onload = function (ev) {
+        sitePlanState.propertyMapDataUrl = String(ev.target.result || '');
+        sitePlanState.propertyMapLabel = f.name || 'Property Map';
+        cachedRulerSrc = '';
+        renderRulerCanvas();
+        Solari.UI.showToast('Loaded Property Map (' + f.name + ').');
+      };
+      reader.readAsDataURL(f);
+    });
+  }
+
+  function wireInspectorEvents() {
+    var insp = document.getElementById('ws-sp-inspector');
+    if (!insp) return;
+    insp.querySelectorAll('[data-sp-insp-tab]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        sitePlanState.inspectorTab = b.getAttribute('data-sp-insp-tab') || 'job';
+        refreshInspectorPanel();
+      });
+    });
+
+    function bindJob(id, key) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      var evt = el.tagName === 'SELECT' ? 'change' : 'input';
+      el.addEventListener(evt, function () {
+        sitePlanState[key] = el.value;
+        if (key === 'address') {
+          sitePlanState.streetName = extractStreetName(el.value);
+          var sl = (sitePlanState.objects || []).find(function (o) { return o && o.role === 'streetLabel'; });
+          if (sl) sl.text = sitePlanState.streetName;
+          var stInput = document.getElementById('ws-sp-street');
+          if (stInput) stInput.value = sitePlanState.streetName;
+        }
+        if (key === 'streetName') {
+          var sl2 = (sitePlanState.objects || []).find(function (o) { return o && o.role === 'streetLabel'; });
+          if (sl2) sl2.text = el.value.toUpperCase();
+        }
+        if (key === 'buildingType') updateBuildingLabelOnCanvas(el.value);
+        syncHeaderObjectFromState();
+        updateFooterMeta();
+        redrawSpModalCanvas();
+      });
+    }
+    bindJob('ws-sp-job', 'jobId');
+    bindJob('ws-sp-owner', 'homeowner');
+    bindJob('ws-sp-address', 'address');
+    bindJob('ws-sp-job-type', 'jobType');
+    bindJob('ws-sp-scope', 'scope');
+    bindJob('ws-sp-bldg-type', 'buildingType');
+    bindJob('ws-sp-street', 'streetName');
+
+    var ulChk = document.getElementById('ws-sp-show-underlay');
+    if (ulChk) ulChk.addEventListener('change', function () { sitePlanState.showUnderlay = Boolean(ulChk.checked); redrawSpModalCanvas(); });
+    var ulOp = document.getElementById('ws-sp-underlay-op');
+    if (ulOp) ulOp.addEventListener('input', function () { sitePlanState.underlayOpacity = clamp(Number(ulOp.value) / 100, 0.05, 0.9); redrawSpModalCanvas(); });
+    var pdfUl = document.getElementById('ws-sp-pdf-underlay');
+    if (pdfUl) pdfUl.addEventListener('change', function () { sitePlanState.includeUnderlayInPdf = Boolean(pdfUl.checked); });
+
+    // Style tab bindings
+    var sel = getSelectedObject();
+    if (!sel) return;
+    var tEl = document.getElementById('ws-sp-sel-text');
+    if (tEl) tEl.addEventListener('input', function () {
+      if (sel.kind === 'line') sel.label = tEl.value;
+      else sel.text = tEl.value;
+      redrawSpModalCanvas();
+    });
+    var stCol = document.getElementById('ws-sp-sel-stroke');
+    if (stCol) stCol.addEventListener('input', function () {
+      if (sel.kind === 'text' || sel.kind === 'north' || sel.kind === 'header') sel.color = stCol.value;
+      else sel.stroke = stCol.value;
+      redrawSpModalCanvas();
+    });
+    var fCol = document.getElementById('ws-sp-sel-fill');
+    if (fCol) fCol.addEventListener('input', function () { sel.fill = fCol.value; redrawSpModalCanvas(); });
+    var lwEl = document.getElementById('ws-sp-sel-lw');
+    if (lwEl) lwEl.addEventListener('input', function () { sel.lineWidth = Number(lwEl.value) || 2; redrawSpModalCanvas(); });
+    var dEl = document.getElementById('ws-sp-sel-dash');
+    if (dEl) dEl.addEventListener('change', function () { sel.dash = Boolean(dEl.checked); redrawSpModalCanvas(); });
+    var saEl = document.getElementById('ws-sp-sel-sarr');
+    if (saEl) saEl.addEventListener('change', function () { sel.startArrow = Boolean(saEl.checked); redrawSpModalCanvas(); });
+    var eaEl = document.getElementById('ws-sp-sel-earr');
+    if (eaEl) eaEl.addEventListener('change', function () { sel.endArrow = Boolean(eaEl.checked); redrawSpModalCanvas(); });
+    var fzEl = document.getElementById('ws-sp-sel-fz');
+    if (fzEl) fzEl.addEventListener('input', function () { sel.fontSize = clamp(Number(fzEl.value) || 16, 9, 48); redrawSpModalCanvas(); });
+    var bldEl = document.getElementById('ws-sp-sel-bold');
+    if (bldEl) bldEl.addEventListener('change', function () { sel.bold = Boolean(bldEl.checked); redrawSpModalCanvas(); });
+    var opEl = document.getElementById('ws-sp-sel-op');
+    if (opEl) opEl.addEventListener('input', function () { sel.opacity = clamp(Number(opEl.value) / 100, 0.1, 1); redrawSpModalCanvas(); });
+
+    // Arrange tab bindings
+    var ax = document.getElementById('ws-sp-arr-x');
+    if (ax) ax.addEventListener('input', function () {
+      var targetX = Number(ax.value) * 100;
+      var dx = targetX - getObjBounds(sel).x;
+      shiftObject(sel, dx, 0);
+      redrawSpModalCanvas();
+    });
+    var ay = document.getElementById('ws-sp-arr-y');
+    if (ay) ay.addEventListener('input', function () {
+      var targetY = Number(ay.value) * 100;
+      var dy = targetY - getObjBounds(sel).y;
+      shiftObject(sel, 0, dy);
+      redrawSpModalCanvas();
+    });
+    var aw = document.getElementById('ws-sp-arr-w');
+    if (aw) aw.addEventListener('input', function () { sel.w = Math.max(8, Number(aw.value) * 100); redrawSpModalCanvas(); });
+    var ah = document.getElementById('ws-sp-arr-h');
+    if (ah) ah.addEventListener('input', function () { sel.h = Math.max(8, Number(ah.value) * 100); redrawSpModalCanvas(); });
+    var arot = document.getElementById('ws-sp-arr-rot');
+    if (arot) arot.addEventListener('input', function () {
+      var deg = Number(arot.value) || 0;
+      if (sel.kind === 'north') sel.angleDeg = deg;
+      else sel.rotation = deg;
+      var rl = document.getElementById('ws-sp-arr-rot-lbl');
+      if (rl) rl.textContent = String(Math.round(deg));
+      redrawSpModalCanvas();
+    });
+    var bf = document.getElementById('ws-sp-bring-front');
+    if (bf) bf.addEventListener('click', function () {
+      sitePlanState.objects = sitePlanState.objects.filter(function (o) { return o.id !== sel.id; });
+      sitePlanState.objects.push(sel);
+      redrawSpModalCanvas();
+    });
+    var sbk = document.getElementById('ws-sp-send-back');
+    if (sbk) sbk.addEventListener('click', function () {
+      sitePlanState.objects = sitePlanState.objects.filter(function (o) { return o.id !== sel.id; });
+      sitePlanState.objects.unshift(sel);
+      redrawSpModalCanvas();
+    });
+    var dup = document.getElementById('ws-sp-dup-sel');
+    if (dup) dup.addEventListener('click', function () { copySelectedSitePlanObject(); pasteSitePlanObject(); updateFooterMeta(); });
+    var del = document.getElementById('ws-sp-del-sel');
+    if (del) del.addEventListener('click', function () {
+      pushSpHistory();
+      sitePlanState.objects = sitePlanState.objects.filter(function (o) { return o.id !== sel.id; });
+      sitePlanState.selectedId = '';
+      updateFooterMeta();
+      redrawSpModalCanvas();
+      refreshInspectorPanel();
+    });
+  }
+
+  function shiftObject(obj, dx, dy) {
+    if (!obj) return;
+    if (obj.kind === 'polygon' || obj.kind === 'freehand') {
+      obj.points.forEach(function (p) { p.x += dx; p.y += dy; });
+    } else if (obj.kind === 'line') {
+      obj.x1 += dx; obj.y1 += dy; obj.x2 += dx; obj.y2 += dy;
+    } else {
+      obj.x = (Number(obj.x) || 0) + dx;
+      obj.y = (Number(obj.y) || 0) + dy;
+    }
   }
 
   function wireSitePlanModalEvents() {
     var root = document.getElementById('ws-siteplan-modal-root');
     var canvas = document.getElementById('ws-sp-canvas');
     if (!root || !canvas) return;
+
+    wireRefDrawerEvents();
+    wireInspectorEvents();
+    renderRulerCanvas();
 
     root.querySelectorAll('[data-sp-tool]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -1249,333 +2238,329 @@
       });
     });
 
-    root.querySelectorAll('[data-sp-preset]').forEach(function (btn) {
+    root.querySelectorAll('[data-sp-add-preset]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        var preset = btn.getAttribute('data-sp-preset');
-        pushSpHistory();
-        if (preset === 'auto' && sitePlanState.autoTracedPoly) {
-          sitePlanState.buildingPoly = clone(sitePlanState.autoTracedPoly);
-        } else {
-          sitePlanState.buildingPoly = makePresetPolygon(preset, sitePlanState.lotBox);
+        var key = btn.getAttribute('data-sp-add-preset');
+        var map = {
+          'front-pl': { kind: 'text', role: 'plLabel', x: 220, y: 890, text: 'FRONT PL', fontSize: 16, bold: false, color: '#000000', maxWidth: 160 },
+          'rear-pl': { kind: 'text', role: 'plLabel', x: 220, y: 268, text: 'REAR PL', fontSize: 16, bold: false, color: '#000000', maxWidth: 160 },
+          'side-pl': { kind: 'text', role: 'plLabel', x: 556, y: 830, text: 'SIDE PL', fontSize: 15, bold: false, color: '#000000', maxWidth: 120 },
+          'sfr': { kind: 'text', role: 'buildingLabel', x: 350, y: 470, text: 'SFR', fontSize: 17, bold: true, color: '#000000', maxWidth: 160 },
+          'apt': { kind: 'text', role: 'buildingLabel', x: 330, y: 470, text: 'APARTMENT', fontSize: 17, bold: true, color: '#000000', maxWidth: 180 },
+          'comm': { kind: 'text', role: 'buildingLabel', x: 325, y: 470, text: 'COMMERCIAL', fontSize: 17, bold: true, color: '#000000', maxWidth: 180 },
+          'eq-lbl': { kind: 'text', role: 'callout', x: 610, y: 555, text: '(2) HEAT PUMP PACKAGE UNITS', fontSize: 16, bold: false, color: '#000000', maxWidth: 195 },
+          'dist': { kind: 'line', role: 'setback', x1: 420, y1: 540, x2: 530, y2: 540, stroke: '#000000', lineWidth: 1.5, endArrow: true, label: '10 FT', labelOffsetX: 0, labelOffsetY: -14 }
+        };
+        if (key === 'street') {
+          addSitePlanObject({ kind: 'line', role: 'street', x1: 230, y1: 925, x2: 540, y2: 925, stroke: '#000000', lineWidth: 2.6 });
+          addSitePlanObject({ kind: 'line', role: 'street', x1: 230, y1: 959, x2: 540, y2: 959, stroke: '#000000', lineWidth: 2.6 });
+          addSitePlanObject({ kind: 'text', role: 'streetLabel', x: 305, y: 934, text: sitePlanState.streetName || 'STREET NAME', fontSize: 16, color: '#000000', align: 'center', maxWidth: 160 });
+        } else if (map[key]) {
+          addSitePlanObject(map[key]);
         }
-        sitePlanState.selectedRef = null;
-        redrawSpModalCanvas();
+        updateFooterMeta();
       });
     });
 
-    var undoBtn = document.getElementById('ws-sp-undo');
-    if (undoBtn) undoBtn.addEventListener('click', function () {
-      if (!sitePlanState.history.length) return;
-      sitePlanState.redoStack.push(clone({
-        buildingPoly: sitePlanState.buildingPoly,
-        sfrLabelPos: sitePlanState.sfrLabelPos,
-        equipmentUnits: sitePlanState.equipmentUnits,
-        calloutPos: sitePlanState.calloutPos,
-        customItems: sitePlanState.customItems,
-        buildingLabel: sitePlanState.buildingLabel,
-        equipmentLabel: sitePlanState.equipmentLabel,
-        overrideRearFt: sitePlanState.overrideRearFt,
-        overrideFrontFt: sitePlanState.overrideFrontFt,
-        overrideLeftFt: sitePlanState.overrideLeftFt,
-        overrideRightFt: sitePlanState.overrideRightFt,
-        northAngleDeg: sitePlanState.northAngleDeg
-      }));
-      applySpSnapshot(sitePlanState.history.pop());
-      redrawSpModalCanvas();
+    var gBtn = document.getElementById('ws-sp-gemini-draw');
+    if (gBtn) gBtn.addEventListener('click', function () {
+      drawSitePlanWithGemini().then(function () {
+        updateFooterMeta();
+        Solari.UI.showToast(sitePlanState.aiEngineLabel || 'Generated editable site plan!');
+      });
     });
-
-    var redoBtn = document.getElementById('ws-sp-redo');
-    if (redoBtn) redoBtn.addEventListener('click', function () {
-      if (!sitePlanState.redoStack.length) return;
-      sitePlanState.history.push(clone({
-        buildingPoly: sitePlanState.buildingPoly,
-        sfrLabelPos: sitePlanState.sfrLabelPos,
-        equipmentUnits: sitePlanState.equipmentUnits,
-        calloutPos: sitePlanState.calloutPos,
-        customItems: sitePlanState.customItems,
-        buildingLabel: sitePlanState.buildingLabel,
-        equipmentLabel: sitePlanState.equipmentLabel,
-        overrideRearFt: sitePlanState.overrideRearFt,
-        overrideFrontFt: sitePlanState.overrideFrontFt,
-        overrideLeftFt: sitePlanState.overrideLeftFt,
-        overrideRightFt: sitePlanState.overrideRightFt,
-        northAngleDeg: sitePlanState.northAngleDeg
-      }));
-      applySpSnapshot(sitePlanState.redoStack.pop());
-      redrawSpModalCanvas();
-    });
-
-    var delBtn = document.getElementById('ws-sp-del');
-    if (delBtn) delBtn.addEventListener('click', function () {
-      var ref = sitePlanState.selectedRef;
-      if (!ref) return Solari.UI.showToast('Click an item on the drawing first to delete it.');
-      pushSpHistory();
-      if (ref.kind === 'equipment') {
-        sitePlanState.equipmentUnits.splice(ref.index, 1);
-      } else if (ref.kind === 'vertex' && sitePlanState.buildingPoly.length > 3) {
-        sitePlanState.buildingPoly.splice(ref.index, 1);
-      } else if (ref.kind === 'custom') {
-        sitePlanState.customItems = sitePlanState.customItems.filter(function (c) { return c.id !== ref.id; });
+    var clrBtn = document.getElementById('ws-sp-clear-all');
+    if (clrBtn) clrBtn.addEventListener('click', function () {
+      if (clearAllSitePlanObjects()) {
+        updateFooterMeta();
+        Solari.UI.showToast('Cleared canvas. Click Undo to restore.');
       }
-      sitePlanState.selectedRef = null;
+    });
+    var cpBtn = document.getElementById('ws-sp-copy');
+    if (cpBtn) cpBtn.addEventListener('click', function () {
+      if (copySelectedSitePlanObject()) Solari.UI.showToast('Copied object.');
+      else Solari.UI.showToast('Select an object first to copy.');
+    });
+    var psBtn = document.getElementById('ws-sp-paste');
+    if (psBtn) psBtn.addEventListener('click', function () {
+      if (pasteSitePlanObject()) { updateFooterMeta(); Solari.UI.showToast('Pasted object.'); }
+      else Solari.UI.showToast('Nothing copied yet.');
+    });
+    var uBtn = document.getElementById('ws-sp-undo');
+    if (uBtn) uBtn.addEventListener('click', function () { undoSitePlan(); updateFooterMeta(); });
+    var rBtn = document.getElementById('ws-sp-redo');
+    if (rBtn) rBtn.addEventListener('click', function () { redoSitePlan(); updateFooterMeta(); });
+    var dBtn = document.getElementById('ws-sp-del');
+    if (dBtn) dBtn.addEventListener('click', function () {
+      var sel = getSelectedObject();
+      if (!sel) return Solari.UI.showToast('Select an object to delete.');
+      pushSpHistory();
+      if (sel.kind === 'polygon' && sitePlanState.selectedVertexIdx >= 0 && sel.points.length > 3) {
+        sel.points.splice(sitePlanState.selectedVertexIdx, 1);
+        sitePlanState.selectedVertexIdx = -1;
+      } else {
+        sitePlanState.objects = sitePlanState.objects.filter(function (o) { return o.id !== sel.id; });
+        sitePlanState.selectedId = '';
+      }
+      updateFooterMeta();
       redrawSpModalCanvas();
+      refreshInspectorPanel();
     });
 
-    function bindInput(id, key, transform) {
-      var el = document.getElementById(id);
-      if (!el) return;
-      el.addEventListener('input', function () {
-        var val = transform ? transform(el.value) : el.value;
-        sitePlanState[key] = val;
-        if (id === 'ws-sp-address' && !document.activeElement.id.startsWith('ws-sp-street')) {
-          var stEl = document.getElementById('ws-sp-street');
-          if (stEl) {
-            sitePlanState.streetName = extractStreetName(el.value);
-            stEl.value = sitePlanState.streetName;
-          }
-        }
-        if (id === 'ws-sp-north') {
-          var nv = document.getElementById('ws-sp-north-val');
-          if (nv) nv.textContent = String(val);
-        }
-        redrawSpModalCanvas();
-      });
-    }
-    bindInput('ws-sp-job', 'jobId');
-    bindInput('ws-sp-owner', 'homeowner');
-    bindInput('ws-sp-address', 'address');
-    bindInput('ws-sp-scope', 'scope');
-    bindInput('ws-sp-street', 'streetName');
-    bindInput('ws-sp-bldg-lbl', 'buildingLabel');
-    bindInput('ws-sp-eq-lbl', 'equipmentLabel');
-    bindInput('ws-sp-lot-w', 'lotWidthFt', Number);
-    bindInput('ws-sp-lot-d', 'lotDepthFt', Number);
-    bindInput('ws-sp-ov-rear', 'overrideRearFt');
-    bindInput('ws-sp-ov-front', 'overrideFrontFt');
-    bindInput('ws-sp-ov-left', 'overrideLeftFt');
-    bindInput('ws-sp-ov-right', 'overrideRightFt');
-    bindInput('ws-sp-north', 'northAngleDeg', Number);
-
-    var showUl = document.getElementById('ws-sp-show-underlay');
-    if (showUl) showUl.addEventListener('change', function () {
-      sitePlanState.showUnderlay = Boolean(showUl.checked);
-      redrawSpModalCanvas();
-    });
-    var ulOp = document.getElementById('ws-sp-underlay-op');
-    if (ulOp) ulOp.addEventListener('input', function () {
-      sitePlanState.underlayOpacity = clamp(Number(ulOp.value) / 100, 0.05, 0.9);
-      redrawSpModalCanvas();
-    });
-    var pdfUl = document.getElementById('ws-sp-pdf-underlay');
-    if (pdfUl) pdfUl.addEventListener('change', function () {
-      sitePlanState.includeUnderlayInPdf = Boolean(pdfUl.checked);
-    });
-
-    // Canvas pointer interactions
+    // Canvas mouse interactions
     canvas.addEventListener('mousedown', function (ev) {
       var pt = getCanvasLogicalCoords(canvas, ev);
+      spHoverPt = pt;
       var tool = sitePlanState.tool || 'select';
 
       if (tool === 'equipment') {
-        pushSpHistory();
-        sitePlanState.equipmentUnits.push({ id: uid('eq'), x: pt.x, y: pt.y, size: 26 });
-        sitePlanState.selectedRef = { kind: 'equipment', index: sitePlanState.equipmentUnits.length - 1 };
-        redrawSpModalCanvas();
+        addSitePlanObject({ kind: 'rect', role: 'equipment', x: pt.x - 13, y: pt.y - 13, w: 26, h: 26, fill: '#000000', stroke: '#000000', lineWidth: 1.5, rotation: 0 });
+        updateFooterMeta();
+        return;
+      }
+      if (tool === 'north') {
+        addSitePlanObject({ kind: 'north', role: 'north', x: pt.x, y: pt.y, angleDeg: -30, scale: 1, color: '#000000' });
+        updateFooterMeta();
+        return;
+      }
+      if (tool === 'lot') {
+        addSitePlanObject({ kind: 'polygon', role: 'propertyLine', points: [{ x: pt.x - 120, y: pt.y - 180 }, { x: pt.x + 120, y: pt.y - 180 }, { x: pt.x + 120, y: pt.y + 180 }, { x: pt.x - 120, y: pt.y + 180 }], stroke: '#000000', fill: 'transparent', lineWidth: 2.5, rotation: 0 });
+        updateFooterMeta();
+        return;
+      }
+      if (tool === 'building') {
+        addSitePlanObject({ kind: 'polygon', role: 'building', points: [{ x: pt.x - 80, y: pt.y - 100 }, { x: pt.x + 80, y: pt.y - 100 }, { x: pt.x + 80, y: pt.y + 100 }, { x: pt.x - 80, y: pt.y + 100 }], stroke: '#000000', fill: '#ffffff', lineWidth: 2.2, rotation: 0 });
+        updateFooterMeta();
         return;
       }
       if (tool === 'text') {
-        var txt = global.prompt('Enter annotation text for site plan:', 'NOTE');
+        var txt = global.prompt('Enter text label:', 'NOTE');
         if (txt && txt.trim()) {
-          pushSpHistory();
-          var newId = uid('txt');
-          sitePlanState.customItems.push({ id: newId, type: 'text', x: pt.x, y: pt.y, text: txt.trim(), color: '#000000' });
-          sitePlanState.selectedRef = { kind: 'custom', id: newId };
-          redrawSpModalCanvas();
+          addSitePlanObject({ kind: 'text', role: 'note', x: pt.x, y: pt.y, text: txt.trim(), fontSize: 16, color: '#000000', maxWidth: 220, rotation: 0 });
+          updateFooterMeta();
         }
         return;
       }
-      if (tool === 'line' || tool === 'dim') {
-        pushSpHistory();
-        var item = { id: uid(tool), type: tool, x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y, label: tool === 'dim' ? '10 FT' : '', color: '#000000' };
-        sitePlanState.customItems.push(item);
-        sitePlanState.selectedRef = { kind: 'custom', id: item.id };
-        spDrag = { mode: 'draw-shape', item: item };
-        redrawSpModalCanvas();
+      if (tool === 'line' || tool === 'setback') {
+        var createdLine = addSitePlanObject({
+          kind: 'line',
+          role: tool === 'setback' ? 'setback' : 'line',
+          x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y,
+          stroke: '#000000',
+          lineWidth: tool === 'setback' ? 1.5 : 2.2,
+          endArrow: tool === 'setback',
+          label: tool === 'setback' ? '10 FT' : '',
+          labelOffsetX: 0,
+          labelOffsetY: -14
+        });
+        spDrag = { mode: 'line-end', obj: createdLine, end: 2 };
+        updateFooterMeta();
         return;
       }
       if (tool === 'freehand') {
-        pushSpHistory();
-        var fh = { id: uid('fh'), type: 'freehand', points: [{ x: pt.x, y: pt.y }], color: '#000000' };
-        sitePlanState.customItems.push(fh);
-        sitePlanState.selectedRef = { kind: 'custom', id: fh.id };
-        spDrag = { mode: 'draw-freehand', item: fh };
-        redrawSpModalCanvas();
+        var fh = addSitePlanObject({ kind: 'freehand', points: [pt], stroke: '#000000', lineWidth: 2 });
+        spDrag = { mode: 'freehand', obj: fh };
+        updateFooterMeta();
         return;
       }
 
-      // Select mode hit testing
-      // 1. Callout handle / label
-      var cp = sitePlanState.calloutPos || { x: 615, y: 560 };
-      if (pt.x >= cp.x - 16 && pt.x <= cp.x + 170 && pt.y >= cp.y - 6 && pt.y <= cp.y + 52) {
-        pushSpHistory();
-        sitePlanState.selectedRef = { kind: 'callout' };
-        spDrag = { mode: 'callout', offX: pt.x - cp.x, offY: pt.y - cp.y };
-        redrawSpModalCanvas();
-        return;
-      }
-      // 2. Equipment units
-      for (var ui = sitePlanState.equipmentUnits.length - 1; ui >= 0; ui--) {
-        var u = sitePlanState.equipmentUnits[ui];
-        if (Math.abs(pt.x - u.x) <= u.size / 2 + 8 && Math.abs(pt.y - u.y) <= u.size / 2 + 8) {
-          pushSpHistory();
-          sitePlanState.selectedRef = { kind: 'equipment', index: ui };
-          spDrag = { mode: 'equipment', index: ui, offX: pt.x - u.x, offY: pt.y - u.y };
-          redrawSpModalCanvas();
-          return;
+      // Check active object's handles first (rotate, vertices, line endpoints, rect resize)
+      var curSel = getSelectedObject();
+      if (curSel) {
+        var sb = getObjBounds(curSel);
+        if (['rect', 'text', 'north', 'polygon'].indexOf(curSel.kind) !== -1) {
+          if (Math.hypot(pt.x - (sb.x + sb.w / 2), pt.y - (sb.y - 22)) <= 9) {
+            pushSpHistory();
+            spDrag = { mode: 'rotate', obj: curSel, cx: sb.x + sb.w / 2, cy: sb.y + sb.h / 2 };
+            return;
+          }
         }
-      }
-      // 3. Building vertices
-      for (var vi = 0; vi < sitePlanState.buildingPoly.length; vi++) {
-        var vp = sitePlanState.buildingPoly[vi];
-        if (Math.hypot(pt.x - vp.x, pt.y - vp.y) <= 10) {
-          pushSpHistory();
-          sitePlanState.selectedRef = { kind: 'vertex', index: vi };
-          spDrag = { mode: 'vertex', index: vi };
-          redrawSpModalCanvas();
-          return;
+        if (curSel.kind === 'polygon') {
+          for (var vi = 0; vi < curSel.points.length; vi++) {
+            if (Math.hypot(pt.x - curSel.points[vi].x, pt.y - curSel.points[vi].y) <= 10) {
+              pushSpHistory();
+              sitePlanState.selectedVertexIdx = vi;
+              spDrag = { mode: 'vertex', obj: curSel, idx: vi };
+              redrawSpModalCanvas();
+              return;
+            }
+          }
         }
-      }
-      // 4. SFR Label
-      var sl = sitePlanState.sfrLabelPos || { x: 360, y: 485 };
-      if (Math.abs(pt.x - sl.x) <= 28 && Math.abs(pt.y - sl.y) <= 16) {
-        pushSpHistory();
-        sitePlanState.selectedRef = { kind: 'sfrLabel' };
-        spDrag = { mode: 'sfrLabel', offX: pt.x - sl.x, offY: pt.y - sl.y };
-        redrawSpModalCanvas();
-        return;
-      }
-      // 5. Custom items
-      for (var ci = sitePlanState.customItems.length - 1; ci >= 0; ci--) {
-        var cit = sitePlanState.customItems[ci];
-        if (cit.type === 'text' && pt.x >= cit.x - 4 && pt.x <= cit.x + 120 && pt.y >= cit.y - 4 && pt.y <= cit.y + 24) {
-          pushSpHistory();
-          sitePlanState.selectedRef = { kind: 'custom', id: cit.id };
-          spDrag = { mode: 'custom-text', item: cit, offX: pt.x - cit.x, offY: pt.y - cit.y };
-          redrawSpModalCanvas();
-          return;
+        if (curSel.kind === 'line') {
+          if (Math.hypot(pt.x - curSel.x1, pt.y - curSel.y1) <= 10) {
+            pushSpHistory(); spDrag = { mode: 'line-end', obj: curSel, end: 1 }; return;
+          }
+          if (Math.hypot(pt.x - curSel.x2, pt.y - curSel.y2) <= 10) {
+            pushSpHistory(); spDrag = { mode: 'line-end', obj: curSel, end: 2 }; return;
+          }
         }
-        if ((cit.type === 'line' || cit.type === 'dim') && distPtToSeg(pt.x, pt.y, cit.x1, cit.y1, cit.x2, cit.y2) <= 10) {
-          sitePlanState.selectedRef = { kind: 'custom', id: cit.id };
-          redrawSpModalCanvas();
-          return;
+        if (curSel.kind === 'rect') {
+          if (Math.abs(pt.x - (curSel.x + curSel.w)) <= 10 && Math.abs(pt.y - (curSel.y + curSel.h)) <= 10) {
+            pushSpHistory(); spDrag = { mode: 'resize-rect', obj: curSel }; return;
+          }
         }
-      }
-      // 6. Drag entire building polygon if clicked inside
-      if (sitePlanState.buildingPoly.length >= 3 && pointInPoly(pt, sitePlanState.buildingPoly)) {
-        pushSpHistory();
-        sitePlanState.selectedRef = { kind: 'building' };
-        spDrag = { mode: 'building', startPt: pt, origPoly: clone(sitePlanState.buildingPoly), origSfr: clone(sitePlanState.sfrLabelPos) };
-        redrawSpModalCanvas();
-        return;
       }
 
-      sitePlanState.selectedRef = null;
+      // Hit test top-down
+      var hit = null;
+      for (var i = sitePlanState.objects.length - 1; i >= 0; i--) {
+        if (hitTestObject(pt, sitePlanState.objects[i])) { hit = sitePlanState.objects[i]; break; }
+      }
+      if (hit) {
+        pushSpHistory();
+        sitePlanState.selectedId = hit.id;
+        sitePlanState.selectedVertexIdx = -1;
+        spDrag = { mode: 'move', obj: hit, lastX: pt.x, lastY: pt.y };
+      } else {
+        sitePlanState.selectedId = '';
+        sitePlanState.selectedVertexIdx = -1;
+      }
       redrawSpModalCanvas();
+      refreshInspectorPanel();
     });
 
     canvas.addEventListener('mousemove', function (ev) {
       if (!spDrag) return;
       var pt = getCanvasLogicalCoords(canvas, ev);
-      if (spDrag.mode === 'vertex') {
-        sitePlanState.buildingPoly[spDrag.index] = { x: clamp(pt.x, 40, PAGE_W - 40), y: clamp(pt.y, 40, PAGE_H - 40) };
-      } else if (spDrag.mode === 'equipment') {
-        sitePlanState.equipmentUnits[spDrag.index].x = clamp(pt.x - spDrag.offX, 40, PAGE_W - 40);
-        sitePlanState.equipmentUnits[spDrag.index].y = clamp(pt.y - spDrag.offY, 40, PAGE_H - 40);
-      } else if (spDrag.mode === 'callout') {
-        sitePlanState.calloutPos = { x: clamp(pt.x - spDrag.offX, 40, PAGE_W - 140), y: clamp(pt.y - spDrag.offY, 40, PAGE_H - 60) };
-      } else if (spDrag.mode === 'sfrLabel') {
-        sitePlanState.sfrLabelPos = { x: pt.x - spDrag.offX, y: pt.y - spDrag.offY };
-      } else if (spDrag.mode === 'building') {
-        var dx = pt.x - spDrag.startPt.x;
-        var dy = pt.y - spDrag.startPt.y;
-        sitePlanState.buildingPoly = spDrag.origPoly.map(function (p) { return { x: p.x + dx, y: p.y + dy }; });
-        sitePlanState.sfrLabelPos = { x: spDrag.origSfr.x + dx, y: spDrag.origSfr.y + dy };
-      } else if (spDrag.mode === 'custom-text') {
-        spDrag.item.x = pt.x - spDrag.offX;
-        spDrag.item.y = pt.y - spDrag.offY;
-      } else if (spDrag.mode === 'draw-shape') {
-        spDrag.item.x2 = pt.x;
-        spDrag.item.y2 = pt.y;
-        if (spDrag.item.type === 'dim') {
-          var lot = sitePlanState.lotBox || DEFAULT_LOT_BOX;
-          var ftPerPx = (Number(sitePlanState.lotDepthFt) || 130) / Math.max(1, lot.h);
-          var ftVal = Math.max(1, Math.round(Math.hypot(pt.x - spDrag.item.x1, pt.y - spDrag.item.y1) * ftPerPx));
-          spDrag.item.label = ftVal + ' FT';
-        }
-      } else if (spDrag.mode === 'draw-freehand') {
-        spDrag.item.points.push({ x: pt.x, y: pt.y });
+      spHoverPt = pt;
+      var o = spDrag.obj;
+      if (spDrag.mode === 'move') {
+        shiftObject(o, pt.x - spDrag.lastX, pt.y - spDrag.lastY);
+        spDrag.lastX = pt.x; spDrag.lastY = pt.y;
+      } else if (spDrag.mode === 'vertex') {
+        o.points[spDrag.idx] = { x: clamp(pt.x, 12, PAGE_W - 12), y: clamp(pt.y, 12, PAGE_H - 12) };
+      } else if (spDrag.mode === 'line-end') {
+        if (spDrag.end === 1) { o.x1 = pt.x; o.y1 = pt.y; }
+        else { o.x2 = pt.x; o.y2 = pt.y; }
+      } else if (spDrag.mode === 'resize-rect') {
+        o.w = Math.max(12, pt.x - o.x);
+        o.h = Math.max(12, pt.y - o.y);
+      } else if (spDrag.mode === 'rotate') {
+        var ang = Math.atan2(pt.y - spDrag.cy, pt.x - spDrag.cx) * 180 / Math.PI + 90;
+        if (o.kind === 'north') o.angleDeg = Math.round(ang);
+        else o.rotation = Math.round(ang);
+      } else if (spDrag.mode === 'freehand') {
+        o.points.push(pt);
       }
       redrawSpModalCanvas();
     });
 
-    var endDrag = function () { spDrag = null; };
+    var endDrag = function () {
+      if (spDrag) {
+        spDrag = null;
+        redrawSpModalCanvas();
+        refreshInspectorPanel();
+      }
+    };
     canvas.addEventListener('mouseup', endDrag);
     canvas.addEventListener('mouseleave', endDrag);
 
     canvas.addEventListener('dblclick', function (ev) {
       var pt = getCanvasLogicalCoords(canvas, ev);
-      var poly = sitePlanState.buildingPoly || [];
-      for (var i = 0; i < poly.length; i++) {
-        var p1 = poly[i];
-        var p2 = poly[(i + 1) % poly.length];
-        if (distPtToSeg(pt.x, pt.y, p1.x, p1.y, p2.x, p2.y) <= 10) {
-          pushSpHistory();
-          poly.splice(i + 1, 0, { x: pt.x, y: pt.y });
-          sitePlanState.selectedRef = { kind: 'vertex', index: i + 1 };
-          redrawSpModalCanvas();
-          return;
+      var hit = null;
+      for (var i = sitePlanState.objects.length - 1; i >= 0; i--) {
+        if (hitTestObject(pt, sitePlanState.objects[i])) { hit = sitePlanState.objects[i]; break; }
+      }
+      if (!hit) return;
+      if (hit.kind === 'text') {
+        var nextT = global.prompt('Edit text label:', hit.text || '');
+        if (nextT !== null) { pushSpHistory(); hit.text = nextT; redrawSpModalCanvas(); refreshInspectorPanel(); }
+      } else if (hit.kind === 'line' && hit.role === 'setback') {
+        var nextL = global.prompt('Edit setback distance label (e.g., 28 FT):', hit.label || '');
+        if (nextL !== null) { pushSpHistory(); hit.label = nextL; redrawSpModalCanvas(); refreshInspectorPanel(); }
+      } else if (hit.kind === 'polygon') {
+        for (var j = 0; j < hit.points.length; j++) {
+          var p1 = hit.points[j], p2 = hit.points[(j + 1) % hit.points.length];
+          if (distPtToSeg(pt.x, pt.y, p1.x, p1.y, p2.x, p2.y) <= 10) {
+            pushSpHistory();
+            hit.points.splice(j + 1, 0, pt);
+            sitePlanState.selectedId = hit.id;
+            sitePlanState.selectedVertexIdx = j + 1;
+            redrawSpModalCanvas();
+            return;
+          }
         }
       }
     });
 
-    // Save / Export buttons
+    // Keyboard shortcuts (scoped to active Site Plan modal, ignored when typing in inputs)
+    if (!spKeyHandlerBound) {
+      spKeyHandlerBound = true;
+      document.addEventListener('keydown', function (ev) {
+        if (!document.getElementById('ws-siteplan-modal-root')) return;
+        var tag = (ev.target && ev.target.tagName) ? ev.target.tagName.toUpperCase() : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        var ctrl = ev.ctrlKey || ev.metaKey;
+        if (ctrl && ev.key.toLowerCase() === 'c') { copySelectedSitePlanObject(); }
+        else if (ctrl && ev.key.toLowerCase() === 'v') { pasteSitePlanObject(); updateFooterMeta(); }
+        else if (ctrl && ev.key.toLowerCase() === 'd') { ev.preventDefault(); copySelectedSitePlanObject(); pasteSitePlanObject(); updateFooterMeta(); }
+        else if (ctrl && ev.key.toLowerCase() === 'z') { ev.preventDefault(); undoSitePlan(); updateFooterMeta(); }
+        else if (ctrl && ev.key.toLowerCase() === 'y') { ev.preventDefault(); redoSitePlan(); updateFooterMeta(); }
+        else if (ev.key === 'Delete' || ev.key === 'Backspace') {
+          var s = getSelectedObject();
+          if (s) {
+            ev.preventDefault();
+            pushSpHistory();
+            sitePlanState.objects = sitePlanState.objects.filter(function (o) { return o.id !== s.id; });
+            sitePlanState.selectedId = '';
+            updateFooterMeta();
+            redrawSpModalCanvas();
+            refreshInspectorPanel();
+          }
+        }
+      });
+    }
+
+    // Export / Pre-Export Verification handlers
     var pngBtn = document.getElementById('ws-sp-save-png');
     if (pngBtn) pngBtn.addEventListener('click', function () {
       var off = document.createElement('canvas');
-      off.width = PAGE_W * 2;
-      off.height = PAGE_H * 2;
+      off.width = PAGE_W * 2; off.height = PAGE_H * 2;
       renderSitePlanCanvas(off, sitePlanState, { forPdf: true });
-      var url = off.toDataURL('image/png');
       var a = document.createElement('a');
-      a.href = url;
-      a.download = 'site-plan-' + (String(sitePlanState.jobId || 'draft').replace(/[^a-zA-Z0-9_-]+/g, '') || 'draft') + '.png';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      a.href = off.toDataURL('image/png');
+      a.download = getExportPdfFilename(sitePlanState.jobId).replace(/\.pdf$/i, '.png');
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
       Solari.UI.showToast('Downloaded Site Plan PNG.');
     });
 
+    function wirePreExportEvents() {
+      var cancelBtn = document.getElementById('ws-sp-preexport-cancel');
+      if (cancelBtn) cancelBtn.addEventListener('click', function () {
+        sitePlanState.preExportOpen = false;
+        var host = document.getElementById('ws-sp-preexport-host');
+        if (host) host.innerHTML = '';
+      });
+      var confBtn = document.getElementById('ws-sp-confirm-export-pdf');
+      if (confBtn) confBtn.addEventListener('click', function () {
+        var bytes = exportSitePlanPdfBytes();
+        downloadBytesAsPdf(bytes, sitePlanState.lastGeneratedFilename);
+        notifySitePlanAttached();
+        sitePlanState.preExportOpen = false;
+        var host = document.getElementById('ws-sp-preexport-host');
+        if (host) host.innerHTML = '';
+        Solari.UI.showToast('Exported "' + sitePlanState.lastGeneratedFilename + '".');
+      });
+    }
+
     var pdfBtn = document.getElementById('ws-sp-save-pdf');
     if (pdfBtn) pdfBtn.addEventListener('click', function () {
-      var bytes = exportSitePlanPdfBytes();
-      downloadBytesAsPdf(bytes, sitePlanState.lastGeneratedFilename);
-      notifySitePlanAttached();
-      Solari.UI.showToast('Saved Site Plan PDF (' + sitePlanState.lastGeneratedFilename + ').');
+      sitePlanState.preExportOpen = true;
+      var host = document.getElementById('ws-sp-preexport-host');
+      if (host) {
+        host.innerHTML = buildPreExportCheckHtml();
+        wirePreExportEvents();
+      }
     });
 
     var openEdBtn = document.getElementById('ws-sp-open-pdf-editor');
     if (openEdBtn) openEdBtn.addEventListener('click', function () {
       var bytes = exportSitePlanPdfBytes();
       var off = document.createElement('canvas');
-      off.width = PAGE_W * 1.25;
-      off.height = PAGE_H * 1.25;
+      off.width = Math.round(PAGE_W * 1.25); off.height = Math.round(PAGE_H * 1.25);
       renderSitePlanCanvas(off, sitePlanState, { forPdf: true });
       notifySitePlanAttached();
-      openPdfEditorModal({
-        bytes: bytes,
-        fileName: sitePlanState.lastGeneratedFilename,
-        fallbackCanvases: [off]
-      });
+      openPdfEditorModal({ bytes: bytes, fileName: sitePlanState.lastGeneratedFilename, fallbackCanvases: [off] });
     });
 
     var attachBtn = document.getElementById('ws-sp-attach-close');
@@ -1584,32 +2569,58 @@
       notifySitePlanAttached();
       Solari.UI.closeModal();
       Solari.UI.renderAll();
-      Solari.UI.showToast('Site Plan generated & attached (' + sitePlanState.lastGeneratedFilename + ').');
+      Solari.UI.showToast('Attached "' + sitePlanState.lastGeneratedFilename + '" to job.');
     });
   }
 
   function openSitePlanModal(meta, opts) {
     spModalOpts = opts || {};
     var m = meta || {};
-    var dataUrl = String(m.imageDataUrl || '').trim();
-    return analyzeSiteImageToPlan(dataUrl, m).then(function (patch) {
+    var dataUrl = String(m.aerialImageDataUrl || m.imageDataUrl || '').trim();
+    function finalizeOpen(patch) {
       sitePlanState = Object.assign(createDefaultSitePlanState(), patch);
       if (dataUrl) {
         sitePlanState.showUnderlay = true;
         ensureUnderlayImageLoaded(dataUrl, redrawSpModalCanvas);
       }
       Solari.UI.openModal(
-        '📐 Site Plan Generator — Editable Architectural Drawing',
+        '📐 Digital Site Plan Editor — Pages-Style Canvas',
         buildSitePlanModalHtml(),
         { wide: true, xl: true }
       );
       wireSitePlanModalEvents();
       redrawSpModalCanvas();
-      return { ok: true, state: sitePlanState };
-    });
+      if (m.autoGemini) {
+        return drawSitePlanWithGemini().then(function () {
+          updateFooterMeta();
+          return { ok: true, state: sitePlanState };
+        });
+      }
+      return Promise.resolve({ ok: true, state: sitePlanState });
+    }
+    if (!dataUrl) {
+      var base = {
+        jobId: String(m.jobId || '').trim(),
+        homeowner: String(m.homeowner || '').trim(),
+        address: String(m.address || '').trim(),
+        scope: String(m.scope || '').trim() || 'Change out (2) heat pump package units on roof, like for like.',
+        jobType: m.jobType || 'changeout',
+        buildingType: String(m.buildingType || 'SFR'),
+        streetName: extractStreetName(m.address),
+        propertyMapDataUrl: String(m.propertyMapDataUrl || ''),
+        propertyMapLabel: String(m.propertyMapLabel || ''),
+        coords: m.coords || null,
+        ftPerPx: Number(m.ftPerPx) > 0 ? Number(m.ftPerPx) : 0.35,
+        importedImageDataUrl: '',
+        importedSourceLabel: 'Architectural Template'
+      };
+      base.objects = synthesizeObjectsFromPlan(base);
+      return finalizeOpen(base);
+    }
+    return analyzeSiteImageToPlan(dataUrl, m).then(finalizeOpen);
   }
 
-  // Satellite Auto-Fetch (Nominatim + ArcGIS World Imagery 3x3 stitch)
+  // Satellite Auto-Fetch (Nominatim + ArcGIS World Imagery 3x3 stitch with exact ft/px)
   function latLngToTile(lat, lon, z) {
     var n = Math.pow(2, z);
     var x = Math.floor(((lon + 180) / 360) * n);
@@ -1629,15 +2640,16 @@
       })
       .then(function (rows) {
         if (!Array.isArray(rows) || !rows.length) {
-          throw new Error('Address not found on map. Try pasting a Google Maps screenshot instead.');
+          throw new Error('Address not found on map. Try Google Earth or pasting a screenshot.');
         }
         var lat = Number(rows[0].lat);
         var lon = Number(rows[0].lon);
         var z = 19;
+        var metersPerPx = 156543.03392 * Math.cos(lat * Math.PI / 180) / Math.pow(2, z);
+        var ftPerPx = Number((metersPerPx * 3.28084).toFixed(4));
         var center = latLngToTile(lat, lon, z);
         var stitch = document.createElement('canvas');
-        stitch.width = 768;
-        stitch.height = 768;
+        stitch.width = 768; stitch.height = 768;
         var sCtx = stitch.getContext('2d');
         var promises = [];
         for (var dy = -1; dy <= 1; dy++) {
@@ -1646,10 +2658,7 @@
               promises.push(new Promise(function (resolveTile) {
                 var img = new Image();
                 img.crossOrigin = 'anonymous';
-                img.onload = function () {
-                  sCtx.drawImage(img, (ox + 1) * 256, (oy + 1) * 256, 256, 256);
-                  resolveTile(true);
-                };
+                img.onload = function () { sCtx.drawImage(img, (ox + 1) * 256, (oy + 1) * 256, 256, 256); resolveTile(true); };
                 img.onerror = function () { resolveTile(false); };
                 img.src = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + (center.y + oy) + '/' + (center.x + ox);
               }));
@@ -1658,13 +2667,18 @@
         }
         return Promise.all(promises).then(function (results) {
           if (!results.some(Boolean)) {
-            throw new Error('Could not load aerial tiles (blocked or offline). Paste a Google Maps screenshot instead.');
+            throw new Error('Could not load aerial tiles (blocked or offline). Paste a Google Earth screenshot instead.');
           }
           var crop = document.createElement('canvas');
-          crop.width = 600;
-          crop.height = 600;
+          crop.width = 600; crop.height = 600;
           crop.getContext('2d').drawImage(stitch, 84, 84, 600, 600, 0, 0, 600, 600);
-          return crop.toDataURL('image/jpeg', 0.92);
+          return {
+            dataUrl: crop.toDataURL('image/jpeg', 0.92),
+            lat: lat,
+            lon: lon,
+            zoom: z,
+            ftPerPx: ftPerPx
+          };
         });
       });
   }
@@ -2335,7 +3349,19 @@
     buildPdfFromCanvases: buildPdfFromCanvases,
     buildSamplePermitPolicyPdfBytes: buildSamplePermitPolicyPdfBytes,
     downloadBytesAsPdf: downloadBytesAsPdf,
+    formatSitePlanScope: formatSitePlanScope,
+    getGoogleEarthUrl: getGoogleEarthUrl,
+    getGoogleStreetViewUrl: getGoogleStreetViewUrl,
+    getExportPdfFilename: getExportPdfFilename,
+    measureAerialDistanceFt: measureAerialDistanceFt,
     analyzeSiteImageToPlan: analyzeSiteImageToPlan,
+    drawSitePlanWithGemini: drawSitePlanWithGemini,
+    clearAllSitePlanObjects: clearAllSitePlanObjects,
+    undoSitePlan: undoSitePlan,
+    redoSitePlan: redoSitePlan,
+    addSitePlanObject: addSitePlanObject,
+    copySelectedSitePlanObject: copySelectedSitePlanObject,
+    pasteSitePlanObject: pasteSitePlanObject,
     renderSitePlanCanvas: renderSitePlanCanvas,
     exportSitePlanPdfBytes: exportSitePlanPdfBytes,
     openSitePlanModal: openSitePlanModal,

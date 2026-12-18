@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "latestReleaseId": "rel-v34-qa-permit-app-siteplan-pdf",
-  "updatedAt": "2026-12-18T22:00:00.000Z",
+  "latestReleaseId": "rel-v35-qa-digital-siteplan-pages-gemini",
+  "updatedAt": "2026-12-18T22:50:00.000Z",
   "releases": [
     {
       "id": "ann-rel-day1",
@@ -387,13 +387,25 @@
       "id": "ann-rel-v34-qa-permit-app-siteplan-pdf",
       "releaseId": "rel-v34-qa-permit-app-siteplan-pdf",
       "dateKey": "2026-12-19",
-      "pinned": true,
+      "pinned": false,
       "category": "ERP Releases",
       "title": "QA Update — Permit Application Airtable Auto-Match, Site Plan Generator & PDF Reader/Editor",
       "body": "QA Permit Application Reconstruction:\n• Rebuilt Permit Application with Job ID, Contractor ID, and Address connected to the same 5s read-only Airtable auto-search & Contractor Overview (Auto-Match Address first, Contractor Notes second) as Final Inspection.\n• Built interactive Site Plan Generator with Photo Upload, Clipboard Paste (Ctrl+V), Image URL, Google Maps link, and Satellite Auto-Fetch. Clicking Done Import auto-traces roof geometry & red markers into an editable architectural plan (REAR/FRONT/SIDE PL, SFR, Equipment units + leader callout, 4 setback arrows, North arrow, Street curb lines) and saves directly as US Letter PDF.\n• Integrated Permit Policies PDF Reader & Editor supporting Open/Upload PDF, Sample Policy Guide, Text, Highlight, Whiteout, Freehand/Signature, Checkmark/X/Date stamps, Rotate, Zoom, Print, and Save Edited PDF.",
       "author": "Solari ERP Team · QA Preview",
       "createdAt": 1797631200000,
       "updatedAt": 1797631200000
+    },
+    {
+      "id": "ann-rel-v35-qa-digital-siteplan-pages-gemini",
+      "releaseId": "rel-v35-qa-digital-siteplan-pages-gemini",
+      "dateKey": "2026-12-19",
+      "pinned": true,
+      "category": "ERP Releases",
+      "title": "QA Update — Digital Site Plan Module (Google Earth, Pages-Style Vector Editor, Gemini Auto-Draw & Clear All)",
+      "body": "QA Permit Application Digital Site Plan Module:\n• Google Earth & View Switching: Direct address-targeted Google Earth & Street View access alongside dual Aerial Scan + Contractor Property Map importers and interactive Distance Ruler (ft) with 1-click Apply Rear/Front/Left/Right setback buttons.\n• Apple Pages-Style Vector Canvas: Every component (Header w/ auto 'like for like' scope rule, Property Lines, Building Footprint, Filled Equipment Shapes, Rotatable North Arrow, Setback Arrows, Street Lines/Names, Text & Distance Labels) is an individual object with Drag, Resize, Rotate, Coordinate Readout (in), Copy/Paste/Duplicate, Undo/Redo, Style/Arrange Inspector, and preset labels.\n• Draw Site Plan with Gemini & Clear All: 1-click Gemini automated drawing (POST /api/ai/generate-site-plan with seamless local vision fallback) plus Clear All with confirmation & Undo safeguard.\n• Pre-Export Check & Naming: Exports US Letter PDF named '[Job Number] Site Plan.pdf' after confirming Job ID, Homeowner, Address & Scope.",
+      "author": "Solari ERP Team · QA Preview",
+      "createdAt": 1797634200000,
+      "updatedAt": 1797634200000
     }
   ]
 }

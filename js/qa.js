@@ -4138,6 +4138,87 @@
       check('Wave 46 QA (Permit Application Airtable Auto-Match, Site Plan Generator PDF & PDF Reader/Editor) passes',
         Boolean(paLayoutOk46 && paAirtableMatchOk46 && paSitePlanOk46 && paPdfEditorOk46 && paSaveLogOk46),
         'layout=' + paLayoutOk46 + ',match=' + paAirtableMatchOk46 + ',sp=' + paSitePlanOk46 + ',pdf=' + paPdfEditorOk46 + ',save=' + paSaveLogOk46);
+
+      // Wave 47: Digital Site Plan Module (Google Earth, Ruler, Scope 'like for like', Pages-Style Objects, Gemini Auto-Draw, Clear All + Undo & '[Job#] Site Plan.pdf')
+      var earthOk47 = false;
+      var scopeOk47 = false;
+      var objectsOk47 = false;
+      var copyClearUndoOk47 = false;
+      var exportNamePdfOk47 = false;
+      try {
+        var geUrl47 = Solari.PermitTools.getGoogleEarthUrl('1045 23rd Street, Santa Monica, CA, 90403');
+        var svUrl47 = Solari.PermitTools.getGoogleStreetViewUrl('1045 23rd Street, Santa Monica, CA, 90403', { lat: 34.032, lon: -118.477 });
+        var rulerFt47 = Solari.PermitTools.measureAerialDistanceFt({ x: 0, y: 0 }, { x: 100, y: 0 }, 0.28);
+        earthOk47 = Boolean(
+          geUrl47.indexOf('earth.google.com/web/search/') !== -1 &&
+          svUrl47.indexOf('map_action=pano') !== -1 &&
+          rulerFt47 === 28
+        );
+
+        var scChg47 = Solari.PermitTools.formatSitePlanScope('Change out two heat pump package units on roof', 'changeout');
+        var scNew47 = Solari.PermitTools.formatSitePlanScope('Install new split heat pump system', 'new');
+        scopeOk47 = Boolean(
+          scChg47.indexOf('SCOPE:') === 0 && /like for like/i.test(scChg47) &&
+          scNew47.indexOf('SCOPE:') === 0 && !/like for like/i.test(scNew47)
+        );
+
+        Solari.PermitTools.openSitePlanModal({
+          jobId: '2280961',
+          homeowner: 'STEVEN CHEN',
+          address: '1045 23rd Street, Santa Monica, CA, 90403',
+          scope: 'Change out (2) heat pump package units on roof',
+          jobType: 'changeout',
+          buildingType: 'SFR'
+        });
+        var st47 = Solari.PermitTools.getSitePlanState();
+        var objs47 = st47.objects || [];
+        var hasKind = function (k, role) {
+          return objs47.some(function (o) { return o && o.kind === k && (!role || o.role === role); });
+        };
+        objectsOk47 = Boolean(
+          document.getElementById('ws-sp-gemini-draw') &&
+          document.getElementById('ws-sp-clear-all') &&
+          document.getElementById('ws-sp-ref-drawer') &&
+          document.getElementById('ws-sp-inspector') &&
+          hasKind('header') &&
+          hasKind('polygon', 'propertyLine') &&
+          hasKind('polygon', 'building') &&
+          hasKind('rect', 'equipment') &&
+          hasKind('line', 'setback') &&
+          hasKind('line', 'street') &&
+          hasKind('north') &&
+          hasKind('text', 'buildingLabel')
+        );
+
+        var baseCount47 = objs47.length;
+        var added47 = Solari.PermitTools.addSitePlanObject({ kind: 'rect', role: 'equipment', x: 350, y: 500, w: 24, h: 24, fill: '#000000', stroke: '#000000' });
+        Solari.PermitTools.copySelectedSitePlanObject();
+        var pasted47 = Solari.PermitTools.pasteSitePlanObject();
+        var afterPasteCount47 = Solari.PermitTools.getSitePlanState().objects.length;
+        var clearedOk47 = Solari.PermitTools.clearAllSitePlanObjects({ skipConfirm: true });
+        var afterClearCount47 = Solari.PermitTools.getSitePlanState().objects.length;
+        var undoneOk47 = Solari.PermitTools.undoSitePlan();
+        var afterUndoCount47 = Solari.PermitTools.getSitePlanState().objects.length;
+        copyClearUndoOk47 = Boolean(
+          added47 && pasted47 &&
+          afterPasteCount47 === baseCount47 + 2 &&
+          clearedOk47 && afterClearCount47 === 0 &&
+          undoneOk47 && afterUndoCount47 === baseCount47 + 2
+        );
+
+        var fname47 = Solari.PermitTools.getExportPdfFilename('2280961');
+        var pdfBytes47 = Solari.PermitTools.exportSitePlanPdfBytes();
+        exportNamePdfOk47 = Boolean(
+          fname47 === '2280961 Site Plan.pdf' &&
+          pdfBytes47 && pdfBytes47.length > 500 &&
+          pdfBytes47[0] === 37 && pdfBytes47[1] === 80 && pdfBytes47[2] === 68 && pdfBytes47[3] === 70
+        );
+      } finally {
+        Solari.UI.closeModal();
+      }
+      check('Wave 47 QA (Digital Site Plan Google Earth, Ruler, Scope Rule, Pages Objects, Clear All + Undo & PDF Naming) passes',
+        Boolean(earthOk47 && scopeOk47 && objectsOk47 && copyClearUndoOk47 && exportNamePdfOk47),
+        'earth=' + earthOk47 + ',scope=' + scopeOk47 + ',objs=' + objectsOk47 + ',ccu=' + copyClearUndoOk47 + ',pdf=' + exportNamePdfOk47);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

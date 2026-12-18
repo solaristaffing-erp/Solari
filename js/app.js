@@ -5100,22 +5100,41 @@
         Solari.Views.Workspace.togglePaSection(target.dataset.section || '');
         Solari.UI.renderAll();
       }
-    } else if (action === 'ws-pa-open-gmaps') {
-      var gmAddr = ((document.getElementById('ws-pa-address') || {}).value) || (Solari.Views.Workspace.getPaDraftState ? Solari.Views.Workspace.getPaDraftState().address : '');
-      var gmUrl = gmAddr ? ('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(gmAddr)) : 'https://www.google.com/maps';
-      global.open(gmUrl, '_blank', 'noopener,noreferrer');
+    } else if (action === 'ws-pa-open-gearth') {
+      var geAddr = ((document.getElementById('ws-pa-address') || {}).value) || (Solari.Views.Workspace.getPaDraftState ? Solari.Views.Workspace.getPaDraftState().address : '');
+      var geUrl = (Solari.PermitTools && Solari.PermitTools.getGoogleEarthUrl) ? Solari.PermitTools.getGoogleEarthUrl(geAddr) : ('https://earth.google.com/web/search/' + encodeURIComponent(geAddr || ''));
+      target.href = geUrl;
+    } else if (action === 'ws-pa-open-streetview') {
+      var svDraft = Solari.Views.Workspace.getPaDraftState ? Solari.Views.Workspace.getPaDraftState() : {};
+      var svAddr = ((document.getElementById('ws-pa-address') || {}).value) || svDraft.address || '';
+      var svUrl = (Solari.PermitTools && Solari.PermitTools.getGoogleStreetViewUrl) ? Solari.PermitTools.getGoogleStreetViewUrl(svAddr, svDraft.coords) : ('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(svAddr || '') + '&layer=c');
+      target.href = svUrl;
+    } else if (action === 'ws-pa-mode-aerial') {
+      if (Solari.Views.Workspace && Solari.Views.Workspace.setPaDraftState) Solari.Views.Workspace.setPaDraftState({ mapViewMode: 'aerial' });
+      Solari.UI.renderAll();
+    } else if (action === 'ws-pa-mode-street') {
+      if (Solari.Views.Workspace && Solari.Views.Workspace.setPaDraftState) Solari.Views.Workspace.setPaDraftState({ mapViewMode: 'street' });
+      Solari.UI.renderAll();
+    } else if (action === 'ws-pa-propmap-clear') {
+      if (Solari.Views.Workspace && Solari.Views.Workspace.setPaDraftState) Solari.Views.Workspace.setPaDraftState({ propertyMapDataUrl: '', propertyMapMeta: null });
+      Solari.UI.renderAll();
     } else if (action === 'ws-pa-fetch-sat') {
       var satAddr = ((document.getElementById('ws-pa-address') || {}).value) || (Solari.Views.Workspace.getPaDraftState ? Solari.Views.Workspace.getPaDraftState().address : '');
       if (!satAddr) return Solari.UI.showToast('Enter an Address first to auto-fetch satellite imagery.');
       if (!Solari.PermitTools || !Solari.PermitTools.fetchSatelliteImageForAddress) return Solari.UI.showToast('Site Plan Tools unavailable.');
       Solari.UI.showToast('Fetching aerial satellite imagery...');
-      Solari.PermitTools.fetchSatelliteImageForAddress(satAddr).then(function (dataUrl) {
+      Solari.PermitTools.fetchSatelliteImageForAddress(satAddr).then(function (res) {
+        var dUrl = typeof res === 'string' ? res : (res && res.dataUrl);
+        var coords = (res && typeof res === 'object' && isFinite(res.lat)) ? { lat: res.lat, lon: res.lon } : null;
+        var ftPerPx = (res && typeof res === 'object' && res.ftPerPx) ? res.ftPerPx : 0.35;
         Solari.Views.Workspace.setPaDraftState({
-          siteImageDataUrl: dataUrl,
+          siteImageDataUrl: dUrl || '',
+          coords: coords,
+          ftPerPx: ftPerPx,
           siteImageMeta: { label: 'Satellite Imagery (' + satAddr + ')', width: 600, height: 600 }
         });
         Solari.UI.renderAll();
-        Solari.UI.showToast('Loaded satellite imagery! Click "Done Import — Generate Site Plan".');
+        Solari.UI.showToast('Loaded aerial imagery (' + Number(ftPerPx).toFixed(2) + ' ft/px)! Click Gemini Auto-Draw or Done Import.');
       }).catch(function (err) {
         Solari.UI.showToast((err && err.message) || 'Could not auto-fetch satellite map.');
       });
@@ -5180,7 +5199,7 @@
     } else if (action === 'ws-pa-site-clear') {
       Solari.Views.Workspace.setPaDraftState({ siteImageDataUrl: '', siteImageMeta: null, siteImageUrl: '' });
       Solari.UI.renderAll();
-    } else if (action === 'ws-pa-done-import' || action === 'ws-pa-open-blank-siteplan') {
+    } else if (action === 'ws-pa-done-import' || action === 'ws-pa-open-blank-siteplan' || action === 'ws-pa-gemini-draw') {
       if (!Solari.PermitTools || !Solari.PermitTools.openSitePlanModal) return Solari.UI.showToast('Site Plan Generator unavailable.');
       var paDraftNow = Solari.Views.Workspace.getPaDraftState ? Solari.Views.Workspace.getPaDraftState() : {};
       var spMeta = {
@@ -5189,8 +5208,16 @@
         address: ((document.getElementById('ws-pa-address') || {}).value) || paDraftNow.address || '',
         homeowner: ((document.getElementById('ws-pa-homeowner') || {}).value) || paDraftNow.homeowner || '',
         scope: ((document.getElementById('ws-pa-scope') || {}).value) || paDraftNow.scope || '',
-        imageDataUrl: action === 'ws-pa-done-import' ? (paDraftNow.siteImageDataUrl || '') : '',
-        sourceLabel: (paDraftNow.siteImageMeta && paDraftNow.siteImageMeta.label) || 'Imported Site Photo'
+        jobType: ((document.getElementById('ws-pa-job-type') || {}).value) || paDraftNow.jobType || 'changeout',
+        buildingType: ((document.getElementById('ws-pa-bldg-type') || {}).value) || paDraftNow.buildingType || 'SFR',
+        aerialImageDataUrl: action === 'ws-pa-open-blank-siteplan' ? '' : (paDraftNow.siteImageDataUrl || ''),
+        imageDataUrl: action === 'ws-pa-open-blank-siteplan' ? '' : (paDraftNow.siteImageDataUrl || ''),
+        propertyMapDataUrl: paDraftNow.propertyMapDataUrl || '',
+        propertyMapLabel: (paDraftNow.propertyMapMeta && paDraftNow.propertyMapMeta.label) || '',
+        coords: paDraftNow.coords || null,
+        ftPerPx: paDraftNow.ftPerPx || 0.35,
+        autoGemini: action === 'ws-pa-gemini-draw',
+        sourceLabel: (paDraftNow.siteImageMeta && paDraftNow.siteImageMeta.label) || 'Google Earth / Aerial Scan'
       };
       Solari.PermitTools.openSitePlanModal(spMeta, {
         onAttached: function () {
@@ -7052,6 +7079,32 @@
         };
         paPdfReader.readAsArrayBuffer(paPdfFile);
         t.value = '';
+      } else if (t.id === 'ws-pa-propmap-file' && t.files && t.files[0]) {
+        var pmFile = t.files[0];
+        var pmReader = new FileReader();
+        pmReader.onload = function (ev) {
+          var pmUrl = String((ev && ev.target && ev.target.result) || '');
+          var pmIm = new Image();
+          pmIm.onload = function () {
+            Solari.Views.Workspace.setPaDraftState({
+              propertyMapDataUrl: pmUrl,
+              propertyMapMeta: { label: pmFile.name || 'Property Map', width: pmIm.naturalWidth, height: pmIm.naturalHeight }
+            });
+            Solari.UI.renderAll();
+            Solari.UI.showToast('Loaded Contractor Property Map "' + pmFile.name + '".');
+          };
+          pmIm.src = pmUrl;
+        };
+        pmReader.readAsDataURL(pmFile);
+        t.value = '';
+      } else if (t.id === 'ws-pa-job-type') {
+        if (Solari.Views.Workspace && Solari.Views.Workspace.setPaDraftState) {
+          Solari.Views.Workspace.setPaDraftState({ jobType: t.value });
+        }
+      } else if (t.id === 'ws-pa-bldg-type') {
+        if (Solari.Views.Workspace && Solari.Views.Workspace.setPaDraftState) {
+          Solari.Views.Workspace.setPaDraftState({ buildingType: t.value });
+        }
       } else if (t.id === 'ws-pa-status') {
         if (Solari.Views.Workspace && Solari.Views.Workspace.setPaDraftState) {
           Solari.Views.Workspace.setPaDraftState({ status: t.value });

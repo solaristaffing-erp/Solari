@@ -105,7 +105,14 @@
     paSiteImageDataUrl: '',
     paSiteImageMeta: null,
     paSitePlanReady: false,
-    paSitePlanFileName: ''
+    paSitePlanFileName: '',
+    paDraftJobType: 'changeout',
+    paDraftBuildingType: 'SFR',
+    paPropertyMapDataUrl: '',
+    paPropertyMapMeta: null,
+    paMapViewMode: 'aerial',
+    paSiteCoords: null,
+    paSiteFtPerPx: 0.35
   };
 
   function usesAirtableCodebook(wfId) {
@@ -201,11 +208,11 @@
           note: 'Job records & site photos'
         },
         {
-          id: 'tool-pa-gmaps',
-          shortLabel: 'Google Maps',
-          label: 'Google Maps Satellite',
-          url: 'https://www.google.com/maps',
-          note: 'Aerial house / site imagery for Site Plan Generator'
+          id: 'tool-pa-gearth',
+          shortLabel: 'Google Earth',
+          label: 'Google Earth Web',
+          url: 'https://earth.google.com/web/',
+          note: 'Aerial property lines, building footprint & distance ruler'
         }
       ];
     }
@@ -1016,6 +1023,13 @@
     wsUi.paSiteImageMeta = null;
     wsUi.paSitePlanReady = false;
     wsUi.paSitePlanFileName = '';
+    wsUi.paDraftJobType = 'changeout';
+    wsUi.paDraftBuildingType = 'SFR';
+    wsUi.paPropertyMapDataUrl = '';
+    wsUi.paPropertyMapMeta = null;
+    wsUi.paMapViewMode = 'aerial';
+    wsUi.paSiteCoords = null;
+    wsUi.paSiteFtPerPx = 0.35;
     wsUi.fiDraftAddress = '';
     wsUi.fiDraftContractorCode = '';
     wsUi.fiContractorMatches = [];
@@ -2199,47 +2213,88 @@
     var paFormHtml = '';
     if (isPermitApp) {
       var paImgMeta = wsUi.paSiteImageMeta || {};
+      var paPmMeta = wsUi.paPropertyMapMeta || {};
+      var paAddrForGe = String(wsUi.fiDraftAddress || '').trim();
+      var paGeHref = paAddrForGe ? ('https://earth.google.com/web/search/' + encodeURIComponent(paAddrForGe)) : 'https://earth.google.com/web/';
+      var paSvHref = (wsUi.paSiteCoords && isFinite(wsUi.paSiteCoords.lat))
+        ? ('https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=' + wsUi.paSiteCoords.lat + ',' + wsUi.paSiteCoords.lon)
+        : (paAddrForGe ? ('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(paAddrForGe) + '&layer=c') : 'https://www.google.com/maps');
       var paImgPreviewHtml = wsUi.paSiteImageDataUrl
         ? '<div class="pa-img-preview-row">' +
             '<img src="' + esc(wsUi.paSiteImageDataUrl) + '" alt="Imported site image" class="pa-img-thumb" />' +
             '<div style="flex:1; min-width:0; font-size:11.5px;">' +
-              '<div><strong>' + esc(paImgMeta.label || 'Imported Site Image') + '</strong></div>' +
-              (paImgMeta.width ? '<div class="muted tabular">' + esc(paImgMeta.width + ' × ' + paImgMeta.height + ' px') + '</div>' : '') +
-              '<div class="muted">Ready — click <strong>Done Import</strong> to auto-trace &amp; edit Site Plan.</div>' +
+              '<div><strong>' + esc(paImgMeta.label || 'Google Earth / Aerial Scan') + '</strong></div>' +
+              (paImgMeta.width ? '<div class="muted tabular">' + esc(paImgMeta.width + ' × ' + paImgMeta.height + ' px') + (wsUi.paSiteFtPerPx ? (' · ' + Number(wsUi.paSiteFtPerPx).toFixed(2) + ' ft/px') : '') + '</div>' : '') +
+              '<div class="muted">Ready for Gemini Auto-Draw or Pages-Style Site Plan Editor.</div>' +
             '</div>' +
             '<button type="button" class="btn btn-ghost btn-xs danger-text" data-action="ws-pa-site-clear">Clear</button>' +
           '</div>'
-        : '<div class="muted" style="font-size:11.5px;">No site photo imported yet. Upload an aerial/house photo, paste a screenshot (<code>Ctrl+V</code>), load an image URL, or auto-fetch satellite imagery from the Address above.</div>';
+        : '<div class="muted" style="font-size:11.5px;">No aerial scan loaded yet. Open <strong>Google Earth</strong>, paste a screenshot (<code>Ctrl+V</code>), upload a photo, or click <strong>Auto-Fetch Aerial</strong>.</div>';
+      var paPmPreviewHtml = wsUi.paPropertyMapDataUrl
+        ? '<div class="pa-img-preview-row">' +
+            '<img src="' + esc(wsUi.paPropertyMapDataUrl) + '" alt="Property Map" class="pa-img-thumb" />' +
+            '<div style="flex:1; min-width:0; font-size:11.5px;">' +
+              '<div><strong>Contractor Property Map: ' + esc(paPmMeta.label || 'Loaded') + '</strong></div>' +
+              '<div class="muted">Used by Gemini Auto-Draw to place exterior equipment units.</div>' +
+            '</div>' +
+            '<button type="button" class="btn btn-ghost btn-xs danger-text" data-action="ws-pa-propmap-clear">Clear</button>' +
+          '</div>'
+        : '';
 
       paFormHtml = '<form id="form-ws-pa" style="display:flex; flex-direction:column; gap:10px;">' +
         '<div class="fi-section-card" id="ws-pa-sec-siteplan">' +
           '<button type="button" class="fi-section-head' + (wsUi.paSectionSitePlanOpen === false ? ' is-collapsed' : '') + '" data-action="ws-pa-toggle-section" data-section="siteplan">' +
-            '<span>📐 1. Site Plan Importer &amp; Auto-Generator</span>' +
+            '<span>📐 1. Digital Site Plan &amp; Google Earth Scanner</span>' +
             '<span>' + (wsUi.paSectionSitePlanOpen === false ? '▸' : '▾') + '</span>' +
           '</button>' +
           (wsUi.paSectionSitePlanOpen === false ? '' : '<div class="fi-section-body">' +
             '<div class="grid-2" style="gap:8px;">' +
               '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-pa-homeowner">Homeowner Name (for Site Plan)</label><input id="ws-pa-homeowner" class="input" type="text" value="' + esc(wsUi.paDraftHomeowner || '') + '" placeholder="e.g., STEVEN CHEN" /></div>' +
-              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-pa-scope">Scope of Work (for Site Plan)</label><input id="ws-pa-scope" class="input" type="text" value="' + esc(wsUi.paDraftScope || '') + '" placeholder="e.g., Changeout (2) heat pump package units on roof..." /></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-pa-job-type">Job Type (Scope Rule)</label>' +
+                '<select id="ws-pa-job-type" class="select">' +
+                  '<option value="changeout"' + (wsUi.paDraftJobType !== 'new' ? ' selected' : '') + '>Change-Out (auto "like for like")</option>' +
+                  '<option value="new"' + (wsUi.paDraftJobType === 'new' ? ' selected' : '') + '>New Installation</option>' +
+                '</select>' +
+              '</div>' +
+            '</div>' +
+            '<div class="grid-2" style="gap:8px;">' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-pa-scope">Scope of Work (prefixed "Scope:")</label><input id="ws-pa-scope" class="input" type="text" value="' + esc(wsUi.paDraftScope || '') + '" placeholder="e.g., Change out (2) heat pump package units on roof" /></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-pa-bldg-type">Building Type (Verify w/ Street View)</label>' +
+                '<select id="ws-pa-bldg-type" class="select">' +
+                  ['SFR', 'APARTMENT', 'DUPLEX', 'COMMERCIAL'].map(function (bt) {
+                    return '<option value="' + bt + '"' + ((wsUi.paDraftBuildingType || 'SFR') === bt ? ' selected' : '') + '>' + bt + (bt === 'SFR' ? ' (Single Family Residence)' : '') + '</option>';
+                  }).join('') +
+                '</select>' +
+              '</div>' +
             '</div>' +
             '<div class="pa-importer-zone">' +
+              '<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; justify-content:space-between;">' +
+                '<div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center;">' +
+                  '<a href="' + esc(paGeHref) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs" data-action="ws-pa-open-gearth">🌍 Open Google Earth ↗</a>' +
+                  '<button type="button" class="btn btn-xs ' + (wsUi.paMapViewMode !== 'street' ? 'btn-emerald' : 'btn-secondary') + '" data-action="ws-pa-mode-aerial">🛰️ Aerial</button>' +
+                  '<button type="button" class="btn btn-xs ' + (wsUi.paMapViewMode === 'street' ? 'btn-emerald' : 'btn-secondary') + '" data-action="ws-pa-mode-street">🚗 Street View</button>' +
+                '</div>' +
+                '<a href="' + esc(paSvHref) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs" data-action="ws-pa-open-streetview">🚗 Street View ↗</a>' +
+              '</div>' +
               '<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">' +
-                '<label class="btn btn-secondary btn-xs" style="cursor:pointer;">📁 Upload House / Site Photo<input id="ws-pa-site-file" type="file" accept="image/*" style="display:none;" /></label>' +
-                '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-pa-site-paste">📋 Paste Image</button>' +
-                '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-pa-open-gmaps">🗺️ Google Maps</button>' +
-                '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-pa-fetch-sat">🛰️ Auto-Fetch Map</button>' +
+                '<label class="btn btn-secondary btn-xs" style="cursor:pointer;">📁 Aerial / Photo<input id="ws-pa-site-file" type="file" accept="image/*" style="display:none;" /></label>' +
+                '<label class="btn btn-secondary btn-xs" style="cursor:pointer;">🗺️ Contractor Prop Map<input id="ws-pa-propmap-file" type="file" accept="image/*" style="display:none;" /></label>' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-pa-site-paste">📋 Paste</button>' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-pa-fetch-sat">🛰️ Auto-Fetch Aerial</button>' +
               '</div>' +
               '<div style="display:flex; gap:6px; align-items:center;">' +
                 '<input id="ws-pa-site-url" class="input" type="url" style="flex:1; padding:5px 9px; font-size:12px;" value="' + esc(wsUi.paSiteImageUrl || '') + '" placeholder="Paste Google / aerial image URL (https://...)" />' +
                 '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-pa-site-load-url">Load URL</button>' +
               '</div>' +
               paImgPreviewHtml +
+              paPmPreviewHtml +
             '</div>' +
             '<div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">' +
-              '<button type="button" class="btn btn-primary btn-xs" data-action="ws-pa-done-import">✓ Done Import — Generate Site Plan</button>' +
-              '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-pa-open-blank-siteplan">📐 Open Site Plan Editor</button>' +
+              '<button type="button" class="btn btn-primary btn-xs" data-action="ws-pa-gemini-draw">✨ Draw Site Plan with Gemini</button>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-pa-done-import">✓ Done Import — Open Editor</button>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-pa-open-blank-siteplan">📐 Blank Site Plan</button>' +
               (wsUi.paSitePlanReady
-                ? '<button type="button" class="status-pill status-in" style="border:none; cursor:pointer; font-size:11px;" data-action="ws-pa-download-siteplan">✓ Site Plan Ready · Download PDF</button>'
+                ? '<button type="button" class="status-pill status-in" style="border:none; cursor:pointer; font-size:11px;" data-action="ws-pa-download-siteplan">✓ ' + esc(wsUi.paSitePlanFileName || 'Site Plan.pdf') + ' · Download</button>'
                 : '') +
             '</div>' +
           '</div>') +
@@ -2702,6 +2757,13 @@
       if (patch.siteImageMeta !== undefined) wsUi.paSiteImageMeta = patch.siteImageMeta || null;
       if (patch.sitePlanReady !== undefined) wsUi.paSitePlanReady = Boolean(patch.sitePlanReady);
       if (patch.sitePlanFileName !== undefined) wsUi.paSitePlanFileName = String(patch.sitePlanFileName || '');
+      if (patch.jobType !== undefined) wsUi.paDraftJobType = String(patch.jobType || 'changeout');
+      if (patch.buildingType !== undefined) wsUi.paDraftBuildingType = String(patch.buildingType || 'SFR');
+      if (patch.propertyMapDataUrl !== undefined) wsUi.paPropertyMapDataUrl = String(patch.propertyMapDataUrl || '');
+      if (patch.propertyMapMeta !== undefined) wsUi.paPropertyMapMeta = patch.propertyMapMeta || null;
+      if (patch.mapViewMode !== undefined) wsUi.paMapViewMode = String(patch.mapViewMode || 'aerial');
+      if (patch.coords !== undefined) wsUi.paSiteCoords = patch.coords || null;
+      if (patch.ftPerPx !== undefined) wsUi.paSiteFtPerPx = Number(patch.ftPerPx) || 0.35;
     },
     getPaDraftState: function () {
       return {
@@ -2712,6 +2774,13 @@
         scope: wsUi.paDraftScope,
         status: wsUi.paDraftStatus,
         notes: wsUi.paDraftNotes,
+        jobType: wsUi.paDraftJobType,
+        buildingType: wsUi.paDraftBuildingType,
+        propertyMapDataUrl: wsUi.paPropertyMapDataUrl,
+        propertyMapMeta: wsUi.paPropertyMapMeta,
+        mapViewMode: wsUi.paMapViewMode,
+        coords: wsUi.paSiteCoords,
+        ftPerPx: wsUi.paSiteFtPerPx,
         siteImageUrl: wsUi.paSiteImageUrl,
         siteImageDataUrl: wsUi.paSiteImageDataUrl,
         siteImageMeta: wsUi.paSiteImageMeta,
