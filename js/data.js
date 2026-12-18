@@ -1976,12 +1976,23 @@
       id: 'ann-rel-v35-qa-digital-siteplan-pages-gemini',
       releaseId: 'rel-v35-qa-digital-siteplan-pages-gemini',
       dateKey: '2026-12-19',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'QA Update — Digital Site Plan Module (Google Earth, Pages-Style Vector Editor, Gemini Auto-Draw & Clear All)',
       body: 'QA Permit Application Digital Site Plan Module:\n• Google Earth & View Switching: Direct address-targeted Google Earth & Street View access alongside dual Aerial Scan + Contractor Property Map importers and interactive Distance Ruler (ft) with 1-click Apply Rear/Front/Left/Right setback buttons.\n• Apple Pages-Style Vector Canvas: Every component (Header w/ auto "like for like" scope rule, Property Lines, Building Footprint, Filled Equipment Shapes, Rotatable North Arrow, Setback Arrows, Street Lines/Names, Text & Distance Labels) is an individual object with Drag, Resize, Rotate, Coordinate Readout (in), Copy/Paste/Duplicate, Undo/Redo, Style/Arrange Inspector, and preset labels.\n• Draw Site Plan with Gemini & Clear All: 1-click Gemini automated drawing (POST /api/ai/generate-site-plan with seamless local vision fallback) plus Clear All with confirmation & Undo safeguard.\n• Pre-Export Check & Naming: Exports US Letter PDF named "[Job Number] Site Plan.pdf" after confirming Job ID, Homeowner, Address & Scope.',
       author: 'Solari ERP Team · QA Preview',
       createdAt: Date.UTC(2026, 11, 18, 22, 50, 0)
+    },
+    {
+      id: 'ann-rel-v36-qa-gemini-siteplan-auth-fix',
+      releaseId: 'rel-v36-qa-gemini-siteplan-auth-fix',
+      dateKey: '2026-12-19',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'QA Fix — Gemini Auto-Draw Auth Token (401 Fix) & gemini-3.5-flash-lite Live Integration',
+      body: 'Fixed HTTP 401 when clicking Draw Site Plan with Gemini by routing requests through Solari.Store.generateAiSitePlan (using cloudFetchJson + automatic Clerk session token refresh retry) and updating the live model badge to gemini-3.5-flash-lite.',
+      author: 'Solari ERP Team · QA Preview',
+      createdAt: Date.UTC(2026, 11, 18, 23, 8, 0)
     }
   ];
 

@@ -1227,62 +1227,69 @@
       return localFallback('✨ Auto-Drawn (Local Vision — All Objects Editable)');
     }
 
-    var apiBase = (Solari.Store.getApiBaseUrl && Solari.Store.getApiBaseUrl()) || '';
-    var tokenPromise = (Solari.Auth && typeof Solari.Auth.getToken === 'function')
-      ? Solari.Auth.getToken().catch(function () { return ''; })
-      : Promise.resolve('');
+    var aiPayload = {
+      jobId: sitePlanState.jobId,
+      homeowner: sitePlanState.homeowner,
+      address: sitePlanState.address,
+      scope: formatSitePlanScope(sitePlanState.scope, sitePlanState.jobType),
+      jobType: sitePlanState.jobType,
+      buildingType: sitePlanState.buildingType,
+      streetName: sitePlanState.streetName,
+      measuredSetbacks: sitePlanState.measuredSetbacks,
+      aerialImageDataUrl: (sitePlanState.importedImageDataUrl || '').slice(0, 1200000),
+      propertyMapDataUrl: (sitePlanState.propertyMapDataUrl || '').slice(0, 1200000)
+    };
 
-    return tokenPromise.then(function (tok) {
-      var headers = { 'Content-Type': 'application/json' };
-      if (tok) headers.Authorization = 'Bearer ' + tok;
-      return fetch(apiBase + '/api/ai/generate-site-plan', {
-        method: 'POST',
-        headers: headers,
-        body: JSON.stringify({
+    var apiPromise = (Solari.Store && typeof Solari.Store.generateAiSitePlan === 'function')
+      ? Solari.Store.generateAiSitePlan(aiPayload)
+      : (function () {
+          var apiBase = (Solari.Store.getApiBaseUrl && Solari.Store.getApiBaseUrl()) || '';
+          var tokenPromise = (Solari.Auth && typeof Solari.Auth.getSessionToken === 'function')
+            ? Solari.Auth.getSessionToken().catch(function () { return ''; })
+            : Promise.resolve('');
+          return tokenPromise.then(function (tok) {
+            var headers = { 'Content-Type': 'application/json' };
+            if (tok) headers.Authorization = 'Bearer ' + tok;
+            return fetch(apiBase + '/api/ai/generate-site-plan', {
+              method: 'POST',
+              headers: headers,
+              body: JSON.stringify(aiPayload)
+            }).then(function (res) {
+              if (!res.ok) throw new Error('HTTP ' + res.status);
+              return res.json();
+            });
+          });
+        })();
+
+    return apiPromise.then(function (data) {
+      if (data && data.ok && data.usedGemini && data.plan) {
+        var p = data.plan;
+        sitePlanState.objects = synthesizeObjectsFromPlan({
           jobId: sitePlanState.jobId,
           homeowner: sitePlanState.homeowner,
           address: sitePlanState.address,
-          scope: formatSitePlanScope(sitePlanState.scope, sitePlanState.jobType),
+          scope: sitePlanState.scope,
           jobType: sitePlanState.jobType,
-          buildingType: sitePlanState.buildingType,
-          streetName: sitePlanState.streetName,
-          measuredSetbacks: sitePlanState.measuredSetbacks,
-          aerialImageDataUrl: (sitePlanState.importedImageDataUrl || '').slice(0, 1200000),
-          propertyMapDataUrl: (sitePlanState.propertyMapDataUrl || '').slice(0, 1200000)
-        })
-      }).then(function (res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        return res.json();
-      }).then(function (data) {
-        if (data && data.ok && data.usedGemini && data.plan) {
-          var p = data.plan;
-          sitePlanState.objects = synthesizeObjectsFromPlan({
-            jobId: sitePlanState.jobId,
-            homeowner: sitePlanState.homeowner,
-            address: sitePlanState.address,
-            scope: sitePlanState.scope,
-            jobType: sitePlanState.jobType,
-            buildingType: p.buildingType || sitePlanState.buildingType,
-            streetName: p.streetName || sitePlanState.streetName,
-            equipmentLabel: p.equipmentLabel || sitePlanState.equipmentLabel,
-            northAngleDeg: isFinite(Number(p.northAngleDeg)) ? Number(p.northAngleDeg) : sitePlanState.northAngleDeg,
-            lotBox: p.lotBox || clone(DEFAULT_LOT_BOX),
-            buildingPoly: p.buildingPoly,
-            equipmentUnits: p.equipmentUnits,
-            measuredSetbacks: p.setbacksFt || sitePlanState.measuredSetbacks
-          });
-          sitePlanState.aiBusy = false;
-          sitePlanState.aiEngineLabel = '✨ Drawn with Gemini AI (2.5 Flash)';
-          sitePlanState.selectedId = '';
-          redrawSpModalCanvas();
-          refreshInspectorPanel();
-          refreshAiStatusBadge();
-          return { ok: true, usedGemini: true, engine: data.engine || 'gemini-2.5-flash', objectCount: sitePlanState.objects.length };
-        }
-        return localFallback('✨ Auto-Drawn (Add GEMINI_API_KEY for Live AI — Vision Fallback Used)');
-      }).catch(function () {
-        return localFallback('✨ Auto-Drawn (Vision Fallback — All Objects Editable)');
-      });
+          buildingType: p.buildingType || sitePlanState.buildingType,
+          streetName: p.streetName || sitePlanState.streetName,
+          equipmentLabel: p.equipmentLabel || sitePlanState.equipmentLabel,
+          northAngleDeg: isFinite(Number(p.northAngleDeg)) ? Number(p.northAngleDeg) : sitePlanState.northAngleDeg,
+          lotBox: p.lotBox || clone(DEFAULT_LOT_BOX),
+          buildingPoly: p.buildingPoly,
+          equipmentUnits: p.equipmentUnits,
+          measuredSetbacks: p.setbacksFt || sitePlanState.measuredSetbacks
+        });
+        sitePlanState.aiBusy = false;
+        sitePlanState.aiEngineLabel = '✨ Drawn with Gemini AI (' + (data.engine || 'gemini-3.5-flash-lite') + ')';
+        sitePlanState.selectedId = '';
+        redrawSpModalCanvas();
+        refreshInspectorPanel();
+        refreshAiStatusBadge();
+        return { ok: true, usedGemini: true, engine: data.engine || 'gemini-3.5-flash-lite', objectCount: sitePlanState.objects.length };
+      }
+      return localFallback('✨ Auto-Drawn (' + ((data && data.reason) ? data.reason : 'Vision Fallback — All Objects Editable') + ')');
+    }).catch(function () {
+      return localFallback('✨ Auto-Drawn (Vision Fallback — All Objects Editable)');
     });
   }
 

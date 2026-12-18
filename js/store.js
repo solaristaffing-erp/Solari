@@ -8609,6 +8609,15 @@
     });
   }
 
+  function generateAiSitePlan(payload) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/ai/generate-site-plan', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to generate site plan with Gemini.' };
+    });
+  }
+
   var lastExecLogStamp = {};
   var execSessionOptOutMap = {};
 
@@ -8944,6 +8953,7 @@
     fetchLiveAirtableTables: fetchLiveAirtableTables,
     fetchLiveAirtableRecords: fetchLiveAirtableRecords,
     fetchLiveAirtableContractorSearch: fetchLiveAirtableContractorSearch,
+    generateAiSitePlan: generateAiSitePlan,
     reportSentinelAlert: reportSentinelAlert,
     logFailedTimeclockAction: logFailedTimeclockAction,
     isTimeclockOnlyPushForTest: isTimeclockOnlyPush
