@@ -579,7 +579,7 @@
 
   function buildEmployeesCsv(list) {
     var headers = [
-      'Employee ID', 'First Name', 'Last Name', 'Full Name', 'Work Email', 'Status',
+      'Employee ID', 'First Name', 'Last Name', 'Full Name', 'Work Email', 'Wise Account', 'Status',
       'Department', 'Role / Position', 'Access Roles', 'Assigned Client', 'Assigned Workflows',
       'Manager', 'Location', 'Country', 'Worker Type', 'Hire Date', 'Active Start Date', 'Timezone'
     ];
@@ -595,6 +595,7 @@
         emp.lastName || '',
         fullName,
         emp.email || '',
+        emp.wiseAccount || '',
         emp.status || '',
         emp.department || '',
         emp.role || '',

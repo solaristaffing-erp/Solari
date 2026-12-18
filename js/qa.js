@@ -2818,12 +2818,15 @@
       var empDirHtml31 = document.getElementById('main-content').innerHTML;
       var filteredDir31 = Solari.Views.Employees.getFilteredDirectoryEmployees(Solari.Store.getState());
       var csvDir31 = Solari.Views.Employees.buildEmployeesCsv(filteredDir31);
+      var wiseSampleCsv31 = Solari.Views.Employees.buildEmployeesCsv([{ employeeId: 'QA-W', firstName: 'Wise', lastName: 'Check', email: 'w@test.com', wiseAccount: 'wise.qa@test.com' }]);
       Solari.Views.Employees.setClientFilter('All');
       var empExportOk31 = Boolean(
         empDirHtml31.indexOf('data-action="emp-export-csv"') !== -1 &&
         empDirHtml31.indexOf('id="emp-dir-client"') !== -1 &&
         filteredDir31.length >= 1 &&
         csvDir31.indexOf('Employee ID,First Name,Last Name,Full Name') !== -1 &&
+        csvDir31.indexOf('Wise Account') !== -1 &&
+        wiseSampleCsv31.indexOf('wise.qa@test.com') !== -1 &&
         csvDir31.indexOf('iPermit') !== -1
       );
 
