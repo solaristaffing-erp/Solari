@@ -4697,22 +4697,6 @@ body.chat-popout-mode .chat-layout {
   color: #e0f2fe;
 }
 
-.mc-sla-banner {
-  padding: 8px 12px;
-  border-radius: 8px;
-  border: 1px solid #fde68a;
-  background: #fffbeb;
-  color: #92400e;
-  font-size: 11.5px;
-  font-weight: 600;
-}
-
-[data-theme="dark"] .mc-sla-banner {
-  background: rgba(245, 158, 11, 0.12);
-  border-color: rgba(251, 191, 36, 0.3);
-  color: #fde68a;
-}
-
 .mc-sla-monitor {
   padding: 10px 12px;
   border-radius: 10px;
@@ -6664,16 +6648,152 @@ body.view-emp-chat-locked .rc-embed-foot {
 }
 
 .fi-cb-card {
-  padding: 10px 12px;
-  border-radius: 9px;
+  padding: 14px 16px;
+  border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .fi-cb-card.is-matched {
   border-color: #10b981;
   background: #f0fdf4;
   box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.2);
+}
+
+.fi-cb-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.fi-cb-card-title-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.fi-cb-card-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.fi-at-scroll-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+}
+
+.fi-at-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.fi-at-search-group {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.fi-portal-tools-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fi-portal-tools-lbl {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  margin-right: 2px;
+}
+
+.fi-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  padding-top: 4px;
+}
+
+.fi-kv-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fi-kv-label {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.fi-kv-val {
+  font-size: 12.5px;
+  color: var(--text);
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.fi-cb-prose {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.fi-contractor-hero {
+  border-color: #6366f1;
+  background: #f5f7ff;
+  box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.16);
+}
+
+.fi-at-link-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+}
+
+[data-theme="dark"] .fi-cb-card.is-matched {
+  background: rgba(16, 185, 129, 0.12);
+}
+
+[data-theme="dark"] .fi-contractor-hero {
+  background: rgba(99, 102, 241, 0.14);
+}
+
+[data-theme="dark"] .fi-at-link-bar {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #a7f3d0;
 }
 
 .fi-cb-meta {

@@ -1299,7 +1299,7 @@
       workflow: 'Final Inspection',
       sopStep: 'SOP Steps 1–3, 11–12',
       tag: 'Primary Portal',
-      url: 'https://pro.ipermitusa.com',
+      url: 'https://ipermitpro.com',
       desc: 'Primary permit management, status boxes & inspection scheduling',
       requiresUsIp: true
     },
@@ -1436,7 +1436,7 @@
       workflow: 'Permit Application',
       sopStep: 'SOP Steps 1–4',
       tag: 'Primary Portal',
-      url: 'https://pro.ipermitusa.com',
+      url: 'https://ipermitpro.com',
       desc: 'Validate applicant entity/license, submit intake packet & log jurisdiction tracking #',
       requiresUsIp: true
     },
@@ -1483,7 +1483,7 @@
       workflow: 'Auditing',
       sopStep: 'SOP Steps 1–4',
       tag: 'Audit Queue',
-      url: 'https://pro.ipermitusa.com',
+      url: 'https://ipermitpro.com',
       desc: 'Audit parcel, owner, contractor fields, required stamps & attachment legibility',
       requiresUsIp: true
     },
@@ -1519,7 +1519,7 @@
       workflow: 'Mailing',
       sopStep: 'SOP Steps 1–4',
       tag: 'Mailing Queue',
-      url: 'https://pro.ipermitusa.com',
+      url: 'https://ipermitpro.com',
       desc: 'Verify OG/OTC mailing destination, attach carrier tracking # & confirm dispatch',
       requiresUsIp: true
     },

@@ -1,5 +1,5 @@
 /* Solari ERP & Team Chat Service Worker (PWA Offline Shell + Fast Updates) */
-var CACHE_NAME = 'solari-chat-pwa-v36-qa';
+var CACHE_NAME = 'solari-chat-pwa-v37-qa';
 var SHELL_ASSETS = [
   '/',
   '/chat',
@@ -21,8 +21,6 @@ var SHELL_ASSETS = [
   '/js/views/clients.js',
   '/js/views/admin.js',
   '/js/views/workspace.js',
-  '/js/views/fi-simulator-engine.js',
-  '/js/views/fi-simulator.js',
   '/js/views/client-tools.js',
   '/js/views/reporting.js',
   '/js/ui.js',

@@ -366,9 +366,6 @@
                   (sopExpanded ? 'Hide SOP Steps ▴' : 'Show SOP Steps (' + sopMeta.steps.length + ') ▾') +
                 '</button>'
               : '') +
-            (grp.workflowId === 'ipermit-final-inspection'
-              ? '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="fi-simulator">FI02 Simulation →</button>'
-              : '') +
             (hasWorkspace
               ? '<button type="button" class="btn btn-primary btn-xs" data-action="ct-open-workspace" data-workflow-id="' + esc(grp.workflowId) + '">Open Workspace →</button>'
               : '') +
@@ -387,7 +384,6 @@
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
           '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="client-resources">📚 Workflow Resources</button>' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="fi-simulator">🎓 FI02 Simulation</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="client-reporting">📊 Reporting</button>' +
           (canManage ? '<button type="button" class="btn btn-primary btn-sm" data-action="open-add-client-tool-modal">+ Add Tool Link</button>' : '') +
         '</div>' +

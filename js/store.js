@@ -5091,6 +5091,7 @@
       jobNumber: jobRef,
       address: String(p.address || '').trim(),
       phoneNumber: String(p.phoneNumber || '').trim(),
+      contractorCode: String(p.contractorCode || '').trim(),
       email: String(p.email || '').trim(),
       preferredDate: String(p.preferredDate || '').trim(),
       backupDate: String(p.backupDate || '').trim(),
@@ -5165,7 +5166,8 @@
     if (!item) return null;
     var p = patch || {};
     var origLockedDate = item.lockedDate || Solari.Time.getDateKeyInZone(item.createdAt || nowMs(), 'America/Los_Angeles');
-    var fields = ['address', 'phoneNumber', 'email', 'preferredDate', 'backupDate', 'homeownerName', 'ladder', 'systemLocation', 'gateCode', 'inspectorRequired', 'permitNumber', 'permitStatus', 'municipality', 'notes'];
+    var origEmployeeId = item.employeeId;
+    var fields = ['address', 'phoneNumber', 'contractorCode', 'email', 'preferredDate', 'backupDate', 'homeownerName', 'ladder', 'systemLocation', 'gateCode', 'inspectorRequired', 'permitNumber', 'permitStatus', 'municipality', 'notes'];
     fields.forEach(function (k) {
       if (p[k] !== undefined) item[k] = String(p[k] || '').trim();
     });
@@ -5203,6 +5205,7 @@
         item.followUpResolved = false;
       }
     }
+    if (origEmployeeId) item.employeeId = origEmployeeId;
     item.lockedDate = origLockedDate;
     item.updatedAt = nowMs();
     dirtyWorkspaceLogIds[item.id] = item.updatedAt;
@@ -8586,6 +8589,15 @@
     });
   }
 
+  function fetchLiveAirtableContractorSearch(code) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/airtable/contractor-search?code=' + encodeURIComponent(String(code || '')), 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to search Airtable contractor notes.' };
+    });
+  }
+
   var lastExecLogStamp = {};
   var execSessionOptOutMap = {};
 
@@ -8918,6 +8930,7 @@
     fetchLiveAirtableBases: fetchLiveAirtableBases,
     fetchLiveAirtableTables: fetchLiveAirtableTables,
     fetchLiveAirtableRecords: fetchLiveAirtableRecords,
+    fetchLiveAirtableContractorSearch: fetchLiveAirtableContractorSearch,
     reportSentinelAlert: reportSentinelAlert,
     logFailedTimeclockAction: logFailedTimeclockAction,
     isTimeclockOnlyPushForTest: isTimeclockOnlyPush

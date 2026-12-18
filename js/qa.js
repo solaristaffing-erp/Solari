@@ -1187,16 +1187,9 @@
         darylDemo9 && darylDemo9.name === 'Daryl Llorca' && darylDemo9.role === 'CEO'
       );
 
-      Solari.UI.setView('fi-simulator');
-      var botReply9 = Solari.Views.FiSimulator && Solari.Views.FiSimulator.askAiBot ? Solari.Views.FiSimulator.askAiBot('Explain Bottom-Up order') : '';
-      var simScript9 = Solari.Views.FiSimulator && Solari.Views.FiSimulator.getSuggestedScript ? Solari.Views.FiSimulator.getSuggestedScript() : '';
-      Solari.UI.renderAll();
-      var fiHtml9 = document.getElementById('main-content').innerHTML;
       var fiSimOk = Boolean(
-        fiHtml9.indexOf('fi-suggested-script') !== -1 &&
-        fiHtml9.indexOf('fi-ai-bot-panel') !== -1 &&
-        simScript9.indexOf('Permit') !== -1 &&
-        String(botReply9).indexOf('Bottom-Up') !== -1
+        !Solari.Views.FiSimulator &&
+        !document.querySelector('[data-view="fi-simulator"]')
       );
 
       Solari.Views.WFM.setCopiedScheduleId('sch-1');
@@ -1437,7 +1430,8 @@
         wsInvHtml.indexOf('ws-mc-flag-review') !== -1 &&
         addedInv && addedInv.ok && addedInv.record && addedInv.record.instanceId && addedInv.record.startedAt &&
         wsLedgerHtml.indexOf('TEST HVAC CORP') !== -1 &&
-        wsFiHtml.indexOf('fi-simulator') !== -1
+        wsFiHtml.indexOf('fi-simulator') === -1 &&
+        wsFiHtml.indexOf('ws-fi-contractor-code') !== -1
       );
       Solari.UI.setView('client-reporting');
       Solari.Views.Reporting.resetFilters();
@@ -2096,151 +2090,17 @@
         Boolean(relV6Ok && relV7Ok && relV8Ok && relV9Ok && sopV6Ok && invFormLayoutOk && eodWeeklyOk && topbarMenuPaidLunchOk && fiPaidLunchOk && tsWfSelOk && tsCustomDateOk && agentLeaveAllowedOk && appBillFiltersOk && atsStatusesOk && weekly40CapOk && rcSteadyOk && legacySuppressedOk && rcFloatStyleOk && modalWideOk && brandImgOnlyOk && w20EmpStipOk && w20ReqOpeningsOk && w20WoFromWfOk && w20NotifSafeOk && w20EodRecipOk),
         'eodWk=' + eodWeeklyOk + ',lunch=' + topbarMenuPaidLunchOk + ',fi=' + fiPaidLunchOk + ',ts=' + (tsWfSelOk && tsCustomDateOk) + ',app=' + (agentLeaveAllowedOk && appBillFiltersOk) + ',atsSt=' + atsStatusesOk + ',cap=' + weekly40CapOk + ',rc=' + (rcSteadyOk && legacySuppressedOk && rcFloatStyleOk && modalWideOk && brandImgOnlyOk) + ',reqOpen=' + w20ReqOpeningsOk);
 
-      // Wave 21 checks: Polished FI02 v1.3 SOP & FI Scheduler Trainer (10 scenarios, R01-R27 rules, critical gates, Guided/Exam mode, Onboarding, CSV)
-      var fiScens21 = (Solari.Fi02Data && Solari.Fi02Data.SCENARIOS) || [];
-      var piiSafe21 = fiScens21.length === 10 && fiScens21.every(function (sc) {
-        return sc.job && sc.job.homeowner &&
-          String(sc.job.homeowner.phone || '').indexOf('555-') !== -1 &&
-          /@example\.com$/i.test(String(sc.job.homeowner.email || ''));
-      });
-      function buildPassingSession21(sc) {
-        var s = Solari.Fi02Engine.createInitialSession(sc);
-        var j = sc.job;
-        s.jotformVerified = true;
-        s.assignedTo = 'QA Trainee';
-        s.statusAudited = true;
-        s.airtableCityOpened = true;
-        s.airtableContractorOpened = true;
-        s.notesOpened = true;
-        s.probesAsked = { docs: true, ladder: true, access: true, dates: true };
-        s.outcome = sc.expectedOutcome;
-        s.reassignedTo = sc.expectedAssignee || '';
-        if (j.county === 'Riverside County' && !j.isMobileHome && !j.isPalmDesertVirtual) {
-          s.contactedRobertMagana = true;
-          s.assumedRiversideSelfCert = false;
-        }
-        if (j.isMobileHome) {
-          s.askedThreeDates = true;
-          s.remindedOgPermit = true;
-          s.callerIdentity = 'contractor-behalf';
-          s.requestedThirdPartyTech = false;
-        }
-        if (j.isPalmDesertVirtual) s.forwardedPhotos = true;
-        if (j.ladderProvider === 'ipermit') {
-          s.contactedRobertMagana = true;
-          s.offeredDateBeforeLadderConfirm = false;
-          s.status = 'ON_HOLD';
-        }
-        if (j.hers && j.hers.required && !j.hers.complete) s.status = 'ON_HOLD';
-        if (j.permitExpiredOrBlocked) {
-          s.duplicatePath = 'ca-inspections-dept';
-          s.duplicateCcJohn = true;
-          s.duplicateSubjectHasJobNumber = true;
-          s.status = 'NEEDS_ATTENTION';
-          s.hasTwoWeekTag = true;
-        }
-        if (sc.expectedOutcome === 'SCHEDULE') {
-          s.channelUsed = sc.expectedChannel;
-          s.channelSubmitted = true;
-          s.channelConfirmed = true;
-          s.scheduledWithCity = true;
-          if (sc.expectedChannel === 'automatedPhone') s.ivrDigitsEntered = j.permitNumber + '#390';
-          if (sc.expectedChannel === 'requestForm') { s.requestFormFeesChecked = true; s.requestFormDaysAhead = 5; }
-          if (sc.expectedChannel === 'voicemail') {
-            s.voicemailHoursAhead = 28;
-            s.voicemailScript = 'Permit ' + j.permitNumber + ' at ' + j.address + ' gate ' + j.gateCode + '. Repeat permit ' + j.permitNumber + ' at ' + j.address;
-          }
-          s.proofUploadedSeq = 1;
-          s.proofUploaded = true;
-          s.proofFilename = j.jobNumber + ' Final Inspection - ' + sc.expectedChannel;
-          s.firstEditSeq = 2;
-          s.lastEditSeq = 5;
-          s.callLogSource = j.contractor;
-          s.callLogDetails = j.inspectionType;
-          s.callLogChannel = sc.expectedChannel;
-          s.status = 'FINAL_SCHEDULED';
-          s.externalNoteChecks = { jobSource: true, schedulingDetails: true, permitStatus: true, ladderNeeds: true, gateCode: true, textConfirmation: true };
-          s.textSentSeq = 6;
-          s.textSent = true;
-          s.disclaimerIncluded = true;
-          s.templateVariant = sc.expectedTemplate;
-          s.includeHersWording = Boolean(j.state === 'CA' && j.trade === 'mechanical' && j.hers && j.hers.required);
-          s.timeframeValidated = true;
-        }
-        if (sc.homeownerPersona && sc.homeownerPersona.tone === 'irate') {
-          s.etiquette = { askedHoldPermission: true, empathyGiven: true, hungUpFirst: false };
-        }
-        return s;
-      }
-      var all10Playable21 = fiScens21.every(function (sc) {
-        var r = Solari.Fi02Engine.evaluateSession(sc, buildPassingSession21(sc), 'exam');
-        return r && r.score === 100 && r.passed === true && r.criticalCount === 0;
-      });
-      var s01_21 = fiScens21[0], s02_21 = fiScens21[1], s03_21 = fiScens21[2], s04_21 = fiScens21[3], s05_21 = fiScens21[4];
-      var s06_21 = fiScens21[5], s07_21 = fiScens21[6], s08_21 = fiScens21[7], s09_21 = fiScens21[8], s10_21 = fiScens21[9];
-      var reqFormScen21 = { id: 'qa-rf', expectedOutcome: 'SCHEDULE', expectedChannel: 'requestForm', expectedTemplate: 'hoConfirmNoLadder', job: { jobNumber: '99', permitNumber: 'P9', address: '1 Main', state: 'CA', trade: 'plumbing', hers: { required: false, complete: true }, gateCode: 'None' }, cityGuide: { channel: 'requestForm' }, homeownerPersona: { tone: 'friendly' } };
-      var emailScen21 = { id: 'qa-em', expectedOutcome: 'SCHEDULE', expectedChannel: 'email', expectedTemplate: 'hoConfirmNoLadder', job: { jobNumber: '98', permitNumber: 'P8', address: '2 Main', state: 'CA', trade: 'plumbing', hers: { required: false, complete: true }, gateCode: 'None' }, cityGuide: { channel: 'email' }, homeownerPersona: { tone: 'friendly' } };
-      var badFailFixtures21 = [
-        ['R01', s01_21, { jotformVerified: false }],
-        ['R02', s01_21, { assignedTo: '' }],
-        ['R03', s01_21, { statusAudited: false }],
-        ['R04', s01_21, { airtableCityOpened: false }],
-        ['R05', s01_21, { notesOpened: false }],
-        ['R06', s02_21, { outcome: 'SCHEDULE', scheduledWithCity: true }],
-        ['R07', s05_21, { outcome: 'SCHEDULE', scheduledWithCity: true }],
-        ['R08', s03_21, { contactedRobertMagana: false, assumedRiversideSelfCert: true }],
-        ['R09', s04_21, { callerIdentity: 'ipermit', askedThreeDates: false }],
-        ['R10', s07_21, { forwardedPhotos: false, reassignedTo: '' }],
-        ['R11', s06_21, { contactedRobertMagana: false, offeredDateBeforeLadderConfirm: true }],
-        ['R12', s03_21, { reassignedTo: '' }],
-        ['R13', s01_21, { probesAsked: { docs: false, ladder: true, access: true, dates: true } }],
-        ['R14', s08_21, { channelUsed: 'portal', ivrDigitsEntered: '123' }],
-        ['R15', s09_21, { voicemailHoursAhead: 4, voicemailScript: 'short' }],
-        ['R16', reqFormScen21, { requestFormFeesChecked: false, requestFormDaysAhead: 12 }],
-        ['R17', emailScen21, { markedScheduledBeforeEmailReply: true, status: 'FINAL_SCHEDULED', channelConfirmed: false }],
-        ['R18', s01_21, { proofUploaded: false, proofFilename: 'bad' }],
-        ['R19', s01_21, { callLogExtraNotes: true }],
-        ['R20', s01_21, { editedUnrelatedField: true }],
-        ['R21', s01_21, { externalNoteChecks: { jobSource: false } }],
-        ['R22', s01_21, { textSent: false, disclaimerIncluded: false }],
-        ['R23', s08_21, { templateVariant: 'wrong', includeHersWording: false }],
-        ['R24', s01_21, { timeframeValidated: false }],
-        ['R25', s05_21, { quotedMailingEstimate: true }],
-        ['R26', s10_21, { duplicatePath: '', duplicateCcJohn: false, status: 'PENDING', hasTwoWeekTag: false }],
-        ['R27', s09_21, { placedCallerOnHold: true, etiquette: { askedHoldPermission: false, empathyGiven: false, hungUpFirst: true } }]
-      ];
-      var all27RulesTested21 = badFailFixtures21.every(function (pair) {
-        var rId = pair[0], sc = pair[1], badPatch = pair[2];
-        var passRes = Solari.Fi02Engine.evaluateRule(rId, sc, buildPassingSession21(sc));
-        var failSess = Object.assign(buildPassingSession21(sc), badPatch);
-        var failRes = Solari.Fi02Engine.evaluateRule(rId, sc, failSess);
-        return passRes.ok === true && passRes.deduction === 0 && failRes.applicable === true && failRes.ok === false && failRes.deduction > 0;
-      });
-      var critSession21 = Object.assign(buildPassingSession21(s01_21), { quotedMailingEstimate: true });
-      var critEval21 = Solari.Fi02Engine.evaluateSession(s01_21, critSession21, 'guided');
-      var critGateOk21 = critEval21.score === 85 && critEval21.criticalCount === 1 && critEval21.passed === false && critEval21.needsCoaching === true;
+      // Wave 21 checks: FI02 Simulation completely removed from QA workspace & navigation
+      var simRemoved21 = Boolean(
+        !Solari.Fi02Engine &&
+        !Solari.Views.FiSimulator &&
+        !document.querySelector('[data-view="fi-simulator"]')
+      );
+      check('Wave 21 QA (FI02 Simulation module and nav completely removed without dead references) passes',
+        simRemoved21,
+        'removed=' + simRemoved21);
 
-      Solari.Views.FiSimulator.setMode('exam');
-      Solari.Views.FiSimulator.setTab('workspace');
-      Solari.UI.setView('fi-simulator');
-      var examHtml21 = document.getElementById('main-content').innerHTML;
-      var examHidesCoach21 = examHtml21.indexOf('fi-ai-bot-panel') === -1 && examHtml21.indexOf('Exam Mode Active') !== -1;
-      Solari.Views.FiSimulator.setMode('guided');
-      Solari.Views.FiSimulator.setTab('onboarding');
-      Solari.UI.renderAll();
-      var onbHtml21 = document.getElementById('main-content').innerHTML;
-      var onbOk21 = onbHtml21.indexOf('Interactive Troubleshooting Readiness Quiz') !== -1;
-      Solari.Views.FiSimulator.setTab('workspace');
-      var flowSt21 = Solari.Fi02Engine.getFlowStage(s01_21, buildPassingSession21(s01_21));
-      var csv21 = Solari.Fi02Engine.exportAttemptsCsv([critEval21]);
-      var savedAtt21 = Solari.Store.recordSimAttempt(critEval21);
-      var simPersistOk21 = Boolean(savedAtt21 && flowSt21.currentId === 'complete' && csv21.indexOf('Critical Violations') !== -1);
-
-      check('Wave 21 QA (Polished FI02 v1.3 Simulator: 10 scenarios, R01-R27 unit checks, Critical Coaching gate, Guided/Exam mode, Onboarding Quiz, Flow & CSV) passes',
-        Boolean(piiSafe21 && all10Playable21 && all27RulesTested21 && critGateOk21 && examHidesCoach21 && onbOk21 && simPersistOk21),
-        'pii=' + piiSafe21 + ',all10=' + all10Playable21 + ',r27=' + all27RulesTested21 + ',crit=' + critGateOk21 + ',exam=' + examHidesCoach21 + ',onb=' + onbOk21 + ',csv=' + simPersistOk21);
-
-      // Wave 22 checks: Final Inspection Embedded US Remote Browser (Kasm) + Live Geo IP Status Badge + Validation
+      // Wave 22 checks: US Browser removed from Agent Workspace while store seat validation remains safe
       Solari.Store.setRolePreview('Admin');
       var badUs1 = Solari.Store.setUsPortalBrowserConfig({ enabled: true, browserUrl: 'javascript:alert(1)' });
       var badUs2 = Solari.Store.setUsPortalBrowserConfig({ enabled: true, browserUrl: 'http://bad' });
@@ -2253,26 +2113,17 @@
         badUs1 && !badUs1.ok &&
         badUs2 && !badUs2.ok &&
         goodUs && goodUs.ok &&
-        Solari.Store.isUsPortalBrowserActive() &&
-        Solari.Store.getUsPortalBrowserConfig().browserUrl === 'https://browser.solaristaffing.net'
+        Solari.Store.isUsPortalBrowserActive()
       );
-      Solari.Views.Workspace.setGeoStatus({ checked: true, loading: false, country: 'US', region: 'California', city: 'San Jose', isUs: true });
       Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
       Solari.UI.setView('agent-workspace');
       var fiWsUsHtml = document.getElementById('main-content').innerHTML;
-      var fiUsEmbedOk = Boolean(
-        Solari.Views.Workspace.getRightMode() === 'us-browser' &&
-        fiWsUsHtml.indexOf('id="mc-us-browser-iframe"') !== -1 &&
-        fiWsUsHtml.indexOf('https://browser.solaristaffing.net') !== -1 &&
-        fiWsUsHtml.indexOf('iPermit Pro Portal') !== -1 &&
-        fiWsUsHtml.indexOf('US IP Active') !== -1
+      var usRemovedFromWs22 = Boolean(
+        Solari.Views.Workspace.getRightMode() === 'airtable' &&
+        fiWsUsHtml.indexOf('id="mc-us-browser-iframe"') === -1 &&
+        fiWsUsHtml.indexOf('data-action="ws-mc-view-us-browser"') === -1 &&
+        fiWsUsHtml.indexOf('https://ipermitpro.com') !== -1
       );
-      Solari.Views.Workspace.setGeoStatus({ checked: true, loading: false, country: 'PH', region: 'Metro Manila', isUs: false });
-      Solari.UI.renderAll();
-      var fiWsPhHtml = document.getElementById('main-content').innerHTML;
-      var geoNonUsOk = fiWsPhHtml.indexOf('Non-US IP (PH)') !== -1;
-      var modalHtml22 = Solari.Views.Workspace.renderUsBrowserConfigModalHtml();
-      var modalOk22 = modalHtml22.indexOf('id="form-us-browser-config"') !== -1;
       Solari.Store.setUsPortalBrowserConfig({
         enabled: true,
         browserUrl: 'https://us-browser.solaristaffing.net',
@@ -2284,20 +2135,17 @@
       });
       var rSeat1 = Solari.Store.resolveUsBrowserUrlForEmployee({ id: 'emp-qa-fi-1', name: 'Agent 1' });
       var rSeat2 = Solari.Store.resolveUsBrowserUrlForEmployee({ id: 'emp-qa-fi-2', name: 'Agent 2' });
-      var rSeatAdmin = Solari.Store.resolveUsBrowserUrlForEmployee({ id: 'emp-admin', name: 'Admin' });
       var seatIsolationOk22 = Boolean(
-        rSeat1 && rSeat1.url === 'https://us1.solaristaffing.net' && rSeat1.isDedicated &&
-        rSeat2 && rSeat2.url === 'https://us5.solaristaffing.net' && rSeat2.isDedicated &&
-        rSeat1.url !== rSeat2.url &&
-        rSeatAdmin && rSeatAdmin.url === 'https://us-browser.solaristaffing.net'
+        rSeat1 && rSeat1.url === 'https://us1.solaristaffing.net' &&
+        rSeat2 && rSeat2.url === 'https://us5.solaristaffing.net'
       );
       Solari.Views.Workspace.exitMission();
       Solari.Store.setUsPortalBrowserConfig({ enabled: false, browserUrl: '', seatUrls: {}, seatPool: [] });
       Solari.Store.setRolePreview(null);
 
-      check('Wave 22 QA (Final Inspection Embedded US Remote Browser + Geo IP Status + Per-Agent Seat Isolation) passes',
-        Boolean(urlValidation22 && fiUsEmbedOk && geoNonUsOk && modalOk22 && seatIsolationOk22),
-        'val=' + urlValidation22 + ',embed=' + fiUsEmbedOk + ',nonUs=' + geoNonUsOk + ',modal=' + modalOk22 + ',seats=' + seatIsolationOk22);
+      check('Wave 22 QA (US Browser removed from Agent Workspace cleanly & iPermit Pro updated to ipermitpro.com) passes',
+        Boolean(urlValidation22 && usRemovedFromWs22 && seatIsolationOk22),
+        'val=' + urlValidation22 + ',usRemoved=' + usRemovedFromWs22 + ',seats=' + seatIsolationOk22);
 
       // Wave 23 checks: Recruitment Hub One-Window 5-Stage Pipeline + Details Pop-up Modal + Home Active-Only Presence Filter
       Solari.Store.setRolePreview('CEO');
@@ -2411,7 +2259,7 @@
       var fiIdx24 = navItems24.findIndex(function (el) { return el.dataset && el.dataset.view === 'fi-simulator'; });
       var ctGroupIdx24 = navItems24.findIndex(function (el) { return el.dataset && el.dataset.navGroup === 'client-tools'; });
       var ctNavIdx24 = navItems24.findIndex(function (el) { return el.dataset && el.dataset.view === 'client-tools'; });
-      var sidebarOrderOk24 = Boolean(ctGroupIdx24 !== -1 && fiIdx24 > ctGroupIdx24 && ctNavIdx24 > ctGroupIdx24);
+      var sidebarOrderOk24 = Boolean(ctGroupIdx24 !== -1 && ctNavIdx24 > ctGroupIdx24 && fiIdx24 === -1);
 
       Solari.Store.setRolePreview('Admin');
       Solari.Views.ClientTools.resetFilters();
@@ -3232,8 +3080,9 @@
       var ok35 = Boolean(
         resMapped35 && resMapped35.url === 'https://us6.solaristaffing.net' && resMapped35.isDedicated === true &&
         resPool35 && resPool35.isDedicated === true && usPool35.indexOf(resPool35.url) !== -1 &&
-        paRightMode35 === 'us-browser' && paBtn35 && paIframe35
+        paRightMode35 !== 'us-browser' && !paBtn35 && !paIframe35
       );
+      Solari.Store.setUsPortalBrowserConfig({ enabled: false, browserUrl: '', seatUrls: {}, seatPool: [] });
       check('Wave 35 QA (Permit Application Dedicated US VPN Seats, Pool Fallback & Auto-Routing) passes',
         ok35,
         'mapped=' + (resMapped35 && resMapped35.url) + ',pool=' + (resPool35 && resPool35.url) + ',mode=' + paRightMode35 + ',btn=' + Boolean(paBtn35) + ',iframe=' + Boolean(paIframe35));
@@ -3710,6 +3559,152 @@
       check('Wave 42 QA (Live Read-Only Airtable Integration, City/Contractor Schemas, Logins & All Bases Explorer) passes',
         Boolean(liveBadgeOk42 && liveRichFieldsOk42 && liveLoginsOk42 && liveExplorerOk42),
         'badge=' + liveBadgeOk42 + ',rich=' + liveRichFieldsOk42 + ',logins=' + liveLoginsOk42 + ',explorer=' + liveExplorerOk42);
+
+      // Wave 43: Final Inspection UI Restructuring, Auto SOP Top Bar, Phone SLA Trigger, Contractor Code Auto-Search, User-Scoped Alerts & Removals
+      var layoutHierarchyOk43 = false;
+      var headerSopOk43 = false;
+      var rightPortalToolsOk43 = false;
+      var phoneTimerOk43 = false;
+      var contractorAutoOk43 = false;
+      var inspSyncOk43 = false;
+      var userScopedAlertsOk43 = false;
+      var removalsCleanOk43 = false;
+      var st43 = Solari.Store.getState();
+      var origEmpId43 = st43.activeEmployeeId;
+      try {
+        Solari.Store.setRolePreview('Admin');
+        Solari.Views.Workspace.setLiveAirtableData({
+          ok: true,
+          syncedAt: Date.now(),
+          cities: [
+            {
+              id: 'recCity43',
+              recordUrl: 'https://airtable.com/app2IR5bEsg3r9FHh/tblv0k58UhysHhnBa/recCity43',
+              city: 'Beverly Hills, CA',
+              state: 'CA',
+              channel: 'portal',
+              portalUrl: 'https://ipermitpro.com'
+            }
+          ],
+          contractors: [
+            {
+              id: 'recCt43',
+              recordUrl: 'https://airtable.com/app2IR5bEsg3r9FHh/tbleB7x3CGKbV9wNc/recCt43',
+              contractor: 'HVAC ALLIANCE EXPERT, INC. (1041772)',
+              contractorCode: '1041772',
+              contractorCodes: ['1041772'],
+              provideLadder: 'YES - CONTR. DROPS LADDER OFF',
+              laddersPerDay: '1 Ladder',
+              advanceNotice: '1-2 Weeks',
+              hotTip: 'NOTIFY CONTRACTOR OF ALL INSPECTIONS',
+              notes: 'Notify contractor info@hvacallianceexpert.com',
+              state: 'CA'
+            }
+          ],
+          portalLogins: [],
+          inspectors: [],
+          procedures: [],
+          maPortalEntries: []
+        });
+        Solari.Views.Workspace.setFiSubWorkflow('standard');
+        Solari.Views.Workspace.setFiCodebookTab('search');
+        Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
+        Solari.UI.setView('agent-workspace');
+
+        var timerInitialOff43 = Boolean(Solari.Views.Workspace.isAhtRunning() === false);
+        var wsHtml43 = document.getElementById('main-content').innerHTML;
+        var idxJob43 = wsHtml43.indexOf('id="ws-fi-job"');
+        var idxPhone43 = wsHtml43.indexOf('id="ws-fi-phone"');
+        var idxCode43 = wsHtml43.indexOf('id="ws-fi-contractor-code"');
+        var idxCap43 = wsHtml43.indexOf('id="form-ws-fi"');
+        var idxSla43 = wsHtml43.indexOf('class="mc-sla-monitor"');
+        layoutHierarchyOk43 = Boolean(
+          idxJob43 !== -1 && idxPhone43 > idxJob43 && idxCode43 > idxPhone43 && idxCap43 > idxCode43 && idxSla43 > idxCap43 &&
+          document.querySelectorAll('#ws-fi-phone').length === 1
+        );
+
+        var topStrip43 = document.querySelector('.mc-toolbar-strip');
+        var hiddenByDefault43 = !document.getElementById('ws-mc-sop-drawer');
+        Solari.Views.Workspace.toggleSop();
+        Solari.UI.renderAll();
+        var sopDrawerShown43 = Boolean(document.getElementById('ws-mc-sop-drawer') && document.getElementById('ws-mc-sop-drawer').innerHTML.indexOf('FINAL INSPECTION') !== -1);
+        headerSopOk43 = Boolean(topStrip43 && document.getElementById('ws-mc-sop-top-btn') && hiddenByDefault43 && sopDrawerShown43);
+
+        var rightPaneEl43 = document.getElementById('ws-fi-airtable-pane');
+        var atToolbarEl43 = rightPaneEl43 ? rightPaneEl43.querySelector('.fi-at-toolbar') : null;
+        rightPortalToolsOk43 = Boolean(
+          atToolbarEl43 &&
+          atToolbarEl43.querySelector('#ws-fi-cb-search') &&
+          atToolbarEl43.querySelector('#ws-fi-portal-tools') &&
+          atToolbarEl43.innerHTML.indexOf('https://ipermitpro.com') !== -1
+        );
+
+        var phoneEl43 = document.getElementById('ws-fi-phone');
+        phoneEl43.value = '(310) 555-0188';
+        phoneEl43.dispatchEvent(new Event('input', { bubbles: true }));
+        phoneTimerOk43 = Boolean(timerInitialOff43 && Solari.Views.Workspace.isAhtRunning() === true);
+
+        var codeEl43 = document.getElementById('ws-fi-contractor-code');
+        codeEl43.value = '1041772';
+        codeEl43.dispatchEvent(new Event('input', { bubbles: true }));
+        var matchBoxHtml43 = (document.getElementById('ws-fi-contractor-match-box') || {}).innerHTML || '';
+        var linkBarHtml43 = (document.getElementById('ws-fi-at-direct-link-bar') || {}).innerHTML || '';
+        contractorAutoOk43 = Boolean(
+          matchBoxHtml43.indexOf('HVAC ALLIANCE EXPERT') !== -1 &&
+          matchBoxHtml43.indexOf('NOTIFY CONTRACTOR OF ALL INSPECTIONS') !== -1 &&
+          matchBoxHtml43.indexOf('https://airtable.com/app2IR5bEsg3r9FHh/tbleB7x3CGKbV9wNc/recCt43') !== -1 &&
+          linkBarHtml43.indexOf('https://airtable.com/app2IR5bEsg3r9FHh/tbleB7x3CGKbV9wNc/recCt43') !== -1
+        );
+
+        var inspEl43 = document.getElementById('ws-fi-inspector-req');
+        inspEl43.value = 'Contractor Tech On-Site';
+        inspEl43.dispatchEvent(new Event('change', { bubbles: true }));
+        inspSyncOk43 = Boolean(document.getElementById('ws-fi-insp-sync-badge'));
+
+        var ownerEmp43 = Solari.Store.getActiveEmployee();
+        var otherEmp43 = (st43.employees || []).find(function (e) { return e && ownerEmp43 && e.id !== ownerEmp43.id && e.status === 'Active'; });
+        var fuJobOwner43 = Solari.Store.addWorkspaceLog({
+          workflowId: 'ipermit-final-inspection',
+          jobNumber: '4399111',
+          contractorCode: '1041772',
+          phoneNumber: '(310) 555-0188',
+          homeownerName: 'Owner Scoped Test',
+          disposition: 'Follow-Up Required',
+          tags: ['Follow-Up 24h']
+        });
+        Solari.UI.renderAll();
+        var ownerAlerts43 = (document.getElementById('ws-fi-followup-alerts') || {}).innerHTML || '';
+        var otherAlerts43 = '';
+        if (otherEmp43) {
+          Solari.Store.setActiveEmployee(otherEmp43.id);
+          Solari.UI.renderAll();
+          otherAlerts43 = (document.getElementById('ws-fi-followup-alerts') || {}).innerHTML || '';
+        }
+        userScopedAlertsOk43 = Boolean(
+          fuJobOwner43 &&
+          ownerAlerts43.indexOf('4399111') !== -1 &&
+          (!otherEmp43 || otherAlerts43.indexOf('4399111') === -1)
+        );
+
+        var fullHtml43 = document.getElementById('main-content').innerHTML;
+        removalsCleanOk43 = Boolean(
+          fullHtml43.indexOf('Same-Day Production SLA') === -1 &&
+          fullHtml43.indexOf('mc-sla-banner') === -1 &&
+          fullHtml43.indexOf('mc-us-browser-iframe') === -1 &&
+          fullHtml43.indexOf('us-browser') === -1 &&
+          fullHtml43.indexOf('fi-simulator') === -1
+        );
+      } finally {
+        st43.activeEmployeeId = origEmpId43;
+        Solari.Views.Workspace.setLiveAirtableData(null);
+        Solari.Views.Workspace.resetFiDrafts();
+        Solari.Views.Workspace.exitMission();
+        Solari.Store.setRolePreview(null);
+        Solari.UI.setView('home');
+      }
+      check('Wave 43 QA (FI Hierarchy, Auto-Hide SOP Top Bar, Right Portal Tools, Phone SLA, Contractor Code Lookup, User-Scoped Alerts & Removals) passes',
+        Boolean(layoutHierarchyOk43 && headerSopOk43 && rightPortalToolsOk43 && phoneTimerOk43 && contractorAutoOk43 && inspSyncOk43 && userScopedAlertsOk43 && removalsCleanOk43),
+        'hier=' + layoutHierarchyOk43 + ',sop=' + headerSopOk43 + ',portals=' + rightPortalToolsOk43 + ',phone=' + phoneTimerOk43 + ',ct=' + contractorAutoOk43 + ',insp=' + inspSyncOk43 + ',alerts=' + userScopedAlertsOk43 + ',rem=' + removalsCleanOk43);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
