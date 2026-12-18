@@ -3729,6 +3729,127 @@
       check('Wave 43 QA (FI Hierarchy, Auto-Hide SOP Top Bar, Right Portal Tools, Phone SLA, Contractor Code Lookup, User-Scoped Alerts & Removals) passes',
         Boolean(layoutHierarchyOk43 && headerSopOk43 && rightPortalToolsOk43 && phoneTimerOk43 && contractorAutoOk43 && inspSyncOk43 && userScopedAlertsOk43 && removalsCleanOk43),
         'hier=' + layoutHierarchyOk43 + ',sop=' + headerSopOk43 + ',portals=' + rightPortalToolsOk43 + ',phone=' + phoneTimerOk43 + ',ct=' + contractorAutoOk43 + ',insp=' + inspSyncOk43 + ',alerts=' + userScopedAlertsOk43 + ',rem=' + removalsCleanOk43);
+
+      // Wave 44: Contractor Overview (Auto-Matched Only) & Modal Follow-Up Ledger
+      var overviewOnlyOk44 = false;
+      var modalLedgerOk44 = false;
+      var modalLoadCloseOk44 = false;
+      try {
+        Solari.Store.setRolePreview('Admin');
+        Solari.Views.Workspace.setLiveAirtableData({
+          ok: true,
+          syncedAt: Date.now(),
+          cities: [
+            {
+              id: 'recCityBH44',
+              recordUrl: 'https://airtable.com/app2IR5bEsg3r9FHh/tblv0k58UhysHhnBa/viwJEuf1f8UnMMFKn/recCityBH44',
+              city: 'Beverly Hills, CA',
+              state: 'CA',
+              channel: 'portal',
+              mustDo: 'BH MUST DO ONLY',
+              portalUrl: 'https://ipermitpro.com'
+            },
+            {
+              id: 'recCityOther44',
+              recordUrl: 'https://airtable.com/app2IR5bEsg3r9FHh/tblv0k58UhysHhnBa/viwJEuf1f8UnMMFKn/recCityOther44',
+              city: 'Unrelated Town, TX',
+              state: 'TX',
+              channel: 'phone',
+              mustDo: 'SHOULD NOT LEAK IN OVERVIEW'
+            }
+          ],
+          contractors: [
+            {
+              id: 'recYaKR2Qh7bBF59V',
+              recordUrl: 'https://airtable.com/app2IR5bEsg3r9FHh/tbleB7x3CGKbV9wNc/viwD9IFEpRFr7Zcbr/recYaKR2Qh7bBF59V',
+              contractor: 'JETSON HOME - MASSACHUSETTS (cs-103140)',
+              contractorCode: 'cs-103140',
+              contractorCodes: ['cs-103140'],
+              state: 'MA',
+              hotTip: 'JETSON OVERVIEW MATCH'
+            },
+            {
+              id: 'recOtherCt44',
+              recordUrl: 'https://airtable.com/app2IR5bEsg3r9FHh/tbleB7x3CGKbV9wNc/viwD9IFEpRFr7Zcbr/recOtherCt44',
+              contractor: 'HVAC ALLIANCE EXPERT, INC. (1041772)',
+              contractorCode: '1041772',
+              contractorCodes: ['1041772'],
+              state: 'CA',
+              hotTip: 'UNRELATED CONTRACTOR LEAK'
+            }
+          ],
+          portalLogins: [],
+          inspectors: [],
+          procedures: [],
+          maPortalEntries: []
+        });
+        Solari.Views.Workspace.setFiSubWorkflow('standard');
+        Solari.Views.Workspace.setFiCodebookTab('overview');
+        Solari.Views.Workspace.setFiDraftState({ address: '123 Rodeo Dr, Beverly Hills, CA', contractorCode: 'CS-103140' });
+        Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
+        Solari.UI.setView('agent-workspace');
+        var ovEl44 = document.getElementById('ws-fi-overview-pane');
+        var ovHtml44 = ovEl44 ? ovEl44.innerHTML : '';
+        overviewOnlyOk44 = Boolean(
+          ovEl44 &&
+          ovHtml44.indexOf('JETSON HOME - MASSACHUSETTS (cs-103140)') !== -1 &&
+          ovHtml44.indexOf('Beverly Hills, CA') !== -1 &&
+          ovHtml44.indexOf('Unrelated Town, TX') === -1 &&
+          ovHtml44.indexOf('SHOULD NOT LEAK IN OVERVIEW') === -1 &&
+          ovHtml44.indexOf('HVAC ALLIANCE EXPERT') === -1 &&
+          ovHtml44.indexOf('UNRELATED CONTRACTOR LEAK') === -1
+        );
+
+        var fuLog44 = Solari.Store.addWorkspaceLog({
+          workflowId: 'ipermit-final-inspection',
+          jobNumber: '4455667',
+          contractorCode: 'CS-103140',
+          homeownerName: 'Modal Ledger Test',
+          address: '123 Rodeo Dr, Beverly Hills, CA',
+          phoneNumber: '(310) 555-0144',
+          permitNumber: 'BH-445',
+          disposition: 'Follow-Up Required',
+          tags: ['Follow-Up 24h', 'Ladder Needed', 'Extra Tag']
+        });
+        Solari.UI.renderAll();
+        var openBtn44 = document.querySelector('[data-action="ws-fi-open-followup-modal"]');
+        if (openBtn44) openBtn44.click();
+        var mb44 = document.getElementById('modal-backdrop');
+        var modalCard44 = mb44 ? mb44.querySelector('.modal') : null;
+        var root44 = document.getElementById('ws-fi-ledger-modal-root');
+        var rootHtml44 = root44 ? root44.innerHTML : '';
+        var detailBtn44 = root44 ? root44.querySelector('[data-action="ws-fi-ledger-toggle-detail"][data-log-id="' + fuLog44.id + '"]') : null;
+        if (detailBtn44) detailBtn44.click();
+        var rootNow44 = document.getElementById('ws-fi-ledger-modal-root');
+        var rootHtmlExp44 = rootNow44 ? rootNow44.innerHTML : '';
+        modalLedgerOk44 = Boolean(
+          mb44 && !mb44.hidden &&
+          modalCard44 && modalCard44.classList.contains('modal-wide') &&
+          rootNow44 &&
+          rootHtml44.indexOf('4455667') !== -1 &&
+          rootHtml44.indexOf('+1 more') !== -1 &&
+          rootNow44.querySelectorAll('.fi-fu-table thead th').length === 5 &&
+          rootHtmlExp44.indexOf('BH-445') !== -1
+        );
+        var loadBtn44 = document.querySelector('#ws-fi-ledger-modal-root [data-action="ws-fi-load-log"][data-log-id="' + fuLog44.id + '"]');
+        if (loadBtn44) loadBtn44.click();
+        modalLoadCloseOk44 = Boolean(
+          mb44 && mb44.hidden &&
+          modalCard44 && !modalCard44.classList.contains('modal-wide') &&
+          Solari.Views.Workspace.getFiEditingLogId() === fuLog44.id
+        );
+      } finally {
+        if (Solari.UI.closeModal) Solari.UI.closeModal();
+        Solari.Views.Workspace.setLiveAirtableData(null);
+        Solari.Views.Workspace.setFiCodebookTab('search');
+        Solari.Views.Workspace.resetFiDrafts();
+        Solari.Views.Workspace.exitMission();
+        Solari.Store.setRolePreview(null);
+        Solari.UI.setView('home');
+      }
+      check('Wave 44 QA (Contractor Overview Auto-Matched Only & Wide Modal Follow-Up Ledger) passes',
+        Boolean(overviewOnlyOk44 && modalLedgerOk44 && modalLoadCloseOk44),
+        'overview=' + overviewOnlyOk44 + ',modal=' + modalLedgerOk44 + ',loadClose=' + modalLoadCloseOk44);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

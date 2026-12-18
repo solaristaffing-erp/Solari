@@ -1932,12 +1932,23 @@
       id: 'ann-rel-v31-qa-airtable-fi-fix',
       releaseId: 'rel-v31-qa-airtable-fi-fix',
       dateKey: '2026-12-19',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'QA Update — Final Inspection Contractor Lookup (CS-103140) & Airtable View Deep-Links',
       body: 'QA Final Inspection & Airtable Read-Only Fixes:\n• Exported Solari.Store.isCloudSyncEnabled and getApiBaseUrl so live 5s Airtable sync and Contractor Code search always run on qa.solaristaffing.net.\n• Added prefix-tolerant Contractor Code matching (e.g. CS-103140 ↔ 103140) and secondary read-only fallback to CONTRACTORS GUIDE.\n• Added Airtable view IDs (/viw.../) to every generated Airtable record URL so clicking Open in Airtable loads directly without 404s.',
       author: 'Solari ERP Team · QA Preview',
       createdAt: Date.UTC(2026, 11, 18, 19, 35, 0)
+    },
+    {
+      id: 'ann-rel-v32-qa-contractor-overview-fu-modal',
+      releaseId: 'rel-v32-qa-contractor-overview-fu-modal',
+      dateKey: '2026-12-19',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'QA Update — Contractor Overview (Auto-Matched Only) & Modal Follow-Up Ledger',
+      body: 'QA Final Inspection UI Enhancements:\n• Added dedicated Contractor Overview tab showing ONLY the auto-matched outputs for the active Contractor Code and Job Address (no unrelated codebook rows).\n• Upgraded Follow-Up Ledger into a spacious wide modal with KPI summary pills, My Jobs Only toggle, filter pills, uncrowded 5-column layout, and expandable Details rows.',
+      author: 'Solari ERP Team · QA Preview',
+      createdAt: Date.UTC(2026, 11, 18, 20, 30, 0)
     }
   ];
 

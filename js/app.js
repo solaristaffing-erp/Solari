@@ -4879,6 +4879,10 @@
       Solari.UI.showToast('Active workflow set to ' + wsProj.name + '.');
     } else if (action === 'ws-delete-log') {
       Solari.Store.deleteWorkspaceLog(target.dataset.logId);
+      if (document.getElementById('ws-fi-ledger-modal-root') && Solari.Views.Workspace && Solari.Views.Workspace.renderFinalInspectionLedgerModal) {
+        var mbDel = document.getElementById('modal-body');
+        if (mbDel) mbDel.innerHTML = Solari.Views.Workspace.renderFinalInspectionLedgerModal(Solari.Store.getState());
+      }
       Solari.UI.showToast('Removed workspace entry.');
     } else if (action === 'ws-inv-open-all') {
       var tools = (Solari.Data && Solari.Data.INVOICING_TOOLS) ? Solari.Data.INVOICING_TOOLS : [];
@@ -5053,6 +5057,9 @@
       var loadLogId = target.dataset.logId || '';
       var loadedLog = (Solari.Store.getState().workspaceLogs || []).find(function (l) { return l && l.id === loadLogId; });
       if (loadedLog && Solari.Views.Workspace) {
+        if (document.getElementById('ws-fi-ledger-modal-root') && Solari.UI.closeModal) {
+          Solari.UI.closeModal();
+        }
         if (Solari.Views.Workspace.setFiSubWorkflow) Solari.Views.Workspace.setFiSubWorkflow('standard');
         if (Solari.Views.Workspace.setFiEditingLogId) Solari.Views.Workspace.setFiEditingLogId(loadedLog.id);
         if (Solari.Views.Workspace.setFiSelectedTags) Solari.Views.Workspace.setFiSelectedTags(loadedLog.tags || []);
@@ -5074,6 +5081,44 @@
         }
         Solari.UI.showToast('Loaded Job #' + (loadedLog.jobNumber || loadedLog.caseNumber) + ' for follow-up update.');
       }
+    } else if (action === 'ws-fi-open-followup-modal') {
+      if (Solari.Views.Workspace && Solari.Views.Workspace.renderFinalInspectionLedgerModal) {
+        Solari.UI.openModal(
+          'Final Inspections · Follow-Up & Tracking Ledger',
+          Solari.Views.Workspace.renderFinalInspectionLedgerModal(Solari.Store.getState()),
+          { wide: true }
+        );
+      }
+    } else if (action === 'ws-fi-ledger-filter-pill') {
+      if (Solari.Views.Workspace && Solari.Views.Workspace.setFiLedgerFilter) {
+        Solari.Views.Workspace.setFiLedgerFilter(target.dataset.filter || 'all');
+        if (document.getElementById('ws-fi-ledger-modal-root') && Solari.Views.Workspace.renderFinalInspectionLedgerModal) {
+          var mbFlt = document.getElementById('modal-body');
+          if (mbFlt) mbFlt.innerHTML = Solari.Views.Workspace.renderFinalInspectionLedgerModal(Solari.Store.getState());
+        } else {
+          Solari.UI.renderAll();
+        }
+      }
+    } else if (action === 'ws-fi-ledger-toggle-detail') {
+      if (Solari.Views.Workspace && Solari.Views.Workspace.toggleFiLedgerDetail) {
+        Solari.Views.Workspace.toggleFiLedgerDetail(target.dataset.logId || '');
+        if (document.getElementById('ws-fi-ledger-modal-root') && Solari.Views.Workspace.renderFinalInspectionLedgerModal) {
+          var mbDet = document.getElementById('modal-body');
+          if (mbDet) mbDet.innerHTML = Solari.Views.Workspace.renderFinalInspectionLedgerModal(Solari.Store.getState());
+        } else {
+          Solari.UI.renderAll();
+        }
+      }
+    } else if (action === 'ws-fi-ledger-toggle-mine') {
+      if (Solari.Views.Workspace && Solari.Views.Workspace.toggleFiLedgerMineOnly) {
+        Solari.Views.Workspace.toggleFiLedgerMineOnly();
+        if (document.getElementById('ws-fi-ledger-modal-root') && Solari.Views.Workspace.renderFinalInspectionLedgerModal) {
+          var mbMine = document.getElementById('modal-body');
+          if (mbMine) mbMine.innerHTML = Solari.Views.Workspace.renderFinalInspectionLedgerModal(Solari.Store.getState());
+        } else {
+          Solari.UI.renderAll();
+        }
+      }
     } else if (action === 'ws-fi-clear-edit') {
       if (Solari.Views.Workspace && Solari.Views.Workspace.resetFiDrafts) Solari.Views.Workspace.resetFiDrafts();
       global.__solariWsResetDraft = true;
@@ -5089,6 +5134,10 @@
       if (fuRes && fuRes.ok) {
         if (Solari.Views.Workspace && Solari.Views.Workspace.getFiEditingLogId && Solari.Views.Workspace.getFiEditingLogId() === fuLogId) {
           Solari.Views.Workspace.setFiEditingLogId('');
+        }
+        if (document.getElementById('ws-fi-ledger-modal-root') && Solari.Views.Workspace && Solari.Views.Workspace.renderFinalInspectionLedgerModal) {
+          var mbRes = document.getElementById('modal-body');
+          if (mbRes) mbRes.innerHTML = Solari.Views.Workspace.renderFinalInspectionLedgerModal(Solari.Store.getState());
         }
         Solari.UI.renderAll();
         Solari.UI.showToast('Marked Follow-Up resolved for Job #' + (fuRes.item.jobNumber || fuRes.item.caseNumber) + '.');
@@ -6798,7 +6847,12 @@
         cbReader.readAsText(cbCsvFile);
       } else if (t.id === 'ws-fi-ledger-filter' && Solari.Views.Workspace && Solari.Views.Workspace.setFiLedgerFilter) {
         Solari.Views.Workspace.setFiLedgerFilter(t.value);
-        Solari.UI.renderAll();
+        if (document.getElementById('ws-fi-ledger-modal-root') && Solari.Views.Workspace.renderFinalInspectionLedgerModal) {
+          var mbSelFlt = document.getElementById('modal-body');
+          if (mbSelFlt) mbSelFlt.innerHTML = Solari.Views.Workspace.renderFinalInspectionLedgerModal(Solari.Store.getState());
+        } else {
+          Solari.UI.renderAll();
+        }
       } else if (t.id === 'ws-fi-at-state-filter' && Solari.Views.Workspace && Solari.Views.Workspace.setFiAtStateFilter) {
         Solari.Views.Workspace.setFiAtStateFilter(t.value);
         Solari.UI.renderAll();
@@ -7204,7 +7258,10 @@
             Solari.Views.Workspace.setFiDraftState({ contractorCode: v });
           }
           if (Solari.Views.Workspace && Solari.Views.Workspace.setFiCodebookTab) {
-            Solari.Views.Workspace.setFiCodebookTab('search');
+            var curCbTabNow = Solari.Views.Workspace.getFiCodebookTab ? Solari.Views.Workspace.getFiCodebookTab() : 'search';
+            if (curCbTabNow !== 'overview' && curCbTabNow !== 'search') {
+              Solari.Views.Workspace.setFiCodebookTab('search');
+            }
           }
           Solari.UI.renderAll();
         });
@@ -7283,7 +7340,12 @@
       } else if (t.id === 'ws-fi-ledger-search' && Solari.Views.Workspace && Solari.Views.Workspace.setFiLedgerSearch) {
         preserveInputFocus('ws-fi-ledger-search', function (v) {
           Solari.Views.Workspace.setFiLedgerSearch(v);
-          Solari.UI.renderAll();
+          if (document.getElementById('ws-fi-ledger-modal-root') && Solari.Views.Workspace.renderFinalInspectionLedgerModal) {
+            var mbSrch = document.getElementById('modal-body');
+            if (mbSrch) mbSrch.innerHTML = Solari.Views.Workspace.renderFinalInspectionLedgerModal(Solari.Store.getState());
+          } else {
+            Solari.UI.renderAll();
+          }
         });
       } else if (t.id === 'ws-inv-search') {
         preserveInputFocus('ws-inv-search', function (v) {
