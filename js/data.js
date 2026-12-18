@@ -1898,12 +1898,23 @@
       id: 'ann-rel-v30',
       releaseId: 'rel-v30-command-center-killswitch',
       dateKey: '2026-12-18',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v30 — Personal Executive Command Center, Auto-Failover Watchdog & Emergency Killswitch',
       body: 'Platform Release v30 Highlights:\n• Personal Command Center (Executive / Admin Only): Consolidated all Solari operational infrastructure into a single control panel under Access Level → Command Center with live health status and 1-click ON/OFF toggles for WireGuard VPN, Los Angeles Residential ISP Proxy, Legacy US Browser Seats, Team Chat & Jitsi Video, Automated Invoice EOD, and Cloud Sync.\n• 30-Second Auto-Failover Watchdog & Emergency Killswitch: Automatically reverts WireGuard agents from Residential Proxy to Direct Vultr US if the proxy fails health checks (and auto-heals on recovery), plus 1-click Emergency Killswitch to revert routing and pause all VPN peers with instant restore.',
       author: 'Solari ERP Team · Release Notes',
       createdAt: Date.UTC(2026, 11, 18, 7, 0, 0)
+    },
+    {
+      id: 'ann-rel-v31',
+      releaseId: 'rel-v31-timecard-drilldown-command-center-health',
+      dateKey: '2026-12-18',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v31 — Timesheet & Billables Timecard Drilldown + Command Center Health Meter & Bot Alerts Tab',
+      body: 'Platform Release v31 Highlights:\n• Consolidated Cut-off Hours & Timecard Drilldown: Approval Center · Timesheet & Billables now rolls up total hours per employee for the chosen Payroll Cut-off. Click Timecard to open the schedule drilldown and per-day approvals, then click Details on any day for full chronological daily timeclock logs.\n• Command Center Bot Alerts Tab: Solari Sentinel Bot alerts now route out of Rocket.Chat #systemlogs directly into a dedicated Bot Alerts tab inside Command Center (with optional #systemlogs mirror toggle).\n• Live Connectivity & System Health Meter: Real-time 0–100% health score across ERP API/D1, WireGuard VPN, US Residential Proxy, VPS Watchdog, and Team Chat with latency probes, connectivity-drop counts, and 30s health trend history.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 18, 8, 45, 0)
     }
   ];
 

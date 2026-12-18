@@ -6432,3 +6432,137 @@ body.view-emp-chat-locked .rc-embed-foot {
   color: #fff;
   border-color: #334155;
 }
+
+
+/* Command Center Live Health Meter & Bot Alerts (Release v31) */
+.health-meter-card {
+  border: 1px solid var(--border-strong);
+}
+
+.health-score-badge {
+  min-width: 62px;
+  height: 46px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 800;
+  color: #fff;
+  padding: 0 12px;
+}
+
+.health-score-badge.is-healthy,
+.health-meter-fill.is-healthy,
+.health-spark-bar.is-healthy {
+  background: #10b981;
+}
+
+.health-score-badge.is-degraded,
+.health-meter-fill.is-degraded,
+.health-spark-bar.is-degraded {
+  background: #f59e0b;
+}
+
+.health-score-badge.is-critical,
+.health-meter-fill.is-critical,
+.health-spark-bar.is-critical {
+  background: #ef4444;
+}
+
+.health-meter-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.health-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.35s ease, background-color 0.25s ease;
+}
+
+.health-sub-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.health-sub-tile {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.health-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.health-dot.is-up {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+}
+
+.health-dot.is-down {
+  background: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.22);
+}
+
+.health-dot.is-idle {
+  background: #94a3b8;
+}
+
+.health-sparkline {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 28px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  min-width: 130px;
+  justify-content: flex-end;
+}
+
+.health-spark-bar {
+  width: 5px;
+  min-height: 4px;
+  border-radius: 2px;
+}
+
+.bot-alert-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  border-left-width: 4px;
+}
+
+.bot-alert-item.sev-critical {
+  border-left-color: #ef4444;
+}
+
+.bot-alert-item.sev-warn {
+  border-left-color: #f59e0b;
+}
+
+.bot-alert-item.sev-ok {
+  border-left-color: #10b981;
+}
+
+.bot-alert-item.is-read {
+  opacity: 0.78;
+}

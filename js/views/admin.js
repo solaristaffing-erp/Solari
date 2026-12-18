@@ -11,6 +11,10 @@
   };
 
   var sysCtlUi = {
+    tab: 'systems',
+    alertFilter: 'all',
+    alertSearch: '',
+    healthHistory: [],
     loading: false,
     status: null,
     error: '',
@@ -18,6 +22,19 @@
     testingProxy: false,
     lastFetchedAt: 0
   };
+
+  function isSentinelBotNotification(n) {
+    if (!n) return false;
+    var ch = String(n.channel || '');
+    var dk = String(n.dedupeKey || '');
+    var tp = String(n.sentinelType || n.type || '');
+    return ch === 'Sentinel Bot Alert' ||
+      ch === 'Solari Sentinel Bot' ||
+      dk.indexOf('sentinel::') === 0 ||
+      tp.indexOf('sentinel') !== -1 ||
+      tp.indexOf('command_center') !== -1 ||
+      tp.indexOf('failed_status') !== -1;
+  }
 
   function esc(str) {
     return String(str == null ? '' : str)
@@ -219,6 +236,7 @@
     }).join('');
 
     var visibleAlerts = state.notifications.filter(function (n) {
+      if (isSentinelBotNotification(n)) return false;
       return canDispatch ? true : n.employeeId === activeEmp.id;
     });
 
@@ -262,8 +280,140 @@
         '<div class="table-wrap"><table><thead><tr><th>Agent</th><th>Yesterday</th><th>Net Total</th><th>Billable</th><th>Unpaid Breaks</th><th>Delivery Channel</th><th>Action</th></tr></thead><tbody>' + agentDigestRows + '</tbody></table></div>' +
       '</div>' +
       '<div class="card">' +
-        '<div class="card-header"><h2 class="card-title">Dispatched Agent Alerts (' + visibleAlerts.length + ')</h2><button type="button" class="btn btn-secondary btn-xs" data-action="mark-all-alerts-read">Mark All Read</button></div>' +
+        '<div class="card-header">' +
+          '<h2 class="card-title">Dispatched Agent Alerts (' + visibleAlerts.length + ')</h2>' +
+          '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+            ((Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())
+              ? '<button type="button" class="btn btn-ghost btn-xs" data-action="open-command-center-bot-alerts">🤖 Bot Alerts moved to Command Center →</button>'
+              : '') +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="mark-all-alerts-read">Mark All Read</button>' +
+          '</div>' +
+        '</div>' +
         '<div style="display:flex; flex-direction:column; gap:10px;">' + (alertsHtml || '<div class="empty-state">No notifications dispatched yet.</div>') + '</div>' +
+      '</div>';
+  }
+
+  function computeHealthSnapshot(state, st, sysError) {
+    var nowMs = Date.now();
+    var allAlerts = (state.notifications || []).filter(isSentinelBotNotification);
+    var fail1h = allAlerts.filter(function (n) {
+      var ts = Number(n.dispatchedAt || n.at || 0);
+      var tLow = String(n.sentinelType || n.type || n.title || '').toLowerCase();
+      return ts >= (nowMs - 3600000) && (tLow.indexOf('fail') !== -1 || tLow.indexOf('drop') !== -1 || tLow.indexOf('error') !== -1 || tLow.indexOf('auto_sign_out') !== -1 || tLow.indexOf('killswitch') !== -1);
+    }).length;
+    var fail24h = allAlerts.filter(function (n) {
+      var ts = Number(n.dispatchedAt || n.at || 0);
+      var tLow = String(n.sentinelType || n.type || n.title || '').toLowerCase();
+      return ts >= (nowMs - 86400000) && (tLow.indexOf('fail') !== -1 || tLow.indexOf('drop') !== -1 || tLow.indexOf('error') !== -1 || tLow.indexOf('auto_sign_out') !== -1 || tLow.indexOf('killswitch') !== -1);
+    }).length;
+
+    if (st && st.health && typeof st.health.score === 'number') {
+      return {
+        score: st.health.score,
+        status: st.health.status || (st.health.score >= 90 ? 'healthy' : (st.health.score >= 60 ? 'degraded' : 'critical')),
+        checks: st.health.checks || {},
+        fail1h: typeof st.health.recentFailureCount1h === 'number' ? st.health.recentFailureCount1h : fail1h,
+        fail24h: typeof st.health.recentFailureCount24h === 'number' ? st.health.recentFailureCount24h : fail24h
+      };
+    }
+
+    var vps = st && st.vpsCtl;
+    var wg = st && st.wgEasy;
+    var chat = st && st.chat;
+    var online = (typeof navigator === 'undefined' || navigator.onLine !== false);
+    var score = online ? 100 : 15;
+    if (sysError) score = Math.min(score, 40);
+    if (wg && wg.ok === false) score -= 25;
+    if (vps && vps.ok === false) score -= 25;
+    else if (vps && vps.proxyHealthy === false) score -= 15;
+    if (chat && chat.ok === false) score -= 15;
+    if (fail1h >= 3) score -= 15;
+    else if (fail1h > 0) score -= 5;
+    score = Math.max(0, Math.min(100, score));
+
+    var status = score >= 90 ? 'healthy' : (score >= 60 ? 'degraded' : 'critical');
+    return {
+      score: score,
+      status: status,
+      fail1h: fail1h,
+      fail24h: fail24h,
+      checks: {
+        erpApi: { ok: online && !sysError, latencyMs: st && st.erpLatencyMs ? st.erpLatencyMs : null },
+        wgEasy: { ok: wg ? Boolean(wg.ok) : null, latencyMs: wg && wg.latencyMs != null ? wg.latencyMs : null },
+        proxy: { ok: vps ? Boolean(vps.proxyHealthy) : null, mode: vps && vps.mode ? vps.mode : 'unknown' },
+        vpsCtl: { ok: vps ? (vps.ok !== false && Boolean(vps.mode)) : null, latencyMs: vps && vps.latencyMs != null ? vps.latencyMs : null },
+        chat: { ok: chat ? Boolean(chat.ok) : null, latencyMs: chat && chat.latencyMs != null ? chat.latencyMs : null }
+      }
+    };
+  }
+
+  function renderHealthMeterHtml(state, st, tz) {
+    var h = computeHealthSnapshot(state, st, sysCtlUi.error);
+    var browserOnline = (typeof navigator === 'undefined' || navigator.onLine !== false);
+    var labelTxt = h.status === 'healthy'
+      ? 'All Systems Operational'
+      : (h.status === 'degraded' ? 'Degraded Performance' : 'Connectivity Drop / Issue');
+    var pillCls = h.status === 'healthy' ? 'status-in' : (h.status === 'degraded' ? 'status-break' : 'status-late');
+    var fillCls = h.status === 'healthy' ? 'is-healthy' : (h.status === 'degraded' ? 'is-degraded' : 'is-critical');
+
+    var c = h.checks || {};
+    function subTile(title, obj, extra) {
+      var dotCls = obj && obj.ok === true ? 'is-up' : (obj && obj.ok === false ? 'is-down' : 'is-idle');
+      var statTxt = obj && obj.ok === true ? 'Online' : (obj && obj.ok === false ? 'Down / Drop' : 'Pending');
+      var latTxt = (obj && typeof obj.latencyMs === 'number') ? (obj.latencyMs + 'ms') : (extra || '');
+      return '<div class="health-sub-tile">' +
+        '<div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">' +
+          '<span style="font-size:11.5px; font-weight:600; color:var(--text-primary);">' + esc(title) + '</span>' +
+          '<span class="health-dot ' + dotCls + '"></span>' +
+        '</div>' +
+        '<div style="font-size:11px; color:var(--text-muted); display:flex; justify-content:space-between; margin-top:3px;">' +
+          '<span>' + esc(statTxt) + '</span>' +
+          '<span class="tabular">' + esc(latTxt || '—') + '</span>' +
+        '</div>' +
+      '</div>';
+    }
+
+    var hist = Array.isArray(sysCtlUi.healthHistory) ? sysCtlUi.healthHistory.slice(-20) : [];
+    var sparkBarsHtml = hist.length
+      ? hist.map(function (pt) {
+          var pct = Math.max(12, Math.min(100, Number(pt.score) || 0));
+          var barCls = pt.status === 'healthy' ? 'is-healthy' : (pt.status === 'degraded' ? 'is-degraded' : 'is-critical');
+          var tStr = Solari.Time.formatTimeInZone(pt.at, tz, false);
+          return '<div class="health-spark-bar ' + barCls + '" style="height:' + pct + '%;" title="' + esc(tStr + ' · ' + pt.score + '% (' + pt.status + ')') + '"></div>';
+        }).join('')
+      : '<span style="font-size:11px; color:var(--text-muted);">Live samples record every 30s or on Refresh</span>';
+
+    return '' +
+      '<div class="card health-meter-card" id="sysctl-health-meter" style="margin-bottom:16px;">' +
+        '<div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:10px;">' +
+          '<div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">' +
+            '<div class="health-score-badge tabular ' + fillCls + '">' + h.score + '%</div>' +
+            '<div>' +
+              '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                '<strong style="font-size:14.5px;">Live Connectivity &amp; System Health Meter</strong>' +
+                '<span class="status-pill ' + pillCls + '">' + esc(labelTxt) + '</span>' +
+              '</div>' +
+              '<div style="font-size:12px; color:var(--text-muted); margin-top:2px;">' +
+                'Browser Link: <strong>' + (browserOnline ? 'Connected' : 'Offline') + '</strong> · ' +
+                '<button type="button" class="btn-ghost btn-xs" style="padding:0 4px; font-weight:600;" data-action="sysctl-tab" data-tab="bot-alerts">' +
+                  'Connectivity / Bot Drops: ' + h.fail1h + ' (1h) · ' + h.fail24h + ' (24h) →' +
+                '</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div style="display:flex; flex-direction:column; align-items:flex-end; gap:4px;">' +
+            '<div style="font-size:10.5px; color:var(--text-muted); font-weight:600;">RECENT HEALTH TREND (AUTO-POLL 30s)</div>' +
+            '<div class="health-sparkline">' + sparkBarsHtml + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="health-meter-track"><div class="health-meter-fill ' + fillCls + '" style="width:' + h.score + '%;"></div></div>' +
+        '<div class="health-sub-grid" style="margin-top:12px;">' +
+          subTile('ERP API &amp; D1', c.erpApi, 'Cloudflare') +
+          subTile('WireGuard VPN', c.wgEasy, 'Vultr CA') +
+          subTile('US Residential Proxy', c.proxy, (c.proxy && c.proxy.mode) ? c.proxy.mode : 'SOCKS5') +
+          subTile('VPS Watchdog', c.vpsCtl, '30s probe') +
+          subTile('Team Chat', c.chat, 'Rocket.Chat') +
+        '</div>' +
       '</div>';
   }
 
@@ -271,6 +421,7 @@
     if (!(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())) {
       return '<div class="card"><div class="empty-state">Command Center is strictly restricted to Executive / Admin access.</div></div>';
     }
+    var tz = state.selectedTimezone || 'America/Los_Angeles';
     var st = sysCtlUi.status || {};
     var vps = st.vpsCtl || null;
     var wg = st.wgEasy || null;
@@ -278,7 +429,11 @@
     var integ = (state && state.integrations) || {};
     var usBrowser = integ.usPortalBrowser || { enabled: false, browserUrl: 'https://us-browser.solaristaffing.net', seatUrls: {} };
     var eodCfg = integ.eodReportConfig || { enabled: true, sendOnClockOut: true };
+    var chatForwardingOn = Boolean(integ.rocketChat && integ.rocketChat.sentinelChatForwarding === true);
     var pausedIds = Array.isArray(st.pausedPeerIds) ? st.pausedPeerIds : (Array.isArray(integ.vpnKillswitchPausedIds) ? integ.vpnKillswitchPausedIds : []);
+
+    var sentinelAlertsAll = (state.notifications || []).filter(isSentinelBotNotification);
+    var unreadSentinelCount = sentinelAlertsAll.filter(function (n) { return !n.read; }).length;
 
     var vpsOnline = Boolean(vps && vps.ok !== false && vps.mode);
     var curMode = vpsOnline ? String(vps.mode) : 'unknown';
@@ -320,22 +475,9 @@
 
     var lastSyncLabel = sysCtlUi.lastFetchedAt ? new Date(sysCtlUi.lastFetchedAt).toLocaleTimeString() : 'Not fetched yet';
 
-    return '' +
-      '<div class="page-header">' +
-        '<div>' +
-          '<h1 class="page-title">Command Center</h1>' +
-          '<p class="page-subtitle">Personal executive infrastructure control box — master ON/OFF switches, live health, Auto-Failover Watchdog &amp; Emergency VPN Killswitch.</p>' +
-        '</div>' +
-        '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
-          '<span style="font-size:12px; color:var(--text-muted);">Updated: ' + esc(lastSyncLabel) + '</span>' +
-          '<button type="button" class="btn btn-primary btn-sm" data-action="sysctl-refresh"' + (sysCtlUi.loading ? ' disabled' : '') + '>' + (sysCtlUi.loading ? 'Refreshing…' : '🔄 Refresh All Systems') + '</button>' +
-        '</div>' +
-      '</div>' +
+    var activeTab = sysCtlUi.tab === 'bot-alerts' ? 'bot-alerts' : 'systems';
 
-      (sysCtlUi.error
-        ? '<div class="card" style="margin-bottom:14px; border-left:4px solid var(--rose);"><strong>Status warning:</strong> ' + esc(sysCtlUi.error) + '</div>'
-        : '') +
-
+    var systemsTabHtml = '' +
       '<div class="card" id="sysctl-killswitch-card" style="margin-bottom:16px; border:1px solid var(--border-strong);">' +
         '<div class="card-header">' +
           '<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">' +
@@ -383,7 +525,7 @@
               (proxyHealthy === true ? 'Healthy · 207.97.186.236' : (proxyHealthy === false ? 'Unhealthy / Bypassed' : 'Click Refresh')) +
             '</span>' +
           '</div>' +
-          '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 10px;">Dedicated Los Angeles SOCKS5 gateway (`207.97.186.236:12324`) for AWS-WAF / F5 portals (`villagebeverlyhills.com`, `eTRAKiT`).</p>' +
+          '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 10px;">Dedicated Los Angeles SOCKS5 gateway (<code>207.97.186.236:12324</code>) for AWS-WAF / F5 portals (<code>villagebeverlyhills.com</code>, <code>eTRAKiT</code>).</p>' +
           '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
             '<button type="button" class="btn btn-emerald btn-xs" data-action="sysctl-mode-residential">ON (Residential)</button>' +
             '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-mode-direct">OFF (Bypass)</button>' +
@@ -412,7 +554,7 @@
               (chat && chat.ok ? ('Online · v' + esc(chat.version || 'Live')) : (chat && chat.ok === false ? 'Unreachable' : 'Embedded Live')) +
             '</span>' +
           '</div>' +
-          '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 10px;">Rocket.Chat (`chat.solaristaffing.net`) with Jitsi VideoConf enabled and `#systemlogs` Sentinel webhooks.</p>' +
+          '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 10px;">Rocket.Chat (<code>chat.solaristaffing.net</code>) with Jitsi VideoConf. Bot alerts are now routed to Command Center → <strong>Bot Alerts</strong> (' + (chatForwardingOn ? '#systemlogs mirror ON' : '#systemlogs mirror OFF') + ').</p>' +
           '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
             '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="emp-chat">Open Team Chat ↗</button>' +
             '<a href="https://chat.solaristaffing.net" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs" style="margin-left:auto;">Open Chat Direct ↗</a>' +
@@ -436,15 +578,126 @@
         '<div class="card">' +
           '<div class="card-header">' +
             '<h3 class="card-title">⚡ ERP Cloud Sync &amp; Timeclock Engine</h3>' +
-            '<span class="status-pill status-in">Active · Release v30</span>' +
+            '<span class="status-pill status-in">Active · Release v31</span>' +
           '</div>' +
           '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 10px;">Isolated <code>POST /api/timeclock/sync</code> fast-path on Cloudflare D1/KV + KV blobs + 180s JWT leeway + wake-from-sleep auto-recovery.</p>' +
           '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
             '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="emp-directory">Open HR Hub ↗</button>' +
-            '<button type="button" class="btn btn-ghost btn-xs" data-view-jump="notifications">Inspect System Alerts ↗</button>' +
+            '<button type="button" class="btn btn-ghost btn-xs" data-action="sysctl-tab" data-tab="bot-alerts">🤖 Inspect Bot Alerts (' + unreadSentinelCount + ' unread) →</button>' +
           '</div>' +
         '</div>' +
       '</div>';
+
+    var curAlertFilter = sysCtlUi.alertFilter || 'all';
+    var searchQ = String(sysCtlUi.alertSearch || '').trim().toLowerCase();
+    var filteredAlerts = sentinelAlertsAll.filter(function (n) {
+      var tp = String(n.sentinelType || n.type || '').toLowerCase();
+      var ttl = String(n.title || '').toLowerCase();
+      var msg = String(n.message || '').toLowerCase();
+      var empNm = String(n.employeeName || '').toLowerCase();
+      if (curAlertFilter === 'critical') {
+        if (tp.indexOf('fail') === -1 && tp.indexOf('killswitch') === -1 && tp.indexOf('auto_sign_out') === -1 && ttl.indexOf('fail') === -1 && ttl.indexOf('killswitch') === -1) return false;
+      } else if (curAlertFilter === 'vpn') {
+        if (tp.indexOf('command_center') === -1 && tp.indexOf('vpn') === -1 && tp.indexOf('failover') === -1 && ttl.indexOf('vpn') === -1 && ttl.indexOf('killswitch') === -1) return false;
+      } else if (curAlertFilter === 'timeclock') {
+        if (tp.indexOf('status') === -1 && tp.indexOf('clock') === -1 && tp.indexOf('sign_out') === -1 && ttl.indexOf('timeclock') === -1 && ttl.indexOf('status') === -1) return false;
+      } else if (curAlertFilter === 'unread') {
+        if (n.read) return false;
+      }
+      if (searchQ) {
+        var hay = ttl + ' ' + msg + ' ' + empNm + ' ' + tp;
+        if (hay.indexOf(searchQ) === -1) return false;
+      }
+      return true;
+    });
+
+    var botAlertsListHtml = filteredAlerts.map(function (n) {
+      var ts = n.dispatchedAt != null ? n.dispatchedAt : n.at;
+      var ptStr = ts ? Solari.Time.formatTimeInZone(ts, 'America/Los_Angeles', true) : '—';
+      var phtStr = ts ? Solari.Time.formatTimeInZone(ts, 'Asia/Manila', true) : '—';
+      var tLow = String(n.sentinelType || n.type || n.title || '').toLowerCase();
+      var sevCls = (tLow.indexOf('fail') !== -1 || tLow.indexOf('killswitch') !== -1 || tLow.indexOf('auto_sign_out') !== -1 || tLow.indexOf('error') !== -1)
+        ? 'sev-critical'
+        : (tLow.indexOf('recover') !== -1 || tLow.indexOf('restore') !== -1 ? 'sev-ok' : 'sev-warn');
+      return '<div class="bot-alert-item ' + sevCls + (n.read ? ' is-read' : ' is-unread') + '">' +
+        '<div style="flex:1; min-width:0;">' +
+          '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+            '<span class="status-pill ' + (sevCls === 'sev-critical' ? 'status-late' : (sevCls === 'sev-ok' ? 'status-in' : 'status-break')) + '" style="font-size:10px; padding:1px 7px;">🤖 Solari Sentinel</span>' +
+            '<strong>' + esc(n.title || 'System Alert') + '</strong>' +
+            (n.employeeName ? '<span class="muted" style="font-size:11.5px;">· ' + esc(n.employeeName) + '</span>' : '') +
+            (!n.read ? '<span class="status-pill status-billable" style="font-size:10px; padding:1px 6px;">New</span>' : '') +
+          '</div>' +
+          '<div style="font-size:12.5px; color:var(--text-secondary); margin-top:4px; line-height:1.45;">' + esc(n.message || '—') + '</div>' +
+          '<div style="font-size:11px; color:var(--text-muted); margin-top:5px; display:flex; gap:12px; flex-wrap:wrap;">' +
+            '<span class="tabular">PT: ' + esc(ptStr) + '</span>' +
+            '<span class="tabular">PHT: ' + esc(phtStr) + '</span>' +
+            ((n.sentinelType || n.type) ? '<span>Type: <code>' + esc(n.sentinelType || n.type) + '</code></span>' : '') +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex; align-items:flex-start; gap:6px; flex-shrink:0;">' +
+          (!n.read
+            ? '<button type="button" class="btn btn-secondary btn-xs" data-action="mark-alert-read" data-notif-id="' + esc(n.id) + '">Acknowledge</button>'
+            : '<span style="font-size:11.5px; color:var(--text-muted);">Acknowledged</span>') +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    var botAlertsTabHtml = '' +
+      '<div class="card" id="sysctl-bot-alerts-panel">' +
+        '<div class="card-header" style="flex-wrap:wrap; gap:10px;">' +
+          '<div>' +
+            '<h2 class="card-title">🤖 Solari Sentinel Bot Alerts &amp; Connectivity Logs (' + sentinelAlertsAll.length + ')</h2>' +
+            '<p style="font-size:12px; color:var(--text-muted); margin:3px 0 0;">Bot alerts are routed exclusively to Command Center (' +
+              (chatForwardingOn ? 'Rocket.Chat <code>#systemlogs</code> mirror is ON' : 'Rocket.Chat <code>#systemlogs</code> forwarding is OFF') +
+            ').</p>' +
+          '</div>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+            '<button type="button" class="btn btn-xs ' + (chatForwardingOn ? 'btn-emerald' : 'btn-secondary') + '" data-action="sysctl-toggle-chat-forward">' +
+              'Chat #systemlogs Mirror: ' + (chatForwardingOn ? 'ON' : 'OFF') +
+            '</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-alerts-mark-all">Mark All Read</button>' +
+            '<button type="button" class="btn btn-ghost btn-xs" data-action="sysctl-alerts-clear-read">Clear Read</button>' +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px;">' +
+          '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+            '<button type="button" class="am-tab' + (curAlertFilter === 'all' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="all">All (' + sentinelAlertsAll.length + ')</button>' +
+            '<button type="button" class="am-tab' + (curAlertFilter === 'critical' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="critical">Critical / Drops</button>' +
+            '<button type="button" class="am-tab' + (curAlertFilter === 'vpn' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="vpn">VPN &amp; Failover</button>' +
+            '<button type="button" class="am-tab' + (curAlertFilter === 'timeclock' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="timeclock">Timeclock &amp; Sync</button>' +
+            '<button type="button" class="am-tab' + (curAlertFilter === 'unread' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="unread">Unread (' + unreadSentinelCount + ')</button>' +
+          '</div>' +
+          '<input type="search" id="sysctl-alert-search" class="input" style="width:230px; padding:6px 10px;" placeholder="Search bot alerts…" value="' + esc(sysCtlUi.alertSearch || '') + '" />' +
+        '</div>' +
+        '<div style="display:flex; flex-direction:column; gap:10px;">' +
+          (botAlertsListHtml || '<div class="empty-state">No Solari Sentinel Bot alerts match the current filter.</div>') +
+        '</div>' +
+      '</div>';
+
+    return '' +
+      '<div class="page-header">' +
+        '<div>' +
+          '<h1 class="page-title">Command Center</h1>' +
+          '<p class="page-subtitle">Personal executive infrastructure control box — live connectivity health meter, Bot Alerts monitor, Auto-Failover Watchdog &amp; Emergency VPN Killswitch.</p>' +
+        '</div>' +
+        '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+          '<span style="font-size:12px; color:var(--text-muted);">Updated: ' + esc(lastSyncLabel) + '</span>' +
+          '<button type="button" class="btn btn-primary btn-sm" data-action="sysctl-refresh"' + (sysCtlUi.loading ? ' disabled' : '') + '>' + (sysCtlUi.loading ? 'Refreshing…' : '🔄 Refresh All Systems') + '</button>' +
+        '</div>' +
+      '</div>' +
+
+      (sysCtlUi.error
+        ? '<div class="card" style="margin-bottom:14px; border-left:4px solid var(--rose);"><strong>Status warning:</strong> ' + esc(sysCtlUi.error) + '</div>'
+        : '') +
+
+      renderHealthMeterHtml(state, st, tz) +
+
+      '<div class="am-tabs" style="margin-bottom:14px;">' +
+        '<button type="button" class="am-tab' + (activeTab === 'systems' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="systems">🎛 Infrastructure &amp; Killswitch</button>' +
+        '<button type="button" class="am-tab' + (activeTab === 'bot-alerts' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="bot-alerts">🤖 Bot Alerts (' + (unreadSentinelCount > 0 ? (unreadSentinelCount + ' unread · ') : '') + sentinelAlertsAll.length + ')</button>' +
+      '</div>' +
+
+      (activeTab === 'bot-alerts' ? botAlertsTabHtml : systemsTabHtml);
   }
 
   Solari.Views = Solari.Views || {};
@@ -454,6 +707,15 @@
     renderSystemControlBox: renderSystemControlBox,
     setSystemControlState: function (patch) { sysCtlUi = Object.assign({}, sysCtlUi, patch || {}); },
     getSystemControlState: function () { return sysCtlUi; },
+    pushHealthSample: function (sample) {
+      if (!sample) return;
+      sysCtlUi.healthHistory = Array.isArray(sysCtlUi.healthHistory) ? sysCtlUi.healthHistory.slice(-19) : [];
+      sysCtlUi.healthHistory.push({
+        at: sample.at || Date.now(),
+        score: typeof sample.score === 'number' ? sample.score : 100,
+        status: sample.status || 'healthy'
+      });
+    },
     setAccessTab: function (tab) { accessUi.tab = tab; },
     setAccessSearch: function (q) { accessUi.search = q; },
     setShowRevoked: function (v) { accessUi.showRevoked = !!v; },

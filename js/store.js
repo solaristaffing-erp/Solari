@@ -2302,6 +2302,19 @@
     }
   }
 
+  function isSentinelBotNotifRecord(n) {
+    if (!n) return false;
+    var ch = String(n.channel || '');
+    var dk = String(n.dedupeKey || '');
+    var tp = String(n.sentinelType || n.type || '');
+    return ch === 'Sentinel Bot Alert' ||
+      ch === 'Solari Sentinel Bot' ||
+      dk.indexOf('sentinel::') === 0 ||
+      tp.indexOf('sentinel') !== -1 ||
+      tp.indexOf('command_center') !== -1 ||
+      tp.indexOf('failed_status') !== -1;
+  }
+
   function markAllNotificationsRead(employeeId) {
     var s = getState();
     s.notifications.forEach(function (n) {
@@ -2310,6 +2323,52 @@
       }
     });
     notifyListeners();
+  }
+
+  function markAllSentinelAlertsRead() {
+    var s = getState();
+    var changed = 0;
+    (s.notifications || []).forEach(function (n) {
+      if (isSentinelBotNotifRecord(n) && !n.read) {
+        n.read = true;
+        changed++;
+      }
+    });
+    if (changed > 0) {
+      save();
+      notifyListeners();
+      if (isCloudSyncEnabled()) pushStateToCloud();
+    }
+    return { ok: true, count: changed };
+  }
+
+  function clearReadSentinelAlerts() {
+    var s = getState();
+    var before = (s.notifications || []).length;
+    s.notifications = (s.notifications || []).filter(function (n) {
+      return !(isSentinelBotNotifRecord(n) && n.read);
+    });
+    var removed = before - s.notifications.length;
+    if (removed > 0) {
+      save();
+      notifyListeners();
+      if (isCloudSyncEnabled()) pushStateToCloud();
+    }
+    return { ok: true, removed: removed };
+  }
+
+  function setSentinelChatForwarding(enabled) {
+    if (!isCommandCenterOwner()) {
+      return { ok: false, error: 'Command Center owner access required.' };
+    }
+    var s = getState();
+    s.integrations = s.integrations || {};
+    s.integrations.rocketChat = s.integrations.rocketChat || {};
+    s.integrations.rocketChat.sentinelChatForwarding = Boolean(enabled);
+    save();
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud({ forceFull: true });
+    return { ok: true, enabled: Boolean(enabled) };
   }
 
   function dismissPrevDayBanner(dateKey, employeeId) {
@@ -2412,6 +2471,65 @@
     if (!sh) return { ok: false, error: 'Shift not found.' };
     setShiftApprovalStatus(shiftId, 'Approved', { signOff: true, note: note });
     return { ok: true, shift: sh };
+  }
+
+  function approveShiftsBulk(shiftIds) {
+    if (!(isSupervisorOrUp() || hasPermission('approve_timesheets'))) {
+      return { ok: false, error: 'Supervisor or approval permission required.' };
+    }
+    var ids = Array.isArray(shiftIds) ? shiftIds : [];
+    var s = getState();
+    var actor = getActiveEmployee();
+    var count = 0;
+    ids.forEach(function (shiftId) {
+      var sh = (s.shifts || []).find(function (item) { return item && item.id === shiftId; });
+      if (!sh || sh.approvalStatus === 'Approved') return;
+      sh.approvalStatus = 'Approved';
+      sh.approvedBy = actor ? actor.name : '';
+      sh.approvedAt = nowMs();
+      markShiftDirty(sh);
+      count++;
+    });
+    if (count > 0) {
+      emitAction('timesheetApprovalBulk', count + ' shift(s) -> Approved');
+      notifyListeners();
+      if (isCloudSyncEnabled()) pushStateToCloud();
+    }
+    return { ok: true, count: count };
+  }
+
+  function signOffShiftsBulk(shiftIds, note) {
+    if (!isManagerOrUp()) {
+      return { ok: false, error: 'Only Managers and up can execute Approval Manager Sign-Off.' };
+    }
+    var ids = Array.isArray(shiftIds) ? shiftIds : [];
+    var s = getState();
+    var actor = getActiveEmployee();
+    var role = getPrimaryEffectiveRole();
+    var cleanNote = String(note || '').trim() || 'Billable cut-off hours verified & signed off';
+    var count = 0;
+    ids.forEach(function (shiftId) {
+      var sh = (s.shifts || []).find(function (item) { return item && item.id === shiftId; });
+      if (!sh) return;
+      sh.approvalStatus = 'Approved';
+      sh.approvedBy = actor ? actor.name : '';
+      sh.approvedAt = nowMs();
+      sh.managerSignOff = {
+        by: actor ? actor.name : 'Manager',
+        employeeId: actor ? actor.id : '',
+        role: role,
+        at: nowMs(),
+        note: cleanNote
+      };
+      markShiftDirty(sh);
+      count++;
+    });
+    if (count > 0) {
+      emitAction('timesheetSignOffBulk', count + ' shift(s) signed off');
+      notifyListeners();
+      if (isCloudSyncEnabled()) pushStateToCloud();
+    }
+    return { ok: true, count: count };
   }
 
   function approveShiftExcessHours(shiftId, approved, note) {
@@ -8344,7 +8462,12 @@
     toggleSidebarCollapsed: toggleSidebarCollapsed,
     setShiftApprovalStatus: setShiftApprovalStatus,
     signOffBillableShift: signOffBillableShift,
+    approveShiftsBulk: approveShiftsBulk,
+    signOffShiftsBulk: signOffShiftsBulk,
     approveShiftExcessHours: approveShiftExcessHours,
+    markAllSentinelAlertsRead: markAllSentinelAlertsRead,
+    clearReadSentinelAlerts: clearReadSentinelAlerts,
+    setSentinelChatForwarding: setSentinelChatForwarding,
     approveMonthlyExcessHours: approveMonthlyExcessHours,
     revokeMonthlyExcessHours: revokeMonthlyExcessHours,
     saveAdvanceInvoiceConfig: saveAdvanceInvoiceConfig,
