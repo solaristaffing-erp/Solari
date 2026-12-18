@@ -3540,6 +3540,90 @@
       check('Wave 40 QA (Release v31 Timecard Drilldown + Command Center Health Meter & Bot Alerts Tab) passes',
         Boolean(tcSummaryOk40 && tcModalOk40 && tcDetailsBackOk40 && ccHealthOk40 && ccBotTabOk40 && ccRbacOk40),
         'tcSum=' + tcSummaryOk40 + ',tcMod=' + tcModalOk40 + ',tcBack=' + tcDetailsBackOk40 + ',health=' + ccHealthOk40 + ',bot=' + ccBotTabOk40 + ',rbac=' + ccRbacOk40);
+
+      // Wave 41: Final Inspections Operations Hub SOP Workspace + Locked PT Date + Follow-Up Alerts + Airtable Codebook
+      var fiFormOk41 = false;
+      var fiDateLocked41 = false;
+      var fiCodebookOk41 = false;
+      var fiFollowUpOk41 = false;
+      var fiOutboundOk41 = false;
+      try {
+        Solari.Store.setRolePreview('Admin');
+        Solari.Store.setUsPortalBrowserConfig({ enabled: false, browserUrl: '', seatUrls: {}, seatPool: [] });
+        Solari.Views.Workspace.setFiSubWorkflow('standard');
+        Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
+        Solari.UI.setView('agent-workspace');
+        var todayPt41 = Solari.Time.getDateKeyInZone(Solari.Time.now(), 'America/Los_Angeles');
+        var fiDateEl41 = document.getElementById('ws-fi-date');
+        fiFormOk41 = Boolean(
+          document.getElementById('form-ws-fi') &&
+          document.getElementById('ws-fi-job') &&
+          document.getElementById('ws-fi-address') &&
+          document.getElementById('ws-fi-phone') &&
+          document.getElementById('ws-fi-pref-date') &&
+          document.getElementById('ws-fi-name') &&
+          document.getElementById('ws-fi-ladder') &&
+          document.getElementById('ws-fi-sys-loc') &&
+          document.getElementById('ws-fi-gate-code') &&
+          document.getElementById('ws-fi-inspector-req') &&
+          document.getElementById('ws-fi-permit') &&
+          document.getElementById('ws-fi-disposition')
+        );
+        fiDateLocked41 = Boolean(fiDateEl41 && fiDateEl41.readOnly === true && fiDateEl41.value === todayPt41);
+
+        var rightPane41 = document.getElementById('ws-fi-airtable-pane');
+        var rightHtml41 = rightPane41 ? rightPane41.innerHTML : '';
+        fiCodebookOk41 = Boolean(
+          Solari.Views.Workspace.getRightMode() === 'airtable' &&
+          rightPane41 &&
+          document.getElementById('ws-fi-cb-search') &&
+          rightHtml41.indexOf('Lexington, MA (Town)') !== -1 &&
+          rightHtml41.indexOf('Jetson Account') !== -1 &&
+          rightHtml41.indexOf('US VPN Required') !== -1
+        );
+
+        var loggedFi41 = Solari.Store.addWorkspaceLog({
+          workflowId: 'ipermit-final-inspection',
+          jobNumber: '2499881',
+          address: '34250 east St, Lexington, MA',
+          phoneNumber: '(555) 010-2499',
+          homeownerName: 'QA Test Homeowner',
+          ladder: 'iPermit-Provided Ladder (Email Robert Magana)',
+          systemLocation: 'Attic',
+          gateCode: '#1234',
+          inspectorRequired: 'Standard (No Tech)',
+          permitNumber: 'LEX-991',
+          disposition: 'Follow-Up Required',
+          tags: ['2-Week Follow-Up', 'Ladder Needed']
+        });
+        var attemptedDateEdit41 = loggedFi41
+          ? Solari.Store.updateWorkspaceLog(loggedFi41.id, { lockedDate: '2020-01-01', notes: 'locked check' })
+          : null;
+        Solari.UI.renderAll();
+        var alertsHtml41 = (document.getElementById('ws-fi-followup-alerts') || {}).innerHTML || '';
+        var resFu41 = loggedFi41 ? Solari.Store.resolveFiFollowUp(loggedFi41.id, 'Scheduled') : null;
+        fiFollowUpOk41 = Boolean(
+          loggedFi41 &&
+          loggedFi41.needsFollowUp === true &&
+          loggedFi41.lockedDate === todayPt41 &&
+          attemptedDateEdit41 &&
+          attemptedDateEdit41.lockedDate === todayPt41 &&
+          alertsHtml41.indexOf('2499881') !== -1 &&
+          resFu41 && resFu41.ok && resFu41.item.followUpResolved === true
+        );
+
+        Solari.Views.Workspace.setFiSubWorkflow('outbound');
+        Solari.UI.renderAll();
+        fiOutboundOk41 = Boolean(document.getElementById('ws-fi-ob-city'));
+      } finally {
+        Solari.Views.Workspace.setFiSubWorkflow('standard');
+        Solari.Views.Workspace.exitMission();
+        Solari.Store.setRolePreview(null);
+        Solari.UI.setView('home');
+      }
+      check('Wave 41 QA (Final Inspections SOP Workspace, Locked PT Date, Follow-Up Alerts & Airtable Codebook) passes',
+        Boolean(fiFormOk41 && fiDateLocked41 && fiCodebookOk41 && fiFollowUpOk41 && fiOutboundOk41),
+        'form=' + fiFormOk41 + ',lockedDate=' + fiDateLocked41 + ',cb=' + fiCodebookOk41 + ',followUp=' + fiFollowUpOk41 + ',ob=' + fiOutboundOk41);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

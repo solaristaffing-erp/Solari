@@ -83,13 +83,14 @@
 
   var WORKSPACE_PLAYBOOKS = {
     'ipermit-final-inspection': {
-      title: 'Final Inspection',
-      sla: '24h Turnaround · >= 97% QA',
+      title: 'Final Inspection (Antigravity SOP)',
+      sla: '1-Wk Advance Rule · <= 5.0m AHT',
       steps: [
-        'Verify field inspector sign-off and photo evidence',
-        'Cross-check closed permit packet against municipal checklist',
-        'Upload final inspection clearance & closeout certificate',
-        'Update iPermit status to Inspection Completed'
+        'Call Intake & Homeowner Verification: confirm Name, Address, Phone, Email & copy Job# / Permit#',
+        'Job Verification & Airtable Codebook: audit City/Contractor notes, HERS status, Ladder, System Location & Gate Code',
+        'Out-of-State & Portal Protocol: verify US WireGuard VPN for out-of-state portals (e.g., Lexington, MA OpenGov)',
+        'Inspection Scheduling Compliance: confirm Preferred & Backup Dates (>=7 days advance) & site readiness before calling city',
+        'Call Logging, Disposition & Follow-Up Alerts: upload proof FIRST, set Disposition + Call Tags, verify auto follow-up alerts'
       ]
     },
     'ipermit-invoice': {
@@ -1909,12 +1910,23 @@
       id: 'ann-rel-v31',
       releaseId: 'rel-v31-timecard-drilldown-command-center-health',
       dateKey: '2026-12-18',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v31 — Timesheet & Billables Timecard Drilldown + Command Center Health Meter & Bot Alerts Tab',
       body: 'Platform Release v31 Highlights:\n• Consolidated Cut-off Hours & Timecard Drilldown: Approval Center · Timesheet & Billables now rolls up total hours per employee for the chosen Payroll Cut-off. Click Timecard to open the schedule drilldown and per-day approvals, then click Details on any day for full chronological daily timeclock logs.\n• Command Center Bot Alerts Tab: Solari Sentinel Bot alerts now route out of Rocket.Chat #systemlogs directly into a dedicated Bot Alerts tab inside Command Center (with optional #systemlogs mirror toggle).\n• Live Connectivity & System Health Meter: Real-time 0–100% health score across ERP API/D1, WireGuard VPN, US Residential Proxy, VPS Watchdog, and Team Chat with latency probes, connectivity-drop counts, and 30s health trend history.',
       author: 'Solari ERP Team · Release Notes',
       createdAt: Date.UTC(2026, 11, 18, 8, 45, 0)
+    },
+    {
+      id: 'ann-rel-v32-qa',
+      releaseId: 'rel-v32-fi-workspace-airtable-qa',
+      dateKey: '2026-12-18',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v32 (QA Preview) — Operations Hub: Final Inspections Flight Path, Locked Date, Follow-Up Alerts & Airtable Codebook',
+      body: 'QA Preview Release v32 Highlights:\n• Structured Final Inspections Flight Path: Dedicated intake form with Locked Today PT Date (non-editable), Job#, Address, Phone number, Preferred & Backup Dates, Homeowner Name, Ladder, System Location, Gate Code, Inspector Required, Permit#, Permit Status, Disposition dropdown, and Call Tags.\n• Automatic Follow-Up Alerts & 1-Week Rule Guardrails: Tagging or dispositioning a job for callback, HERS hold, ladder confirmation, or OG permit duplicate automatically flags an actionable Follow-Up Alert strip inside Operations Hub.\n• Right-Panel Airtable Codebook (Search & Find + Call Script + Embed): Instant city/contractor rule lookup (including Out-of-State VPN checks like Lexington, MA OpenGov), Sample Call Flow script, and 1-click auto-filled SMS/Voicemail/Email/External Notes templates.',
+      author: 'Solari ERP Team · QA Preview',
+      createdAt: Date.UTC(2026, 11, 18, 9, 30, 0)
     }
   ];
 

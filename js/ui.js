@@ -1101,11 +1101,11 @@
           selStart: (activeEl && typeof activeEl.selectionStart === 'number') ? activeEl.selectionStart : null,
           selEnd: (activeEl && typeof activeEl.selectionEnd === 'number') ? activeEl.selectionEnd : null
         };
-        ['ws-inv-job', 'ws-inv-company', 'ws-inv-date', 'ws-inv-qb', 'ws-inv-status', 'ws-inv-notes', 'ws-inv-review-note', 'ws-inv-search', 'ws-biz-search', 'ws-case-num', 'ws-muni', 'ws-status', 'ws-notes'].forEach(function (id) {
+        ['ws-inv-job', 'ws-inv-company', 'ws-inv-date', 'ws-inv-qb', 'ws-inv-status', 'ws-inv-notes', 'ws-inv-review-note', 'ws-inv-search', 'ws-biz-search', 'ws-case-num', 'ws-muni', 'ws-status', 'ws-notes', 'ws-fi-job', 'ws-fi-name', 'ws-fi-phone', 'ws-fi-address', 'ws-fi-email', 'ws-fi-pref-date', 'ws-fi-backup-date', 'ws-fi-ladder', 'ws-fi-sys-loc', 'ws-fi-gate-code', 'ws-fi-inspector-req', 'ws-fi-permit', 'ws-fi-permit-status', 'ws-fi-disposition', 'ws-fi-followup-date', 'ws-fi-notes', 'ws-fi-cb-search', 'ws-fi-ledger-search', 'ws-fi-at-embed-url'].forEach(function (id) {
           var el = document.getElementById(id);
           if (el) wsDraftSnap.values[id] = el.value;
         });
-        ['ws-inv-chk-price', 'ws-inv-chk-email', 'ws-inv-chk-order', 'ws-inv-chk-ext', 'ws-inv-chk-jen', 'ws-inv-chk-review', 'ws-inv-lock-company', 'ws-mc-lock-muni'].forEach(function (id) {
+        ['ws-inv-chk-price', 'ws-inv-chk-email', 'ws-inv-chk-order', 'ws-inv-chk-ext', 'ws-inv-chk-jen', 'ws-inv-chk-review', 'ws-inv-lock-company', 'ws-mc-lock-muni', 'ws-fi-chk-proof', 'ws-fi-chk-calllog', 'ws-fi-chk-extnotes', 'ws-fi-chk-sms'].forEach(function (id) {
           var el = document.getElementById(id);
           if (el) wsDraftSnap.checks[id] = Boolean(el.checked);
         });

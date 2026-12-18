@@ -298,6 +298,19 @@
       advanceLimitDays: 14,
       timeframeInstructions: 'San Jose portal displays inspection window at 7:30 AM day-of.',
       notes: 'If inspection time is consumed, Request to Duplicate instead of paying reinspection fees. Service Champions North ladder/tech jobs reassign to Jess and Jose.'
+    },
+    {
+      city: 'Lexington, MA (Town)',
+      channel: 'portal',
+      outOfState: true,
+      vpnRequired: true,
+      portalUrl: 'https://lexingtonma.portal.opengov.com',
+      phone: '781-698-4530',
+      advanceLimitDays: 7,
+      timeframeInstructions: 'Town of Lexington OpenGov portal posts inspection slot by 7:30 AM ET; observe mandatory 1-week advance scheduling rule.',
+      ladderRule: 'Confirm attic/roof ladder readiness before booking via OpenGov portal.',
+      contractorOnsiteRequired: false,
+      notes: 'OUT-OF-STATE VPN REQUIRED: Must connect US WireGuard VPN before opening lexingtonma.portal.opengov.com (non-US IPs receive Cloudflare "Sorry, you have been blocked"). Authenticate via saved Airtable portal login.'
     }
   ];
 
@@ -313,7 +326,9 @@
     { contractor: 'Redlands Air Pros', rule: 'Double-check HOA gate codes before leaving Redlands voicemail.' },
     { contractor: 'Service Champions North', rule: 'Jobs needing a ladder or technician MUST be reassigned to Jess and Jose.' },
     { contractor: 'Service Champions Plumbing', rule: 'Special plumbing / repipe jobs MUST be reassigned to Vicki Hidalgo.' },
-    { contractor: 'Desert Sun Electrical', rule: 'Out-of-state electrical coordinates via Inspections Dept (Karen Brown); expired out-of-state permits escalate to Dulce via Helio.' }
+    { contractor: 'Desert Sun Electrical', rule: 'Out-of-state electrical coordinates via Inspections Dept (Karen Brown); expired out-of-state permits escalate to Dulce via Helio.' },
+    { contractor: 'Jetson Account', rule: 'Jetson out-of-state / municipal jobs: verify US VPN active before portal launch, confirm 7-day advance notice window, and double-check contractor tech & ladder notes.' },
+    { contractor: 'ARS / Rescue Rooter', rule: 'Check last ARS note for HERS status, expired permit alerts, and city permit readiness before offering dates.' }
   ];
 
   var SCENARIOS = [
@@ -884,10 +899,65 @@
     }
   ];
 
+  var FI_DISPOSITIONS = [
+    { value: 'Final Scheduled', label: '✓ Final Scheduled', triggersFollowUp: false, defaultFollowUpDays: 0 },
+    { value: 'Follow-Up Required', label: '🔔 Follow-Up Required', triggersFollowUp: true, defaultFollowUpDays: 2 },
+    { value: 'Callback Requested', label: '🔁 Callback Requested', triggersFollowUp: true, defaultFollowUpDays: 1 },
+    { value: 'VM + Text Sent', label: '📞 Voicemail + Text Sent', triggersFollowUp: true, defaultFollowUpDays: 2 },
+    { value: 'Email Confirmation Pending', label: '📧 City Email Confirmation Pending', triggersFollowUp: true, defaultFollowUpDays: 2 },
+    { value: 'HERS Incomplete (Hold)', label: '⏸ HERS Incomplete (Hold)', triggersFollowUp: true, defaultFollowUpDays: 3 },
+    { value: 'Ladder Confirm Pending', label: '🪜 Ladder Confirm Pending (Robert)', triggersFollowUp: true, defaultFollowUpDays: 2 },
+    { value: 'OG / Permit Issue (Needs Attention)', label: '📄 OG / Permit Issue (2-Wk Follow-Up)', triggersFollowUp: true, defaultFollowUpDays: 14 },
+    { value: 'Reassigned (HCD / PD / Self-Cert / Tech)', label: '↗ Reassigned to Specialist', triggersFollowUp: false, defaultFollowUpDays: 0 },
+    { value: 'Cancelled / Exception', label: '✕ Cancelled / Exception', triggersFollowUp: false, defaultFollowUpDays: 0 }
+  ];
+
+  var FI_TAGS = [
+    { id: 'Follow-Up 24h', label: 'Follow-Up 24h', triggersFollowUp: true, defaultFollowUpDays: 1 },
+    { id: 'Follow-Up 48h', label: 'Follow-Up 48h', triggersFollowUp: true, defaultFollowUpDays: 2 },
+    { id: '2-Week Follow-Up', label: '2-Week Follow-Up', triggersFollowUp: true, defaultFollowUpDays: 14 },
+    { id: 'HERS Pending', label: 'HERS Pending', triggersFollowUp: true, defaultFollowUpDays: 3 },
+    { id: 'Ladder Needed', label: 'Ladder Needed', triggersFollowUp: true, defaultFollowUpDays: 2 },
+    { id: 'Tech On-Site', label: 'Tech On-Site', triggersFollowUp: false, defaultFollowUpDays: 0 },
+    { id: 'Out-of-State (VPN)', label: 'Out-of-State (VPN)', triggersFollowUp: false, defaultFollowUpDays: 0 },
+    { id: 'OG Permit Needed', label: 'OG Permit Needed', triggersFollowUp: true, defaultFollowUpDays: 7 },
+    { id: 'Callback Requested', label: 'Callback Requested', triggersFollowUp: true, defaultFollowUpDays: 1 },
+    { id: 'City Confirmation Pending', label: 'City Confirm Pending', triggersFollowUp: true, defaultFollowUpDays: 2 },
+    { id: '1-Week Advance Rule', label: '1-Wk Advance Rule', triggersFollowUp: false, defaultFollowUpDays: 0 },
+    { id: 'Priority / Escalated', label: 'Priority / Escalated', triggersFollowUp: true, defaultFollowUpDays: 1 }
+  ];
+
+  var FI_CALL_SCRIPT = [
+    {
+      step: '1. Greeting',
+      script: '"Hello, this is [Your Name] calling from iPermit. How are you doing today?"'
+    },
+    {
+      step: '2. Purpose of Call',
+      script: '"I am calling to coordinate and schedule your Final Inspection. First, please confirm your property address, phone number, and email for confirmation receipts."'
+    },
+    {
+      step: '3. Account Review',
+      script: '"Thank you — just one moment while I pull up your job record and review city/contractor guidelines."'
+    },
+    {
+      step: '4. Probing Questions (Never Assume)',
+      bullets: [
+        'a. Do you have your printed/original approved Permit documents ready on site?',
+        'b. Will an inspector need a ladder to access attic or roof equipment (or contractor tech)?',
+        'c. Is there a gate code, locked side yard, or pets we should note for the inspector?',
+        'd. What is your Preferred Date AND Backup Date (allowing at least 7 calendar days advance notice)?'
+      ]
+    }
+  ];
+
   Solari.Fi02Data = {
     SOP_V13: SOP_V13,
     CITY_GUIDES: CITY_GUIDES,
     CONTRACTOR_GUIDES: CONTRACTOR_GUIDES,
-    SCENARIOS: SCENARIOS
+    SCENARIOS: SCENARIOS,
+    FI_DISPOSITIONS: FI_DISPOSITIONS,
+    FI_TAGS: FI_TAGS,
+    FI_CALL_SCRIPT: FI_CALL_SCRIPT
   };
 })(window);
