@@ -711,7 +711,9 @@
             '</div>' +
           '</div>' +
           '<div class="prev-day-banner-actions">' +
-            '<button type="button" class="btn btn-primary btn-xs" data-view-jump="notifications">Inspect Alerts →</button>' +
+            ((Solari.Store && Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())
+              ? '<button type="button" class="btn btn-primary btn-xs" data-action="open-command-center-bot-alerts">Command Center Bot Alerts →</button>'
+              : '<button type="button" class="btn btn-primary btn-xs" data-view-jump="notifications">Inspect Alerts →</button>') +
             '<button type="button" class="btn-ghost btn-xs" data-action="sentinel-dismiss-banner" data-notif-id="' + esc(latestSent.id) + '">Acknowledge</button>' +
           '</div>' +
         '</div>'

@@ -1180,7 +1180,128 @@
     });
   }
 
-  function openShiftDetailsModal(shiftId) {
+  var activeTimecardCtx = null;
+
+  function openTimecardModal(empId, cutoffKey) {
+    if (!Solari.Views.Approvals || !Solari.Views.Approvals.buildTimecardModalData) {
+      return Solari.UI.showToast('Timecard drilldown helper unavailable.');
+    }
+    var state = Solari.Store.getState();
+    var data = Solari.Views.Approvals.buildTimecardModalData(state, empId, cutoffKey);
+    activeTimecardCtx = { empId: empId, cutoffKey: data.cutoffKey || cutoffKey || '' };
+    var canApprove = Solari.Store.isSupervisorOrUp() || Solari.Store.hasPermission('approve_timesheets');
+    var isManager = Solari.Store.isManagerOrUp();
+    var escTc = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+
+    var rowsHtml = '';
+    data.days.forEach(function (d) {
+      var schedSummary = d.schedules.length
+        ? d.schedules.map(function (sc) {
+            var scProj = sc.projectId ? Solari.Store.getProjectById(sc.projectId) : null;
+            return '<div><strong>' + escTc(sc.startTime || '') + ' – ' + escTc(sc.endTime || '') + '</strong>' +
+              (scProj ? ('<div style="font-size:10.5px; color:var(--text-muted);">' + escTc(scProj.name) + '</div>') : '') +
+              '</div>';
+          }).join('')
+        : '<span style="font-size:11px; color:var(--text-muted);">Unscheduled / Ad-hoc</span>';
+
+      if (!d.shifts.length) {
+        rowsHtml += '<tr>' +
+          '<td class="tabular"><strong>' + escTc(d.dateKey) + '</strong><div style="font-size:10.5px; color:var(--text-muted);">' + escTc(d.weekday) + '</div></td>' +
+          '<td>' + schedSummary + '</td>' +
+          '<td colspan="4" style="font-size:12px; color:var(--text-muted);">Scheduled shift — no billable timeclock logged for this date.</td>' +
+        '</tr>';
+        return;
+      }
+
+      d.shifts.forEach(function (item, idx) {
+        var sh = item.shift;
+        var m = item.metrics;
+        var status = item.status;
+        var stCls = status === 'Approved' ? 'status-in' : (status === 'Rejected' ? 'status-late' : 'status-break');
+        var signOff = item.signOff;
+        var excessTag = m.excessBillableMs > 0
+          ? ('<div style="font-size:10.5px; margin-top:2px;"><span class="status-pill ' +
+              (m.excessApprovalStatus === 'Approved' ? 'status-in' : (m.excessApprovalStatus === 'Rejected' ? 'status-late' : 'status-break')) +
+              '" style="padding:1px 6px; font-size:10px;">+' + escTc(Solari.Time.formatDuration(m.excessBillableMs, false)) + ' excess (' + escTc(m.excessApprovalStatus) + ')</span></div>')
+          : '';
+        rowsHtml += '<tr>' +
+          '<td class="tabular">' + (idx === 0 ? ('<strong>' + escTc(d.dateKey) + '</strong><div style="font-size:10.5px; color:var(--text-muted);">' + escTc(d.weekday) + '</div>') : '<span style="color:var(--text-muted);">↳</span>') + '</td>' +
+          '<td>' + (idx === 0 ? schedSummary : '<span style="font-size:11px; color:var(--text-muted);">Same day</span>') + '</td>' +
+          '<td class="tabular">' +
+            '<div>' + escTc(Solari.Time.formatTimeInZone(sh.clockInMs, data.tz, false)) + ' → ' +
+              (sh.clockOutMs ? escTc(Solari.Time.formatTimeInZone(sh.clockOutMs, data.tz, false)) : '<span class="status-pill status-in">Active</span>') +
+            '</div>' +
+            '<div style="font-size:11px; color:var(--text-muted);">' + escTc(item.primaryProj.client + ' · ' + item.primaryProj.name) + '</div>' +
+          '</td>' +
+          '<td class="tabular"><strong>' + escTc(Solari.Time.formatDuration(m.billableMs, false)) + '</strong>' +
+            (isManager ? (' <span style="font-size:11px; color:var(--text-muted);">($' + m.revenue.toFixed(2) + ')</span>') : '') +
+            excessTag +
+          '</td>' +
+          '<td>' +
+            '<span class="status-pill ' + stCls + '">' + escTc(status) + '</span>' +
+            '<div style="font-size:10.5px; color:var(--text-muted); margin-top:2px;">' +
+              (signOff ? ('✓ ' + escTc(signOff.by)) : 'Awaiting Sign-Off') +
+            '</div>' +
+          '</td>' +
+          '<td style="white-space:nowrap;">' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="open-shift-details-modal" data-shift-id="' + escTc(sh.id) + '" data-from-timecard="1">Details</button> ' +
+            (isManager && m.excessBillableMs > 0 && m.excessApprovalStatus !== 'Approved'
+              ? '<button type="button" class="btn btn-primary btn-xs" data-action="ts-approve-excess" data-shift-id="' + escTc(sh.id) + '">Approve &gt;8h</button> '
+              : '') +
+            (isManager && m.excessBillableMs > 0 && m.excessApprovalStatus !== 'Rejected'
+              ? '<button type="button" class="btn-ghost btn-xs danger-text" data-action="ts-decline-excess" data-shift-id="' + escTc(sh.id) + '">Cap 8h</button> '
+              : '') +
+            (canApprove && status !== 'Approved'
+              ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ts-approve" data-shift-id="' + escTc(sh.id) + '">Pre-Approve</button> '
+              : '') +
+            (canApprove && status !== 'Rejected'
+              ? '<button type="button" class="btn-ghost btn-xs danger-text" data-action="ts-reject" data-shift-id="' + escTc(sh.id) + '">Reject</button> '
+              : '') +
+            (isManager
+              ? '<button type="button" class="btn btn-emerald btn-xs" data-action="open-billable-signoff-modal" data-shift-id="' + escTc(sh.id) + '" data-from-timecard="1">' + (signOff ? 'Update Sign-Off' : 'Sign-Off') + '</button>'
+              : '') +
+          '</td>' +
+        '</tr>';
+      });
+    });
+
+    Solari.UI.openModal(
+      'Timecard · ' + escTc(data.emp.name) + ' (' + escTc(data.cutoffLabel) + ')',
+      '<div data-timecard-modal="1" data-emp-id="' + escTc(empId) + '" data-cutoff-key="' + escTc(data.cutoffKey) + '" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:8px;">' +
+          '<div style="background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px; padding:8px 10px;"><div style="font-size:10px; font-weight:700; color:var(--text-muted);">SCHEDULED DAYS</div><div class="tabular" style="font-size:14px; font-weight:700;">' + data.scheduledDaysCount + '</div></div>' +
+          '<div style="background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px; padding:8px 10px;"><div style="font-size:10px; font-weight:700; color:var(--text-muted);">SHIFTS LOGGED</div><div class="tabular" style="font-size:14px; font-weight:700;">' + data.shiftCount + '</div></div>' +
+          '<div style="background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px; padding:8px 10px;"><div style="font-size:10px; font-weight:700; color:var(--text-muted);">CUT-OFF HOURS</div><div class="tabular" style="font-size:14px; font-weight:700;">' + escTc(Solari.Time.formatDuration(data.totalBillableMs, false)) + '</div></div>' +
+          '<div style="background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px; padding:8px 10px;"><div style="font-size:10px; font-weight:700; color:var(--text-muted);">PENDING APPROVAL</div><div class="tabular" style="font-size:14px; font-weight:700;">' + data.pendingCount + '</div></div>' +
+          '<div style="background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px; padding:8px 10px;"><div style="font-size:10px; font-weight:700; color:var(--text-muted);">SIGNED OFF</div><div class="tabular" style="font-size:14px; font-weight:700;">' + data.signedCount + ' / ' + data.shiftCount + '</div></div>' +
+        '</div>' +
+        '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">' +
+          '<div style="font-size:12px; color:var(--text-secondary);">Schedule drilldown &amp; daily hours for <strong>' + escTc(data.cutoffLabel) + '</strong> (' + escTc(data.tz) + '). Click <strong>Details</strong> on any day for timeclock logs.</div>' +
+          '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+            (canApprove && data.pendingShiftIds.length > 0 ? '<button type="button" class="btn btn-secondary btn-xs" data-action="tc-approve-all">Approve All Pending (' + data.pendingShiftIds.length + ')</button>' : '') +
+            (isManager && data.shiftIds.length > 0 && data.signedCount < data.shiftCount ? '<button type="button" class="btn btn-emerald btn-xs" data-action="tc-signoff-all">Sign Off All (' + (data.shiftCount - data.signedCount) + ')</button>' : '') +
+            '<button type="button" class="btn btn-ghost btn-xs" data-action="wfm-sched-drill" data-emp-id="' + escTc(empId) + '">Schedule Grid ↗</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="table-wrap" style="max-height:400px; overflow-y:auto;">' +
+          '<table>' +
+            '<thead><tr><th>Date</th><th>Scheduled Shift</th><th>Logged Window / Workflow</th><th>Daily Hours</th><th>Approval / Sign-Off</th><th>Actions</th></tr></thead>' +
+            '<tbody>' + (rowsHtml || '<tr><td colspan="6" class="empty-state">No schedule entries or billable shifts found for this cut-off.</td></tr>') + '</tbody>' +
+          '</table>' +
+        '</div>' +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-primary btn-xs" id="tc-close-btn">Close</button>' +
+        '</div>' +
+      '</div>',
+      { wide: true }
+    );
+    document.getElementById('tc-close-btn').addEventListener('click', function () {
+      activeTimecardCtx = null;
+      Solari.UI.closeModal();
+    });
+  }
+
+  function openShiftDetailsModal(shiftId, returnToTimecard) {
     var state = Solari.Store.getState();
     var tz = state.selectedTimezone || 'America/Los_Angeles';
     var targetSh = (state.shifts || []).find(function (s) { return s && s.id === shiftId; });
@@ -1314,12 +1435,22 @@
           '</table>' +
         '</div>' +
         '<div class="modal-actions">' +
+          ((returnToTimecard && activeTimecardCtx) ? '<button type="button" class="btn btn-secondary btn-xs" id="sd-back-timecard-btn">← Back to Timecard</button>' : '') +
           '<button type="button" class="btn btn-primary btn-xs" id="sd-close-btn">Close</button>' +
         '</div>' +
       '</div>',
       { wide: true }
     );
-    document.getElementById('sd-close-btn').addEventListener('click', Solari.UI.closeModal);
+    var sdBackBtn = document.getElementById('sd-back-timecard-btn');
+    if (sdBackBtn && activeTimecardCtx) {
+      sdBackBtn.addEventListener('click', function () {
+        openTimecardModal(activeTimecardCtx.empId, activeTimecardCtx.cutoffKey);
+      });
+    }
+    document.getElementById('sd-close-btn').addEventListener('click', function () {
+      activeTimecardCtx = null;
+      Solari.UI.closeModal();
+    });
   }
 
   function openTimeclockModModal(shiftId) {
@@ -1396,7 +1527,7 @@
     });
   }
 
-  function openBillableSignOffModal(shiftId) {
+  function openBillableSignOffModal(shiftId, returnToTimecard) {
     if (!Solari.Store.isManagerOrUp()) {
       return Solari.UI.showToast('Only Managers and up can sign off billable timesheets.');
     }
@@ -1415,12 +1546,22 @@
         '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="bs-cancel">Cancel</button><button type="submit" class="btn btn-emerald">Confirm Manager Sign-Off</button></div>' +
       '</form>'
     );
-    document.getElementById('bs-cancel').addEventListener('click', Solari.UI.closeModal);
+    document.getElementById('bs-cancel').addEventListener('click', function () {
+      if (returnToTimecard && activeTimecardCtx) {
+        openTimecardModal(activeTimecardCtx.empId, activeTimecardCtx.cutoffKey);
+      } else {
+        Solari.UI.closeModal();
+      }
+    });
     document.getElementById('form-bill-signoff').addEventListener('submit', function (e) {
       e.preventDefault();
       var res = Solari.Store.signOffBillableShift(shiftId, document.getElementById('bs-note').value);
-      Solari.UI.closeModal();
       Solari.UI.showToast(res.ok ? 'Manager sign-off recorded.' : res.error);
+      if (returnToTimecard && activeTimecardCtx) {
+        openTimecardModal(activeTimecardCtx.empId, activeTimecardCtx.cutoffKey);
+      } else {
+        Solari.UI.closeModal();
+      }
     });
   }
 
@@ -4028,14 +4169,29 @@
       if (!Solari.Store.isManagerOrUp()) return Solari.UI.showToast('Only Managers and up can delete schedules.');
       Solari.Store.deleteScheduleShift(target.dataset.schedId);
       Solari.UI.showToast('Schedule deleted.');
+    } else if (action === 'open-timecard-modal') {
+      openTimecardModal(target.dataset.empId, target.dataset.cutoffKey);
+    } else if (action === 'tc-approve-all') {
+      if (!activeTimecardCtx || !Solari.Views.Approvals || !Solari.Views.Approvals.buildTimecardModalData) return;
+      var tcDataApp = Solari.Views.Approvals.buildTimecardModalData(Solari.Store.getState(), activeTimecardCtx.empId, activeTimecardCtx.cutoffKey);
+      var tcAppRes = Solari.Store.approveShiftsBulk(tcDataApp.pendingShiftIds);
+      Solari.UI.showToast(tcAppRes.ok ? ('Approved ' + tcAppRes.count + ' shift(s) in cut-off.') : tcAppRes.error);
+      openTimecardModal(activeTimecardCtx.empId, activeTimecardCtx.cutoffKey);
+    } else if (action === 'tc-signoff-all') {
+      if (!activeTimecardCtx || !Solari.Views.Approvals || !Solari.Views.Approvals.buildTimecardModalData) return;
+      var tcDataSo = Solari.Views.Approvals.buildTimecardModalData(Solari.Store.getState(), activeTimecardCtx.empId, activeTimecardCtx.cutoffKey);
+      var toSign = tcDataSo.unsignedShiftIds.length ? tcDataSo.unsignedShiftIds : tcDataSo.shiftIds;
+      var tcSoRes = Solari.Store.signOffShiftsBulk(toSign, 'Cut-off billable hours verified & signed off');
+      Solari.UI.showToast(tcSoRes.ok ? ('Signed off ' + tcSoRes.count + ' shift(s).') : tcSoRes.error);
+      openTimecardModal(activeTimecardCtx.empId, activeTimecardCtx.cutoffKey);
     } else if (action === 'open-shift-details-modal') {
-      openShiftDetailsModal(target.dataset.shiftId);
+      openShiftDetailsModal(target.dataset.shiftId, target.dataset.fromTimecard === '1');
     } else if (action === 'open-edit-shift-modal') {
       openEditShiftModal(target.dataset.shiftId);
     } else if (action === 'open-timeclock-mod-modal') {
       openTimeclockModModal(target.dataset.shiftId);
     } else if (action === 'open-billable-signoff-modal') {
-      openBillableSignOffModal(target.dataset.shiftId);
+      openBillableSignOffModal(target.dataset.shiftId, target.dataset.fromTimecard === '1');
     } else if (action === 'open-payroll-dispute-modal') {
       openPayrollDisputeModal();
     } else if (action === 'open-dispute-review-modal') {
@@ -4049,9 +4205,15 @@
     } else if (action === 'ts-approve') {
       Solari.Store.setShiftApprovalStatus(target.dataset.shiftId, 'Approved');
       Solari.UI.showToast('Timesheet approved.');
+      if (document.querySelector('[data-timecard-modal="1"]') && activeTimecardCtx) {
+        openTimecardModal(activeTimecardCtx.empId, activeTimecardCtx.cutoffKey);
+      }
     } else if (action === 'ts-reject') {
       Solari.Store.setShiftApprovalStatus(target.dataset.shiftId, 'Rejected');
       Solari.UI.showToast('Timesheet rejected.');
+      if (document.querySelector('[data-timecard-modal="1"]') && activeTimecardCtx) {
+        openTimecardModal(activeTimecardCtx.empId, activeTimecardCtx.cutoffKey);
+      }
     } else if (action === 'ts-approve-excess' || action === 'ts-decline-excess') {
       var exApproved = action === 'ts-approve-excess';
       var exRes = Solari.Store.approveShiftExcessHours
@@ -4060,6 +4222,9 @@
       Solari.UI.showToast(exRes && exRes.ok
         ? (exApproved ? 'Approved billable hours exceeding 8h.' : 'Excess hours declined (capped at 8h).')
         : ((exRes && exRes.error) || 'Could not update excess approval.'));
+      if (document.querySelector('[data-timecard-modal="1"]') && activeTimecardCtx) {
+        openTimecardModal(activeTimecardCtx.empId, activeTimecardCtx.cutoffKey);
+      }
     } else if (action === 'toggle-billable') {
       if (!Solari.Store.hasPermission('edit_billable')) return Solari.UI.showToast('Permission denied.');
       Solari.Store.toggleShiftBillable(target.dataset.shiftId);
@@ -4503,11 +4668,41 @@
       Solari.UI.setAccessTab(target.dataset.tab);
     } else if (action === 'am-select-user') {
       Solari.UI.selectAccessUser(target.dataset.empId);
+    } else if (action === 'open-command-center-bot-alerts') {
+      if (!(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())) {
+        return Solari.UI.showToast('Command Center is restricted to Executive / Admin access.');
+      }
+      if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+        Solari.Views.Admin.setSystemControlState({ tab: 'bot-alerts' });
+      }
+      Solari.UI.setView('system-control');
+      refreshSystemControlBox();
     } else if (action && action.indexOf('sysctl-') === 0) {
       if (!(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())) {
         return Solari.UI.showToast('Command Center is restricted to Executive / Admin access.');
       }
-      if (action === 'sysctl-refresh') {
+      if (action === 'sysctl-tab') {
+        if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+          Solari.Views.Admin.setSystemControlState({ tab: target.dataset.tab === 'bot-alerts' ? 'bot-alerts' : 'systems' });
+        }
+        Solari.UI.renderAll();
+      } else if (action === 'sysctl-alert-filter') {
+        if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+          Solari.Views.Admin.setSystemControlState({ alertFilter: target.dataset.filter || 'all' });
+        }
+        Solari.UI.renderAll();
+      } else if (action === 'sysctl-alerts-mark-all') {
+        var mkRes = Solari.Store.markAllSentinelAlertsRead ? Solari.Store.markAllSentinelAlertsRead() : { ok: true, count: 0 };
+        Solari.UI.showToast('Marked ' + (mkRes.count || 0) + ' bot alert(s) as read.');
+      } else if (action === 'sysctl-alerts-clear-read') {
+        var clrRes = Solari.Store.clearReadSentinelAlerts ? Solari.Store.clearReadSentinelAlerts() : { ok: true, removed: 0 };
+        Solari.UI.showToast('Cleared ' + (clrRes.removed || 0) + ' acknowledged bot alert(s).');
+      } else if (action === 'sysctl-toggle-chat-forward') {
+        var stInteg = (Solari.Store.getState().integrations && Solari.Store.getState().integrations.rocketChat) || {};
+        var nextFwd = !(stInteg.sentinelChatForwarding === true);
+        var fwdRes = Solari.Store.setSentinelChatForwarding(nextFwd);
+        Solari.UI.showToast(fwdRes && fwdRes.ok ? ('Rocket.Chat #systemlogs mirror turned ' + (nextFwd ? 'ON.' : 'OFF (Command Center only).')) : ((fwdRes && fwdRes.error) || 'Failed to update alert routing.'));
+      } else if (action === 'sysctl-refresh') {
         refreshSystemControlBox();
       } else if (action === 'sysctl-mode-residential') {
         target.disabled = true;
@@ -5714,9 +5909,9 @@
     });
   }
 
-  function refreshSystemControlBox() {
+  function refreshSystemControlBox(silent) {
     if (!(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())) return;
-    if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+    if (!silent && Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
       Solari.Views.Admin.setSystemControlState({ loading: true, error: '' });
       Solari.UI.renderAll();
     }
@@ -5728,6 +5923,15 @@
           error: (res && !res.ok && res.reason !== 'disabled') ? (res.error || 'Unable to query VPS Command Center.') : '',
           lastFetchedAt: Date.now()
         });
+        if (Solari.Views.Admin.pushHealthSample) {
+          if (res && res.ok && res.health && typeof res.health.score === 'number') {
+            Solari.Views.Admin.pushHealthSample({ at: Date.now(), score: res.health.score, status: res.health.status || 'healthy' });
+          } else if (res && res.ok) {
+            Solari.Views.Admin.pushHealthSample({ at: Date.now(), score: 100, status: 'healthy' });
+          } else if (res && res.reason !== 'disabled') {
+            Solari.Views.Admin.pushHealthSample({ at: Date.now(), score: 0, status: 'critical' });
+          }
+        }
       }
       Solari.UI.renderAll();
     });
@@ -6773,6 +6977,13 @@
         if (obPrev) obPrev.textContent = '₱' + obEntered.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' / mo + ₱' + obStip.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' Stipend · Salary';
       } else if (t.id === 'am-search') {
         preserveInputFocus('am-search', function (v) { Solari.UI.setAccessSearch(v); });
+      } else if (t.id === 'sysctl-alert-search') {
+        preserveInputFocus('sysctl-alert-search', function (v) {
+          if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+            Solari.Views.Admin.setSystemControlState({ alertSearch: v || '' });
+          }
+          Solari.UI.renderAll();
+        });
       } else if (t.id === 'client-profile-search') {
         preserveInputFocus('client-profile-search', function (v) {
           Solari.Views.Clients.setProfileFilter('profileSearch', v);
@@ -7019,6 +7230,11 @@
     }, { passive: true });
 
     setInterval(Solari.UI.updateLiveTicks, 1000);
+    setInterval(function () {
+      if (Solari.UI && Solari.UI.getView && Solari.UI.getView() === 'system-control' && Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner()) {
+        refreshSystemControlBox(true);
+      }
+    }, 30000);
 
     var mainContentEl = document.getElementById('main-content');
     var draggingSchedId = '';
@@ -7660,6 +7876,7 @@
     ensureContextGateOnLogin: ensureContextGateOnLogin,
     openClerkProvisionModal: openClerkProvisionModal,
     openScheduleDrillDownPopup: openScheduleDrillDownPopup,
+    openTimecardModal: openTimecardModal,
     openShiftDetailsModal: openShiftDetailsModal,
     openBusinessInvoiceSummaryModal: openBusinessInvoiceSummaryModal,
     buildBillablesInvoiceHtml: buildBillablesInvoiceHtml,

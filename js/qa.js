@@ -3299,7 +3299,7 @@
         Solari.Store.setRolePreview('Manager');
         Solari.UI.setView('approval-timesheets');
         var appHtml36 = document.getElementById('main-content').innerHTML;
-        var appCutoffOk36 = Boolean(document.getElementById('app-billable-cutoff')) && appHtml36.indexOf('PendingExcess') !== -1 && appHtml36.indexOf('open-shift-details-modal') !== -1;
+        var appCutoffOk36 = Boolean(document.getElementById('app-billable-cutoff')) && appHtml36.indexOf('PendingExcess') !== -1 && (appHtml36.indexOf('open-timecard-modal') !== -1 || appHtml36.indexOf('open-shift-details-modal') !== -1);
         var m10h36 = Solari.Time.getShiftMetrics({
           id: 'sh-qa-36-cap',
           employeeId: st36.employees[0] ? st36.employees[0].id : 'emp-1',
@@ -3466,6 +3466,80 @@
       check('Wave 39 QA (Release v30 Executive Command Center, Killswitch UI & Strict RBAC Lock) passes',
         Boolean(sysApiOk39 && adminRenderOk39 && mgrBlockedOk39 && agentBlockedOk39),
         'api=' + sysApiOk39 + ',admin=' + adminRenderOk39 + ',mgrBlk=' + mgrBlockedOk39 + ',agentBlk=' + agentBlockedOk39);
+
+      // Wave 40: Release v31 Timesheet & Billables Cut-off Timecard Drilldown + Command Center Health Meter & Bot Alerts Tab
+      var tcSummaryOk40 = false;
+      var tcModalOk40 = false;
+      var tcDetailsBackOk40 = false;
+      var ccHealthOk40 = false;
+      var ccBotTabOk40 = false;
+      var ccRbacOk40 = false;
+      try {
+        Solari.Store.setRolePreview('Admin');
+        var st40 = Solari.Store.getState();
+        var sh40 = (st40.shifts || []).find(function (s) {
+          return s && Solari.Time.getShiftMetrics(s, Solari.Time.now()).billableMs > 0;
+        });
+        if (sh40 && Solari.Views.Approvals) {
+          var co40 = Solari.Time.getCutoffPeriod(sh40.clockInMs, st40.selectedTimezone || 'America/Los_Angeles');
+          var coKey40 = co40.startKey + '::' + co40.endKey;
+          Solari.Views.Approvals.setBillableCutoff(coKey40);
+          Solari.UI.setView('approval-timesheets');
+          var billHtml40 = document.getElementById('main-content').innerHTML;
+          tcSummaryOk40 = Boolean(
+            billHtml40.indexOf('data-action="open-timecard-modal"') !== -1 &&
+            billHtml40.indexOf('Timecard') !== -1 &&
+            billHtml40.indexOf('data-action="open-shift-details-modal"') === -1
+          );
+          Solari.App.openTimecardModal(sh40.employeeId, coKey40);
+          var tcModalEl = document.querySelector('[data-timecard-modal="1"]');
+          var tcModalHtml = tcModalEl ? tcModalEl.innerHTML : '';
+          tcModalOk40 = Boolean(
+            tcModalEl &&
+            tcModalHtml.indexOf('data-action="open-shift-details-modal"') !== -1 &&
+            tcModalHtml.indexOf('data-from-timecard="1"') !== -1
+          );
+          Solari.App.openShiftDetailsModal(sh40.id, true);
+          var sdModalEl = document.querySelector('[data-shift-details-modal="1"]');
+          tcDetailsBackOk40 = Boolean(sdModalEl && document.getElementById('sd-back-timecard-btn'));
+          Solari.UI.closeModal();
+        }
+
+        Solari.Store.reportSentinelAlert({
+          type: 'failed_status_sync',
+          employeeName: 'QA Probe User',
+          title: 'Wave 40 Bot Alert Check',
+          message: 'Connectivity probe test alert inside Command Center.',
+          detail: 'Wave 40 test'
+        });
+        Solari.Views.Admin.setSystemControlState({ tab: 'systems', alertFilter: 'all', alertSearch: '' });
+        Solari.UI.setView('system-control');
+        var sysHtml40 = document.getElementById('main-content').innerHTML;
+        ccHealthOk40 = Boolean(
+          document.getElementById('sysctl-health-meter') &&
+          sysHtml40.indexOf('data-action="sysctl-tab"') !== -1 &&
+          sysHtml40.indexOf('data-tab="bot-alerts"') !== -1
+        );
+        Solari.Views.Admin.setSystemControlState({ tab: 'bot-alerts' });
+        Solari.UI.renderAll();
+        var botHtml40 = document.getElementById('main-content').innerHTML;
+        ccBotTabOk40 = Boolean(
+          document.getElementById('sysctl-bot-alerts-panel') &&
+          botHtml40.indexOf('Wave 40 Bot Alert Check') !== -1 &&
+          botHtml40.indexOf('sysctl-toggle-chat-forward') !== -1
+        );
+        Solari.Views.Admin.setSystemControlState({ tab: 'systems' });
+        Solari.Store.setRolePreview('Manager');
+        Solari.UI.setView('system-control');
+        ccRbacOk40 = !Solari.Store.isCommandCenterOwner() && !document.getElementById('sysctl-health-meter');
+      } finally {
+        Solari.UI.closeModal();
+        Solari.Store.setRolePreview(null);
+        Solari.UI.setView('home');
+      }
+      check('Wave 40 QA (Release v31 Timecard Drilldown + Command Center Health Meter & Bot Alerts Tab) passes',
+        Boolean(tcSummaryOk40 && tcModalOk40 && tcDetailsBackOk40 && ccHealthOk40 && ccBotTabOk40 && ccRbacOk40),
+        'tcSum=' + tcSummaryOk40 + ',tcMod=' + tcModalOk40 + ',tcBack=' + tcDetailsBackOk40 + ',health=' + ccHealthOk40 + ',bot=' + ccBotTabOk40 + ',rbac=' + ccRbacOk40);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
