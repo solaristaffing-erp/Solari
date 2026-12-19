@@ -3628,7 +3628,17 @@
         var badSchedFired = Solari.Store.checkOverdueShifts({ nowMs: nowTest });
         var badSchedGuarded = !badSchedFired.some(function (n) { return n && n.sentinelKey === ('overdue_shift:' + badSchedShift.id); });
         var noDoubleAmpOk = ccOdTcHtml.indexOf('ERP API &amp; D1') !== -1 && ccOdTcHtml.indexOf('ERP API &amp;amp; D1') === -1;
-        overbrkOnceOk = overbrkOnceOk && overdueOk && tzNormOk && badSchedGuarded && noDoubleAmpOk;
+        // Sign-Out Open-Shift Guard modal check
+        var signOutGuardOk = false;
+        if (Solari.Auth && typeof Solari.Auth.signOut === 'function') {
+          var prevActId = stOb.activeEmployeeId;
+          stOb.activeEmployeeId = empOb.id;
+          Solari.Auth.signOut({ testOpenShiftGuard: true });
+          signOutGuardOk = Boolean(document.getElementById('signout-open-shift-guard') && document.getElementById('so-guard-clockout-btn'));
+          Solari.UI.closeModal();
+          stOb.activeEmployeeId = prevActId;
+        }
+        overbrkOnceOk = overbrkOnceOk && overdueOk && tzNormOk && badSchedGuarded && noDoubleAmpOk && signOutGuardOk;
 
         Solari.Views.Admin.setSystemControlState({ tab: 'bot-alerts', alertFilter: 'critical', alertSearch: '', status: null, error: '' });
         var baseHtmlScore = Solari.Views.Admin.renderSystemControlBox(Solari.Store.getState());

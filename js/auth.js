@@ -547,7 +547,7 @@
     }
   }
 
-  function signOut() {
+  function executeSignOut() {
     userInitiatedSignOut = true;
     var flushProm = (Solari.Store && typeof Solari.Store.flushPendingTimeclockSync === 'function')
       ? Promise.resolve(Solari.Store.flushPendingTimeclockSync(5000)).catch(function () {})
@@ -572,6 +572,73 @@
       });
     }
     return flushProm;
+  }
+
+  function signOut(opts) {
+    var bypass = Boolean(opts && opts.bypassOpenShiftGuard === true);
+    var testGuard = Boolean(opts && opts.testOpenShiftGuard === true);
+    var activeEmp = (Solari.Store && typeof Solari.Store.getActiveEmployee === 'function')
+      ? Solari.Store.getActiveEmployee()
+      : null;
+    var openShift = (!bypass && activeEmp && Solari.Store && typeof Solari.Store.getOpenShift === 'function')
+      ? Solari.Store.getOpenShift(activeEmp.id)
+      : null;
+    if (openShift && (!global.SOLARI_QA_RUNNING || testGuard) && Solari.UI && typeof Solari.UI.openModal === 'function') {
+      var escS = function (v) {
+        return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      };
+      var empName = (activeEmp && activeEmp.name) || 'Your account';
+      Solari.UI.openModal(
+        '⚠️ Active Shift Still Open',
+        '<div id="signout-open-shift-guard" style="display:flex; flex-direction:column; gap:12px;">' +
+          '<div style="padding:12px 14px; border-radius:8px; background:var(--amber-soft); border:1px solid var(--amber-border); font-size:13px; line-height:1.5;">' +
+            '<strong>' + escS(empName) + '</strong> is still clocked in. Signing out without clocking out leaves your shift running in Live Activities and Timesheets.' +
+          '</div>' +
+          '<p style="margin:0; font-size:12.5px; color:var(--text-secondary);">' +
+            'Click <strong>Clock Out &amp; Sign Out</strong> below to save your clock-out to the cloud first before signing out.' +
+          '</p>' +
+          '<div class="modal-actions" style="flex-wrap:wrap; justify-content:space-between; gap:8px;">' +
+            '<button type="button" class="btn btn-ghost btn-xs" id="so-guard-keep-open-btn">Sign Out Without Clocking Out</button>' +
+            '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+              '<button type="button" class="btn btn-secondary btn-sm" id="so-guard-cancel-btn">Cancel</button>' +
+              '<button type="button" class="btn btn-emerald btn-sm" id="so-guard-clockout-btn">✓ Clock Out &amp; Sign Out</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      );
+      var cancelBtn = document.getElementById('so-guard-cancel-btn');
+      var keepOpenBtn = document.getElementById('so-guard-keep-open-btn');
+      var clockOutBtn = document.getElementById('so-guard-clockout-btn');
+      if (cancelBtn) {
+        cancelBtn.addEventListener('click', function () { Solari.UI.closeModal(); });
+      }
+      if (keepOpenBtn) {
+        keepOpenBtn.addEventListener('click', function () {
+          Solari.UI.closeModal();
+          executeSignOut();
+        });
+      }
+      if (clockOutBtn) {
+        clockOutBtn.addEventListener('click', function () {
+          clockOutBtn.disabled = true;
+          clockOutBtn.textContent = 'Clocking out & syncing...';
+          if (cancelBtn) cancelBtn.disabled = true;
+          if (keepOpenBtn) keepOpenBtn.disabled = true;
+          if (Solari.Store && typeof Solari.Store.clockOut === 'function') {
+            Solari.Store.clockOut(activeEmp.id);
+          }
+          var waitSync = (Solari.Store && typeof Solari.Store.flushPendingTimeclockSync === 'function')
+            ? Promise.resolve(Solari.Store.flushPendingTimeclockSync(6000)).catch(function () {})
+            : Promise.resolve();
+          waitSync.then(function () {
+            Solari.UI.closeModal();
+            return executeSignOut();
+          });
+        });
+      }
+      return Promise.resolve({ guarded: true });
+    }
+    return executeSignOut();
   }
 
   function renderCloudflareUserBadge(profile) {
