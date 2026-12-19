@@ -3626,6 +3626,68 @@
       check('Wave 41 QA (Command Center 500/KV Capture, Monotonic Break Merge & Exact-Once Overbreak Alert) passes',
         Boolean(monoBrkOk && overbrkOnceOk && cc500Ok && ccKvMergeOk),
         'mono=' + monoBrkOk + ',overbrk=' + overbrkOnceOk + ',cc500=' + cc500Ok + ',kv=' + ccKvMergeOk);
+
+      // Wave 42 QA: Cloudflare Email Primary + GAS Failover EOD Banner, Sample Button & Applicant Confirmation Modal
+      var eodBannerOk42 = false;
+      var sampleBtnOk42 = false;
+      var candModalOk42 = false;
+      var storeFnOk42 = typeof Solari.Store.sendApplicantConfirmationEmail === 'function';
+      var tempCand42 = null;
+      try {
+        Solari.Store.setRolePreview('Admin');
+        var st42 = Solari.Store.getState();
+        st42.eodEmailLogs = Array.isArray(st42.eodEmailLogs) ? st42.eodEmailLogs : [];
+        st42.eodEmailLogs.unshift({
+          id: 'eod-qa-42',
+          dateKey: '2026-12-19',
+          recipients: ['jp@solaristaffing.com'],
+          subject: 'QA EOD Test',
+          provider: 'cloudflare_email_service',
+          emailSent: true,
+          trigger: 'manual',
+          sentAt: Solari.Time.now()
+        });
+        if (Solari.Views.Reporting && Solari.Views.Reporting.selectWorkflow) {
+          Solari.Views.Reporting.selectWorkflow('ipermit-invoice');
+        }
+        Solari.UI.setView('client-reporting');
+        var repHtml42 = document.getElementById('main-content').innerHTML;
+        eodBannerOk42 = Boolean(
+          repHtml42.indexOf('Cloudflare Email (Primary)') !== -1 &&
+          repHtml42.indexOf('Google Apps Script (Failover)') !== -1 &&
+          repHtml42.indexOf('Cloudflare Email') !== -1
+        );
+        var openEodBtn42 = document.querySelector('[data-action="rep-open-eod-modal"]');
+        if (openEodBtn42) openEodBtn42.click();
+        sampleBtnOk42 = Boolean(document.getElementById('eod-send-sample-btn'));
+        Solari.UI.closeModal();
+
+        tempCand42 = {
+          id: 'cand-qa-42-' + Date.now(),
+          name: 'QA Applicant Email Check',
+          email: 'jp@solaristaffing.com',
+          stage: 'Applied',
+          applicantStatus: 'Active',
+          confirmationEmailSent: true,
+          confirmationEmailSentAt: Solari.Time.now(),
+          confirmationEmailProvider: 'cloudflare_email_service',
+          confirmationEmailId: 'msg-qa-42'
+        };
+        st42.candidates = Array.isArray(st42.candidates) ? st42.candidates : [];
+        st42.candidates.unshift(tempCand42);
+        var candModalHtml42 = Solari.Views.Employees.renderCandidateDetailsModalHtml ? Solari.Views.Employees.renderCandidateDetailsModalHtml(tempCand42.id, st42) : '';
+        candModalOk42 = Boolean(
+          candModalHtml42.indexOf('Confirmation Sent') !== -1 &&
+          candModalHtml42.indexOf('data-action="cand-send-confirmation-email"') !== -1
+        );
+      } finally {
+        Solari.UI.closeModal();
+        Solari.Store.setRolePreview(null);
+        Solari.UI.setView('home');
+      }
+      check('Wave 42 QA (Cloudflare Email Primary + GAS Failover, Sample EOD Button & Applicant Confirmation) passes',
+        Boolean(eodBannerOk42 && sampleBtnOk42 && candModalOk42 && storeFnOk42),
+        'eodBanner=' + eodBannerOk42 + ',sampleBtn=' + sampleBtnOk42 + ',candModal=' + candModalOk42 + ',storeFn=' + storeFnOk42);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
