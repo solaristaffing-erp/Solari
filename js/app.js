@@ -8072,6 +8072,9 @@
       if (Solari.Store && typeof Solari.Store.checkActiveOverbreaks === 'function') {
         Solari.Store.checkActiveOverbreaks();
       }
+      if (Solari.Store && typeof Solari.Store.checkOverdueShifts === 'function') {
+        Solari.Store.checkOverdueShifts();
+      }
     }, 15000);
 
     // Throttled client-side runtime error capture to Command Center Bot Alerts

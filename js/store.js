@@ -7342,6 +7342,7 @@
 
   var apiErrorReportMap = {};
   var reportedOverbreakKeys = {};
+  var reportedOverdueShiftKeys = {};
 
   function mergeBreaksMonotonic(localBreaks, remoteBreaks, allowManualOverride) {
     var map = {};
@@ -7453,6 +7454,93 @@
         employeeName: emp.name || 'Team Member',
         employeeEmail: emp.email || '',
         title: title,
+        message: msg,
+        detail: msg
+      });
+      if (notif) fired.push(notif);
+    });
+    return fired;
+  }
+
+  function checkOverdueShifts(opts) {
+    if (!Solari.Time || typeof Solari.Time.zonedDateTimeToMs !== 'function') return [];
+    var s = getState();
+    var refNow = (opts && typeof opts.nowMs === 'number') ? opts.nowMs : nowMs();
+    var activeEmp = getActiveEmployee();
+    var canSeeAll = isSupervisorOrUp();
+    var empMap = {};
+    (s.employees || []).forEach(function (e) { if (e && e.id) empMap[e.id] = e; });
+    var existingNotifs = Array.isArray(s.notifications) ? s.notifications : [];
+    var schedules = Array.isArray(s.schedules) ? s.schedules : [];
+    var NET_LIMIT_MS = (8 * 60 + 15) * 60000;
+    var SCHED_GRACE_MS = 15 * 60000;
+    var fired = [];
+    (s.shifts || []).forEach(function (sh) {
+      if (!sh || !sh.id || sh.clockOutMs || !sh.clockInMs) return;
+      if (!canSeeAll && activeEmp && sh.employeeId !== activeEmp.id) return;
+      var sKey = 'overdue_shift:' + sh.id;
+      if (reportedOverdueShiftKeys[sKey]) return;
+      if (existingNotifs.some(function (n) { return n && n.sentinelKey === sKey; })) {
+        reportedOverdueShiftKeys[sKey] = refNow;
+        return;
+      }
+      var elapsedMs = Math.max(0, refNow - Number(sh.clockInMs));
+      if (elapsedMs < 60 * 60000) return;
+      var unpaidBrkMs = (sh.breaks || []).reduce(function (acc, b) {
+        if (!b || b.paid || !b.startMs) return acc;
+        return acc + Math.max(0, (b.endMs ? Number(b.endMs) : refNow) - Number(b.startMs));
+      }, 0);
+      var netMs = Math.max(0, elapsedMs - unpaidBrkMs);
+      var overNet = netMs > NET_LIMIT_MS;
+
+      var overSchedMs = 0;
+      var matchedSched = null;
+      var defaultTz = s.selectedTimezone || 'America/Los_Angeles';
+      for (var i = 0; i < schedules.length; i++) {
+        var sc = schedules[i];
+        if (!sc || sc.employeeId !== sh.employeeId || !sc.dateKey) continue;
+        var scTz = sc.timezone || defaultTz;
+        var shDk = Solari.Time.getDateKeyInZone(Number(sh.clockInMs), scTz);
+        if (sc.dateKey !== shDk) continue;
+        var endStr = String(sc.endTime || sc.end || '').trim();
+        var startStr = String(sc.startTime || sc.start || '').trim();
+        if (!endStr) continue;
+        var endMs = Solari.Time.zonedDateTimeToMs(sc.dateKey, endStr, scTz);
+        if (startStr) {
+          var sParts = startStr.split(':').map(Number);
+          var eParts = endStr.split(':').map(Number);
+          if ((eParts[0] * 60 + (eParts[1] || 0)) <= (sParts[0] * 60 + (sParts[1] || 0))) {
+            endMs += 86400000;
+          }
+        }
+        if (refNow > endMs + SCHED_GRACE_MS) {
+          overSchedMs = refNow - endMs;
+          matchedSched = sc;
+        }
+        break;
+      }
+
+      if (!overNet && !overSchedMs) return;
+      reportedOverdueShiftKeys[sKey] = refNow;
+      var emp = empMap[sh.employeeId] || { id: sh.employeeId, name: sh.employeeId || 'Team Member', email: '' };
+      var elapsedTxt = Solari.Time.formatDuration(elapsedMs, false);
+      var netTxt = Solari.Time.formatDuration(netMs, false);
+      var reasons = [];
+      if (overSchedMs > 0 && matchedSched) {
+        reasons.push('+' + Math.round(overSchedMs / 60000) + 'm past scheduled end (' + String(matchedSched.endTime || matchedSched.end) + ' ' + (matchedSched.timezone || defaultTz) + ')');
+      }
+      if (overNet) {
+        reasons.push(netTxt + ' net worked (>8h 15m limit)');
+      }
+      var msg = emp.name + ' is still clocked in (' + elapsedTxt + ' elapsed, ' + netTxt + ' net): ' + reasons.join(' · ') + '.';
+      var notif = reportSentinelAlert({
+        type: 'overdue_shift_alert',
+        sentinelKey: sKey,
+        dedupeWindowMs: 86400000,
+        employeeId: emp.id || '',
+        employeeName: emp.name || 'Team Member',
+        employeeEmail: emp.email || '',
+        title: 'Overdue Shift / Missed Clock-Out · ' + emp.name,
         message: msg,
         detail: msg
       });
@@ -9178,6 +9266,7 @@
     reportSentinelAlert: reportSentinelAlert,
     reportApiErrorToCommandCenter: reportApiErrorToCommandCenter,
     checkActiveOverbreaks: checkActiveOverbreaks,
+    checkOverdueShifts: checkOverdueShifts,
     mergeBreaksMonotonic: mergeBreaksMonotonic,
     logFailedTimeclockAction: logFailedTimeclockAction,
     isTimeclockOnlyPushForTest: isTimeclockOnlyPush
