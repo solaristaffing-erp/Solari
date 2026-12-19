@@ -5598,6 +5598,34 @@
     });
   }
 
+  function sendApplicantConfirmationEmail(candidateId) {
+    var cid = String(candidateId || '').trim();
+    if (!cid) return Promise.resolve({ ok: false, emailSent: false, error: 'Missing candidate ID.' });
+    if (!isCloudSyncEnabled() && !global.SOLARI_API_BASE_URL) {
+      return Promise.resolve({ ok: false, emailSent: false, offline: true, error: 'Cloud Worker email requires hosted QA login.' });
+    }
+    return cloudFetchJson('/api/recruitment/send-applicant-confirmation', 'POST', { candidateId: cid }).then(function (res) {
+      var s = getState();
+      var cand = (s.candidates || []).find(function (c) { return c && c.id === cid; });
+      if (cand) {
+        if (res && res.emailSent) {
+          cand.confirmationEmailSent = true;
+          cand.confirmationEmailSentAt = res.sentAt || nowMs();
+          cand.confirmationEmailProvider = res.provider || 'cloudflare_email_service';
+          cand.confirmationEmailId = res.messageId || '';
+          cand.confirmationEmailError = '';
+        } else if (res && res.error) {
+          cand.confirmationEmailError = String(res.error);
+        }
+        save();
+        notifyListeners();
+      }
+      return res;
+    }).catch(function (err) {
+      return { ok: false, emailSent: false, error: (err && err.message) || 'Failed to send confirmation email.' };
+    });
+  }
+
   function deleteInvoicingRecord(recordId) {
     var s = getState();
     var active = getActiveEmployee();
@@ -9084,6 +9112,7 @@
     getEodReportConfig: getEodReportConfig,
     setEodReportConfig: setEodReportConfig,
     sendEodReportEmail: sendEodReportEmail,
+    sendApplicantConfirmationEmail: sendApplicantConfirmationEmail,
     deleteInvoicingRecord: deleteInvoicingRecord,
     importInvoicingCsvRows: importInvoicingCsvRows,
     isCaliforniaAssignedCityRow: isCaliforniaAssignedCityRow,

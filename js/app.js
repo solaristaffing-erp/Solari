@@ -4325,6 +4325,19 @@
       openContractModal(target.dataset.candId);
     } else if (action === 'open-contract-bridge-setup') {
       openGoogleContractBridgeModal(null, null, null);
+    } else if (action === 'cand-send-confirmation-email') {
+      var confCandId = target.dataset.candId;
+      if (confCandId && Solari.Store.sendApplicantConfirmationEmail) {
+        Solari.UI.showToast('Sending application confirmation email...');
+        Solari.Store.sendApplicantConfirmationEmail(confCandId).then(function (cRes) {
+          if (cRes && cRes.emailSent) {
+            Solari.UI.showToast('Confirmation email sent via ' + (cRes.provider === 'cloudflare_email_service' ? 'Cloudflare Email' : (cRes.provider || 'mailer')) + '!');
+          } else {
+            Solari.UI.showToast('Confirmation email failed: ' + ((cRes && cRes.error) || 'Unable to deliver.'));
+          }
+          refreshOpenCandidateDetailsModal(confCandId);
+        });
+      }
     } else if (action === 'send-contract-google') {
       var gcCand = (Solari.Store.getState().candidates || []).find(function (c) { return c.id === target.dataset.candId; });
       if (gcCand && gcCand.contract) {

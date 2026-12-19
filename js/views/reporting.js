@@ -1051,7 +1051,8 @@
               '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
                 '<strong style="font-size:13px; color:#1e3a8a;">&#128231; Automated End-of-Day Report (' + esc(eodPreview.dateKey) + ')</strong>' +
                 '<span class="status-pill ' + (eodCfg.enabled !== false ? 'status-in' : 'status-break') + '" style="font-size:10.5px;">' + (eodCfg.enabled !== false ? 'Auto-Send Active (On Jeneza Clock-Out · Pacific Time)' : 'Auto-Send Paused') + '</span>' +
-                (eodLastLog ? '<span style="font-size:11px; color:var(--text-muted);">Last dispatch: ' + esc(eodLastLog.dateKey) + (eodLastLog.emailSent ? ' ✓' : ' (Queued)') + '</span>' : '') +
+                '<span class="status-pill status-billable" style="font-size:10px;">Cloudflare Email (Primary) &rarr; Google Apps Script (Failover)</span>' +
+                (eodLastLog ? '<span style="font-size:11px; color:var(--text-muted);">Last dispatch: ' + esc(eodLastLog.dateKey) + (eodLastLog.emailSent ? ' ✓' : ' (Queued)') + ' &middot; ' + esc(eodLastLog.provider === 'cloudflare_email_service' ? 'Cloudflare Email' : (eodLastLog.provider === 'google_workspace_eod_mailer_failover' ? 'GAS Failover' : (eodLastLog.provider === 'google_workspace_eod_mailer' ? 'Google Workspace' : String(eodLastLog.provider || 'Worker')))) + '</span>' : '') +
               '</div>' +
               '<div style="font-size:12px; color:var(--text);">' +
                 '<strong>To:</strong> ' + esc(eodPreview.recipients.join(', ')) + ' &bull; ' +

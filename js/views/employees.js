@@ -934,6 +934,7 @@
 
   function renderCandidateDetailsModalHtml(candId, state) {
     var st = state || (Solari.Store && Solari.Store.getState ? Solari.Store.getState() : {});
+    var tz = st.selectedTimezone || 'America/Los_Angeles';
     var reqs = st.requisitions || [];
     var cands = st.candidates || [];
     var c = cands.find(function (item) { return item && item.id === candId; });
@@ -969,6 +970,14 @@
       '<div><span class="muted">Client Workflow:</span> <strong>' + esc(candWorkflow) + '</strong></div>',
       trainingDate ? '<div><span class="muted">Training Start Date:</span> <strong>' + esc(trainingDate) + '</strong></div>' : '',
       c.email ? '<div><span class="muted">Email:</span> <strong>' + esc(c.email) + '</strong></div>' : '',
+      (c.confirmationEmailSent === true
+        ? '<div><span class="muted">Confirmation Email:</span> <strong style="color:var(--emerald);">Sent ✓</strong>' +
+            (c.confirmationEmailSentAt ? ' <span class="muted">(' + esc(Solari.Time.formatDateInZone(c.confirmationEmailSentAt, tz || 'America/Los_Angeles') + ' ' + Solari.Time.formatTimeInZone(c.confirmationEmailSentAt, tz || 'America/Los_Angeles', false)) + ')</span>' : '') +
+            (c.confirmationEmailProvider ? ' <span class="muted">via ' + esc(c.confirmationEmailProvider === 'cloudflare_email_service' ? 'Cloudflare Email' : c.confirmationEmailProvider) + '</span>' : '') +
+          '</div>'
+        : (c.confirmationEmailError
+            ? '<div><span class="muted">Confirmation Email:</span> <strong style="color:var(--rose);">Failed</strong> <span class="muted">(' + esc(c.confirmationEmailError) + ')</span></div>'
+            : '')),
       c.phone ? '<div><span class="muted">Phone:</span> <strong>' + esc(c.phone) + '</strong></div>' : '',
       c.address ? '<div><span class="muted">Address:</span> <strong>' + esc(c.address) + '</strong></div>' : '',
       c.currentRole ? '<div><span class="muted">Current Role:</span> <strong>' + esc(c.currentRole) + '</strong></div>' : '',
@@ -1033,6 +1042,11 @@
             ctrBadge +
             (appStatus !== 'Active' ? '<span class="status-pill ' + appStatusCls + '" style="padding:2px 8px; font-size:11px;">Status: ' + esc(appStatus) + '</span>' : '') +
             (c.linkedEmployeeId ? '<span class="status-pill status-in" style="padding:2px 8px; font-size:11px;">✓ Account Active</span>' : '') +
+            (c.confirmationEmailSent === true
+              ? '<span class="status-pill status-in" style="padding:2px 8px; font-size:11px;" title="' + esc('Provider: ' + (c.confirmationEmailProvider || 'cloudflare_email_service')) + '">✉️ Confirmation Sent</span>'
+              : (c.confirmationEmailError
+                  ? '<span class="status-pill status-late" style="padding:2px 8px; font-size:11px;" title="' + esc(c.confirmationEmailError) + '">⚠️ Confirmation Email Failed</span>'
+                  : '')) +
           '</div>' +
         '</div>' +
         '<span class="status-pill status-in" style="padding:3px 10px; font-size:12px;">Score: ' + esc(c.examScore || c.score || '—') + '</span>' +
@@ -1091,6 +1105,9 @@
                 : '') +
               (c.contract
                 ? '<button type="button" class="btn btn-secondary btn-xs" data-action="send-contract-google" data-cand-id="' + esc(c.id) + '" title="Create Google Doc & send E-Sign Email">' + (c.contract.emailStatus && String(c.contract.emailStatus).indexOf('Sent') === 0 ? 'Resend E-Sign Email' : 'Send E-Sign Email') + '</button>'
+                : '') +
+              (c.email
+                ? '<button type="button" class="btn btn-secondary btn-xs" data-action="cand-send-confirmation-email" data-cand-id="' + esc(c.id) + '" title="Send Application Confirmation Email via Cloudflare">' + (c.confirmationEmailSent === true ? '✉️ Resend Confirmation' : '✉️ Send Confirmation Email') + '</button>'
                 : '') +
               (c.contract && c.contract.signingUrl
                 ? '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-signing-link" data-cand-id="' + esc(c.id) + '" title="Copy Contractor E-Sign Link">Copy E-Sign Link</button>'
