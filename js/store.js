@@ -1675,45 +1675,8 @@
     notifyListeners();
     var pushPromOut = isCloudSyncEnabled() ? pushStateToCloud() : Promise.resolve();
     lastClockOutSyncPromise = pushPromOut;
-    try {
-      var sOut = getState();
-      var outEmp = (sOut.employees || []).find(function (e) { return e && e.id === employeeId; });
-      var eodCfg = (sOut.integrations && sOut.integrations.eodReportConfig) || {};
-      var agentMatchLow = String(eodCfg.agentMatch || 'Jeneza').trim().toLowerCase();
-      if (
-        isCloudSyncEnabled() &&
-        eodCfg.enabled &&
-        eodCfg.sendOnClockOut &&
-        outEmp &&
-        String(outEmp.name || '').toLowerCase().indexOf(agentMatchLow) !== -1 &&
-        Solari.Views && Solari.Views.Reporting && typeof Solari.Views.Reporting.buildEodReport === 'function'
-      ) {
-        var eodTz = eodCfg.timezone || DEFAULT_PLATFORM_TZ;
-        var shiftDkEod = Solari.Time.getDateKeyInZone(shift.clockInMs || now, eodTz);
-        if (eodCfg.lastSentDateKey !== shiftDkEod) {
-          var prevSentDkEod = eodCfg.lastSentDateKey || '';
-          eodCfg.lastSentDateKey = shiftDkEod;
-          var builtEod = Solari.Views.Reporting.buildEodReport(getState(), { dateKey: shiftDkEod, timezone: eodTz });
-          pushPromOut.catch(function () {}).then(function () {
-            return sendEodReportEmail(Object.assign({}, builtEod, { autoTriggered: true, trigger: 'clock-out', shiftId: shift.id, reportFormatVersion: 22 }));
-          }).then(function (eodRes) {
-            if (!eodRes || !eodRes.emailSent) {
-              var stNow = getState();
-              var curCfg = stNow.integrations && stNow.integrations.eodReportConfig;
-              if (curCfg && curCfg.lastSentDateKey === shiftDkEod) {
-                curCfg.lastSentDateKey = prevSentDkEod;
-              }
-            }
-          }).catch(function () {
-            var stErr = getState();
-            var curCfgErr = stErr.integrations && stErr.integrations.eodReportConfig;
-            if (curCfgErr && curCfgErr.lastSentDateKey === shiftDkEod) {
-              curCfgErr.lastSentDateKey = prevSentDkEod;
-            }
-          });
-        }
-      }
-    } catch (eodErr) {}
+    // Server-side POST /api/timeclock/sync is the single authoritative EOD clock-out dispatcher
+    // (with atomic KV dedup lock) so client does not fire a duplicate sendEodReportEmail call.
     return shift;
   }
 
