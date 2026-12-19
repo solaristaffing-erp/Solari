@@ -7025,6 +7025,127 @@
     return employees[0].id;
   }
 
+  var apiErrorReportMap = {};
+  var reportedOverbreakKeys = {};
+
+  function mergeBreaksMonotonic(localBreaks, remoteBreaks, allowManualOverride) {
+    var map = {};
+    var order = [];
+    function addList(list) {
+      (Array.isArray(list) ? list : []).forEach(function (b) {
+        if (!b || !b.id) return;
+        var prev = map[b.id];
+        if (!prev) {
+          map[b.id] = Object.assign({}, b);
+          order.push(b.id);
+          return;
+        }
+        var merged = Object.assign({}, prev, b);
+        if (!allowManualOverride) {
+          var prevEnd = prev.endMs ? Number(prev.endMs) : 0;
+          var nextEnd = b.endMs ? Number(b.endMs) : 0;
+          if (prevEnd && !nextEnd) {
+            merged.endMs = prev.endMs;
+          } else if (nextEnd && !prevEnd) {
+            merged.endMs = b.endMs;
+          } else if (prevEnd && nextEnd) {
+            merged.endMs = Math.min(prevEnd, nextEnd);
+          }
+        }
+        map[b.id] = merged;
+      });
+    }
+    addList(localBreaks);
+    addList(remoteBreaks);
+    return order.map(function (id) { return map[id]; });
+  }
+
+  function mergeStatusEventsUnion(a, b) {
+    var seen = {};
+    var combined = (Array.isArray(a) ? a : []).concat(Array.isArray(b) ? b : []);
+    return combined.filter(function (ev) {
+      if (!ev || !ev.at) return false;
+      var key = String(ev.id || (String(ev.type || '') + ':' + String(ev.at)));
+      if (seen[key]) return false;
+      seen[key] = true;
+      return true;
+    }).sort(function (x, y) { return (Number(x.at) || 0) - (Number(y.at) || 0); }).slice(-200);
+  }
+
+  function reportApiErrorToCommandCenter(path, method, status, errMsg, opts) {
+    if (global.SOLARI_QA_RUNNING && !(opts && opts.forceInQa)) return null;
+    var cleanPath = String(path || '').split('?')[0];
+    if (!cleanPath || cleanPath === '/api/sentinel-alert' || cleanPath === '/api/system/status') return null;
+    var upperMethod = String(method || 'GET').toUpperCase();
+    var code = Number(status) || 0;
+    var dedupeKey = 'api_err:' + upperMethod + ':' + cleanPath + ':' + (code || 'net');
+    var nowReal = Date.now();
+    if (apiErrorReportMap[dedupeKey] && (nowReal - apiErrorReportMap[dedupeKey]) < 30000) {
+      return null;
+    }
+    apiErrorReportMap[dedupeKey] = nowReal;
+    var activeEmp = getActiveEmployee();
+    var is5xx = code >= 500;
+    var sType = is5xx ? 'api_http_500' : 'api_sync_error';
+    var msg = upperMethod + ' ' + cleanPath + ' failed (' + (code ? ('HTTP ' + code) : 'Network Error') + '): ' + String(errMsg || 'Request failed');
+    return reportSentinelAlert({
+      type: sType,
+      sentinelKey: dedupeKey,
+      dedupeWindowMs: 30000,
+      employeeId: activeEmp ? activeEmp.id : '',
+      employeeName: (activeEmp && activeEmp.name) || 'ERP Client',
+      employeeEmail: (activeEmp && activeEmp.email) || '',
+      title: (is5xx ? ('API HTTP ' + code + ' · ') : 'API Sync Error · ') + upperMethod + ' ' + cleanPath,
+      message: msg,
+      detail: msg
+    });
+  }
+
+  function checkActiveOverbreaks(opts) {
+    if (!Solari.Time || typeof Solari.Time.getBreakOvertimeInfo !== 'function') return [];
+    var s = getState();
+    var refNow = (opts && typeof opts.nowMs === 'number') ? opts.nowMs : nowMs();
+    var activeEmp = getActiveEmployee();
+    var canSeeAll = isSupervisorOrUp();
+    var empMap = {};
+    (s.employees || []).forEach(function (e) { if (e && e.id) empMap[e.id] = e; });
+    var existingNotifs = Array.isArray(s.notifications) ? s.notifications : [];
+    var fired = [];
+    (s.shifts || []).forEach(function (sh) {
+      if (!sh || !sh.id || sh.clockOutMs) return;
+      if (!canSeeAll && activeEmp && sh.employeeId !== activeEmp.id) return;
+      var activeBrk = (sh.breaks || []).find(function (b) { return b && !b.endMs && !b.isCoaching; });
+      if (!activeBrk || !activeBrk.id) return;
+      var info = Solari.Time.getBreakOvertimeInfo(activeBrk, refNow);
+      if (!info || !info.isOver) return;
+      var sKey = 'overbreak:' + sh.id + ':' + activeBrk.id;
+      if (reportedOverbreakKeys[sKey]) return;
+      if (existingNotifs.some(function (n) { return n && n.sentinelKey === sKey; })) {
+        reportedOverbreakKeys[sKey] = refNow;
+        return;
+      }
+      reportedOverbreakKeys[sKey] = refNow;
+      var emp = empMap[sh.employeeId] || { id: sh.employeeId, name: sh.employeeId || 'Team Member', email: '' };
+      var sType = info.isLunch ? 'overlunch_alert' : 'overbreak_alert';
+      var title = (info.isLunch ? 'Overlunch Alert · ' : 'Overbreak Alert · ') + emp.name;
+      var overTxt = Solari.Time.formatDuration(info.overMs, false);
+      var msg = emp.name + ' exceeded ' + (activeBrk.name || 'Break') + ' (' + info.expectedMinutes + 'm limit) by +' + overTxt + '.';
+      var notif = reportSentinelAlert({
+        type: sType,
+        sentinelKey: sKey,
+        dedupeWindowMs: 86400000,
+        employeeId: emp.id || '',
+        employeeName: emp.name || 'Team Member',
+        employeeEmail: emp.email || '',
+        title: title,
+        message: msg,
+        detail: msg
+      });
+      if (notif) fired.push(notif);
+    });
+    return fired;
+  }
+
   function reportSentinelAlert(payload) {
     var p = payload || {};
     var s = getState();
@@ -7039,25 +7160,36 @@
           ? ('Sentinel Bot: Unexpected Clock-Out (' + empName + ')')
           : ('Sentinel Bot: Unconsented Status Change (' + empName + ')')
     ));
-    var detail = String(p.detail || 'Detected unexpected session or status change without user action.');
+    var detail = String(p.detail || p.message || 'Detected unexpected session or status change without user action.');
+    var message = String(p.message || detail);
     var now = nowMs();
     var dk = Solari.Time.getDateKeyInZone(now, s.selectedTimezone || 'Asia/Manila');
+    var dedupeWindowMs = Math.max(5000, Math.min(86400000, Number(p.dedupeWindowMs) || 15000));
+    var sKey = String(p.sentinelKey || ('sentinel::' + alertType + '::' + (emp ? emp.id : empEmail) + '::' + Math.floor(now / dedupeWindowMs)));
 
     s.notifications = Array.isArray(s.notifications) ? s.notifications : [];
     var notif = {
       id: uid('notif-sent'),
-      dedupeKey: 'sentinel::' + alertType + '::' + (emp ? emp.id : empEmail) + '::' + Math.floor(now / 15000),
+      dedupeKey: sKey,
+      sentinelKey: sKey,
+      type: alertType,
+      sentinelType: alertType,
       employeeId: emp ? emp.id : '',
       employeeName: empName,
       dateKey: dk,
       timeZone: s.selectedTimezone || 'Asia/Manila',
       title: title,
-      message: detail,
+      message: message,
       channel: 'Sentinel Bot Alert',
       read: false,
       dispatchedAt: now
     };
-    if (!s.notifications.some(function (n) { return n && n.dedupeKey === notif.dedupeKey; })) {
+    var hasDup = s.notifications.some(function (n) {
+      if (!n) return false;
+      if (p.sentinelKey && n.sentinelKey === p.sentinelKey && (now - Number(n.dispatchedAt || 0)) < dedupeWindowMs) return true;
+      return n.dedupeKey === notif.dedupeKey;
+    });
+    if (!hasDup) {
       s.notifications.unshift(notif);
       if (s.notifications.length > 250) s.notifications.length = 250;
     }
@@ -7077,13 +7209,15 @@
       if (base) {
         var reqBody = JSON.stringify({
           type: alertType,
+          sentinelKey: sKey,
+          dedupeWindowMs: dedupeWindowMs,
           employeeId: emp ? emp.id : '',
           employeeName: empName,
           employeeEmail: empEmail,
           clerkUserId: p.clerkUserId || (emp && emp.clerkUserId) || (cloudProfile && cloudProfile.clerkUserId) || '',
           fromStatus: p.fromStatus || '',
           toStatus: p.toStatus || '',
-          message: detail,
+          message: message,
           detail: detail,
           title: title
         });
@@ -7159,10 +7293,12 @@
       if (!lSh) return rSh;
       var lTs = Number(lSh.updatedAt) || 0;
       var rTs = Number(rSh.updatedAt) || 0;
+      var mergedBreaks = mergeBreaksMonotonic(lSh.breaks, rSh.breaks, Boolean(rSh.manualBreakOverride || lSh.manualBreakOverride));
+      var mergedEvents = mergeStatusEventsUnion(lSh.statusEvents, rSh.statusEvents);
       if (dirtyShiftIds[lSh.id] || (lTs > rTs) || (isRecentProtectedShift(lSh) && lTs >= rTs)) {
-        return lSh;
+        return Object.assign({}, lSh, { breaks: mergedBreaks, statusEvents: mergedEvents });
       }
-      return rSh;
+      return Object.assign({}, rSh, { breaks: mergedBreaks, statusEvents: mergedEvents });
     });
     (current.shifts || []).forEach(function (lSh) {
       if (!lSh || !lSh.id) return;
@@ -7543,6 +7679,13 @@
         });
       }
       throw err;
+    }).catch(function (finalErr) {
+      var cleanP = String(path || '').split('?')[0];
+      var code = finalErr && Number(finalErr.status);
+      if (code >= 500 || (!code && (cleanP === '/api/timeclock/sync' || cleanP === '/api/state'))) {
+        reportApiErrorToCommandCenter(cleanP, method, code || 0, (finalErr && finalErr.message) || 'Network / sync error');
+      }
+      throw finalErr;
     });
   }
 
@@ -7774,25 +7917,60 @@
     var activeEmp = getActiveEmployee();
     var callerEmailStr = (cloudProfile && cloudProfile.email) || (activeEmp && activeEmp.email) || '';
     var dirtyShiftKeys = Object.keys(dirtyStampSnapshot);
-    var useFastTimeclock = isTimeclockOnlyPush({
-      forceFull: Boolean(options && options.full),
-      wasFullSync: wasFullSync,
-      dirtyShiftIds: dirtyShiftKeys,
-      deletedShiftIds: deletedShiftCopy,
-      dirtyInvIds: Object.keys(dirtyInvSnapshot),
-      dirtyObIds: Object.keys(dirtyObSnapshot),
-      dirtyWsIds: Object.keys(dirtyWsSnapshot),
-      dirtyCandIds: Object.keys(dirtyCandSnapshot),
-      dirtyReqIds: Object.keys(dirtyReqSnapshot),
-      deletedEmployeeIds: deletedCopy,
-      deletedScheduleIds: deletedScheduleCopy,
-      deletedInvIds: deletedInvCopy,
-      deletedCandIds: deletedCandCopy,
-      deletedReqIds: deletedReqCopy
-    });
+    var hasShiftMutations = dirtyShiftKeys.length > 0 || deletedShiftCopy.length > 0;
+    var hasOtherMutations = Boolean(
+      wasFullSync ||
+      (options && options.full) ||
+      Object.keys(dirtyInvSnapshot).length ||
+      Object.keys(dirtyObSnapshot).length ||
+      Object.keys(dirtyWsSnapshot).length ||
+      Object.keys(dirtyCandSnapshot).length ||
+      Object.keys(dirtyReqSnapshot).length ||
+      deletedCopy.length ||
+      deletedScheduleCopy.length ||
+      deletedInvCopy.length ||
+      deletedCandCopy.length ||
+      deletedReqCopy.length
+    );
+    var tcSyncSucceeded = false;
+    var activeEndpointLabel = hasShiftMutations ? 'POST /api/timeclock/sync' : 'PUT /api/state';
+    function clearShiftDeltasLocal(resTc) {
+      if (resTc && (resTc.updatedAt || (resTc.state && resTc.state.updatedAt))) {
+        lastServerUpdatedAt = String(resTc.updatedAt || resTc.state.updatedAt);
+      }
+      if (resTc && Array.isArray(resTc.shifts) && resTc.shifts.length) {
+        var stTc = getState();
+        var byIdTc = {};
+        (stTc.shifts || []).forEach(function (sh) { if (sh && sh.id) byIdTc[sh.id] = sh; });
+        resTc.shifts.forEach(function (rSh) {
+          if (!rSh || !rSh.id) return;
+          var lSh = byIdTc[rSh.id];
+          if (lSh) {
+            lSh.breaks = mergeBreaksMonotonic(lSh.breaks, rSh.breaks, Boolean(rSh.manualBreakOverride));
+            lSh.statusEvents = mergeStatusEventsUnion(lSh.statusEvents, rSh.statusEvents);
+            if ((Number(rSh.updatedAt) || 0) >= (Number(lSh.updatedAt) || 0)) {
+              lSh.updatedAt = rSh.updatedAt;
+            }
+          }
+        });
+        save();
+      }
+      Object.keys(dirtyStampSnapshot).forEach(function (sid) {
+        if (dirtyShiftIds[sid] === dirtyStampSnapshot[sid]) {
+          delete dirtyShiftIds[sid];
+        }
+      });
+      savePersistedDirtyShifts();
+      if (deletedShiftCopy.length) {
+        pendingDeletedShiftIds = pendingDeletedShiftIds.filter(function (id) {
+          return deletedShiftCopy.indexOf(id) === -1;
+        });
+      }
+    }
     function sendFullPutState() {
+      activeEndpointLabel = 'PUT /api/state';
       var payloadState = buildDeltaCloudState(currentState, {
-        shifts: dirtyStampSnapshot,
+        shifts: tcSyncSucceeded ? {} : dirtyStampSnapshot,
         inv: dirtyInvSnapshot,
         ob: dirtyObSnapshot,
         ws: dirtyWsSnapshot,
@@ -7802,23 +7980,30 @@
       return cloudFetchJson('/api/state', 'PUT', {
         callerEmail: callerEmailStr,
         deletedEmployeeIds: deletedCopy,
-        deletedShiftIds: deletedShiftCopy,
+        deletedShiftIds: tcSyncSucceeded ? [] : deletedShiftCopy,
         deletedScheduleIds: deletedScheduleCopy,
         deletedInvoicingIds: deletedInvCopy,
         deletedCandidateIds: deletedCandCopy,
         deletedRequisitionIds: deletedReqCopy,
-        dirtyShiftIds: dirtyShiftKeys,
+        dirtyShiftIds: tcSyncSucceeded ? [] : dirtyShiftKeys,
         dirtyCandidateIds: Object.keys(dirtyCandSnapshot),
         dirtyRequisitionIds: Object.keys(dirtyReqSnapshot),
         dirtyFiOutboundIds: Object.keys(dirtyObSnapshot),
         state: payloadState
       });
     }
-    var pushPromise = useFastTimeclock
+    var pushPromise = hasShiftMutations
       ? cloudFetchJson('/api/timeclock/sync', 'POST', {
           callerEmail: callerEmailStr,
           shifts: (currentState.shifts || []).filter(function (s) { return s && s.id && dirtyStampSnapshot[s.id]; }),
           deletedShiftIds: deletedShiftCopy
+        }).then(function (tcRes) {
+          tcSyncSucceeded = true;
+          clearShiftDeltasLocal(tcRes);
+          if (hasOtherMutations) {
+            return sendFullPutState();
+          }
+          return tcRes;
         }).catch(function (tcErr) {
           if (tcErr && tcErr.status === 404) {
             return sendFullPutState();
@@ -7831,12 +8016,9 @@
       if (res && (res.updatedAt || (res.state && res.state.updatedAt))) {
         lastServerUpdatedAt = String(res.updatedAt || res.state.updatedAt);
       }
-      Object.keys(dirtyStampSnapshot).forEach(function (sid) {
-        if (dirtyShiftIds[sid] === dirtyStampSnapshot[sid]) {
-          delete dirtyShiftIds[sid];
-        }
-      });
-      savePersistedDirtyShifts();
+      if (!tcSyncSucceeded) {
+        clearShiftDeltasLocal(res);
+      }
       Object.keys(dirtyInvSnapshot).forEach(function (iid) {
         if (dirtyInvoicingIds[iid] === dirtyInvSnapshot[iid]) {
           delete dirtyInvoicingIds[iid];
@@ -7867,7 +8049,7 @@
           return deletedCopy.indexOf(id) === -1;
         });
       }
-      if (deletedShiftCopy.length) {
+      if (deletedShiftCopy.length && !tcSyncSucceeded) {
         pendingDeletedShiftIds = pendingDeletedShiftIds.filter(function (id) {
           return deletedShiftCopy.indexOf(id) === -1;
         });
@@ -7930,22 +8112,30 @@
       cloudPushNeedsRetry = true;
       cloudPushRetryCount++;
       cloudSyncStatus = { state: 'error', lastSyncedAt: cloudSyncStatus.lastSyncedAt, error: err && err.message };
-      if (Object.keys(dirtyStampSnapshot).length > 0 && cloudPushRetryCount >= 3 && (Date.now() - lastSyncFailureAlertAt > 45000)) {
+      var errStatus = err && Number(err.status);
+      var isServer5xx = errStatus >= 500;
+      var hasPendingShiftErr = Object.keys(dirtyStampSnapshot).length > 0 && !tcSyncSucceeded;
+      var shouldAlertPushErr = isServer5xx ||
+        (hasPendingShiftErr && cloudPushRetryCount >= 2 && (Date.now() - lastSyncFailureAlertAt > 30000)) ||
+        (!hasPendingShiftErr && cloudPushRetryCount >= 3 && (Date.now() - lastSyncFailureAlertAt > 45000));
+      if (shouldAlertPushErr) {
         lastSyncFailureAlertAt = Date.now();
-        syncFailureAlertSent = true;
+        if (hasPendingShiftErr) syncFailureAlertSent = true;
         var errStr = (err && err.message) || 'Network / sync error';
         var att = lastTimeclockAttempt || {
           employeeId: activeEmp ? activeEmp.id : '',
           employeeName: activeEmp ? activeEmp.name : 'Team Member',
-          actionLabel: 'Timeclock / Status Update'
+          actionLabel: 'State Sync'
         };
-        var failMsg = att.employeeName + ': Failed to sync ' + att.actionLabel + ' (' + errStr + ') — retry #' + cloudPushRetryCount + ' queued.';
+        var failLabel = hasPendingShiftErr ? att.actionLabel : 'Workspace State Sync';
+        var failType = isServer5xx ? 'api_http_500' : (hasPendingShiftErr ? 'status_sync_failed' : 'state_sync_failed');
+        var failMsg = att.employeeName + ': ' + activeEndpointLabel + ' failed while syncing ' + failLabel + ' (' + (errStatus ? ('HTTP ' + errStatus + ' · ') : '') + errStr + ') — retry #' + cloudPushRetryCount + ' queued.';
         var stFail = getState();
         stFail.auditTrail = Array.isArray(stFail.auditTrail) ? stFail.auditTrail : [];
         stFail.auditTrail.unshift({
           id: uid('aud-syncfail'),
           employeeId: att.employeeId || '',
-          action: 'Timeclock / Status Sync Failed',
+          action: hasPendingShiftErr ? 'Timeclock / Status Sync Failed' : 'Cloud State Sync Failed',
           detail: failMsg,
           actor: 'Solari System Monitor',
           at: nowMs()
@@ -7953,11 +8143,13 @@
         if (stFail.auditTrail.length > 250) stFail.auditTrail.length = 250;
         save();
         reportSentinelAlert({
-          type: 'status_sync_failed',
+          type: failType,
+          sentinelKey: failType + ':' + activeEndpointLabel + ':' + (att.employeeId || 'global'),
+          dedupeWindowMs: 30000,
           employeeId: att.employeeId || '',
           employeeName: att.employeeName || 'Team Member',
           employeeEmail: (activeEmp && activeEmp.email) || '',
-          title: 'Failed Timeclock / Status Sync · ' + (att.employeeName || 'Team Member'),
+          title: (isServer5xx ? ('HTTP ' + errStatus + ' Sync Failure · ') : (hasPendingShiftErr ? 'Failed Timeclock / Status Sync · ' : 'Cloud State Sync Failed · ')) + (att.employeeName || 'Team Member'),
           message: failMsg,
           detail: failMsg
         });
@@ -8597,6 +8789,9 @@
     bulkToggleVpnPeers: bulkToggleVpnPeers,
     testResidentialProxy: testResidentialProxy,
     reportSentinelAlert: reportSentinelAlert,
+    reportApiErrorToCommandCenter: reportApiErrorToCommandCenter,
+    checkActiveOverbreaks: checkActiveOverbreaks,
+    mergeBreaksMonotonic: mergeBreaksMonotonic,
     logFailedTimeclockAction: logFailedTimeclockAction,
     isTimeclockOnlyPushForTest: isTimeclockOnlyPush
   };

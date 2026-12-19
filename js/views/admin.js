@@ -27,13 +27,56 @@
     if (!n) return false;
     var ch = String(n.channel || '');
     var dk = String(n.dedupeKey || '');
-    var tp = String(n.sentinelType || n.type || '');
+    var tp = String(n.sentinelType || n.type || '').toLowerCase();
     return ch === 'Sentinel Bot Alert' ||
       ch === 'Solari Sentinel Bot' ||
+      n.source === 'kv-error-ring' ||
       dk.indexOf('sentinel::') === 0 ||
       tp.indexOf('sentinel') !== -1 ||
       tp.indexOf('command_center') !== -1 ||
-      tp.indexOf('failed_status') !== -1;
+      tp.indexOf('failed_status') !== -1 ||
+      tp.indexOf('api_http_500') !== -1 ||
+      tp.indexOf('server_500') !== -1 ||
+      tp.indexOf('api_sync_error') !== -1 ||
+      tp.indexOf('state_sync_failed') !== -1 ||
+      tp.indexOf('client_runtime_error') !== -1 ||
+      tp.indexOf('overbreak') !== -1 ||
+      tp.indexOf('overlunch') !== -1 ||
+      tp.indexOf('delayed_break') !== -1;
+  }
+
+  function getMergedSentinelAlerts(state, st) {
+    var d1List = (state && Array.isArray(state.notifications) ? state.notifications : []).filter(isSentinelBotNotification);
+    var kvList = (st && Array.isArray(st.recentServerErrors)) ? st.recentServerErrors : [];
+    var seen = {};
+    var out = [];
+    d1List.concat(kvList).forEach(function (item) {
+      if (!item) return;
+      var idKey = item.id ? String(item.id) : '';
+      var sigKey = String(item.sentinelKey || item.dedupeKey || '') + '|' + Math.floor(Number(item.dispatchedAt || item.at || 0) / 15000);
+      if ((idKey && seen['id:' + idKey]) || (item.sentinelKey && seen['sig:' + sigKey])) return;
+      if (idKey) seen['id:' + idKey] = true;
+      if (item.sentinelKey) seen['sig:' + sigKey] = true;
+      out.push(item);
+    });
+    out.sort(function (a, b) {
+      return Number(b.dispatchedAt || b.at || 0) - Number(a.dispatchedAt || a.at || 0);
+    });
+    return out;
+  }
+
+  function isHealthFailureAlert(n) {
+    var tLow = String((n && (n.sentinelType || n.type || n.title)) || '').toLowerCase();
+    return tLow.indexOf('fail') !== -1 ||
+      tLow.indexOf('drop') !== -1 ||
+      tLow.indexOf('error') !== -1 ||
+      tLow.indexOf('500') !== -1 ||
+      tLow.indexOf('killswitch') !== -1 ||
+      tLow.indexOf('auto_sign_out') !== -1 ||
+      tLow.indexOf('overbreak') !== -1 ||
+      tLow.indexOf('overlunch') !== -1 ||
+      tLow.indexOf('desync') !== -1 ||
+      tLow.indexOf('delayed_break') !== -1;
   }
 
   function esc(str) {
@@ -295,16 +338,19 @@
 
   function computeHealthSnapshot(state, st, sysError) {
     var nowMs = Date.now();
-    var allAlerts = (state.notifications || []).filter(isSentinelBotNotification);
+    var allAlerts = getMergedSentinelAlerts(state, st);
     var fail1h = allAlerts.filter(function (n) {
       var ts = Number(n.dispatchedAt || n.at || 0);
-      var tLow = String(n.sentinelType || n.type || n.title || '').toLowerCase();
-      return ts >= (nowMs - 3600000) && (tLow.indexOf('fail') !== -1 || tLow.indexOf('drop') !== -1 || tLow.indexOf('error') !== -1 || tLow.indexOf('auto_sign_out') !== -1 || tLow.indexOf('killswitch') !== -1);
+      return ts >= (nowMs - 3600000) && isHealthFailureAlert(n);
+    }).length;
+    var http500Count1h = allAlerts.filter(function (n) {
+      var ts = Number(n.dispatchedAt || n.at || 0);
+      var tLow = String((n && (n.sentinelType || n.type || n.title)) || '').toLowerCase();
+      return ts >= (nowMs - 3600000) && (tLow.indexOf('500') !== -1 || tLow.indexOf('server_error') !== -1);
     }).length;
     var fail24h = allAlerts.filter(function (n) {
       var ts = Number(n.dispatchedAt || n.at || 0);
-      var tLow = String(n.sentinelType || n.type || n.title || '').toLowerCase();
-      return ts >= (nowMs - 86400000) && (tLow.indexOf('fail') !== -1 || tLow.indexOf('drop') !== -1 || tLow.indexOf('error') !== -1 || tLow.indexOf('auto_sign_out') !== -1 || tLow.indexOf('killswitch') !== -1);
+      return ts >= (nowMs - 86400000) && isHealthFailureAlert(n);
     }).length;
 
     if (st && st.health && typeof st.health.score === 'number') {
@@ -312,8 +358,8 @@
         score: st.health.score,
         status: st.health.status || (st.health.score >= 90 ? 'healthy' : (st.health.score >= 60 ? 'degraded' : 'critical')),
         checks: st.health.checks || {},
-        fail1h: typeof st.health.recentFailureCount1h === 'number' ? st.health.recentFailureCount1h : fail1h,
-        fail24h: typeof st.health.recentFailureCount24h === 'number' ? st.health.recentFailureCount24h : fail24h
+        fail1h: Math.max(fail1h, typeof st.health.recentFailureCount1h === 'number' ? st.health.recentFailureCount1h : 0),
+        fail24h: Math.max(fail24h, typeof st.health.recentFailureCount24h === 'number' ? st.health.recentFailureCount24h : 0)
       };
     }
 
@@ -329,6 +375,7 @@
     if (chat && chat.ok === false) score -= 15;
     if (fail1h >= 3) score -= 15;
     else if (fail1h > 0) score -= 5;
+    if (http500Count1h > 0) score -= Math.min(35, http500Count1h * 15);
     score = Math.max(0, Math.min(100, score));
 
     var status = score >= 90 ? 'healthy' : (score >= 60 ? 'degraded' : 'critical');
@@ -358,8 +405,9 @@
 
     var c = h.checks || {};
     function subTile(title, obj, extra) {
-      var dotCls = obj && obj.ok === true ? 'is-up' : (obj && obj.ok === false ? 'is-down' : 'is-idle');
-      var statTxt = obj && obj.ok === true ? 'Online' : (obj && obj.ok === false ? 'Down / Drop' : 'Pending');
+      var has500Burst = Boolean(obj && Number(obj.recent500Count15m) > 0);
+      var dotCls = has500Burst ? 'is-down' : (obj && obj.ok === true ? 'is-up' : (obj && obj.ok === false ? 'is-down' : 'is-idle'));
+      var statTxt = has500Burst ? (obj.recent500Count15m + ' 5xx/15m') : (obj && obj.ok === true ? 'Online' : (obj && obj.ok === false ? 'Down / Drop' : 'Pending'));
       var latTxt = (obj && typeof obj.latencyMs === 'number') ? (obj.latencyMs + 'ms') : (extra || '');
       return '<div class="health-sub-tile">' +
         '<div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">' +
@@ -432,7 +480,7 @@
     var chatForwardingOn = Boolean(integ.rocketChat && integ.rocketChat.sentinelChatForwarding === true);
     var pausedIds = Array.isArray(st.pausedPeerIds) ? st.pausedPeerIds : (Array.isArray(integ.vpnKillswitchPausedIds) ? integ.vpnKillswitchPausedIds : []);
 
-    var sentinelAlertsAll = (state.notifications || []).filter(isSentinelBotNotification);
+    var sentinelAlertsAll = getMergedSentinelAlerts(state, st);
     var unreadSentinelCount = sentinelAlertsAll.filter(function (n) { return !n.read; }).length;
 
     var vpsOnline = Boolean(vps && vps.ok !== false && vps.mode);
@@ -596,11 +644,11 @@
       var msg = String(n.message || '').toLowerCase();
       var empNm = String(n.employeeName || '').toLowerCase();
       if (curAlertFilter === 'critical') {
-        if (tp.indexOf('fail') === -1 && tp.indexOf('killswitch') === -1 && tp.indexOf('auto_sign_out') === -1 && ttl.indexOf('fail') === -1 && ttl.indexOf('killswitch') === -1) return false;
+        if (!/(fail|drop|error|500|killswitch|auto_sign_out|desync)/.test(tp + ' ' + ttl)) return false;
       } else if (curAlertFilter === 'vpn') {
-        if (tp.indexOf('command_center') === -1 && tp.indexOf('vpn') === -1 && tp.indexOf('failover') === -1 && ttl.indexOf('vpn') === -1 && ttl.indexOf('killswitch') === -1) return false;
+        if (!/(command_center|vpn|failover|killswitch)/.test(tp + ' ' + ttl)) return false;
       } else if (curAlertFilter === 'timeclock') {
-        if (tp.indexOf('status') === -1 && tp.indexOf('clock') === -1 && tp.indexOf('sign_out') === -1 && ttl.indexOf('timeclock') === -1 && ttl.indexOf('status') === -1) return false;
+        if (!/(overbreak|overlunch|break|status|clock|sign_out|sync|desync)/.test(tp + ' ' + ttl)) return false;
       } else if (curAlertFilter === 'unread') {
         if (n.read) return false;
       }
@@ -616,9 +664,9 @@
       var ptStr = ts ? Solari.Time.formatTimeInZone(ts, 'America/Los_Angeles', true) : '—';
       var phtStr = ts ? Solari.Time.formatTimeInZone(ts, 'Asia/Manila', true) : '—';
       var tLow = String(n.sentinelType || n.type || n.title || '').toLowerCase();
-      var sevCls = (tLow.indexOf('fail') !== -1 || tLow.indexOf('killswitch') !== -1 || tLow.indexOf('auto_sign_out') !== -1 || tLow.indexOf('error') !== -1)
-        ? 'sev-critical'
-        : (tLow.indexOf('recover') !== -1 || tLow.indexOf('restore') !== -1 ? 'sev-ok' : 'sev-warn');
+      var isOkAlert = /(overbreak_resolved|status_sync_recovered|recover|restore)/.test(tLow);
+      var isCritAlert = !isOkAlert && /(overbreak_alert|overlunch_alert|api_http_500|server_500|client_runtime_error|state_sync_failed|status_sync_failed|delayed_break_sync|fail|killswitch|auto_sign_out|error|500|desync)/.test(tLow);
+      var sevCls = isCritAlert ? 'sev-critical' : (isOkAlert ? 'sev-ok' : 'sev-warn');
       return '<div class="bot-alert-item ' + sevCls + (n.read ? ' is-read' : ' is-unread') + '">' +
         '<div style="flex:1; min-width:0;">' +
           '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
@@ -664,7 +712,7 @@
             '<button type="button" class="am-tab' + (curAlertFilter === 'all' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="all">All (' + sentinelAlertsAll.length + ')</button>' +
             '<button type="button" class="am-tab' + (curAlertFilter === 'critical' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="critical">Critical / Drops</button>' +
             '<button type="button" class="am-tab' + (curAlertFilter === 'vpn' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="vpn">VPN &amp; Failover</button>' +
-            '<button type="button" class="am-tab' + (curAlertFilter === 'timeclock' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="timeclock">Timeclock &amp; Sync</button>' +
+            '<button type="button" class="am-tab' + (curAlertFilter === 'timeclock' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="timeclock">Overbreak &amp; Timeclock</button>' +
             '<button type="button" class="am-tab' + (curAlertFilter === 'unread' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="unread">Unread (' + unreadSentinelCount + ')</button>' +
           '</div>' +
           '<input type="search" id="sysctl-alert-search" class="input" style="width:230px; padding:6px 10px;" placeholder="Search bot alerts…" value="' + esc(sysCtlUi.alertSearch || '') + '" />' +

@@ -7336,6 +7336,55 @@
       }
     }, 3000);
 
+    // Automated Overbreak / Overlunch monitor (fires exact-once Sentinel alerts to Command Center)
+    setInterval(function () {
+      if (document.visibilityState === 'hidden' || global.SOLARI_QA_RUNNING) return;
+      if (Solari.Store && typeof Solari.Store.checkActiveOverbreaks === 'function') {
+        Solari.Store.checkActiveOverbreaks();
+      }
+    }, 15000);
+
+    // Throttled client-side runtime error capture to Command Center Bot Alerts
+    var clientRuntimeErrMap = {};
+    function reportClientRuntimeErr(label, detail) {
+      if (global.SOLARI_QA_RUNNING) return;
+      var msg = String(detail || label || 'Unknown runtime error').slice(0, 360);
+      var low = msg.toLowerCase();
+      if (
+        !msg ||
+        low.indexOf('resizeobserver') !== -1 ||
+        low.indexOf('chrome-extension://') !== -1 ||
+        low.indexOf('moz-extension://') !== -1 ||
+        low === 'script error.'
+      ) return;
+      var dKey = 'client_err:' + String(label || 'runtime').slice(0, 40) + ':' + msg.slice(0, 80);
+      var nowR = Date.now();
+      if (clientRuntimeErrMap[dKey] && (nowR - clientRuntimeErrMap[dKey]) < 60000) return;
+      clientRuntimeErrMap[dKey] = nowR;
+      if (Solari.Store && typeof Solari.Store.reportSentinelAlert === 'function') {
+        Solari.Store.reportSentinelAlert({
+          type: 'client_runtime_error',
+          sentinelKey: dKey,
+          dedupeWindowMs: 60000,
+          title: 'Client Runtime Error · ' + String(label || 'ERP'),
+          message: msg,
+          detail: msg
+        });
+      }
+    }
+    global.addEventListener('error', function (ev) {
+      if (!ev) return;
+      var src = ev.filename ? (' (' + ev.filename.split('/').pop() + ':' + (ev.lineno || 0) + ')') : '';
+      if (ev.filename && (ev.filename.indexOf('chrome-extension://') === 0 || ev.filename.indexOf('moz-extension://') === 0)) return;
+      reportClientRuntimeErr('JS Error', (ev.message || 'Uncaught error') + src);
+    });
+    global.addEventListener('unhandledrejection', function (ev) {
+      if (!ev) return;
+      var r = ev.reason;
+      var msg = r ? (r.message || String(r)) : 'Unhandled promise rejection';
+      reportClientRuntimeErr('Promise Rejection', msg);
+    });
+
     global.addEventListener('focus', function () {
       if (Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
         Solari.Store.fetchCloudState();

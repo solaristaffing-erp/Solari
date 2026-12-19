@@ -3543,6 +3543,89 @@
       check('Wave 40 QA (Release v31 Timecard Drilldown + Command Center Health Meter & Bot Alerts Tab) passes',
         Boolean(tcSummaryOk40 && tcModalOk40 && tcDetailsBackOk40 && ccHealthOk40 && ccBotTabOk40 && ccRbacOk40),
         'tcSum=' + tcSummaryOk40 + ',tcMod=' + tcModalOk40 + ',tcBack=' + tcDetailsBackOk40 + ',health=' + ccHealthOk40 + ',bot=' + ccBotTabOk40 + ',rbac=' + ccRbacOk40);
+
+      // Wave 41 (Command Center Error Capture, Monotonic Break Merge & Automated Overbreak Alerts)
+      var monoBrkOk = false;
+      var overbrkOnceOk = false;
+      var cc500Ok = false;
+      var ccKvMergeOk = false;
+      try {
+        var nowTest = Solari.Time.now();
+        var mergedBrks = Solari.Store.mergeBreaksMonotonic(
+          [{ id: 'brk-mono-1', name: 'Break (10m)', startMs: nowTest - 900000, endMs: nowTest - 10000 }],
+          [{ id: 'brk-mono-1', name: 'Break (10m)', startMs: nowTest - 900000, endMs: null }],
+          false
+        );
+        monoBrkOk = Boolean(mergedBrks.length === 1 && mergedBrks[0].endMs === (nowTest - 10000));
+
+        Solari.Store.setRolePreview('Admin');
+        var stOb = Solari.Store.getState();
+        var empOb = (stOb.employees || [])[0];
+        var obShift = {
+          id: 'sh-qa-overbrk-' + nowTest,
+          employeeId: empOb.id,
+          clockInMs: nowTest - 7200000,
+          clockOutMs: null,
+          loginStatus: 'Work',
+          breaks: [{ id: 'brk-qa-over-1', typeId: 'break-10', name: 'Break (10m)', paid: true, isCoaching: false, expectedMinutes: 10, startMs: nowTest - 960000, endMs: null }],
+          segments: [],
+          statusEvents: []
+        };
+        stOb.shifts.unshift(obShift);
+        var fired1 = Solari.Store.checkActiveOverbreaks({ nowMs: nowTest });
+        var fired2 = Solari.Store.checkActiveOverbreaks({ nowMs: nowTest });
+        var obNotifCount = (Solari.Store.getState().notifications || []).filter(function (n) {
+          return n && n.sentinelKey === ('overbreak:' + obShift.id + ':brk-qa-over-1');
+        }).length;
+        overbrkOnceOk = Boolean(fired1.length === 1 && fired2.length === 0 && obNotifCount === 1);
+
+        Solari.Views.Admin.setSystemControlState({ tab: 'bot-alerts', alertFilter: 'critical', alertSearch: '', status: null, error: '' });
+        var baseHtmlScore = Solari.Views.Admin.renderSystemControlBox(Solari.Store.getState());
+        var scoreMatchBase = baseHtmlScore.match(/health-score-badge[^>]*>(\d+)%/);
+        var baseScore = scoreMatchBase ? Number(scoreMatchBase[1]) : 100;
+
+        Solari.Store.reportSentinelAlert({
+          type: 'api_http_500',
+          sentinelKey: 'api_err:PUT:/api/state:500',
+          dedupeWindowMs: 30000,
+          employeeName: empOb.name,
+          title: 'API HTTP 500 · PUT /api/state',
+          message: 'PUT /api/state failed (HTTP 500): QA simulated error',
+          detail: 'QA simulated 500'
+        });
+        Solari.Views.Admin.setSystemControlState({
+          tab: 'bot-alerts',
+          alertFilter: 'critical',
+          alertSearch: '',
+          status: {
+            recentServerErrors: [{
+              id: 'kv-err-qa-1',
+              type: 'server_500',
+              sentinelType: 'server_500',
+              sentinelKey: 'server_500:PUT:/api/state:qa',
+              title: 'KV Worker 500 Probe',
+              message: 'KV error ring buffer merge test',
+              channel: 'Sentinel Bot Alert',
+              dispatchedAt: nowTest,
+              read: false,
+              source: 'kv-error-ring'
+            }]
+          }
+        });
+        Solari.UI.setView('system-control');
+        var ccErrHtml = document.getElementById('main-content').innerHTML;
+        var scoreMatchAfter = ccErrHtml.match(/health-score-badge[^>]*>(\d+)%/);
+        var afterScore = scoreMatchAfter ? Number(scoreMatchAfter[1]) : 100;
+        cc500Ok = Boolean(ccErrHtml.indexOf('API HTTP 500 · PUT /api/state') !== -1 && afterScore < baseScore);
+        ccKvMergeOk = Boolean(ccErrHtml.indexOf('KV Worker 500 Probe') !== -1);
+      } finally {
+        Solari.Views.Admin.setSystemControlState({ tab: 'systems', alertFilter: 'all', alertSearch: '', status: null, error: '' });
+        Solari.Store.setRolePreview(null);
+        Solari.UI.setView('home');
+      }
+      check('Wave 41 QA (Command Center 500/KV Capture, Monotonic Break Merge & Exact-Once Overbreak Alert) passes',
+        Boolean(monoBrkOk && overbrkOnceOk && cc500Ok && ccKvMergeOk),
+        'mono=' + monoBrkOk + ',overbrk=' + overbrkOnceOk + ',cc500=' + cc500Ok + ',kv=' + ccKvMergeOk);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
