@@ -945,19 +945,24 @@
     var emailVal = String(v.email || '').trim() || '[EMAIL ADDRESS]';
     var inspTypeUpper = String(v.inspectionType || 'Final').trim().toUpperCase();
     var schedDate = String(v.preferredDate || '').trim() || '[INSPECTION DATE SCHEDULED]';
-    var futureDate = String(v.backupDate || v.preferredDate || '').trim() || '[FUTURE SCHEDULED DATE]';
+    // Future date reminder comes from Follow-Up Due Date (never Backup Date, which is H/O 2nd availability)
+    var futureDate = String(v.followUpDueDate || v.preferredDate || '').trim() || '[FOLLOW-UP DUE DATE]';
     var schedSite = (matchedCity && matchedCity.city)
       ? String(matchedCity.city).toUpperCase()
       : (String(v.schedulingChannel || 'Portal Scheduling').trim().toUpperCase() || '[SCHEDULING SITE]');
     var ladderRaw = String(v.ladder || 'No Ladder Needed').trim();
     var ladderStatus = /no ladder/i.test(ladderRaw) ? 'NO LADDER NEEDED' : 'LADDER IS NEEDED';
     var gateRaw = String(v.gateCode || '').trim();
+    var confChoice = String(v.confirmationMethod || 'TEXT CONF - PHONE NUMBER').trim();
+    var confText = confChoice === 'EMAIL CONF - EMAIL ADDRESS'
+      ? ('EMAIL CONF - ' + emailVal)
+      : ('TEXT CONF - ' + phoneVal);
     if (tpl === 'future-date') {
       var gateStatusFuture = gateRaw ? ('GATE CODE ' + gateRaw.toUpperCase()) : 'NO GATE CODE';
-      return 'PER JOTFORM, HOMEOWNER (' + nameVal + ', ' + addrVal + ', ' + emailVal + ') WILL SCHEDULE THE INSPECTION FOR ' + (String(v.preferredDate || '').trim() || '[INSPECTION SCHEDULED DATE]') + ' WHEN DATE IS AVAILABLE. SET FUTURE DATE ' + futureDate + ', WILL SEND THE PERMIT VIA EMAIL (' + emailVal + '), ' + ladderStatus + ', ' + gateStatusFuture + ', TEXT CONF - ' + phoneVal + '.';
+      return 'PER JOTFORM, HOMEOWNER (' + nameVal + ', ' + addrVal + ', ' + emailVal + ') WILL SCHEDULE THE INSPECTION FOR ' + (String(v.preferredDate || '').trim() || '[INSPECTION SCHEDULED DATE]') + ' WHEN DATE IS AVAILABLE. SET FUTURE DATE ' + futureDate + ', WILL SEND THE PERMIT VIA EMAIL (' + emailVal + '), ' + ladderStatus + ', ' + gateStatusFuture + ', ' + confText + '.';
     }
     var gateValPhone = gateRaw ? gateRaw.toUpperCase() : 'NONE';
-    return 'PER PHONE CALL, (' + nameVal + ', ' + addrVal + ', ' + phoneVal + '), SCHED ' + inspTypeUpper + ' INSPECTION ' + schedDate + ' (' + schedSite + '), ' + ladderStatus + ', GATE CODE ' + gateValPhone + ', WILL SEND CONF: TEXT CONF TO ' + phoneVal + ', EMAIL CONF TO ' + emailVal + '.';
+    return 'PER PHONE CALL, (' + nameVal + ', ' + addrVal + ', ' + phoneVal + '), SCHED ' + inspTypeUpper + ' INSPECTION ' + schedDate + ' (' + schedSite + '), ' + ladderStatus + ', GATE CODE ' + gateValPhone + ', WILL SEND CONF: ' + confText + '.';
   }
 
   function buildFiInspectionSummaryText(vals) {
@@ -973,9 +978,12 @@
     var ladderLabel = (/no ladder/i.test(ladderRaw) ? 'No ladder needed'
       : (/homeowner/i.test(ladderRaw) ? 'H/O will provide'
       : (/contractor|ipermit/i.test(ladderRaw) ? 'Contractor will provide' : ladderRaw)));
-    var hasPhone = Boolean(String(v.phoneNumber || '').trim());
-    var hasEmail = Boolean(String(v.email || '').trim());
-    var confLabel = (hasPhone && hasEmail) ? 'Via Text / Via Email' : (hasEmail ? 'Via Email' : 'Via Text');
+    var confChoice = String(v.confirmationMethod || '').trim();
+    var confLabel = confChoice === 'EMAIL CONF - EMAIL ADDRESS'
+      ? ('EMAIL CONF - ' + (String(v.email || '').trim() || 'Via Email'))
+      : (confChoice === 'TEXT CONF - PHONE NUMBER'
+          ? ('TEXT CONF - ' + (String(v.phoneNumber || '').trim() || 'Via Text'))
+          : 'TEXT CONF - PHONE NUMBER');
     return [
       '1. Job Number: ' + (String(v.jobNumber || '').trim() || '—'),
       '2. Job Source: ' + srcFormatted,
@@ -992,12 +1000,15 @@
   function resetFiDrafts() {
     wsUi.fiEditingLogId = '';
     wsUi.fiSelectedTags = [];
+    wsUi.fiTagSearch = '';
     wsUi.fiDraftAddress = '';
     wsUi.fiDraftContractorCode = '';
     wsUi.fiContractorMatches = [];
     wsUi.fiContractorSearchError = '';
     wsUi.fiDraftPrefDate = '';
     wsUi.fiDraftBackupDate = '';
+    wsUi.fiDraftFollowUpDate = '';
+    wsUi.fiDraftConfirmation = 'TEXT CONF - PHONE NUMBER';
     wsUi.fiDraftLadder = 'No Ladder Needed';
     wsUi.fiDraftPermitStatus = 'On Hand (Ready)';
     wsUi.fiDraftDisposition = 'Final Scheduled';
@@ -1067,10 +1078,14 @@
       ? Solari.Fi02Data.FI_DISPOSITIONS.find(function (d) { return d && d.value === disp; })
       : null;
     var fuTags = (wsUi.fiSelectedTags || []).filter(function (t) {
-      return /follow|callback|hers|ladder|og|pending|priority/i.test(String(t));
+      return /f\/u|follow|future date|callback|hers|ladder|og|pending|hold|priority|waiting|unresponsive|check|need/i.test(String(t));
     });
     if ((dispObj && dispObj.triggersFollowUp) || fuTags.length > 0) {
-      msgs.push({ level: 'alert', text: '🔔 Follow-Up Alert WILL trigger for this job (' + [dispObj && dispObj.triggersFollowUp ? disp : ''].concat(fuTags).filter(Boolean).join(' · ') + ').' });
+      var isFuture = disp === 'Future Date' || fuTags.some(function (t) { return /future date/i.test(String(t)); });
+      var fuHint = isFuture
+        ? ('Future Date Reminder will fire from Follow-Up Due Date' + (wsUi.fiDraftFollowUpDate ? (' (' + wsUi.fiDraftFollowUpDate + ')') : ' — set Follow-Up Due Date'))
+        : ('Follow-Up Alert WILL trigger for this job (' + [dispObj && dispObj.triggersFollowUp ? disp : ''].concat(fuTags).filter(Boolean).join(' · ') + ').');
+      msgs.push({ level: 'alert', text: '🔔 ' + fuHint });
     }
     return { matchedCity: matchedCity, items: msgs };
   }
@@ -1967,6 +1982,8 @@
     var fiFormHtml = '';
     if (isFinalInsp && !isFiOutbound) {
       var curDispVal = fiEditingLog ? (fiEditingLog.disposition || fiEditingLog.status || 'Final Scheduled') : (wsUi.fiDraftDisposition || 'Final Scheduled');
+      var curConfVal = fiEditingLog ? (fiEditingLog.confirmationMethod || 'TEXT CONF - PHONE NUMBER') : (wsUi.fiDraftConfirmation || 'TEXT CONF - PHONE NUMBER');
+      var curFuDateVal = fiEditingLog ? (fiEditingLog.followUpDueDate || '') : (wsUi.fiDraftFollowUpDate || '');
       var curLadderVal = fiEditingLog ? (fiEditingLog.ladder || 'No Ladder Needed') : (wsUi.fiDraftLadder || 'No Ladder Needed');
       var curInspReqVal = fiEditingLog ? (fiEditingLog.inspectorRequired || 'Standard (No Tech)') : 'Standard (No Tech)';
       var curPermStVal = fiEditingLog ? (fiEditingLog.permitStatus || 'On Hand (Ready)') : (wsUi.fiDraftPermitStatus || 'On Hand (Ready)');
@@ -1974,6 +1991,12 @@
       var curInspTypeVal = fiEditingLog ? (fiEditingLog.inspectionType || 'Final') : (wsUi.fiDraftInspectionType || 'Final');
       var curSchedChanVal = fiEditingLog ? (fiEditingLog.schedulingChannel || 'Portal Scheduling') : (wsUi.fiDraftSchedulingChannel || 'Portal Scheduling');
       var curTplKey = fiEditingLog ? (fiEditingLog.summaryTemplate || wsUi.fiDraftTemplateKey || 'phone-call') : (wsUi.fiDraftTemplateKey || 'phone-call');
+      var fiConfirmationsCatalog = (Solari.Fi02Data && Array.isArray(Solari.Fi02Data.FI_CONFIRMATIONS))
+        ? Solari.Fi02Data.FI_CONFIRMATIONS
+        : [
+            { value: 'TEXT CONF - PHONE NUMBER', label: 'TEXT CONF - PHONE NUMBER' },
+            { value: 'EMAIL CONF - EMAIL ADDRESS', label: 'EMAIL CONF - EMAIL ADDRESS' }
+          ];
       var autoSummaryDefault = buildFiTemplateNotes(curTplKey, {
         homeownerName: fiEditingLog ? (fiEditingLog.homeownerName || '') : '',
         address: fiEditingLog ? (fiEditingLog.address || '') : (wsUi.fiDraftAddress || ''),
@@ -1982,6 +2005,8 @@
         inspectionType: curInspTypeVal,
         preferredDate: fiEditingLog ? (fiEditingLog.preferredDate || '') : (wsUi.fiDraftPrefDate || ''),
         backupDate: fiEditingLog ? (fiEditingLog.backupDate || '') : (wsUi.fiDraftBackupDate || ''),
+        followUpDueDate: curFuDateVal,
+        confirmationMethod: curConfVal,
         schedulingChannel: curSchedChanVal,
         ladder: curLadderVal,
         gateCode: fiEditingLog ? (fiEditingLog.gateCode || '') : ''
@@ -1989,8 +2014,18 @@
       var curSummaryNotesVal = wsUi.fiSummaryNotesEdited
         ? (wsUi.fiDraftSummaryNotes || '')
         : (fiEditingLog && fiEditingLog.summaryNotes ? fiEditingLog.summaryNotes : (wsUi.fiDraftSummaryNotes || autoSummaryDefault));
-      var tagPillsHtml = fiTagsCatalog.map(function (tg) {
-        var activeTag = (wsUi.fiSelectedTags || []).indexOf(tg.id) !== -1;
+      var selectedTagArr = wsUi.fiSelectedTags || [];
+      var tagQuery = String(wsUi.fiTagSearch || '').trim().toLowerCase();
+      var selectedTagsChipsHtml = selectedTagArr.length
+        ? ('<div style="display:flex; flex-wrap:wrap; gap:4px; margin-bottom:6px;">' + selectedTagArr.map(function (tid) {
+            return '<button type="button" class="fi-tag-pill active" data-action="ws-fi-toggle-tag" data-tag="' + esc(tid) + '" title="Remove tag">✓ ' + esc(tid) + ' ×</button>';
+          }).join('') + '</div>')
+        : '';
+      var tagPillsHtml = fiTagsCatalog.filter(function (tg) {
+        if (!tagQuery) return true;
+        return String(tg.label || tg.id || '').toLowerCase().indexOf(tagQuery) !== -1;
+      }).map(function (tg) {
+        var activeTag = selectedTagArr.indexOf(tg.id) !== -1;
         return '<button type="button" class="fi-tag-pill' + (activeTag ? ' active' : '') + '" data-action="ws-fi-toggle-tag" data-tag="' + esc(tg.id) + '">' +
           (activeTag ? '✓ ' : '+ ') + esc(tg.label) +
         '</button>';
@@ -2057,8 +2092,8 @@
               '</div>' +
             '</div>' +
             '<div class="grid-2" style="gap:8px;">' +
-              '<div class="form-group" style="margin:0;"><div style="display:flex; justify-content:space-between; align-items:center;"><label class="form-label" for="ws-fi-pref-date">Preferred date</label><span style="font-size:10px; color:var(--text-muted);">+7d min: ' + esc(fiMin7Date) + '</span></div><input id="ws-fi-pref-date" class="input tabular" type="date" value="' + esc(fiEditingLog ? (fiEditingLog.preferredDate || '') : (wsUi.fiDraftPrefDate || '')) + '" /></div>' +
-              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-backup-date">Backup date (SOP Sec 4)</label><input id="ws-fi-backup-date" class="input tabular" type="date" value="' + esc(fiEditingLog ? (fiEditingLog.backupDate || '') : (wsUi.fiDraftBackupDate || '')) + '" /></div>' +
+              '<div class="form-group" style="margin:0;"><div style="display:flex; justify-content:space-between; align-items:center;"><label class="form-label" for="ws-fi-pref-date">Preferred Date (1st H/O Availability)</label><span style="font-size:10px; color:var(--text-muted);">+7d min: ' + esc(fiMin7Date) + '</span></div><input id="ws-fi-pref-date" class="input tabular" type="date" value="' + esc(fiEditingLog ? (fiEditingLog.preferredDate || '') : (wsUi.fiDraftPrefDate || '')) + '" /></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-backup-date">Backup Date (2nd H/O Availability)</label><input id="ws-fi-backup-date" class="input tabular" type="date" value="' + esc(fiEditingLog ? (fiEditingLog.backupDate || '') : (wsUi.fiDraftBackupDate || '')) + '" title="Second availability date of the Homeowner for inspection (not a reminder date)" /></div>' +
             '</div>' +
             '<div class="grid-2" style="gap:8px;">' +
               '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-ladder">Ladder</label>' +
@@ -2093,7 +2128,7 @@
                 '</select>' +
               '</div>' +
             '</div>' +
-            '<div class="grid-2" style="gap:8px;">' +
+            '<div class="grid-3" style="gap:8px;">' +
               '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-disposition">Disposition *</label>' +
                 '<select id="ws-fi-disposition" class="select">' +
                   fiDispositionsCatalog.map(function (d) {
@@ -2101,11 +2136,24 @@
                   }).join('') +
                 '</select>' +
               '</div>' +
-              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-followup-date">Follow-Up Due Date (Auto / Optional)</label><input id="ws-fi-followup-date" class="input tabular" type="date" value="' + esc(fiEditingLog ? (fiEditingLog.followUpDueDate || '') : '') + '" /></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-confirmation">Confirmation *</label>' +
+                '<select id="ws-fi-confirmation" class="select">' +
+                  fiConfirmationsCatalog.map(function (c) {
+                    return '<option value="' + esc(c.value) + '"' + (curConfVal === c.value ? ' selected' : '') + '>' + esc(c.label) + '</option>';
+                  }).join('') +
+                '</select>' +
+              '</div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-followup-date">Follow-Up Due Date' + (curDispVal === 'Future Date' ? ' (Future Date Reminder *)' : ' (Reminder)') + '</label><input id="ws-fi-followup-date" class="input tabular" type="date" value="' + esc(curFuDateVal) + '" title="Reminder date for follow-up alerts and Future Date jobs" /></div>' +
             '</div>' +
             '<div>' +
-              '<div class="form-label" style="margin-bottom:4px;">Call Tags &amp; Follow-Up Triggers</div>' +
-              '<div style="display:flex; flex-wrap:wrap; gap:5px;">' + tagPillsHtml + '</div>' +
+              '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:5px; flex-wrap:wrap;">' +
+                '<label class="form-label" for="ws-fi-tag-search" style="margin:0;">Job Tagging (' + selectedTagArr.length + ' selected · ' + fiTagsCatalog.length + ' available)</label>' +
+                '<input id="ws-fi-tag-search" class="input" type="search" value="' + esc(wsUi.fiTagSearch || '') + '" placeholder="Filter job tags (e.g., F/U, FUTURE DATE, HERS, SCN)..." style="max-width:280px; padding:4px 8px; font-size:11.5px;" />' +
+              '</div>' +
+              selectedTagsChipsHtml +
+              '<div id="ws-fi-tag-tray" style="display:flex; flex-wrap:wrap; gap:5px; max-height:142px; overflow-y:auto; padding:6px; border:1px solid var(--border); border-radius:8px; background:var(--surface-subtle);">' +
+                (tagPillsHtml || '<span class="muted" style="font-size:11.5px;">No matching job tags.</span>') +
+              '</div>' +
             '</div>' +
             complianceBoxHtml +
             '<div style="display:flex; flex-wrap:wrap; gap:6px; padding:7px 9px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:11px;">' +
@@ -2715,6 +2763,9 @@
       if (patch.contractorCode !== undefined) wsUi.fiDraftContractorCode = String(patch.contractorCode || '');
       if (patch.prefDate !== undefined) wsUi.fiDraftPrefDate = String(patch.prefDate || '');
       if (patch.backupDate !== undefined) wsUi.fiDraftBackupDate = String(patch.backupDate || '');
+      if (patch.followUpDueDate !== undefined) wsUi.fiDraftFollowUpDate = String(patch.followUpDueDate || '');
+      if (patch.confirmationMethod !== undefined) wsUi.fiDraftConfirmation = String(patch.confirmationMethod || 'TEXT CONF - PHONE NUMBER');
+      if (patch.tagSearch !== undefined) wsUi.fiTagSearch = String(patch.tagSearch || '');
       if (patch.ladder !== undefined) wsUi.fiDraftLadder = String(patch.ladder || 'No Ladder Needed');
       if (patch.permitStatus !== undefined) wsUi.fiDraftPermitStatus = String(patch.permitStatus || 'On Hand (Ready)');
       if (patch.disposition !== undefined) wsUi.fiDraftDisposition = String(patch.disposition || 'Final Scheduled');

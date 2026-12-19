@@ -3910,7 +3910,9 @@
           inspectionType: 'Final',
           schedulingChannel: 'Portal Scheduling',
           preferredDate: '2026-12-22',
-          backupDate: '2026-12-29',
+          backupDate: '2026-12-24',
+          followUpDueDate: '2026-12-29',
+          confirmationMethod: 'TEXT CONF - PHONE NUMBER',
           permitStatus: 'On Hand (Ready)',
           ladder: 'Contractor Ladder',
           gateCode: '78221'
@@ -3929,7 +3931,7 @@
           tplSel45.dispatchEvent(new Event('change', { bubbles: true }));
         }
         templatesOk45 = Boolean(
-          tpl1Text45.indexOf('PER PHONE CALL, (Jane Doe, 34250 East St, Beverly Hills, CA, (310) 555-0199), SCHED FINAL INSPECTION 2026-12-22 (BEVERLY HILLS, CA), LADDER IS NEEDED, GATE CODE 78221, WILL SEND CONF: TEXT CONF TO (310) 555-0199, EMAIL CONF TO jane@example.com.') !== -1 &&
+          tpl1Text45.indexOf('PER PHONE CALL, (Jane Doe, 34250 East St, Beverly Hills, CA, (310) 555-0199), SCHED FINAL INSPECTION 2026-12-22 (BEVERLY HILLS, CA), LADDER IS NEEDED, GATE CODE 78221, WILL SEND CONF: TEXT CONF - (310) 555-0199.') !== -1 &&
           tpl2Text45.indexOf('PER JOTFORM, HOMEOWNER (Jane Doe, 34250 East St, Beverly Hills, CA, jane@example.com) WILL SCHEDULE THE INSPECTION FOR 2026-12-22 WHEN DATE IS AVAILABLE. SET FUTURE DATE 2026-12-29, WILL SEND THE PERMIT VIA EMAIL (jane@example.com), NO LADDER NEEDED, NO GATE CODE, TEXT CONF - (310) 555-0199.') !== -1 &&
           editedPersisted45 &&
           document.getElementById('ws-fi-summary-notes') &&
@@ -3946,7 +3948,7 @@
           copy9Text45.indexOf('6. Permit Status: H/O has permit') !== -1 &&
           copy9Text45.indexOf('7. Ladder Status: Contractor will provide') !== -1 &&
           copy9Text45.indexOf('8. Gate Code / Access Instructions: 78221') !== -1 &&
-          copy9Text45.indexOf('9. Homeowner Confirmation: Via Text / Via Email') !== -1
+          copy9Text45.indexOf('9. Homeowner Confirmation: TEXT CONF - (310) 555-0199') !== -1
         );
 
         var jobEl45 = document.getElementById('ws-fi-job');
@@ -4534,6 +4536,71 @@
       check('Wave 51 QA (Timecards Revamp, Workflow-User Sync, Drill-Down Shift Details, HR Payroll Run & Paystub Generator) passes',
         Boolean(tcRevampOk51 && wfUserSyncOk51 && drillShiftDetailsOk51 && payrollRunOk51 && paystubOk51),
         'tc=' + tcRevampOk51 + ',wfSync=' + wfUserSyncOk51 + ',ddShift=' + drillShiftDetailsOk51 + ',prRun=' + payrollRunOk51 + ',paystub=' + paystubOk51);
+
+      // Wave 52 QA: Final Inspection Operations Hub — Backup Date (2nd H/O Availability), Future Date Reminder from Follow-Up Due Date, Confirmation Dropdown, 18 Dispositions & 84 Job Tags
+      var fiDispOk52 = false;
+      var fiTagsOk52 = false;
+      var fiConfOk52 = false;
+      var fiFutureRemOk52 = false;
+      var fiBackupLabelOk52 = false;
+      try {
+        Solari.Views.Workspace.selectWorkflow('ipermit-final-inspection');
+        Solari.UI.setView('agent-workspace');
+        var dispSel52 = document.getElementById('ws-fi-disposition');
+        var dispVals52 = dispSel52 ? Array.prototype.map.call(dispSel52.options, function (o) { return o.value; }) : [];
+        fiDispOk52 = Boolean(
+          dispVals52.length === 18 &&
+          dispVals52.indexOf('New') !== -1 &&
+          dispVals52.indexOf('Final Scheduled') !== -1 &&
+          dispVals52.indexOf('Future Date') !== -1 &&
+          dispVals52.indexOf('Mail Certified Letter 3') !== -1 &&
+          dispVals52.indexOf('Customer Declined') !== -1
+        );
+        var tagsCat52 = (Solari.Fi02Data && Array.isArray(Solari.Fi02Data.FI_TAGS)) ? Solari.Fi02Data.FI_TAGS : [];
+        var tagIds52 = tagsCat52.map(function (t) { return t.id; });
+        fiTagsOk52 = Boolean(
+          tagsCat52.length === 84 &&
+          tagIds52.indexOf('HIGH PRIORITY') !== -1 &&
+          tagIds52.indexOf('F/U SMOKE') !== -1 &&
+          tagIds52.indexOf('F/U WAITING TO BE FINALIZED') !== -1 &&
+          tagIds52.indexOf('NOTIFY CONTRACTOR-TECH ON SITE') !== -1 &&
+          tagIds52.indexOf('ORANGE') !== -1 &&
+          tagIds52.indexOf('TAKEN CARE OF') !== -1 &&
+          tagIds52.indexOf('TENTATIVE') !== -1 &&
+          tagIds52.indexOf('WATER HEATER') !== -1 &&
+          Boolean(document.getElementById('ws-fi-tag-search'))
+        );
+        var confSel52 = document.getElementById('ws-fi-confirmation');
+        var confVals52 = confSel52 ? Array.prototype.map.call(confSel52.options, function (o) { return o.value; }) : [];
+        fiConfOk52 = Boolean(
+          confVals52.length === 2 &&
+          confVals52[0] === 'TEXT CONF - PHONE NUMBER' &&
+          confVals52[1] === 'EMAIL CONF - EMAIL ADDRESS'
+        );
+        var fiHtml52 = document.getElementById('main-content').innerHTML;
+        fiBackupLabelOk52 = fiHtml52.indexOf('Backup Date (2nd H/O Availability)') !== -1;
+        var futTpl52 = Solari.Views.Workspace.buildFiTemplateNotes('future-date', {
+          homeownerName: 'Jane Doe',
+          address: '123 Oak St',
+          phoneNumber: '555-0100',
+          email: 'jane@example.com',
+          preferredDate: '2026-12-28',
+          backupDate: '2026-12-30',
+          followUpDueDate: '2027-01-05',
+          confirmationMethod: 'EMAIL CONF - EMAIL ADDRESS'
+        }, null);
+        fiFutureRemOk52 = Boolean(
+          futTpl52.indexOf('SET FUTURE DATE 2027-01-05') !== -1 &&
+          futTpl52.indexOf('2026-12-30') === -1 &&
+          futTpl52.indexOf('EMAIL CONF - jane@example.com') !== -1
+        );
+      } finally {
+        Solari.Views.Workspace.exitMission();
+        Solari.UI.setView('home');
+      }
+      check('Wave 52 QA (FI Operations Hub: Backup 2nd Availability, Future Date Follow-Up Reminder, Confirmation Dropdown, 18 Dispositions & 84 Job Tags) passes',
+        Boolean(fiDispOk52 && fiTagsOk52 && fiConfOk52 && fiFutureRemOk52 && fiBackupLabelOk52),
+        'disp=' + fiDispOk52 + ',tags=' + fiTagsOk52 + ',conf=' + fiConfOk52 + ',futRem=' + fiFutureRemOk52 + ',backupLbl=' + fiBackupLabelOk52);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

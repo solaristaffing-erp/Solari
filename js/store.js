@@ -5041,9 +5041,9 @@
         reasons.push(found.label || tg);
         var fd = Number(found.defaultFollowUpDays || 2);
         if (fd > maxDays) maxDays = fd;
-      } else if (/follow|callback|hers|ladder|og|pending/i.test(String(tg))) {
+      } else if (/f\/u|follow|future date|callback|hers|ladder|og|pending|hold|waiting|unresponsive|high priority/i.test(String(tg))) {
         reasons.push(String(tg));
-        if (!maxDays) maxDays = 2;
+        if (!maxDays) maxDays = /future date/i.test(String(tg)) ? 7 : 2;
       }
     });
     var manualDue = String(explicitDueDate || '').trim();
@@ -5108,6 +5108,7 @@
       jobSource: String(p.jobSource || '').trim(),
       inspectionType: String(p.inspectionType || '').trim(),
       schedulingChannel: String(p.schedulingChannel || '').trim(),
+      confirmationMethod: String(p.confirmationMethod || 'TEXT CONF - PHONE NUMBER').trim(),
       summaryTemplate: String(p.summaryTemplate || '').trim(),
       summaryNotes: String(p.summaryNotes || '').trim(),
       municipality: String(p.municipality || '').trim(),
@@ -5175,7 +5176,7 @@
     var p = patch || {};
     var origLockedDate = item.lockedDate || Solari.Time.getDateKeyInZone(item.createdAt || nowMs(), 'America/Los_Angeles');
     var origEmployeeId = item.employeeId;
-    var fields = ['address', 'phoneNumber', 'contractorCode', 'email', 'preferredDate', 'backupDate', 'homeownerName', 'ladder', 'systemLocation', 'gateCode', 'inspectorRequired', 'permitNumber', 'permitStatus', 'scopeOfWork', 'jobSource', 'inspectionType', 'schedulingChannel', 'summaryTemplate', 'summaryNotes', 'municipality', 'notes'];
+    var fields = ['address', 'phoneNumber', 'contractorCode', 'email', 'preferredDate', 'backupDate', 'homeownerName', 'ladder', 'systemLocation', 'gateCode', 'inspectorRequired', 'permitNumber', 'permitStatus', 'scopeOfWork', 'jobSource', 'inspectionType', 'schedulingChannel', 'confirmationMethod', 'summaryTemplate', 'summaryNotes', 'municipality', 'notes'];
     fields.forEach(function (k) {
       if (p[k] !== undefined) item[k] = String(p[k] || '').trim();
     });
@@ -5208,7 +5209,7 @@
       item.followUpReason = fu.followUpReason || item.followUpReason || '';
       if (p.followUpResolved !== undefined) {
         item.followUpResolved = Boolean(p.followUpResolved);
-      } else if (item.disposition === 'Final Scheduled' || item.disposition === 'Cancelled / Exception') {
+      } else if (['Final Scheduled', 'Rough Scheduled', 'Re Scheduled', 'Completed', 'Cancelled', 'Customer Declined', 'Cancelled / Exception'].indexOf(item.disposition) !== -1 && !item.needsFollowUp) {
         item.followUpResolved = true;
       } else if (item.needsFollowUp) {
         item.followUpResolved = false;

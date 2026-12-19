@@ -7352,7 +7352,7 @@
           Solari.Views.Workspace.setFiDraftState({ summaryTemplate: t.value, summaryNotesEdited: false });
         }
         refreshFiSummaryTemplate(true);
-      } else if (t.id === 'ws-fi-job-source' || t.id === 'ws-fi-insp-type' || t.id === 'ws-fi-sched-channel' || t.id === 'ws-fi-backup-date' || t.id === 'ws-fi-pref-date' || t.id === 'ws-fi-ladder' || t.id === 'ws-fi-permit-status' || t.id === 'ws-fi-disposition' || t.id === 'ws-fi-inspector-req') {
+      } else if (t.id === 'ws-fi-job-source' || t.id === 'ws-fi-insp-type' || t.id === 'ws-fi-sched-channel' || t.id === 'ws-fi-confirmation' || t.id === 'ws-fi-followup-date' || t.id === 'ws-fi-backup-date' || t.id === 'ws-fi-pref-date' || t.id === 'ws-fi-ladder' || t.id === 'ws-fi-permit-status' || t.id === 'ws-fi-disposition' || t.id === 'ws-fi-inspector-req') {
         syncFiDraftStateFromDom();
         if (t.id !== 'ws-fi-disposition' && t.id !== 'ws-fi-inspector-req') {
           refreshFiSummaryTemplate(false);
@@ -7381,6 +7381,17 @@
           if (pickedD && pickedD.triggersFollowUp && fuDateEl && !fuDateEl.value && Solari.Time && Solari.Time.shiftDateKey) {
             var basePt = Solari.Time.getDateKeyInZone(Solari.Time.now(), 'America/Los_Angeles');
             fuDateEl.value = Solari.Time.shiftDateKey(basePt, Number(pickedD.defaultFollowUpDays) || 2);
+            syncFiDraftStateFromDom();
+          }
+          if (t.value === 'Future Date') {
+            var tplSel = document.getElementById('ws-fi-tpl-select');
+            if (tplSel && tplSel.value !== 'future-date') {
+              tplSel.value = 'future-date';
+              if (Solari.Views.Workspace && Solari.Views.Workspace.setFiDraftState) {
+                Solari.Views.Workspace.setFiDraftState({ summaryTemplate: 'future-date' });
+              }
+            }
+            refreshFiSummaryTemplate(false);
           }
         }
       } else if (t.id === 'rep-date' && Solari.Views.Reporting) {
@@ -7699,6 +7710,22 @@
     var fiContractorDebounceTimer = null;
     document.addEventListener('input', function (e) {
       var t = e.target;
+      if (t.id === 'ws-fi-tag-search' && Solari.Views.Workspace && Solari.Views.Workspace.setFiDraftState) {
+        Solari.Views.Workspace.setFiDraftState({ tagSearch: t.value });
+        var tray = document.getElementById('ws-fi-tag-tray');
+        if (tray && Solari.Fi02Data && Array.isArray(Solari.Fi02Data.FI_TAGS)) {
+          var tq = String(t.value || '').trim().toLowerCase();
+          var selT = Solari.Views.Workspace.getFiSelectedTags ? Solari.Views.Workspace.getFiSelectedTags() : [];
+          var escT = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+          var htmlT = Solari.Fi02Data.FI_TAGS.filter(function (tg) {
+            return !tq || String(tg.label || tg.id || '').toLowerCase().indexOf(tq) !== -1;
+          }).map(function (tg) {
+            var act = selT.indexOf(tg.id) !== -1;
+            return '<button type="button" class="fi-tag-pill' + (act ? ' active' : '') + '" data-action="ws-fi-toggle-tag" data-tag="' + escT(tg.id) + '">' + (act ? '✓ ' : '+ ') + escT(tg.label) + '</button>';
+          }).join('');
+          tray.innerHTML = htmlT || '<span class="muted" style="font-size:11.5px;">No matching job tags.</span>';
+        }
+      }
       if (t.dataset && t.dataset.obField) {
         Solari.Views.Employees.updateOnboardDraft(t.dataset.obField, t.value);
       }
@@ -8568,6 +8595,7 @@
       jobSource: gv('ws-fi-job-source') || 'Phone Call',
       inspectionType: gv('ws-fi-insp-type') || 'Final',
       schedulingChannel: gv('ws-fi-sched-channel') || 'Portal Scheduling',
+      confirmationMethod: gv('ws-fi-confirmation') || 'TEXT CONF - PHONE NUMBER',
       summaryTemplate: gv('ws-fi-tpl-select') || 'phone-call',
       summaryNotes: (document.getElementById('ws-fi-summary-notes') || {}).value || '',
       disposition: gv('ws-fi-disposition') || 'Final Scheduled',
@@ -8605,6 +8633,8 @@
       contractorCode: vals.contractorCode,
       prefDate: vals.preferredDate,
       backupDate: vals.backupDate,
+      followUpDueDate: vals.followUpDueDate,
+      confirmationMethod: vals.confirmationMethod,
       ladder: vals.ladder,
       permitStatus: vals.permitStatus,
       jobSource: vals.jobSource,
@@ -8756,6 +8786,7 @@
         jobSource: fiVals.jobSource,
         inspectionType: fiVals.inspectionType,
         schedulingChannel: fiVals.schedulingChannel,
+        confirmationMethod: fiVals.confirmationMethod,
         summaryTemplate: fiVals.summaryTemplate,
         summaryNotes: fiVals.summaryNotes,
         disposition: chosenDisp,
