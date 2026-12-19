@@ -16,9 +16,51 @@
     return clockOffsetMs;
   }
 
+  function normalizeTimeZone(timeZone) {
+    var raw = String(timeZone || '').trim();
+    if (!raw) return 'America/Los_Angeles';
+    var low = raw.toLowerCase();
+    var aliasMap = {
+      'pacific': 'America/Los_Angeles',
+      'pt': 'America/Los_Angeles',
+      'pst': 'America/Los_Angeles',
+      'pdt': 'America/Los_Angeles',
+      'us/pacific': 'America/Los_Angeles',
+      'eastern': 'America/New_York',
+      'et': 'America/New_York',
+      'est': 'America/New_York',
+      'edt': 'America/New_York',
+      'us/eastern': 'America/New_York',
+      'central': 'America/Chicago',
+      'ct': 'America/Chicago',
+      'cst': 'America/Chicago',
+      'cdt': 'America/Chicago',
+      'us/central': 'America/Chicago',
+      'mountain': 'America/Denver',
+      'mt': 'America/Denver',
+      'mst': 'America/Denver',
+      'mdt': 'America/Denver',
+      'us/mountain': 'America/Denver',
+      'manila': 'Asia/Manila',
+      'pht': 'Asia/Manila',
+      'philippine': 'Asia/Manila',
+      'philippines': 'Asia/Manila',
+      'ph': 'Asia/Manila',
+      'utc': 'UTC',
+      'gmt': 'UTC'
+    };
+    var cand = aliasMap[low] || raw;
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: cand });
+      return cand;
+    } catch (e) {
+      return 'America/Los_Angeles';
+    }
+  }
+
   function getDateKeyInZone(ms, timeZone) {
     return new Intl.DateTimeFormat('en-CA', {
-      timeZone: timeZone,
+      timeZone: normalizeTimeZone(timeZone),
       year: 'numeric',
       month: '2-digit',
       day: '2-digit'
@@ -47,7 +89,7 @@
     var d = new Date(Number.isFinite(num) ? num : ms);
     if (!Number.isFinite(d.getTime())) return '—';
     return new Intl.DateTimeFormat('en-US', {
-      timeZone: timeZone,
+      timeZone: normalizeTimeZone(timeZone),
       hour: '2-digit',
       minute: '2-digit',
       second: includeSeconds ? '2-digit' : undefined,
@@ -61,7 +103,7 @@
     var d = new Date(Number.isFinite(num) ? num : ms);
     if (!Number.isFinite(d.getTime())) return '—';
     return new Intl.DateTimeFormat('en-US', {
-      timeZone: timeZone,
+      timeZone: normalizeTimeZone(timeZone),
       weekday: 'short',
       month: 'short',
       day: 'numeric',
@@ -96,7 +138,7 @@
 
   function getMinutesSinceMidnightInZone(ms, timeZone) {
     var parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: timeZone,
+      timeZone: normalizeTimeZone(timeZone),
       hour12: false,
       hour: '2-digit',
       minute: '2-digit'
@@ -373,7 +415,7 @@
     var guessUtc = Date.UTC(dParts[0], dParts[1] - 1, dParts[2], tParts[0] || 0, tParts[1] || 0, 0);
 
     var tzParts = new Intl.DateTimeFormat('en-US', {
-      timeZone: timeZone,
+      timeZone: normalizeTimeZone(timeZone),
       hour12: false,
       year: 'numeric',
       month: '2-digit',
@@ -661,6 +703,7 @@
     now: now,
     setClockOffsetMs: setClockOffsetMs,
     getClockOffsetMs: getClockOffsetMs,
+    normalizeTimeZone: normalizeTimeZone,
     getDateKeyInZone: getDateKeyInZone,
     shiftDateKey: shiftDateKey,
     getPreviousDayKey: getPreviousDayKey,

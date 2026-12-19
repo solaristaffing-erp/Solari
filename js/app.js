@@ -3952,8 +3952,21 @@
     } else if (action === 'clock-out') {
       var tcMenuClose = document.getElementById('topbar-tc-menu');
       if (tcMenuClose) tcMenuClose.hidden = true;
+      var coName = emp.name;
       Solari.Store.clockOut(emp.id);
-      Solari.UI.showToast(emp.name + ' clocked out.');
+      if (Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled()) {
+        Solari.UI.showToast('Syncing Clock-Out to cloud — please keep tab open...');
+        var coProm = Solari.Store.getLastClockOutSyncPromise ? Solari.Store.getLastClockOutSyncPromise() : Promise.resolve({ ok: true });
+        Promise.resolve(coProm).then(function (coRes) {
+          if (coRes && coRes.ok !== false && !coRes.error) {
+            Solari.UI.showToast('✓ ' + coName + ' clock-out confirmed & saved to cloud!');
+          } else {
+            Solari.UI.showToast('⚠️ Clock-Out pending cloud sync — retrying automatically (keep tab open)!');
+          }
+        });
+      } else {
+        Solari.UI.showToast(coName + ' clocked out.');
+      }
     } else if (action === 'open-manual-shift') {
       openManualShiftModal();
     } else if (action === 'open-pto-modal') {
@@ -7414,6 +7427,19 @@
     global.addEventListener('online', function () {
       if (Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
         Solari.Store.fetchCloudState();
+      }
+    });
+    global.addEventListener('beforeunload', function (e) {
+      if (global.SOLARI_QA_RUNNING) return;
+      if (Solari.Store && typeof Solari.Store.hasPendingShiftSync === 'function' && Solari.Store.hasPendingShiftSync()) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    });
+    global.addEventListener('pagehide', function () {
+      if (global.SOLARI_QA_RUNNING) return;
+      if (Solari.Store && typeof Solari.Store.flushTimeclockKeepaliveSync === 'function') {
+        Solari.Store.flushTimeclockKeepaliveSync();
       }
     });
 
