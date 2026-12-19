@@ -154,6 +154,11 @@
       if (!empStillValid) approvalFilter.billableEmployeeId = 'All';
     }
 
+    var cutoffOptions = Solari.Time.getPayrollCutoffOptions ? Solari.Time.getPayrollCutoffOptions(now, tz, 8) : [];
+    if (!approvalFilter.billableCutoff) {
+      approvalFilter.billableCutoff = 'All';
+    }
+
     var filtered = billableShifts.filter(function (sh) {
       if (approvalFilter.billableEmployeeId && approvalFilter.billableEmployeeId !== 'All' && sh.employeeId !== approvalFilter.billableEmployeeId) {
         return false;
@@ -168,6 +173,12 @@
       if (hasWfScope) {
         var hasWfMatch = (sh.segments || []).some(function (sg) { return sg && sg.projectId === approvalFilter.billableWorkflowId; });
         if (!hasWfMatch) return false;
+      }
+      if (approvalFilter.billableCutoff && approvalFilter.billableCutoff !== 'All') {
+        var coParts = String(approvalFilter.billableCutoff).split('::');
+        var dkCo = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
+        if (coParts[0] && dkCo < coParts[0]) return false;
+        if (coParts[1] && dkCo > coParts[1]) return false;
       }
       var stSh = sh.approvalStatus || 'Pending';
       if (approvalFilter.billableStatus === 'Pending') {
@@ -186,6 +197,11 @@
       return true;
     });
 
+    var billCutoffOpts = '<option value="All"' + (approvalFilter.billableCutoff === 'All' ? ' selected' : '') + '>All Payroll Cut-offs</option>' +
+      cutoffOptions.map(function (co) {
+        var val = co.startKey + '::' + co.endKey;
+        return '<option value="' + esc(val) + '"' + (approvalFilter.billableCutoff === val ? ' selected' : '') + '>' + esc(co.label) + '</option>';
+      }).join('');
     var billClientOpts = '<option value="All"' + (approvalFilter.billableClient === 'All' ? ' selected' : '') + '>All Clients</option>' +
       clientList.map(function (c) {
         return '<option value="' + esc(c) + '"' + (approvalFilter.billableClient === c ? ' selected' : '') + '>' + esc(c) + '</option>';
@@ -369,7 +385,7 @@
             '<td>' + appSummaryPill + '</td>' +
             '<td>' + signSummaryPill + '</td>' +
             '<td style="white-space:nowrap;">' +
-              '<button type="button" class="btn btn-primary btn-xs" data-action="wfm-sched-drill" data-emp-id="' + esc(emp.id) + '" title="Open Interactive Schedule &amp; Shift Details Drill-Down">📅 Schedule Drill-Down</button>' +
+              '<button type="button" class="btn btn-primary btn-xs" data-action="wfm-sched-drill" data-emp-id="' + esc(emp.id) + '" data-cutoff-key="' + esc(approvalFilter.billableCutoff || 'All') + '" title="Open Interactive Schedule &amp; Shift Details Drill-Down">📅 Schedule Drill-Down</button>' +
             '</td>' +
           '</tr>';
         }).join('');
@@ -452,6 +468,7 @@
             '<button type="button" class="btn btn-ghost btn-xs" data-action="tc-collapse-all">Collapse All</button>' +
           '</div>' +
           '<div class="am-toolbar-right">' +
+            '<select id="app-billable-cutoff" class="select" style="width:auto;">' + billCutoffOpts + '</select>' +
             '<select id="app-billable-client" class="select" style="width:auto;">' + billClientOpts + '</select>' +
             '<select id="app-billable-workflow" class="select" style="width:auto;">' + billWfOpts + '</select>' +
             '<select id="app-billable-emp" class="select" style="width:auto;">' + billEmpOpts + '</select>' +

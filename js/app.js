@@ -2706,12 +2706,18 @@
 
   function applyDrillDownFilters(container) {
     if (!container) return;
+    var co = (container.querySelector('#dd-cutoff-filter') || {}).value || '';
+    var coParts = co && co !== 'All' ? co.split('::') : [];
+    var coStart = coParts[0] || '';
+    var coEnd = coParts[1] || '';
     var m = (container.querySelector('#dd-month-filter') || {}).value || '';
     var s = ((container.querySelector('#dd-status-filter') || {}).value || '').toLowerCase();
     container.querySelectorAll('tbody tr[data-row-month]').forEach(function (tr) {
+      var rd = tr.getAttribute('data-row-date') || '';
       var rm = tr.getAttribute('data-row-month') || '';
       var rs = (tr.getAttribute('data-row-status') || '').toLowerCase();
-      var ok = (!m || rm === m) && (!s || rs.indexOf(s) !== -1);
+      var coOk = (!coStart || !rd || rd >= coStart) && (!coEnd || !rd || rd <= coEnd);
+      var ok = coOk && (!m || rm === m) && (!s || rs.indexOf(s) !== -1);
       tr.style.display = ok ? '' : 'none';
     });
   }
@@ -2744,7 +2750,7 @@
       if (isSupUp) acts.push('<button type="button" class="btn btn-secondary btn-xs" data-dd-fn="copySchedule" data-dd-arg="' + escHtml(sc.id) + '">Copy</button>');
       if (isMgrUp) acts.push('<button type="button" class="btn btn-secondary btn-xs" data-dd-fn="editSchedule" data-dd-arg="' + escHtml(sc.id) + '">Edit</button>');
       if (isMgrUp) acts.push('<button type="button" class="btn-ghost btn-xs danger-text" data-dd-fn="deleteSchedule" data-dd-arg="' + escHtml(sc.id) + '">Del</button>');
-      return '<tr data-row-month="' + escHtml(String(sc.dateKey || '').slice(0, 7)) + '" data-row-status="' + escHtml(st.label) + '">' +
+      return '<tr data-row-date="' + escHtml(sc.dateKey || '') + '" data-row-month="' + escHtml(String(sc.dateKey || '').slice(0, 7)) + '" data-row-status="' + escHtml(st.label) + '">' +
         '<td>' + escHtml(sc.dateKey) + '</td>' +
         '<td><strong>' + escHtml(winStr) + '</strong></td>' +
         '<td>' + escHtml(sc.timezone || 'General') + '</td>' +
@@ -2779,7 +2785,7 @@
       var signTxt = sh.managerSignOff && sh.managerSignOff.by
         ? ('<div style="font-size:10px; color:var(--emerald);">✓ ' + escHtml(sh.managerSignOff.by) + '</div>')
         : '<div style="font-size:10px; color:var(--text-muted);">Awaiting Sign-Off</div>';
-      return '<tr data-row-month="' + escHtml(String(dk || '').slice(0, 7)) + '" data-row-status="' + escHtml(sh.approvalStatus || 'Pending') + '"' + (isSel ? ' style="background:rgba(185,28,28,0.06);"' : '') + '>' +
+      return '<tr data-row-date="' + escHtml(dk || '') + '" data-row-month="' + escHtml(String(dk || '').slice(0, 7)) + '" data-row-status="' + escHtml(sh.approvalStatus || 'Pending') + '"' + (isSel ? ' style="background:rgba(185,28,28,0.06);"' : '') + '>' +
         '<td class="tabular">' + escHtml(dk) + '</td>' +
         '<td class="tabular">' + escHtml(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + ' → ' + (sh.clockOutMs ? escHtml(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : 'Active') + '</td>' +
         '<td>' + escHtml((pProj ? pProj.client + ' · ' + pProj.name : 'Workflow')) + '</td>' +
@@ -2852,6 +2858,11 @@
       '</div>';
     }
 
+    var cutoffOptsDdList = Solari.Time.getPayrollCutoffOptions ? Solari.Time.getPayrollCutoffOptions(now, tz, 8) : [];
+    var cutoffOptsDd = '<option value="">All Payroll Cut-offs</option>' + cutoffOptsDdList.map(function (co) {
+      var val = co.startKey + '::' + co.endKey;
+      return '<option value="' + escHtml(val) + '">' + escHtml(co.label) + '</option>';
+    }).join('');
     var monthsSet = {};
     scheds.forEach(function (sc) { if (sc.dateKey) monthsSet[sc.dateKey.slice(0, 7)] = true; });
     shifts.forEach(function (sh) { monthsSet[Solari.Time.getDateKeyInZone(sh.clockInMs, tz).slice(0, 7)] = true; });
@@ -2904,7 +2915,7 @@
       });
 
       ddEl.addEventListener('change', function (ev) {
-        if (ev.target && (ev.target.id === 'dd-month-filter' || ev.target.id === 'dd-status-filter')) {
+        if (ev.target && (ev.target.id === 'dd-cutoff-filter' || ev.target.id === 'dd-month-filter' || ev.target.id === 'dd-status-filter')) {
           applyDrillDownFilters(ddEl);
         }
       });
@@ -2919,6 +2930,9 @@
       }
     }
 
+    var prevCo = (existingOpts && existingOpts.cutoffKey && existingOpts.cutoffKey !== 'All')
+      ? existingOpts.cutoffKey
+      : ((existingOpts && existingOpts.preserveFilters && ddEl.querySelector('#dd-cutoff-filter')) ? ddEl.querySelector('#dd-cutoff-filter').value : '');
     var prevM = (existingOpts && existingOpts.preserveFilters && ddEl.querySelector('#dd-month-filter')) ? ddEl.querySelector('#dd-month-filter').value : '';
     var prevS = (existingOpts && existingOpts.preserveFilters && ddEl.querySelector('#dd-status-filter')) ? ddEl.querySelector('#dd-status-filter').value : '';
     var prevScroll = (existingOpts && existingOpts.preserveFilters && ddEl.querySelector('.drilldown-body')) ? ddEl.querySelector('.drilldown-body').scrollTop : 0;
@@ -2933,6 +2947,7 @@
             '<div style="color:#64748b; font-size:12px;">ID: ' + escHtml(emp.employeeId) + ' · Client: ' + escHtml(emp.assignedClient || 'iPermit') + ' · TZ View: ' + escHtml(tz) + '</div>' +
           '</div>' +
           '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+            '<select id="dd-cutoff-filter" class="select" style="width:auto; padding:4px 8px; font-size:12px;">' + cutoffOptsDd + '</select>' +
             '<select id="dd-month-filter" class="select" style="width:auto; padding:4px 8px; font-size:12px;">' + monthOpts + '</select>' +
             '<select id="dd-status-filter" class="select" style="width:auto; padding:4px 8px; font-size:12px;"><option value="">All Statuses</option><option value="Approved">Approved</option><option value="Pending">Pending</option><option value="On Time">On Time</option><option value="Late">Late</option><option value="Missed">Missed</option></select>' +
             (isSupUp ? '<button type="button" class="btn btn-primary btn-xs" data-dd-fn="addSchedule" data-dd-arg="' + escHtml(emp.id) + '">+ Add Schedule</button>' : '') +
@@ -2961,8 +2976,10 @@
       '</div>';
 
     ddEl.hidden = false;
+    var coSel = ddEl.querySelector('#dd-cutoff-filter');
     var mSel = ddEl.querySelector('#dd-month-filter');
     var sSel = ddEl.querySelector('#dd-status-filter');
+    if (coSel && prevCo) coSel.value = prevCo;
     if (mSel && prevM) mSel.value = prevM;
     if (sSel && prevS) sSel.value = prevS;
     applyDrillDownFilters(ddEl);
@@ -4221,7 +4238,7 @@
       Solari.Views.WFM.shiftScheduleOffset(7);
       Solari.UI.renderAll();
     } else if (action === 'wfm-sched-drill') {
-      openScheduleDrillDownPopup(target.dataset.empId);
+      openScheduleDrillDownPopup(target.dataset.empId, target.dataset.cutoffKey && target.dataset.cutoffKey !== 'All' ? { cutoffKey: target.dataset.cutoffKey } : undefined);
     } else if (action === 'wfm-sched-drill-clear') {
       Solari.Views.WFM.setScheduleEmployeeFilter('');
       Solari.UI.renderAll();

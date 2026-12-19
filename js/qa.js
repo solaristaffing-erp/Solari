@@ -4471,7 +4471,7 @@
           tcHtml51.indexOf('Approval Manager Status') !== -1 &&
           tcHtml51.indexOf('Est. Value') === -1 &&
           tcHtml51.indexOf('Est. Billable Total') === -1 &&
-          tcHtml51.indexOf('app-billable-cutoff') === -1 &&
+          tcHtml51.indexOf('app-billable-cutoff') !== -1 &&
           tcHtml51.indexOf('open-timecard-modal') === -1 &&
           tcHtml51.indexOf('data-action="wfm-sched-drill"') !== -1
         );
@@ -4491,7 +4491,8 @@
         if (sh51 && Solari.App && Solari.App.openScheduleDrillDownPopup) {
           Solari.App.openScheduleDrillDownPopup(sh51.employeeId, { selectedShiftId: sh51.id });
           var ddPanel51 = document.getElementById('dd-shift-detail-panel');
-          drillShiftDetailsOk51 = Boolean(ddPanel51 && ddPanel51.textContent.indexOf('Shift Details') !== -1);
+          var ddCo51 = document.getElementById('dd-cutoff-filter');
+          drillShiftDetailsOk51 = Boolean(ddPanel51 && ddPanel51.textContent.indexOf('Shift Details') !== -1 && ddCo51 && ddCo51.options.length > 1);
           if (Solari.PopupBridge && Solari.PopupBridge.close) Solari.PopupBridge.close();
         }
 
