@@ -494,10 +494,13 @@
     var topRoleSel = document.getElementById('topbar-role-preview');
     var impBanner = document.getElementById('impersonation-banner');
     var impBannerText = document.getElementById('impersonation-banner-text');
-    if (topImpBox) topImpBox.hidden = !canSwitchAccess;
+    if (topImpBox) {
+      topImpBox.hidden = !canSwitchAccess;
+      topImpBox.title = 'Impersonate Role · Default: ' + empRolesText;
+    }
     if (topRoleSel) {
       var topDefOpt = topRoleSel.querySelector('option[value=""]');
-      if (topDefOpt) topDefOpt.textContent = 'Default (' + empRolesText + ')';
+      if (topDefOpt) topDefOpt.textContent = 'Default';
       topRoleSel.value = canSwitchAccess ? (state.rolePreview || '') : '';
       topRoleSel.disabled = !canSwitchAccess;
     }
