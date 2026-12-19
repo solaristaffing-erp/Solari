@@ -7281,15 +7281,16 @@
       var defaultTz = Solari.Time.normalizeTimeZone ? Solari.Time.normalizeTimeZone(s.selectedTimezone || 'America/Los_Angeles') : 'America/Los_Angeles';
       for (var i = 0; i < schedules.length; i++) {
         var sc = schedules[i];
-        if (!sc || sc.employeeId !== sh.employeeId || !sc.dateKey) continue;
+        if (!sc || sc.employeeId !== sh.employeeId || !/^\d{4}-\d{2}-\d{2}$/.test(String(sc.dateKey || ''))) continue;
         var scTz = Solari.Time.normalizeTimeZone ? Solari.Time.normalizeTimeZone(sc.timezone || defaultTz) : (sc.timezone || defaultTz);
         var shDk = Solari.Time.getDateKeyInZone(Number(sh.clockInMs), scTz);
         if (sc.dateKey !== shDk) continue;
         var endStr = String(sc.endTime || sc.end || '').trim();
         var startStr = String(sc.startTime || sc.start || '').trim();
-        if (!endStr) continue;
+        if (!/^([01]?\d|2[0-3]):([0-5]\d)$/.test(endStr)) continue;
         var endMs = Solari.Time.zonedDateTimeToMs(sc.dateKey, endStr, scTz);
-        if (startStr) {
+        if (!Number.isFinite(endMs) || endMs <= 0) continue;
+        if (/^([01]?\d|2[0-3]):([0-5]\d)$/.test(startStr)) {
           var sParts = startStr.split(':').map(Number);
           var eParts = endStr.split(':').map(Number);
           if ((eParts[0] * 60 + (eParts[1] || 0)) <= (sParts[0] * 60 + (sParts[1] || 0))) {

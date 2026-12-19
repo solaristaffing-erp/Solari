@@ -3612,7 +3612,23 @@
         stOb.schedules = Array.isArray(stOb.schedules) ? stOb.schedules : [];
         stOb.schedules.push({ employeeId: empOb.id, dateKey: Solari.Time.getDateKeyInZone(odShift.clockInMs, 'America/Los_Angeles'), startTime: '08:00', endTime: '17:00', timezone: 'Pacific' });
         Solari.Store.checkOverdueShifts({ nowMs: nowTest });
-        overbrkOnceOk = overbrkOnceOk && overdueOk && tzNormOk;
+        var badSchedEmpId = 'emp-qa-badsched-test';
+        var badSchedShift = {
+          id: 'sh-qa-badsched-' + nowTest,
+          employeeId: badSchedEmpId,
+          clockInMs: nowTest - (4 * 3600000),
+          clockOutMs: null,
+          loginStatus: 'Work',
+          breaks: [],
+          segments: [],
+          statusEvents: []
+        };
+        stOb.shifts.unshift(badSchedShift);
+        stOb.schedules.unshift({ employeeId: badSchedEmpId, dateKey: Solari.Time.getDateKeyInZone(badSchedShift.clockInMs, 'America/Los_Angeles'), startTime: '08:00', endTime: '40 week', timezone: 'America/Los_Angeles' });
+        var badSchedFired = Solari.Store.checkOverdueShifts({ nowMs: nowTest });
+        var badSchedGuarded = !badSchedFired.some(function (n) { return n && n.sentinelKey === ('overdue_shift:' + badSchedShift.id); });
+        var noDoubleAmpOk = ccOdTcHtml.indexOf('ERP API &amp; D1') !== -1 && ccOdTcHtml.indexOf('ERP API &amp;amp; D1') === -1;
+        overbrkOnceOk = overbrkOnceOk && overdueOk && tzNormOk && badSchedGuarded && noDoubleAmpOk;
 
         Solari.Views.Admin.setSystemControlState({ tab: 'bot-alerts', alertFilter: 'critical', alertSearch: '', status: null, error: '' });
         var baseHtmlScore = Solari.Views.Admin.renderSystemControlBox(Solari.Store.getState());
