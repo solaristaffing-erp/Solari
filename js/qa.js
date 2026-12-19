@@ -3579,6 +3579,31 @@
         }).length;
         overbrkOnceOk = Boolean(fired1.length === 1 && fired2.length === 0 && obNotifCount === 1);
 
+        // Overdue Shift / Missed Clock-Out check (>8h 15m net, exact-once)
+        var odShift = {
+          id: 'sh-qa-overdue-' + nowTest,
+          employeeId: empOb.id,
+          clockInMs: nowTest - (9 * 3600000),
+          clockOutMs: null,
+          loginStatus: 'Work',
+          breaks: [],
+          segments: [],
+          statusEvents: []
+        };
+        stOb.shifts.unshift(odShift);
+        var od1 = Solari.Store.checkOverdueShifts({ nowMs: nowTest });
+        var od2 = Solari.Store.checkOverdueShifts({ nowMs: nowTest });
+        Solari.Views.Admin.setSystemControlState({ tab: 'bot-alerts', alertFilter: 'timeclock', alertSearch: '', status: null, error: '' });
+        var ccOdTcHtml = Solari.Views.Admin.renderSystemControlBox(Solari.Store.getState());
+        Solari.Views.Admin.setSystemControlState({ tab: 'bot-alerts', alertFilter: 'critical', alertSearch: '', status: null, error: '' });
+        var ccOdCritHtml = Solari.Views.Admin.renderSystemControlBox(Solari.Store.getState());
+        var overdueOk = Boolean(
+          od1.length >= 1 && od2.length === 0 &&
+          ccOdTcHtml.indexOf('Overdue Shift / Missed Clock-Out') !== -1 &&
+          ccOdCritHtml.indexOf('Overdue Shift / Missed Clock-Out') !== -1
+        );
+        overbrkOnceOk = overbrkOnceOk && overdueOk;
+
         Solari.Views.Admin.setSystemControlState({ tab: 'bot-alerts', alertFilter: 'critical', alertSearch: '', status: null, error: '' });
         var baseHtmlScore = Solari.Views.Admin.renderSystemControlBox(Solari.Store.getState());
         var scoreMatchBase = baseHtmlScore.match(/health-score-badge[^>]*>(\d+)%/);

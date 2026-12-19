@@ -42,7 +42,8 @@
       tp.indexOf('client_runtime_error') !== -1 ||
       tp.indexOf('overbreak') !== -1 ||
       tp.indexOf('overlunch') !== -1 ||
-      tp.indexOf('delayed_break') !== -1;
+      tp.indexOf('delayed_break') !== -1 ||
+      tp.indexOf('overdue_shift') !== -1;
   }
 
   function getMergedSentinelAlerts(state, st) {
@@ -67,6 +68,7 @@
 
   function isHealthFailureAlert(n) {
     var tLow = String((n && (n.sentinelType || n.type || n.title)) || '').toLowerCase();
+    if (tLow.indexOf('overdue_shift_resolved') !== -1 || tLow.indexOf('overbreak_resolved') !== -1) return false;
     return tLow.indexOf('fail') !== -1 ||
       tLow.indexOf('drop') !== -1 ||
       tLow.indexOf('error') !== -1 ||
@@ -76,7 +78,8 @@
       tLow.indexOf('overbreak') !== -1 ||
       tLow.indexOf('overlunch') !== -1 ||
       tLow.indexOf('desync') !== -1 ||
-      tLow.indexOf('delayed_break') !== -1;
+      tLow.indexOf('delayed_break') !== -1 ||
+      tLow.indexOf('overdue_shift') !== -1;
   }
 
   function esc(str) {
@@ -644,11 +647,12 @@
       var msg = String(n.message || '').toLowerCase();
       var empNm = String(n.employeeName || '').toLowerCase();
       if (curAlertFilter === 'critical') {
-        if (!/(fail|drop|error|500|killswitch|auto_sign_out|desync)/.test(tp + ' ' + ttl)) return false;
+        if (tp.indexOf('overdue_shift_resolved') !== -1 || tp.indexOf('overbreak_resolved') !== -1) return false;
+        if (!/(fail|drop|error|500|killswitch|auto_sign_out|desync|overdue_shift)/.test(tp + ' ' + ttl)) return false;
       } else if (curAlertFilter === 'vpn') {
         if (!/(command_center|vpn|failover|killswitch)/.test(tp + ' ' + ttl)) return false;
       } else if (curAlertFilter === 'timeclock') {
-        if (!/(overbreak|overlunch|break|status|clock|sign_out|sync|desync)/.test(tp + ' ' + ttl)) return false;
+        if (!/(overbreak|overlunch|overdue_shift|break|status|clock|sign_out|sync|desync)/.test(tp + ' ' + ttl)) return false;
       } else if (curAlertFilter === 'unread') {
         if (n.read) return false;
       }
@@ -664,8 +668,8 @@
       var ptStr = ts ? Solari.Time.formatTimeInZone(ts, 'America/Los_Angeles', true) : '—';
       var phtStr = ts ? Solari.Time.formatTimeInZone(ts, 'Asia/Manila', true) : '—';
       var tLow = String(n.sentinelType || n.type || n.title || '').toLowerCase();
-      var isOkAlert = /(overbreak_resolved|status_sync_recovered|recover|restore)/.test(tLow);
-      var isCritAlert = !isOkAlert && /(overbreak_alert|overlunch_alert|api_http_500|server_500|client_runtime_error|state_sync_failed|status_sync_failed|delayed_break_sync|fail|killswitch|auto_sign_out|error|500|desync)/.test(tLow);
+      var isOkAlert = /(overdue_shift_resolved|overbreak_resolved|status_sync_recovered|recover|restore)/.test(tLow);
+      var isCritAlert = !isOkAlert && /(overdue_shift_alert|overbreak_alert|overlunch_alert|api_http_500|server_500|client_runtime_error|state_sync_failed|status_sync_failed|delayed_break_sync|fail|killswitch|auto_sign_out|error|500|desync)/.test(tLow);
       var sevCls = isCritAlert ? 'sev-critical' : (isOkAlert ? 'sev-ok' : 'sev-warn');
       return '<div class="bot-alert-item ' + sevCls + (n.read ? ' is-read' : ' is-unread') + '">' +
         '<div style="flex:1; min-width:0;">' +
