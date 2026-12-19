@@ -459,7 +459,7 @@
         '</div>' +
         '<div class="health-meter-track"><div class="health-meter-fill ' + fillCls + '" style="width:' + h.score + '%;"></div></div>' +
         '<div class="health-sub-grid" style="margin-top:12px;">' +
-          subTile('ERP API &amp; D1', c.erpApi, 'Cloudflare') +
+          subTile('ERP API & D1', c.erpApi, 'Cloudflare') +
           subTile('WireGuard VPN', c.wgEasy, 'Vultr CA') +
           subTile('US Residential Proxy', c.proxy, (c.proxy && c.proxy.mode) ? c.proxy.mode : 'SOCKS5') +
           subTile('VPS Watchdog', c.vpsCtl, '30s probe') +
