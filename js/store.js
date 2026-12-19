@@ -1674,6 +1674,7 @@
     emitAction('clockOut', employeeId);
     notifyListeners();
     var pushPromOut = isCloudSyncEnabled() ? pushStateToCloud() : Promise.resolve();
+    lastClockOutSyncPromise = pushPromOut;
     try {
       var sOut = getState();
       var outEmp = (sOut.employees || []).find(function (e) { return e && e.id === employeeId; });
@@ -7343,6 +7344,74 @@
   var apiErrorReportMap = {};
   var reportedOverbreakKeys = {};
   var reportedOverdueShiftKeys = {};
+  var lastKnownAuthToken = null;
+  var activePushPromise = null;
+  var lastClockOutSyncPromise = null;
+
+  function hasPendingShiftSync() {
+    return Boolean(Object.keys(dirtyShiftIds || {}).length > 0 || (pendingDeletedShiftIds && pendingDeletedShiftIds.length > 0) || cloudPushInFlight);
+  }
+
+  function flushPendingTimeclockSync(maxWaitMs) {
+    var timeoutMs = Math.max(500, Number(maxWaitMs) || 5000);
+    if (!isCloudSyncEnabled()) return Promise.resolve({ skipped: true });
+    var prom = null;
+    if (cloudPushInFlight && activePushPromise) {
+      prom = activePushPromise;
+    } else if (Object.keys(dirtyShiftIds || {}).length > 0 || (pendingDeletedShiftIds && pendingDeletedShiftIds.length > 0)) {
+      prom = pushStateToCloud();
+    } else {
+      return Promise.resolve({ ok: true, clean: true });
+    }
+    return new Promise(function (resolve) {
+      var settled = false;
+      var t = global.setTimeout(function () {
+        if (!settled) { settled = true; resolve({ ok: false, timedOut: true }); }
+      }, timeoutMs);
+      Promise.resolve(prom).then(function (r) {
+        if (!settled) { settled = true; global.clearTimeout(t); resolve(r || { ok: true }); }
+      }).catch(function (e) {
+        if (!settled) { settled = true; global.clearTimeout(t); resolve({ ok: false, error: e && e.message }); }
+      });
+    });
+  }
+
+  function flushTimeclockKeepaliveSync() {
+    try {
+      if (!isCloudSyncEnabled() || typeof fetch !== 'function') return false;
+      var dKeys = Object.keys(dirtyShiftIds || {});
+      var delCopy = (pendingDeletedShiftIds || []).slice();
+      if (!dKeys.length && !delCopy.length) return false;
+      var base = getApiBaseUrl();
+      if (!base) return false;
+      var st = getState();
+      var activeEmp = getActiveEmployee();
+      var headers = { 'Content-Type': 'application/json' };
+      if (lastKnownAuthToken && lastKnownAuthToken !== 'cf-access-cookie') {
+        headers['Authorization'] = 'Bearer ' + lastKnownAuthToken;
+      }
+      var bodyStr = JSON.stringify({
+        callerEmail: (cloudProfile && cloudProfile.email) || (activeEmp && activeEmp.email) || '',
+        shifts: (st.shifts || []).filter(function (sh) { return sh && sh.id && dirtyShiftIds[sh.id]; }),
+        deletedShiftIds: delCopy
+      });
+      if (bodyStr.length > 60000) return false;
+      fetch(base + '/api/timeclock/sync', {
+        method: 'POST',
+        headers: headers,
+        body: bodyStr,
+        keepalive: true,
+        credentials: 'same-origin'
+      }).catch(function () {});
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function getLastClockOutSyncPromise() {
+    return lastClockOutSyncPromise || Promise.resolve({ ok: true, skipped: true });
+  }
 
   function mergeBreaksMonotonic(localBreaks, remoteBreaks, allowManualOverride) {
     var map = {};
@@ -7476,6 +7545,7 @@
     var SCHED_GRACE_MS = 15 * 60000;
     var fired = [];
     (s.shifts || []).forEach(function (sh) {
+      try {
       if (!sh || !sh.id || sh.clockOutMs || !sh.clockInMs) return;
       if (!canSeeAll && activeEmp && sh.employeeId !== activeEmp.id) return;
       var sKey = 'overdue_shift:' + sh.id;
@@ -7495,11 +7565,11 @@
 
       var overSchedMs = 0;
       var matchedSched = null;
-      var defaultTz = s.selectedTimezone || 'America/Los_Angeles';
+      var defaultTz = Solari.Time.normalizeTimeZone ? Solari.Time.normalizeTimeZone(s.selectedTimezone || 'America/Los_Angeles') : 'America/Los_Angeles';
       for (var i = 0; i < schedules.length; i++) {
         var sc = schedules[i];
         if (!sc || sc.employeeId !== sh.employeeId || !sc.dateKey) continue;
-        var scTz = sc.timezone || defaultTz;
+        var scTz = Solari.Time.normalizeTimeZone ? Solari.Time.normalizeTimeZone(sc.timezone || defaultTz) : (sc.timezone || defaultTz);
         var shDk = Solari.Time.getDateKeyInZone(Number(sh.clockInMs), scTz);
         if (sc.dateKey !== shDk) continue;
         var endStr = String(sc.endTime || sc.end || '').trim();
@@ -7545,6 +7615,7 @@
         detail: msg
       });
       if (notif) fired.push(notif);
+      } catch (_odShiftErr) {}
     });
     return fired;
   }
@@ -8031,6 +8102,7 @@
           'Content-Type': 'application/json'
         };
         if (token !== 'cf-access-cookie') {
+          lastKnownAuthToken = token;
           headers['Authorization'] = 'Bearer ' + token;
         }
         var upperMethod = String(method || 'GET').toUpperCase();
@@ -8046,6 +8118,9 @@
         };
         if (payload !== undefined) {
           reqOpts.body = JSON.stringify(payload);
+          if (String(path || '').split('?')[0] === '/api/timeclock/sync' && reqOpts.body.length < 60000) {
+            reqOpts.keepalive = true;
+          }
         }
         return fetch(reqUrl, reqOpts).then(function (res) {
           return res.json().catch(function () { return {}; }).then(function (data) {
@@ -8414,7 +8489,7 @@
           throw tcErr;
         })
       : sendFullPutState();
-    return pushPromise.then(function (res) {
+    var runPromise = pushPromise.then(function (res) {
       if (wasFullSync) dirtyFullSync = false;
       if (res && (res.updatedAt || (res.state && res.state.updatedAt))) {
         lastServerUpdatedAt = String(res.updatedAt || res.state.updatedAt);
@@ -8561,11 +8636,14 @@
       return { ok: false, error: err && err.message };
     }).finally(function () {
       cloudPushInFlight = false;
+      activePushPromise = null;
       if (cloudPushQueued) {
         cloudPushQueued = false;
         pushStateToCloud();
       }
     });
+    activePushPromise = runPromise;
+    return runPromise;
   }
 
   function fetchCloudState(options) {
@@ -9267,6 +9345,10 @@
     reportApiErrorToCommandCenter: reportApiErrorToCommandCenter,
     checkActiveOverbreaks: checkActiveOverbreaks,
     checkOverdueShifts: checkOverdueShifts,
+    hasPendingShiftSync: hasPendingShiftSync,
+    flushPendingTimeclockSync: flushPendingTimeclockSync,
+    flushTimeclockKeepaliveSync: flushTimeclockKeepaliveSync,
+    getLastClockOutSyncPromise: getLastClockOutSyncPromise,
     mergeBreaksMonotonic: mergeBreaksMonotonic,
     logFailedTimeclockAction: logFailedTimeclockAction,
     isTimeclockOnlyPushForTest: isTimeclockOnlyPush

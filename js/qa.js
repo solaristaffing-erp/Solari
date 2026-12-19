@@ -4278,7 +4278,17 @@
           ccOdTcHtml48.indexOf('Overdue Shift / Missed Clock-Out') !== -1 &&
           ccOdCritHtml48.indexOf('Overdue Shift / Missed Clock-Out') !== -1
         );
-        overbrkOnceOk48 = overbrkOnceOk48 && overdueOk48;
+        // Timezone normalization ('Pacific' -> 'America/Los_Angeles') + guaranteed clock-out sync exports
+        var tzNormOk48 = Boolean(
+          Solari.Time.normalizeTimeZone('Pacific') === 'America/Los_Angeles' &&
+          /^\d{4}-\d{2}-\d{2}$/.test(Solari.Time.getDateKeyInZone(nowTest48, 'Pacific')) &&
+          typeof Solari.Store.flushPendingTimeclockSync === 'function' &&
+          typeof Solari.Store.hasPendingShiftSync === 'function'
+        );
+        stOb48.schedules = Array.isArray(stOb48.schedules) ? stOb48.schedules : [];
+        stOb48.schedules.push({ employeeId: empOb48.id, dateKey: Solari.Time.getDateKeyInZone(odShift48.clockInMs, 'America/Los_Angeles'), startTime: '08:00', endTime: '17:00', timezone: 'Pacific' });
+        Solari.Store.checkOverdueShifts({ nowMs: nowTest48 });
+        overbrkOnceOk48 = overbrkOnceOk48 && overdueOk48 && tzNormOk48;
 
         Solari.Views.Admin.setSystemControlState({ tab: 'bot-alerts', alertFilter: 'critical', alertSearch: '', status: null, error: '' });
         var baseHtmlScore48 = Solari.Views.Admin.renderSystemControlBox(Solari.Store.getState());

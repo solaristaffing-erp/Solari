@@ -549,23 +549,29 @@
 
   function signOut() {
     userInitiatedSignOut = true;
+    var flushProm = (Solari.Store && typeof Solari.Store.flushPendingTimeclockSync === 'function')
+      ? Promise.resolve(Solari.Store.flushPendingTimeclockSync(5000)).catch(function () {})
+      : Promise.resolve();
     if (getAuthProvider() === 'cloudflare') {
-      stopCloudSyncPolling();
-      cfCurrentUser = null;
-      lastSyncedClerkUserId = null;
-      global.location.assign('/cdn-cgi/access/logout');
-      return Promise.resolve();
+      return flushProm.then(function () {
+        stopCloudSyncPolling();
+        cfCurrentUser = null;
+        lastSyncedClerkUserId = null;
+        global.location.assign('/cdn-cgi/access/logout');
+      });
     }
     if (clerkInstance && typeof clerkInstance.signOut === 'function') {
       if (signedOutConfirmTimer) {
         global.clearTimeout(signedOutConfirmTimer);
         signedOutConfirmTimer = null;
       }
-      return clerkInstance.signOut().then(function () {
+      return flushProm.then(function () {
+        return clerkInstance.signOut();
+      }).then(function () {
         handleSignedOutState(getConfiguredPublishableKey().source);
       });
     }
-    return Promise.resolve();
+    return flushProm;
   }
 
   function renderCloudflareUserBadge(profile) {
