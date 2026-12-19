@@ -4423,6 +4423,32 @@
       check('Wave 49 QA (Cloudflare Email Primary + GAS Failover EOD Banner, Sample Button & Applicant Confirmation Modal) passes',
         Boolean(eodBannerOk49 && sampleBtnOk49 && candModalOk49 && storeFnOk49),
         'eodBanner=' + eodBannerOk49 + ',sampleBtn=' + sampleBtnOk49 + ',candModal=' + candModalOk49 + ',storeFn=' + storeFnOk49);
+
+      // Wave 50 QA: Topbar zero horizontal overflow & Sign Out button visibility
+      var tb50 = document.querySelector('.topbar');
+      var so50 = document.getElementById('btn-clerk-signout');
+      var prevSoHidden50 = so50 ? so50.hidden : true;
+      var topbarSignoutOk50 = false;
+      try {
+        if (so50) so50.hidden = false;
+        Solari.UI.renderAll();
+        if (tb50 && so50) {
+          var soRect50 = so50.getBoundingClientRect();
+          topbarSignoutOk50 = Boolean(
+            tb50.scrollWidth <= tb50.clientWidth + 2 &&
+            soRect50.width > 0 &&
+            soRect50.left >= 0 &&
+            soRect50.right <= (global.innerWidth || 1280) + 1 &&
+            Boolean(tb50.querySelector('.topbar-account')) &&
+            Boolean(tb50.querySelector('.topbar-utilities'))
+          );
+        }
+      } finally {
+        if (so50) so50.hidden = prevSoHidden50;
+      }
+      check('Wave 50 QA (Responsive Topbar Zero-Clip Layout & Sign Out Button Visibility) passes',
+        topbarSignoutOk50,
+        'tbScroll=' + (tb50 ? tb50.scrollWidth : -1) + ',tbClient=' + (tb50 ? tb50.clientWidth : -1));
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {
