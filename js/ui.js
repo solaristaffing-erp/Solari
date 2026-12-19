@@ -422,6 +422,7 @@
     if (view === 'emp-directory') return Solari.Store.hasPermission('view_employees');
     if (view === 'emp-add') return Solari.Store.hasPermission('add_users');
     if (view === 'emp-recruitment') return Solari.Store.hasPermission('view_recruitment');
+    if (view === 'emp-payroll') return Solari.Store.hasPermission('view_employees') || Solari.Store.isManagerOrUp();
     if (view === 'client-profiles') return Solari.Store.hasPermission('view_crm') || Solari.Store.hasPermission('view_billables') || Solari.Store.hasPermission('view_workorders');
     if (view === 'crm-pipeline') return Solari.Store.hasPermission('view_crm');
     if (view === 'client-billables') return Solari.Store.hasPermission('view_billables');
@@ -1177,6 +1178,8 @@
       main.innerHTML = Solari.Views.Employees.renderAddEmployee(state);
     } else if (currentView === 'emp-recruitment') {
       main.innerHTML = Solari.Views.Employees.renderRecruitment(state);
+    } else if (currentView === 'emp-payroll' && Solari.Views.Payroll) {
+      main.innerHTML = Solari.Views.Payroll.render(state);
     } else if (currentView === 'emp-chat') {
       var existingRcSlot = document.getElementById('rc-embed-slot');
       var existingRcFrame = document.getElementById('rc-iframe-frame');

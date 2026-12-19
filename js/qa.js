@@ -780,7 +780,7 @@
         modRes && modRes.ok && billSignRes && billSignRes.ok && dispRes && dispRes.ok &&
         autoOutDisabledOk && delShiftTomb &&
         homeHtmlNew.indexOf('home-recent-activity-section') !== -1 &&
-        appTsHtml.indexOf('Approval Manager Sign-Off') !== -1 &&
+        (appTsHtml.indexOf('Approval Manager Status') !== -1 || appTsHtml.indexOf('Approval Manager Sign-Off') !== -1) &&
         appDispHtml.indexOf('Payroll Dispute Review') !== -1);
       check('Production upgrades (Admin Tasks non-billable, accrual cap, @mention edit, auto-out disabled, Schedule TZ/CRUD, Manager timeclock edit/tombstone & Approval Center) pass',
         prodUpgradesOk,
@@ -795,7 +795,7 @@
 
       Solari.UI.setView('approval-timesheets');
       var appBillHtml = document.getElementById('main-content').innerHTML;
-      var hasCadenceAndDrill = (appBillHtml.indexOf('app-billable-cutoff') !== -1 || appBillHtml.indexOf('app-billable-cadence') !== -1) && appBillHtml.indexOf('data-action="wfm-sched-drill"') !== -1;
+      var hasCadenceAndDrill = (appBillHtml.indexOf('app-billable-client') !== -1 || appBillHtml.indexOf('app-billable-workflow') !== -1) && appBillHtml.indexOf('data-action="wfm-sched-drill"') !== -1;
 
       var solariStaffBoxes = Solari.Views.Employees.buildWorkflowCheckboxesHtml('ob-workflows', 'Solari Staffing', ['solari-mgmt-admin']);
       var hasSolariStaffingWf = solariStaffBoxes.indexOf('solari-mgmt-admin') !== -1;
@@ -3151,7 +3151,7 @@
         Solari.Store.setRolePreview('Manager');
         Solari.UI.setView('approval-timesheets');
         var appHtml36 = document.getElementById('main-content').innerHTML;
-        var appCutoffOk36 = Boolean(document.getElementById('app-billable-cutoff')) && appHtml36.indexOf('PendingExcess') !== -1 && (appHtml36.indexOf('open-timecard-modal') !== -1 || appHtml36.indexOf('open-shift-details-modal') !== -1);
+        var appCutoffOk36 = Boolean(document.getElementById('app-billable-workflow')) && appHtml36.indexOf('PendingExcess') !== -1 && appHtml36.indexOf('data-action="wfm-sched-drill"') !== -1;
         var m10h36 = Solari.Time.getShiftMetrics({
           id: 'sh-qa-36-cap',
           employeeId: st36.employees[0] ? st36.employees[0].id : 'emp-1',
@@ -3339,9 +3339,9 @@
           Solari.UI.setView('approval-timesheets');
           var billHtml40 = document.getElementById('main-content').innerHTML;
           tcSummaryOk40 = Boolean(
-            billHtml40.indexOf('data-action="open-timecard-modal"') !== -1 &&
-            billHtml40.indexOf('Timecard') !== -1 &&
-            billHtml40.indexOf('data-action="open-shift-details-modal"') === -1
+            billHtml40.indexOf('Approval Center · Timecards') !== -1 &&
+            billHtml40.indexOf('data-action="wfm-sched-drill"') !== -1 &&
+            billHtml40.indexOf('data-action="open-timecard-modal"') === -1
           );
           Solari.App.openTimecardModal(sh40.employeeId, coKey40);
           var tcModalEl = document.querySelector('[data-timecard-modal="1"]');
@@ -4449,6 +4449,90 @@
       check('Wave 50 QA (Responsive Topbar Zero-Clip Layout & Sign Out Button Visibility) passes',
         topbarSignoutOk50,
         'tbScroll=' + (tb50 ? tb50.scrollWidth : -1) + ',tbClient=' + (tb50 ? tb50.clientWidth : -1));
+
+      // Wave 51 QA: Brand-Red Topbar, Sentinel Contrast, Timecards Revamp & HR Hub Payroll (Payroll Run + Paystub Generator)
+      var tcRevampOk51 = false;
+      var wfUserSyncOk51 = false;
+      var drillShiftDetailsOk51 = false;
+      var payrollRunOk51 = false;
+      var paystubOk51 = false;
+      try {
+        Solari.Store.setRolePreview('Manager');
+        Solari.Views.Approvals.setBillableClient('All');
+        Solari.Views.Approvals.setBillableWorkflow('All');
+        Solari.UI.setView('approval-timesheets');
+        var tcHtml51 = document.getElementById('main-content').innerHTML;
+        tcRevampOk51 = Boolean(
+          tcHtml51.indexOf('Approval Center · Timecards') !== -1 &&
+          tcHtml51.indexOf('Total Billable Hours') !== -1 &&
+          tcHtml51.indexOf('Total Excess Hours') !== -1 &&
+          tcHtml51.indexOf('Total Payout') !== -1 &&
+          tcHtml51.indexOf('Approval Summary') !== -1 &&
+          tcHtml51.indexOf('Approval Manager Status') !== -1 &&
+          tcHtml51.indexOf('Est. Value') === -1 &&
+          tcHtml51.indexOf('Est. Billable Total') === -1 &&
+          tcHtml51.indexOf('app-billable-cutoff') === -1 &&
+          tcHtml51.indexOf('open-timecard-modal') === -1 &&
+          tcHtml51.indexOf('data-action="wfm-sched-drill"') !== -1
+        );
+
+        // Workflow -> All Users sync check
+        var allUserOptsCount = (document.getElementById('app-billable-emp') || { options: [] }).options.length;
+        Solari.Views.Approvals.setBillableWorkflow('ipermit-invoice');
+        Solari.UI.renderAll();
+        var syncedUserOptsCount = (document.getElementById('app-billable-emp') || { options: [] }).options.length;
+        wfUserSyncOk51 = Boolean(syncedUserOptsCount > 0 && syncedUserOptsCount <= allUserOptsCount);
+        Solari.Views.Approvals.setBillableWorkflow('All');
+
+        // Shift details inside interactive schedule drill-down
+        var validEmpIds51 = {};
+        (Solari.Store.getState().employees || []).forEach(function (e) { if (e && e.id) validEmpIds51[e.id] = true; });
+        var sh51 = (Solari.Store.getState().shifts || []).find(function (s) { return s && s.id && validEmpIds51[s.employeeId]; });
+        if (sh51 && Solari.App && Solari.App.openScheduleDrillDownPopup) {
+          Solari.App.openScheduleDrillDownPopup(sh51.employeeId, { selectedShiftId: sh51.id });
+          var ddPanel51 = document.getElementById('dd-shift-detail-panel');
+          drillShiftDetailsOk51 = Boolean(ddPanel51 && ddPanel51.textContent.indexOf('Shift Details') !== -1);
+          if (Solari.PopupBridge && Solari.PopupBridge.close) Solari.PopupBridge.close();
+        }
+
+        // HR Hub Payroll Run
+        Solari.UI.setView('emp-payroll');
+        var prHtml51 = document.getElementById('main-content').innerHTML;
+        payrollRunOk51 = Boolean(
+          prHtml51.indexOf('HR Hub · Payroll') !== -1 &&
+          prHtml51.indexOf('Total Payable Hours') !== -1 &&
+          prHtml51.indexOf('Approved Hours') !== -1 &&
+          prHtml51.indexOf('Non-Approved Hours') !== -1 &&
+          prHtml51.indexOf('Solari Management') !== -1 &&
+          Boolean(document.getElementById('pr-cutoff-select'))
+        );
+
+        // HR Hub Payslip Generator (Exact Paystub format match)
+        Solari.Views.Payroll.setTab('payslip');
+        Solari.UI.renderAll();
+        var psPreview51 = document.getElementById('solari-paystub-preview');
+        var psTxt51 = psPreview51 ? psPreview51.textContent : '';
+        paystubOk51 = Boolean(
+          psPreview51 &&
+          psTxt51.indexOf('SOLARI STAFFING') !== -1 &&
+          psTxt51.indexOf('PAYSTUB') !== -1 &&
+          psTxt51.indexOf('Regular Hours') !== -1 &&
+          psTxt51.indexOf('Overtime (OT)') !== -1 &&
+          psTxt51.indexOf('Sick Leave (SL)') !== -1 &&
+          psTxt51.indexOf('Paid Time Off (PTO)') !== -1 &&
+          psTxt51.indexOf('Internet Stipend') !== -1 &&
+          psTxt51.indexOf('TOTAL GROSS EARNINGS') !== -1 &&
+          psTxt51.indexOf('TOTAL DEDUCTIONS') !== -1 &&
+          psTxt51.indexOf('NET TAKE-HOME PAY') !== -1 &&
+          psTxt51.indexOf('Paystub ID#') !== -1
+        );
+      } finally {
+        Solari.Store.setRolePreview(null);
+        Solari.UI.setView('home');
+      }
+      check('Wave 51 QA (Timecards Revamp, Workflow-User Sync, Drill-Down Shift Details, HR Payroll Run & Paystub Generator) passes',
+        Boolean(tcRevampOk51 && wfUserSyncOk51 && drillShiftDetailsOk51 && payrollRunOk51 && paystubOk51),
+        'tc=' + tcRevampOk51 + ',wfSync=' + wfUserSyncOk51 + ',ddShift=' + drillShiftDetailsOk51 + ',prRun=' + payrollRunOk51 + ',paystub=' + paystubOk51);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

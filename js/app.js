@@ -2754,25 +2754,103 @@
       '</tr>';
     }).join('');
 
+    var selectedShiftId = (existingOpts && existingOpts.selectedShiftId !== undefined)
+      ? existingOpts.selectedShiftId
+      : (existingOpts && existingOpts.preserveFilters && document.getElementById('drilldown-backdrop')
+          ? (document.getElementById('drilldown-backdrop').getAttribute('data-selected-shift-id') || '')
+          : '');
+
     var shiftRows = shifts.map(function (sh) {
       var m = Solari.Time.getShiftMetrics(sh, now);
       var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
       var pProj = sh.segments && sh.segments[0] ? Solari.Store.getProjectById(sh.segments[0].projectId) : Solari.Data.PROJECTS[0];
-      var sActs = ['<button type="button" class="btn btn-secondary btn-xs" data-dd-fn="requestMod" data-dd-arg="' + escHtml(sh.id) + '">Req Mod</button>'];
+      var isSel = selectedShiftId === sh.id;
+      var sActs = [
+        '<button type="button" class="btn ' + (isSel ? 'btn-primary' : 'btn-secondary') + ' btn-xs" data-dd-fn="shiftDetails" data-dd-arg="' + escHtml(sh.id) + '">' + (isSel ? 'Hide Details' : 'Shift Details') + '</button>',
+        '<button type="button" class="btn btn-secondary btn-xs" data-dd-fn="requestMod" data-dd-arg="' + escHtml(sh.id) + '">Req Mod</button>'
+      ];
       if (isSupUp && (sh.approvalStatus || 'Pending') !== 'Approved') {
-        sActs.unshift('<button type="button" class="btn btn-secondary btn-xs" data-dd-fn="approveShift" data-dd-arg="' + escHtml(sh.id) + '">Approve</button>');
+        sActs.unshift('<button type="button" class="btn btn-emerald btn-xs" data-dd-fn="approveShift" data-dd-arg="' + escHtml(sh.id) + '">Approve</button>');
       }
       if (isMgrUp) sActs.push('<button type="button" class="btn btn-secondary btn-xs" data-dd-fn="editShift" data-dd-arg="' + escHtml(sh.id) + '">Edit</button>');
-      return '<tr data-row-month="' + escHtml(String(dk || '').slice(0, 7)) + '" data-row-status="' + escHtml(sh.approvalStatus || 'Pending') + '">' +
-        '<td>' + escHtml(dk) + '</td>' +
-        '<td>' + escHtml(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + ' → ' + (sh.clockOutMs ? escHtml(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : 'Active') + '</td>' +
+      var excessTxt = m.excessBillableMs > 0
+        ? ('<span class="status-pill ' + (m.excessApprovalStatus === 'Pending' ? 'status-break' : 'status-in') + '" style="font-size:10px; padding:1px 6px;">+' + escHtml(Solari.Time.formatDuration(m.excessBillableMs, false)) + '</span>')
+        : '<span style="color:var(--text-muted);">0m</span>';
+      var signTxt = sh.managerSignOff && sh.managerSignOff.by
+        ? ('<div style="font-size:10px; color:var(--emerald);">✓ ' + escHtml(sh.managerSignOff.by) + '</div>')
+        : '<div style="font-size:10px; color:var(--text-muted);">Awaiting Sign-Off</div>';
+      return '<tr data-row-month="' + escHtml(String(dk || '').slice(0, 7)) + '" data-row-status="' + escHtml(sh.approvalStatus || 'Pending') + '"' + (isSel ? ' style="background:rgba(185,28,28,0.06);"' : '') + '>' +
+        '<td class="tabular">' + escHtml(dk) + '</td>' +
+        '<td class="tabular">' + escHtml(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + ' → ' + (sh.clockOutMs ? escHtml(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : 'Active') + '</td>' +
         '<td>' + escHtml((pProj ? pProj.client + ' · ' + pProj.name : 'Workflow')) + '</td>' +
-        '<td>' + escHtml(Solari.Time.formatDuration(m.netWorkedMs, false)) + '</td>' +
-        '<td>' + escHtml(Solari.Time.formatDuration(m.billableMs, false)) + '</td>' +
-        '<td><span class="status-pill ' + ((sh.approvalStatus || 'Pending') === 'Approved' ? 'status-in' : 'status-break') + '" style="font-size:10.5px;">' + escHtml(sh.approvalStatus || 'Pending') + '</span></td>' +
+        '<td class="tabular">' + escHtml(Solari.Time.formatDuration(m.billableMs, false)) + '</td>' +
+        '<td class="tabular">' + excessTxt + '</td>' +
+        '<td><span class="status-pill ' + ((sh.approvalStatus || 'Pending') === 'Approved' ? 'status-in' : 'status-break') + '" style="font-size:10.5px;">' + escHtml(sh.approvalStatus || 'Pending') + '</span>' + signTxt + '</td>' +
         '<td style="white-space:nowrap;">' + sActs.join(' ') + '</td>' +
       '</tr>';
     }).join('');
+
+    // Build Inline Shift Details Panel inside Interactive Schedule Drill-Down
+    var shiftDetailHtml = '';
+    var detailSh = selectedShiftId ? shifts.find(function (s) { return s && s.id === selectedShiftId; }) : null;
+    if (detailSh) {
+      var dm = Solari.Time.getShiftMetrics(detailSh, now);
+      var dDateKey = Solari.Time.getDateKeyInZone(detailSh.clockInMs, tz);
+      var segItemsHtml = (detailSh.segments || []).map(function (sg) {
+        var sp = Solari.Store.getProjectById(sg.projectId);
+        var sDur = Solari.Time.formatDuration(Math.max(0, (sg.endMs || detailSh.clockOutMs || now) - sg.startMs), false);
+        return '<div style="display:flex; justify-content:space-between; gap:8px; padding:4px 0; border-bottom:1px dashed var(--border); font-size:12px;">' +
+          '<span><strong>' + escHtml(sp ? (sp.client + ' · ' + sp.name) : sg.projectId) + '</strong> · ' + (sg.billable ? 'Billable' : 'Non-Billable') + '</span>' +
+          '<span class="tabular">' + escHtml(Solari.Time.formatTimeInZone(sg.startMs, tz, false)) + ' → ' + (sg.endMs ? escHtml(Solari.Time.formatTimeInZone(sg.endMs, tz, false)) : (detailSh.clockOutMs ? escHtml(Solari.Time.formatTimeInZone(detailSh.clockOutMs, tz, false)) : 'Active')) + ' (<strong>' + escHtml(sDur) + '</strong>)</span>' +
+        '</div>';
+      }).join('') || '<div class="muted" style="font-size:12px;">No workflow segments logged.</div>';
+
+      var brkItemsHtml = (detailSh.breaks || []).map(function (b) {
+        var bDur = Solari.Time.formatDuration(Math.max(0, (b.endMs || now) - b.startMs), false);
+        var bOver = Solari.Time.getBreakOvertimeInfo ? Solari.Time.getBreakOvertimeInfo(b, now) : null;
+        return '<div style="display:flex; justify-content:space-between; gap:8px; padding:4px 0; border-bottom:1px dashed var(--border); font-size:12px;">' +
+          '<span><strong>' + escHtml(b.name || 'Break') + '</strong> (' + (b.paid ? 'Paid' : 'Unpaid') + ')' +
+            (bOver && bOver.isOver ? ' <span class="status-pill status-late" style="font-size:10px; padding:1px 6px;">' + escHtml(bOver.label) + ' +' + escHtml(Solari.Time.formatDuration(bOver.overMs, false)) + '</span>' : '') +
+          '</span>' +
+          '<span class="tabular">' + escHtml(Solari.Time.formatTimeInZone(b.startMs, tz, false)) + ' → ' + (b.endMs ? escHtml(Solari.Time.formatTimeInZone(b.endMs, tz, false)) : 'Active') + ' (<strong>' + escHtml(bDur) + '</strong>)</span>' +
+        '</div>';
+      }).join('') || '<div class="muted" style="font-size:12px;">No breaks logged on this shift.</div>';
+
+      var hourlySalDd = Solari.Views.Approvals && Solari.Views.Approvals.getEmployeeHourlySalaryPhp
+        ? Solari.Views.Approvals.getEmployeeHourlySalaryPhp(emp)
+        : (Number(emp.monthlyCompensation || emp.monthlySalary || 32000) / 160);
+      var shiftPayDd = ((dm.billableMs || 0) / 3600000) * hourlySalDd;
+
+      shiftDetailHtml = '<div class="dd-shift-detail-panel" id="dd-shift-detail-panel">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;">' +
+          '<div>' +
+            '<strong style="font-size:13.5px;">📋 Shift Details · ' + escHtml(dDateKey) + '</strong> ' +
+            '<span class="status-pill ' + ((detailSh.approvalStatus || 'Pending') === 'Approved' ? 'status-in' : 'status-break') + '" style="font-size:10.5px;">' + escHtml(detailSh.approvalStatus || 'Pending') + '</span>' +
+            (detailSh.managerSignOff && detailSh.managerSignOff.by ? ' <span class="status-pill status-in" style="font-size:10.5px;">✓ Signed off by ' + escHtml(detailSh.managerSignOff.by) + '</span>' : '') +
+          '</div>' +
+          '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+            (isSupUp && (detailSh.approvalStatus || 'Pending') !== 'Approved' ? '<button type="button" class="btn btn-emerald btn-xs" data-dd-fn="approveShift" data-dd-arg="' + escHtml(detailSh.id) + '">✓ Approve Shift</button>' : '') +
+            (isMgrUp && !(detailSh.managerSignOff && detailSh.managerSignOff.by) ? '<button type="button" class="btn btn-primary btn-xs" data-dd-fn="signOffShift" data-dd-arg="' + escHtml(detailSh.id) + '">✓ Manager Sign-Off</button>' : '') +
+            (isSupUp && dm.excessBillableMs > 0 && dm.excessApprovalStatus === 'Pending'
+              ? '<button type="button" class="btn btn-emerald btn-xs" data-dd-fn="approveExcess" data-dd-arg="' + escHtml(detailSh.id) + '">Approve Excess</button>' +
+                '<button type="button" class="btn btn-danger btn-xs" data-dd-fn="declineExcess" data-dd-arg="' + escHtml(detailSh.id) + '">Cap at 8h</button>'
+              : '') +
+            '<button type="button" class="btn btn-secondary btn-xs" data-dd-fn="fullShiftLog" data-dd-arg="' + escHtml(detailSh.id) + '">Full Activity Log ↗</button>' +
+            '<button type="button" class="btn btn-ghost btn-xs" data-dd-fn="shiftDetails" data-dd-arg="">Close Details</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="grid-4" style="margin-bottom:10px;">' +
+          '<div class="card" style="padding:8px 10px;"><div style="font-size:10.5px; color:var(--text-muted);">Clock In / Out</div><div class="tabular" style="font-weight:700; font-size:12px;">' + escHtml(Solari.Time.formatTimeInZone(detailSh.clockInMs, tz, false)) + ' → ' + (detailSh.clockOutMs ? escHtml(Solari.Time.formatTimeInZone(detailSh.clockOutMs, tz, false)) : 'Active') + '</div></div>' +
+          '<div class="card" style="padding:8px 10px;"><div style="font-size:10.5px; color:var(--text-muted);">Net Worked / Billable</div><div class="tabular" style="font-weight:700; font-size:12px;">' + escHtml(Solari.Time.formatDuration(dm.netWorkedMs, false)) + ' / ' + escHtml(Solari.Time.formatDuration(dm.billableMs, false)) + '</div></div>' +
+          '<div class="card" style="padding:8px 10px;"><div style="font-size:10.5px; color:var(--text-muted);">Excess Hours (&gt;8h)</div><div class="tabular" style="font-weight:700; font-size:12px;">' + (dm.excessBillableMs > 0 ? ('+' + escHtml(Solari.Time.formatDuration(dm.excessBillableMs, false)) + ' (' + escHtml(dm.excessApprovalStatus || 'Pending') + ')') : '0m') + '</div></div>' +
+          '<div class="card" style="padding:8px 10px;"><div style="font-size:10.5px; color:var(--text-muted);">Shift Payout (Salary/hr)</div><div class="tabular" style="font-weight:700; font-size:12px; color:var(--emerald);">₱' + shiftPayDd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' <span style="font-weight:500; color:var(--text-muted);">(₱' + hourlySalDd.toFixed(2) + '/hr)</span></div></div>' +
+        '</div>' +
+        '<div class="grid-2">' +
+          '<div><div style="font-size:11.5px; font-weight:700; margin-bottom:4px;">Workflow Segments</div>' + segItemsHtml + '</div>' +
+          '<div><div style="font-size:11.5px; font-weight:700; margin-bottom:4px;">Breaks &amp; Aux Logs</div>' + brkItemsHtml + '</div>' +
+        '</div>' +
+      '</div>';
+    }
 
     var monthsSet = {};
     scheds.forEach(function (sc) { if (sc.dateKey) monthsSet[sc.dateKey.slice(0, 7)] = true; });
@@ -2846,11 +2924,12 @@
     var prevScroll = (existingOpts && existingOpts.preserveFilters && ddEl.querySelector('.drilldown-body')) ? ddEl.querySelector('.drilldown-body').scrollTop : 0;
 
     ddEl.setAttribute('data-emp-id', emp.id);
+    ddEl.setAttribute('data-selected-shift-id', selectedShiftId || '');
     ddEl.innerHTML =
       '<div class="drilldown-modal">' +
         '<div class="drilldown-header">' +
           '<div>' +
-            '<h2 style="margin:0; font-size:16px;">Interactive Schedule &amp; Timeclock Drill-Down · ' + escHtml(emp.name) + '</h2>' +
+            '<h2 style="margin:0; font-size:16px;">Interactive Schedule &amp; Shift Details Drill-Down · ' + escHtml(emp.name) + '</h2>' +
             '<div style="color:#64748b; font-size:12px;">ID: ' + escHtml(emp.employeeId) + ' · Client: ' + escHtml(emp.assignedClient || 'iPermit') + ' · TZ View: ' + escHtml(tz) + '</div>' +
           '</div>' +
           '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
@@ -2863,7 +2942,8 @@
           '</div>' +
         '</div>' +
         '<div class="drilldown-body">' +
-          '<div class="drilldown-grid">' +
+          shiftDetailHtml +
+          '<div class="drilldown-grid" style="margin-top:' + (shiftDetailHtml ? '12px' : '0') + ';">' +
             '<div class="drilldown-box">' +
               '<h3>Assigned Schedules (' + scheds.length + ')</h3>' +
               '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Window</th><th>TZ</th><th>Workflow</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
@@ -2871,8 +2951,8 @@
               '</tbody></table></div>' +
             '</div>' +
             '<div class="drilldown-box">' +
-              '<h3>Logged Timeclocks (' + shifts.length + ')</h3>' +
-              '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Clock In / Out</th><th>Workflow</th><th>Net</th><th>Billable</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
+              '<h3>Logged Timeclocks &amp; Shift Details (' + shifts.length + ')</h3>' +
+              '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Clock In / Out</th><th>Workflow</th><th>Billable</th><th>Excess</th><th>Approval / Manager</th><th>Actions</th></tr></thead><tbody>' +
                 (shiftRows || '<tr><td colspan="7" class="empty-state">No timeclock entries recorded yet.</td></tr>') +
               '</tbody></table></div>' +
             '</div>' +
@@ -4182,6 +4262,95 @@
       if (!Solari.Store.isManagerOrUp()) return Solari.UI.showToast('Only Managers and up can delete schedules.');
       Solari.Store.deleteScheduleShift(target.dataset.schedId);
       Solari.UI.showToast('Schedule deleted.');
+    } else if (action === 'tc-toggle-client') {
+      if (Solari.Views.Approvals && Solari.Views.Approvals.toggleClientNode) {
+        Solari.Views.Approvals.toggleClientNode(target.dataset.tcKey);
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'tc-toggle-wf') {
+      if (Solari.Views.Approvals && Solari.Views.Approvals.toggleWorkflowNode) {
+        Solari.Views.Approvals.toggleWorkflowNode(target.dataset.tcKey);
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'tc-expand-all') {
+      if (Solari.Views.Approvals && Solari.Views.Approvals.expandAllTimecards) {
+        Solari.Views.Approvals.expandAllTimecards();
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'tc-collapse-all') {
+      if (Solari.Views.Approvals && Solari.Views.Approvals.collapseAllTimecards) {
+        Solari.Views.Approvals.collapseAllTimecards(Solari.Store.getState());
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'pr-switch-tab' && Solari.Views.Payroll) {
+      Solari.Views.Payroll.setTab(target.dataset.tab);
+      Solari.UI.renderAll();
+    } else if (action === 'pr-toggle-client' && Solari.Views.Payroll) {
+      Solari.Views.Payroll.toggleClient(target.dataset.prKey);
+      Solari.UI.renderAll();
+    } else if (action === 'pr-toggle-wf' && Solari.Views.Payroll) {
+      Solari.Views.Payroll.toggleWorkflow(target.dataset.prKey);
+      Solari.UI.renderAll();
+    } else if (action === 'pr-open-payslip' && Solari.Views.Payroll) {
+      Solari.Views.Payroll.openPayslipFor(Solari.Store.getState(), target.dataset.empId, target.dataset.cutoffKey);
+      Solari.UI.renderAll();
+    } else if (action === 'pr-bulk-approve-cutoff' && Solari.Views.Payroll) {
+      var coBulk = Solari.Views.Payroll.computeCutoffPayrollData(Solari.Store.getState(), Solari.Views.Payroll.getState().cutoffKey);
+      var bulkRes = Solari.Store.approveShiftsBulk ? Solari.Store.approveShiftsBulk(coBulk.readiness.unapprovedShiftIds) : { ok: false };
+      Solari.UI.showToast(bulkRes.ok ? ('Approved ' + bulkRes.count + ' pending shift(s) for cut-off.') : (bulkRes.error || 'Unable to bulk approve.'));
+    } else if (action === 'pr-export-csv' && Solari.Views.Payroll) {
+      Solari.Views.Payroll.exportPayrollRegisterCsv(Solari.Store.getState());
+      Solari.UI.showToast('Exported Payroll Register CSV.');
+    } else if (action === 'pr-finalize-run' && Solari.Views.Payroll) {
+      var stFin = Solari.Store.getState();
+      var coFin = Solari.Views.Payroll.computeCutoffPayrollData(stFin, Solari.Views.Payroll.getState().cutoffKey);
+      var totPayMsFin = 0, totAppMsFin = 0, totOutPhpFin = 0;
+      Object.keys(coFin.clientMap).forEach(function (cn) {
+        totPayMsFin += coFin.clientMap[cn].totalPayableMs;
+        totAppMsFin += coFin.clientMap[cn].approvedMs;
+        totOutPhpFin += coFin.clientMap[cn].payoutPhp;
+      });
+      var finRes = Solari.Store.savePayrollRun({
+        cutoffKey: coFin.cutoffKey,
+        cutoffLabel: coFin.cutoffLabel,
+        totalPayableHours: Number((totPayMsFin / 3600000).toFixed(2)),
+        approvedHours: Number((totAppMsFin / 3600000).toFixed(2)),
+        totalPayoutPhp: Number(totOutPhpFin.toFixed(2)),
+        status: 'Finalized & Locked'
+      });
+      Solari.UI.showToast(finRes.ok ? ('Payroll Run finalized & locked for ' + coFin.cutoffLabel + '.') : finRes.error);
+    } else if (action === 'pr-batch-payslips' && Solari.Views.Payroll) {
+      var stBat = Solari.Store.getState();
+      var coKeyBat = Solari.Views.Payroll.getState().cutoffKey;
+      var genCnt = 0;
+      (stBat.employees || []).forEach(function (eBat) {
+        if (!eBat) return;
+        var dr = Solari.Views.Payroll.buildPayslipDraftForEmployee(stBat, eBat.id, coKeyBat, 'approved');
+        if (dr && Solari.Store.savePayslip(dr).ok) genCnt++;
+      });
+      Solari.Views.Payroll.setTab('payslip');
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Generated ' + genCnt + ' payslip(s) for cut-off.');
+    } else if (action === 'ps-reload-auto' && Solari.Views.Payroll) {
+      var psSt = Solari.Views.Payroll.getState();
+      Solari.Views.Payroll.setPayslipSelector(Solari.Store.getState(), psSt.psEmployeeId, psSt.psCutoffKey, psSt.psHoursBasis);
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Recalculated payslip from cut-off timecards.');
+    } else if (action === 'ps-print-pdf' && Solari.Views.Payroll) {
+      Solari.Views.Payroll.printCurrentPayslip();
+    } else if (action === 'ps-save-draft' && Solari.Views.Payroll) {
+      var curDr = Solari.Views.Payroll.getState().psDraft;
+      var savePs = curDr ? Solari.Store.savePayslip(curDr) : { ok: false, error: 'No payslip draft loaded.' };
+      Solari.UI.showToast(savePs.ok ? ('Saved Paystub ' + curDr.paystubId + ' to history.') : savePs.error);
+    } else if (action === 'ps-load-saved' && Solari.Views.Payroll) {
+      if (Solari.Views.Payroll.loadSavedPayslip(Solari.Store.getState(), target.dataset.psId)) {
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'ps-print-saved' && Solari.Views.Payroll) {
+      Solari.Views.Payroll.printSavedPayslip(Solari.Store.getState(), target.dataset.psId);
+    } else if (action === 'ps-delete-saved' && Solari.Views.Payroll) {
+      Solari.Store.deletePayslip(target.dataset.psId);
+      Solari.UI.showToast('Removed payslip from history.');
     } else if (action === 'open-timecard-modal') {
       openTimecardModal(target.dataset.empId, target.dataset.cutoffKey);
     } else if (action === 'tc-approve-all') {
@@ -6920,6 +7089,9 @@
           Solari.Views.WFM.setCustomRange(csEl ? csEl.value : '', ceEl ? ceEl.value : '');
         }
         Solari.UI.renderAll();
+      } else if (t.id === 'app-billable-client' && Solari.Views.Approvals) {
+        if (Solari.Views.Approvals.setBillableClient) Solari.Views.Approvals.setBillableClient(t.value);
+        Solari.UI.renderAll();
       } else if (t.id === 'app-billable-emp' && Solari.Views.Approvals) {
         if (Solari.Views.Approvals.setBillableEmployee) Solari.Views.Approvals.setBillableEmployee(t.value);
         Solari.UI.renderAll();
@@ -6945,6 +7117,29 @@
       } else if (t.id === 'app-dispute-filter' && Solari.Views.Approvals) {
         Solari.Views.Approvals.setDisputeFilter(t.value);
         Solari.UI.renderAll();
+      } else if (t.id === 'pr-cutoff-select' && Solari.Views.Payroll) {
+        Solari.Views.Payroll.setCutoff(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'pr-client-filter' && Solari.Views.Payroll) {
+        Solari.Views.Payroll.setClient(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'pr-workflow-filter' && Solari.Views.Payroll) {
+        Solari.Views.Payroll.setWorkflow(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'pr-user-filter' && Solari.Views.Payroll) {
+        Solari.Views.Payroll.setEmployee(t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'pr-approval-filter' && Solari.Views.Payroll) {
+        Solari.Views.Payroll.setApprovalFilter(t.value);
+        Solari.UI.renderAll();
+      } else if ((t.id === 'ps-emp-select' || t.id === 'ps-cutoff-select' || t.id === 'ps-basis-select') && Solari.Views.Payroll) {
+        var pe = document.getElementById('ps-emp-select');
+        var pc = document.getElementById('ps-cutoff-select');
+        var pb = document.getElementById('ps-basis-select');
+        Solari.Views.Payroll.setPayslipSelector(Solari.Store.getState(), pe ? pe.value : undefined, pc ? pc.value : undefined, pb ? pb.value : undefined);
+        Solari.UI.renderAll();
+      } else if (t.dataset && t.dataset.psField && Solari.Views.Payroll) {
+        Solari.Views.Payroll.updatePayslipField(t.dataset.psField, t.value);
       } else if (t.id === 'wfm-ts-period') {
         Solari.Views.WFM.setPayPeriod(t.value);
         Solari.UI.renderAll();
@@ -7490,6 +7685,16 @@
       if (t.dataset && t.dataset.obField) {
         Solari.Views.Employees.updateOnboardDraft(t.dataset.obField, t.value);
       }
+      if (t.dataset && t.dataset.psField && Solari.Views.Payroll) {
+        Solari.Views.Payroll.updatePayslipField(t.dataset.psField, t.value);
+        var drSync = Solari.Views.Payroll.getState().psDraft;
+        if (drSync && (t.dataset.psField === 'regularHours' || t.dataset.psField === 'otHours' || t.dataset.psField === 'slHours' || t.dataset.psField === 'ptoHours' || t.dataset.psField === 'salary')) {
+          ['regularAmount', 'otAmount', 'slAmount', 'ptoAmount'].forEach(function (af) {
+            var elA = document.querySelector('[data-ps-field="' + af + '"]');
+            if (elA && elA !== t) elA.value = drSync[af];
+          });
+        }
+      }
       if (t.id === 'ec-monthly-php' || t.id === 'ec-stipend-php') {
         var enteredPhp = Number((document.getElementById('ec-monthly-php') || {}).value || 0);
         var enteredStip = Number((document.getElementById('ec-stipend-php') || {}).value || 0);
@@ -7988,6 +8193,31 @@
       approveShift: function (shiftId, parentEmpId) {
         Solari.Store.setShiftApprovalStatus(shiftId, 'Approved', { signOff: true });
         if (parentEmpId) openScheduleDrillDownPopup(parentEmpId, { preserveFilters: true });
+      },
+      signOffShift: function (shiftId, parentEmpId) {
+        if (Solari.Store.signOffShiftsBulk) {
+          Solari.Store.signOffShiftsBulk([shiftId], 'Verified in Interactive Schedule Drill-Down');
+        } else {
+          Solari.Store.setShiftApprovalStatus(shiftId, 'Approved', { signOff: true });
+        }
+        if (parentEmpId) openScheduleDrillDownPopup(parentEmpId, { preserveFilters: true });
+      },
+      approveExcess: function (shiftId, parentEmpId) {
+        if (Solari.Store.approveShiftExcessHours) Solari.Store.approveShiftExcessHours(shiftId, true);
+        if (parentEmpId) openScheduleDrillDownPopup(parentEmpId, { preserveFilters: true });
+      },
+      declineExcess: function (shiftId, parentEmpId) {
+        if (Solari.Store.approveShiftExcessHours) Solari.Store.approveShiftExcessHours(shiftId, false);
+        if (parentEmpId) openScheduleDrillDownPopup(parentEmpId, { preserveFilters: true });
+      },
+      shiftDetails: function (shiftId, parentEmpId) {
+        var dd = document.getElementById('drilldown-backdrop');
+        var curSel = dd ? (dd.getAttribute('data-selected-shift-id') || '') : '';
+        var nextSel = (shiftId && shiftId !== curSel) ? shiftId : '';
+        if (parentEmpId) openScheduleDrillDownPopup(parentEmpId, { preserveFilters: true, selectedShiftId: nextSel });
+      },
+      fullShiftLog: function (shiftId) {
+        openShiftDetailsModal(shiftId, false);
       },
       editShift: function (shiftId) {
         openEditShiftModal(shiftId);

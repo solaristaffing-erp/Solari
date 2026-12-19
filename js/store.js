@@ -251,7 +251,7 @@
       'deletedWorkflowIds', 'deletedShiftIds', 'deletedScheduleIds', 'deletedAnnouncementIds', 'deletedInvoicingIds',
       'deletedCandidateIds', 'deletedRequisitionIds',
       'customHolidays', 'deletedHolidayIds', 'executiveActivityLogs', 'invoicingTracker', 'fiOutboundQueue', 'eodEmailLogs',
-      'timeclockModifications', 'payrollDisputes', 'notifications'
+      'timeclockModifications', 'payrollDisputes', 'payrollRuns', 'payslips', 'notifications'
     ];
     arrayKeys.forEach(function (k) {
       if (!Array.isArray(parsed[k])) parsed[k] = seed[k] || [];
@@ -5627,6 +5627,48 @@
     });
   }
 
+  function savePayrollRun(runRec) {
+    if (!runRec || !runRec.cutoffKey) return { ok: false, error: 'Missing cut-off key.' };
+    var s = getState();
+    s.payrollRuns = Array.isArray(s.payrollRuns) ? s.payrollRuns : [];
+    var active = getActiveEmployee();
+    var rec = Object.assign({}, runRec, {
+      id: runRec.id || uid('prun'),
+      finalizedBy: runRec.finalizedBy || (active && active.name) || 'Manager',
+      finalizedAt: nowMs(),
+      status: runRec.status || 'Finalized'
+    });
+    var idx = s.payrollRuns.findIndex(function (r) { return r && r.cutoffKey === rec.cutoffKey; });
+    if (idx !== -1) s.payrollRuns[idx] = rec;
+    else s.payrollRuns.unshift(rec);
+    save();
+    emitAction('savePayrollRun', rec.cutoffLabel || rec.cutoffKey);
+    notifyListeners();
+    return { ok: true, record: rec };
+  }
+
+  function savePayslip(psObj) {
+    if (!psObj || !psObj.paystubId) return { ok: false, error: 'Missing Paystub ID.' };
+    var s = getState();
+    s.payslips = Array.isArray(s.payslips) ? s.payslips : [];
+    var copy = Object.assign({}, psObj, { updatedAt: nowMs() });
+    var idx = s.payslips.findIndex(function (p) { return p && p.paystubId === copy.paystubId; });
+    if (idx !== -1) s.payslips[idx] = copy;
+    else s.payslips.unshift(copy);
+    save();
+    emitAction('savePayslip', copy.paystubId);
+    notifyListeners();
+    return { ok: true, record: copy };
+  }
+
+  function deletePayslip(paystubId) {
+    var s = getState();
+    s.payslips = (s.payslips || []).filter(function (p) { return p && p.paystubId !== paystubId; });
+    save();
+    notifyListeners();
+    return { ok: true };
+  }
+
   function deleteInvoicingRecord(recordId) {
     var s = getState();
     var active = getActiveEmployee();
@@ -9280,6 +9322,9 @@
     setEodReportConfig: setEodReportConfig,
     sendEodReportEmail: sendEodReportEmail,
     sendApplicantConfirmationEmail: sendApplicantConfirmationEmail,
+    savePayrollRun: savePayrollRun,
+    savePayslip: savePayslip,
+    deletePayslip: deletePayslip,
     deleteInvoicingRecord: deleteInvoicingRecord,
     importInvoicingCsvRows: importInvoicingCsvRows,
     isCaliforniaAssignedCityRow: isCaliforniaAssignedCityRow,
