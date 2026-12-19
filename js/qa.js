@@ -4325,12 +4325,17 @@
         if (Solari.Views.Reporting && Solari.Views.Reporting.selectWorkflow) {
           Solari.Views.Reporting.selectWorkflow('ipermit-invoice');
         }
-        var repHtml49 = Solari.Views.Reporting ? Solari.Views.Reporting.render(st49) : '';
+        Solari.UI.setView('client-reporting');
+        var repHtml49 = document.getElementById('main-content').innerHTML;
         eodBannerOk49 = Boolean(
           repHtml49.indexOf('Cloudflare Email (Primary)') !== -1 &&
           repHtml49.indexOf('Google Apps Script (Failover)') !== -1 &&
           repHtml49.indexOf('Cloudflare Email') !== -1
         );
+        var openEodBtn49 = document.querySelector('[data-action="rep-open-eod-modal"]');
+        if (openEodBtn49) openEodBtn49.click();
+        var sampleBtnOk49 = Boolean(document.getElementById('eod-send-sample-btn'));
+        Solari.UI.closeModal();
 
         tempCand49 = {
           id: 'cand-qa-49-' + Date.now(),
@@ -4354,9 +4359,9 @@
         Solari.UI.closeModal();
         Solari.Store.setRolePreview(null);
       }
-      check('Wave 49 QA (Cloudflare Email Primary + GAS Failover EOD Banner & Applicant Confirmation Modal) passes',
-        Boolean(eodBannerOk49 && candModalOk49 && storeFnOk49),
-        'eodBanner=' + eodBannerOk49 + ',candModal=' + candModalOk49 + ',storeFn=' + storeFnOk49);
+      check('Wave 49 QA (Cloudflare Email Primary + GAS Failover EOD Banner, Sample Button & Applicant Confirmation Modal) passes',
+        Boolean(eodBannerOk49 && sampleBtnOk49 && candModalOk49 && storeFnOk49),
+        'eodBanner=' + eodBannerOk49 + ',sampleBtn=' + sampleBtnOk49 + ',candModal=' + candModalOk49 + ',storeFn=' + storeFnOk49);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

@@ -8682,6 +8682,7 @@
             '<button type="button" class="btn btn-secondary btn-xs" id="eod-copy-gs">Copy Dedicated Reporting Mailer (.gs)</button>' +
             '<a class="btn btn-secondary btn-xs" href="' + escE(mailtoHref) + '">&#9993; Open in Mail App</a>' +
             '<button type="submit" class="btn btn-secondary btn-xs">Save EOD Settings</button>' +
+            '<button type="button" class="btn btn-emerald btn-xs" id="eod-send-sample-btn">&#129514; Send Sample to Me Only</button>' +
             '<button type="button" class="btn btn-primary btn-xs" id="eod-send-modal-btn">&#128231; Send EOD Email Now</button>' +
             '<button type="button" class="btn btn-secondary btn-xs" id="eod-close-btn">Close</button>' +
           '</div>' +
@@ -8753,6 +8754,16 @@
       if (!sv.ok) return;
       Solari.UI.showToast('Saved dedicated EOD auto-email configuration (' + (sv.cfg.senderEmail || 'jp@solaristaffing.com') + ').');
       openEodEmailModal(null);
+    });
+    document.getElementById('eod-send-sample-btn').addEventListener('click', function () {
+      var latestEodS = Solari.Views.Reporting.buildEodReport(Solari.Store.getState());
+      Solari.UI.showToast('Sending signed sample EOD report to jp@solaristaffing.com only...');
+      Solari.Store.sendEodReportEmail(Object.assign({}, latestEodS, { trigger: 'sample', sampleOnly: true, recipients: ['jp@solaristaffing.com'] })).then(function (resSample) {
+        if (resSample && resSample.ok && resSample.emailSent) {
+          Solari.UI.showToast('Sample EOD sent to jp@solaristaffing.com via ' + (resSample.provider === 'cloudflare_email_service' ? 'Cloudflare Email' : (resSample.provider || 'mailer')) + '!');
+        }
+        openEodEmailModal(resSample);
+      });
     });
     document.getElementById('eod-send-modal-btn').addEventListener('click', function () {
       var sv = saveEodFormFromInputs();
