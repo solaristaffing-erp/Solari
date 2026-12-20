@@ -316,6 +316,27 @@
       }
     });
 
+    // Reconcile per-user cut-off payouts using flat semi-monthly salary + internet stipend (less late/absences, excluding unapproved excess)
+    Object.keys(clientMap).forEach(function (cName) {
+      var cNode = clientMap[cName];
+      cNode.payoutPhp = 0;
+      Object.keys(cNode.workflows).forEach(function (wfId) {
+        var wNode = cNode.workflows[wfId];
+        wNode.payoutPhp = 0;
+        Object.keys(wNode.users).forEach(function (uid) {
+          var u = wNode.users[uid];
+          var empShiftsInCo = cutoffShifts.filter(function (sh) { return sh && sh.employeeId === uid; });
+          if (Solari.Time.computeEmployeeCutoffPayout) {
+            var pmU = Solari.Time.computeEmployeeCutoffPayout(u.emp, empShiftsInCo, state.schedules || [], state.ptoRequests || [], startKey, endKey, tz, now);
+            u.payoutPhp = pmU.totalPayoutPhp;
+            u.payoutMeta = pmU;
+          }
+          wNode.payoutPhp = Math.round((wNode.payoutPhp + u.payoutPhp) * 100) / 100;
+        });
+        cNode.payoutPhp = Math.round((cNode.payoutPhp + wNode.payoutPhp) * 100) / 100;
+      });
+    });
+
     return {
       cutoffOptions: cutoffOptions,
       cutoffKey: activeKey,
@@ -357,12 +378,24 @@
     }
 
     var regularAmount = Number((regularHours * hourlyRatePhp).toFixed(2));
+    var stipendAmount = Number((getEmployeeStipendPhp(emp) / 2).toFixed(2));
+    var miscDed = 0;
+    if (Solari.Time.computeEmployeeCutoffPayout) {
+      var pmPs = Solari.Time.computeEmployeeCutoffPayout(emp, coData.cutoffShifts.filter(function (s) { return s && s.employeeId === emp.id; }), state.schedules || [], state.ptoRequests || [], coData.startKey, coData.endKey, state.selectedTimezone || 'America/Los_Angeles', Solari.Time.now());
+      if (basis === 'approved' || basis === 'all') {
+        regularHours = Number((pmPs.cappedRegularMs / 3600000).toFixed(2));
+        regularAmount = Number(Math.max(0, pmPs.regularPayoutPhp - stipendAmount).toFixed(2));
+        miscDed = Number((pmPs.lateDeductionPhp + pmPs.absenceDeductionPhp + pmPs.undertimeDeductionPhp).toFixed(2));
+        if (miscDed > 0) {
+          // Show full base salary on Earnings and Late/Absence under Misc Deductions so Net Take-Home Pay matches exact flat payout
+          regularAmount = Number(Math.max(0, (pmPs.cutoffFlatCapPhp - stipendAmount)).toFixed(2));
+        }
+      }
+    }
     var otAmount = Number((otHours * hourlyRatePhp * 1.25).toFixed(2));
     var slAmount = Number((slHours * hourlyRatePhp).toFixed(2));
     var ptoAmount = Number((ptoHours * hourlyRatePhp).toFixed(2));
-    var stipendAmount = Number(getEmployeeStipendPhp(emp).toFixed(2));
     var bonusAmount = 0;
-    var miscDed = 0;
     var otherDed = 0;
 
     var payDate = computeDefaultPayDate(coData.endKey);

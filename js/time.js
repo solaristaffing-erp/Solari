@@ -535,6 +535,228 @@
     return out;
   }
 
+  function countWeekdaysInRange(startKey, endKey) {
+    if (!startKey || !endKey || startKey > endKey) return 10;
+    var cnt = 0;
+    var cur = startKey;
+    var guard = 0;
+    while (cur <= endKey && guard < 40) {
+      if (!isWeekendDateKey(cur)) cnt++;
+      cur = shiftDateKey(cur, 1);
+      guard++;
+    }
+    return Math.max(10, cnt);
+  }
+
+  function computeEmployeeCutoffPayout(emp, empShifts, allSchedules, allPtoRequests, cutoffStartKey, cutoffEndKey, timeZone, refNowMs) {
+    var ref = refNowMs || now();
+    var tz = normalizeTimeZone(timeZone || 'America/Los_Angeles');
+    var todayKey = getDateKeyInZone(ref, tz);
+    var baseMonthlyPhp = Number((emp && (emp.monthlyCompensation || emp.monthlySalary)) || 32000);
+    if (baseMonthlyPhp > 0 && baseMonthlyPhp < 5000 && emp && emp.usdToPhpRate) {
+      baseMonthlyPhp = baseMonthlyPhp * Number(emp.usdToPhpRate);
+    }
+    if (!Number.isFinite(baseMonthlyPhp) || baseMonthlyPhp <= 0) baseMonthlyPhp = 32000;
+    var stipendMonthlyPhp = Math.max(0, Number((emp && emp.internetStipendAmount) || 0));
+    var monthlyTotalPhp = baseMonthlyPhp + stipendMonthlyPhp;
+    var cutoffFlatCapPhp = Math.round((monthlyTotalPhp / 2) * 100) / 100;
+
+    // Resolve cut-off bounds if not explicitly provided
+    var startKey = cutoffStartKey || '';
+    var endKey = cutoffEndKey || '';
+    if (!startKey || !endKey) {
+      var refSh = (empShifts && empShifts[0] && empShifts[0].clockInMs) ? empShifts[0].clockInMs : ref;
+      var autoCo = getCutoffPeriod(refSh, tz);
+      startKey = autoCo.startKey;
+      endKey = autoCo.endKey;
+    }
+
+    // Group shifts in cut-off by calendar day (deduplicates overlapping/duplicate punches on the same date)
+    var dayMap = {};
+    var totalApprovedExcessMs = 0;
+    var totalUnapprovedExcessMs = 0;
+    (empShifts || []).forEach(function (sh) {
+      if (!sh || !sh.clockInMs) return;
+      var dk = getDateKeyInZone(sh.clockInMs, tz);
+      if (startKey && dk < startKey) return;
+      if (endKey && dk > endKey) return;
+      var m = getShiftMetrics(sh, ref);
+      var shNetMs = m.netWorkedMs || m.billableMs || 0;
+      var shRegMs = Math.min(8 * 3600000, shNetMs);
+      if (!dayMap[dk]) {
+        dayMap[dk] = {
+          dateKey: dk,
+          earliestClockInMs: sh.clockInMs,
+          maxShiftNetMs: shNetMs,
+          regularMs: shRegMs,
+          rawTotalNetMs: shNetMs,
+          shifts: []
+        };
+      } else {
+        if (sh.clockInMs < dayMap[dk].earliestClockInMs) dayMap[dk].earliestClockInMs = sh.clockInMs;
+        if (shNetMs > dayMap[dk].maxShiftNetMs) dayMap[dk].maxShiftNetMs = shNetMs;
+        dayMap[dk].rawTotalNetMs += shNetMs;
+        // Cap daily regular credit at 8h regardless of duplicate shifts or unapproved overtime
+        dayMap[dk].regularMs = Math.min(8 * 3600000, dayMap[dk].rawTotalNetMs);
+      }
+      dayMap[dk].shifts.push(sh);
+      // Only count explicitly manager-approved excess >= 15 mins (ignores trivial sub-minute clock-out drift)
+      if (m.excessBillableMs >= 15 * 60000 && m.excessApprovalStatus === 'Approved') {
+        totalApprovedExcessMs += m.excessBillableMs;
+      } else if (m.excessBillableMs > 0) {
+        totalUnapprovedExcessMs += m.excessBillableMs;
+      }
+    });
+
+    // Build employee's scheduled days inside cut-off
+    var empId = emp ? emp.id : '';
+    var schedByDate = {};
+    (allSchedules || []).forEach(function (sc) {
+      if (!sc || sc.employeeId !== empId || !sc.dateKey) return;
+      if (sc.dateKey < startKey || sc.dateKey > endKey) return;
+      if (!schedByDate[sc.dateKey]) schedByDate[sc.dateKey] = sc;
+    });
+    var schedDates = Object.keys(schedByDate).sort();
+    var expectedDates = [];
+    if (schedDates.length > 0) {
+      expectedDates = schedDates;
+    } else {
+      var curD = startKey;
+      var g = 0;
+      while (curD <= endKey && g < 40) {
+        if (!isWeekendDateKey(curD)) expectedDates.push(curD);
+        curD = shiftDateKey(curD, 1);
+        g++;
+      }
+    }
+    var expectedDays = Math.max(1, expectedDates.length || countWeekdaysInRange(startKey, endKey));
+    var dailyRatePhp = cutoffFlatCapPhp / expectedDays;
+    var hourlyRatePhp = dailyRatePhp / 8;
+    var perMinRatePhp = hourlyRatePhp / 60;
+
+    // Approved paid leave hours by date
+    var ptoByDate = {};
+    (allPtoRequests || []).forEach(function (req) {
+      if (!req || req.employeeId !== empId || req.status !== 'Approved') return;
+      if (!req.startDate || req.endDate < startKey || req.startDate > endKey) return;
+      var dCur = req.startDate < startKey ? startKey : req.startDate;
+      var dEnd = (req.endDate || req.startDate) > endKey ? endKey : (req.endDate || req.startDate);
+      var spanDays = 0;
+      var dTmp = dCur;
+      var gg = 0;
+      while (dTmp <= dEnd && gg < 32) {
+        if (!isWeekendDateKey(dTmp)) spanDays++;
+        dTmp = shiftDateKey(dTmp, 1);
+        gg++;
+      }
+      var perDayHrs = spanDays > 0 ? (Number(req.hours || 8) / spanDays) : Number(req.hours || 8);
+      dTmp = dCur;
+      gg = 0;
+      while (dTmp <= dEnd && gg < 32) {
+        if (!isWeekendDateKey(dTmp)) {
+          ptoByDate[dTmp] = (ptoByDate[dTmp] || 0) + perDayHrs;
+        }
+        dTmp = shiftDateKey(dTmp, 1);
+        gg++;
+      }
+    });
+
+    var elapsedExpectedDays = 0;
+    var presentDays = 0;
+    var absentDays = 0;
+    var totalLateMinutes = 0;
+    var totalUndertimeHours = 0;
+    var totalCappedRegularMs = 0;
+
+    expectedDates.forEach(function (dk) {
+      if (dk > todayKey) return;
+      elapsedExpectedDays++;
+      var dayEntry = dayMap[dk];
+      var dayPtoHrs = Math.min(8, Number(ptoByDate[dk] || 0));
+      if (dayEntry) {
+        presentDays++;
+        totalCappedRegularMs += dayEntry.regularMs;
+        var sc = schedByDate[dk];
+        var dayLateMins = 0;
+        if (sc && !sc.flexible && sc.start && /^([01]?\d|2[0-3]):([0-5]\d)$/.test(String(sc.start).trim())) {
+          var sTz = normalizeTimeZone(sc.timezone && sc.timezone !== 'General' ? sc.timezone : tz);
+          var sp = String(sc.start).trim().split(':').map(Number);
+          var schedMins = sp[0] * 60 + sp[1];
+          var actualMins = getMinutesSinceMidnightInZone(dayEntry.earliestClockInMs, sTz);
+          if (actualMins > schedMins + 10) {
+            dayLateMins = actualMins - schedMins;
+            totalLateMinutes += dayLateMins;
+          }
+        }
+        var dayWorkedHrs = dayEntry.regularMs / 3600000;
+        // Undertime only if worked + paid leave < 7.95h (3-min tolerance) and do not double-deduct late mins
+        var rawShortfallHrs = Math.max(0, 8 - dayWorkedHrs - dayPtoHrs);
+        if (rawShortfallHrs > 0.05) {
+          var netUndertime = Math.max(0, rawShortfallHrs - (dayLateMins / 60));
+          totalUndertimeHours += netUndertime;
+        }
+      } else if (dayPtoHrs >= 4) {
+        presentDays++;
+        totalCappedRegularMs += Math.min(8, dayPtoHrs) * 3600000;
+      } else {
+        absentDays++;
+      }
+    });
+
+    // Include any non-scheduled worked days in regularMs display (without exceeding cutoffFlatCapPhp)
+    Object.keys(dayMap).forEach(function (dk) {
+      if (expectedDates.indexOf(dk) === -1) {
+        totalCappedRegularMs += dayMap[dk].regularMs;
+      }
+    });
+
+    var lateDeductionPhp = Math.round(totalLateMinutes * perMinRatePhp * 100) / 100;
+    var undertimeDeductionPhp = Math.round(totalUndertimeHours * hourlyRatePhp * 100) / 100;
+    var absenceDeductionPhp = Math.round(absentDays * dailyRatePhp * 100) / 100;
+    var approvedExcessHours = totalApprovedExcessMs / 3600000;
+    var approvedExcessPayoutPhp = Math.round(approvedExcessHours * hourlyRatePhp * 100) / 100;
+
+    var isCutoffCompleted = todayKey > endKey;
+    var baseBeforeDedPhp = isCutoffCompleted
+      ? cutoffFlatCapPhp
+      : (elapsedExpectedDays >= expectedDays
+          ? cutoffFlatCapPhp
+          : Math.round((elapsedExpectedDays * dailyRatePhp) * 100) / 100);
+
+    var regularPayoutPhp = Math.max(0, Math.round((baseBeforeDedPhp - absenceDeductionPhp - lateDeductionPhp - undertimeDeductionPhp) * 100) / 100);
+    if (regularPayoutPhp > cutoffFlatCapPhp) regularPayoutPhp = cutoffFlatCapPhp;
+    if (isCutoffCompleted && absentDays === 0 && totalLateMinutes === 0 && totalUndertimeHours === 0 && presentDays >= expectedDays) {
+      regularPayoutPhp = cutoffFlatCapPhp;
+    }
+    var totalPayoutPhp = Math.round((regularPayoutPhp + approvedExcessPayoutPhp) * 100) / 100;
+
+    return {
+      startKey: startKey,
+      endKey: endKey,
+      baseMonthlyPhp: baseMonthlyPhp,
+      stipendMonthlyPhp: stipendMonthlyPhp,
+      monthlyTotalPhp: monthlyTotalPhp,
+      cutoffFlatCapPhp: cutoffFlatCapPhp,
+      expectedDays: expectedDays,
+      elapsedExpectedDays: elapsedExpectedDays,
+      presentDays: presentDays,
+      absentDays: absentDays,
+      totalLateMinutes: totalLateMinutes,
+      totalUndertimeHours: Math.round(totalUndertimeHours * 100) / 100,
+      lateDeductionPhp: lateDeductionPhp,
+      undertimeDeductionPhp: undertimeDeductionPhp,
+      absenceDeductionPhp: absenceDeductionPhp,
+      approvedExcessHours: Math.round(approvedExcessHours * 100) / 100,
+      approvedExcessPayoutPhp: approvedExcessPayoutPhp,
+      unapprovedExcessMs: totalUnapprovedExcessMs,
+      cappedRegularMs: Math.min(expectedDays * 8 * 3600000, totalCappedRegularMs),
+      dailyRatePhp: Math.round(dailyRatePhp * 100) / 100,
+      hourlyRatePhp: Math.round(hourlyRatePhp * 100) / 100,
+      regularPayoutPhp: regularPayoutPhp,
+      totalPayoutPhp: totalPayoutPhp
+    };
+  }
+
   function computeCutoffPayroll(employees, shifts, ptoRequests, refNowMs, timeZone) {
     var ref = refNowMs || now();
     var tz = timeZone || 'Asia/Manila';
@@ -724,6 +946,7 @@
     getCutoffPeriod: getCutoffPeriod,
     getPayrollCutoffOptions: getPayrollCutoffOptions,
     computeCompletedBillingCycles: computeCompletedBillingCycles,
+    computeEmployeeCutoffPayout: computeEmployeeCutoffPayout,
     computeCutoffPayroll: computeCutoffPayroll,
     computeScheduleCellStatus: computeScheduleCellStatus,
     getUsHolidaysMap: getUsHolidaysMap,
