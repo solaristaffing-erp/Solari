@@ -80,7 +80,8 @@
     backdrop.classList.toggle('context-gate', !!opts.contextGate);
     if (modalEl) {
       modalEl.classList.toggle('context-modal', !!opts.contextGate);
-      modalEl.classList.toggle('modal-wide', !!opts.wide);
+      modalEl.classList.toggle('modal-wide', !!opts.wide || !!opts.xl);
+      modalEl.classList.toggle('modal-xl', !!opts.xl);
     }
 
     document.getElementById('modal-title').textContent = title;
@@ -96,6 +97,7 @@
     if (modalEl) {
       modalEl.classList.remove('context-modal');
       modalEl.classList.remove('modal-wide');
+      modalEl.classList.remove('modal-xl');
     }
     backdrop.hidden = true;
     document.getElementById('modal-body').innerHTML = '';
@@ -415,7 +417,7 @@
   }
 
   function isViewAllowed(view) {
-    if (view === 'home' || view === 'agent-workspace' || view === 'client-reporting' || view === 'fi-simulator' || view === 'client-tools' || view === 'client-resources' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'approval-leave' || view === 'approval-disputes' || view === 'emp-chat' || view === 'notifications') return true;
+    if (view === 'home' || view === 'agent-workspace' || view === 'client-reporting' || view === 'client-tools' || view === 'client-resources' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'approval-leave' || view === 'approval-disputes' || view === 'emp-chat' || view === 'notifications') return true;
     if (view === 'approval-timesheets') return Solari.Store.hasPermission('approve_timesheets') || Solari.Store.isSupervisorOrUp();
     if (view === 'emp-directory') return Solari.Store.hasPermission('view_employees');
     if (view === 'emp-add') return Solari.Store.hasPermission('add_users');
@@ -1105,11 +1107,11 @@
           selStart: (activeEl && typeof activeEl.selectionStart === 'number') ? activeEl.selectionStart : null,
           selEnd: (activeEl && typeof activeEl.selectionEnd === 'number') ? activeEl.selectionEnd : null
         };
-        ['ws-inv-job', 'ws-inv-company', 'ws-inv-date', 'ws-inv-qb', 'ws-inv-status', 'ws-inv-notes', 'ws-inv-review-note', 'ws-inv-search', 'ws-biz-search', 'ws-case-num', 'ws-muni', 'ws-status', 'ws-notes'].forEach(function (id) {
+        ['ws-inv-job', 'ws-inv-company', 'ws-inv-date', 'ws-inv-qb', 'ws-inv-status', 'ws-inv-notes', 'ws-inv-review-note', 'ws-inv-search', 'ws-biz-search', 'ws-case-num', 'ws-muni', 'ws-status', 'ws-notes', 'ws-fi-job', 'ws-fi-name', 'ws-fi-phone', 'ws-fi-contractor-code', 'ws-fi-address', 'ws-fi-email', 'ws-fi-job-source', 'ws-fi-insp-type', 'ws-fi-sched-channel', 'ws-fi-pref-date', 'ws-fi-backup-date', 'ws-fi-ladder', 'ws-fi-sys-loc', 'ws-fi-gate-code', 'ws-fi-inspector-req', 'ws-fi-permit', 'ws-fi-permit-status', 'ws-fi-disposition', 'ws-fi-followup-date', 'ws-fi-tpl-select', 'ws-fi-summary-notes', 'ws-fi-notes', 'ws-fi-cb-search', 'ws-fi-at-explorer-search', 'ws-fi-ledger-search', 'ws-fi-at-embed-url', 'ws-pa-job', 'ws-pa-contractor-code', 'ws-pa-address', 'ws-pa-homeowner', 'ws-pa-job-type', 'ws-pa-bldg-type', 'ws-pa-scope', 'ws-pa-site-url', 'ws-pa-status', 'ws-pa-notes'].forEach(function (id) {
           var el = document.getElementById(id);
           if (el) wsDraftSnap.values[id] = el.value;
         });
-        ['ws-inv-chk-price', 'ws-inv-chk-email', 'ws-inv-chk-order', 'ws-inv-chk-ext', 'ws-inv-chk-jen', 'ws-inv-chk-review', 'ws-inv-lock-company', 'ws-mc-lock-muni'].forEach(function (id) {
+        ['ws-inv-chk-price', 'ws-inv-chk-email', 'ws-inv-chk-order', 'ws-inv-chk-ext', 'ws-inv-chk-jen', 'ws-inv-chk-review', 'ws-inv-lock-company', 'ws-mc-lock-muni', 'ws-fi-chk-proof', 'ws-fi-chk-calllog', 'ws-fi-chk-extnotes', 'ws-fi-chk-sms'].forEach(function (id) {
           var el = document.getElementById(id);
           if (el) wsDraftSnap.checks[id] = Boolean(el.checked);
         });
@@ -1154,8 +1156,6 @@
       }
     } else if (currentView === 'client-reporting' && Solari.Views.Reporting) {
       main.innerHTML = Solari.Views.Reporting.render(state);
-    } else if (currentView === 'fi-simulator' && Solari.Views.FiSimulator) {
-      main.innerHTML = Solari.Views.FiSimulator.render(state);
     } else if (currentView === 'client-tools' && Solari.Views.ClientTools) {
       main.innerHTML = Solari.Views.ClientTools.render(state);
     } else if (currentView === 'client-resources' && Solari.Views.ClientTools && Solari.Views.ClientTools.renderWorkflowResourcesView) {
