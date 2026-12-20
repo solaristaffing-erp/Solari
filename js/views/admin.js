@@ -68,7 +68,7 @@
   }
 
   function isHealthFailureAlert(n) {
-    if (!n || n.selfHealed === true || n.fixedByAntigravity === true) return false;
+    if (!n || n.archived === true || n.selfHealed === true || n.fixedByAntigravity === true) return false;
     var tLow = String((n && (n.sentinelType || n.type || n.title)) || '').toLowerCase();
     if (
       tLow.indexOf('overdue_shift_resolved') !== -1 ||
@@ -91,7 +91,7 @@
   }
 
   function isManualFixEligibleAlert(n) {
-    if (!n || n.selfHealed === true || n.fixedByAntigravity === true) return false;
+    if (!n || n.archived === true || n.selfHealed === true || n.fixedByAntigravity === true) return false;
     var tLow = String((n.sentinelType || n.type || n.title || '')).toLowerCase();
     if (/(resolved|recovered|restore|overbreak|overlunch|overdue_shift|killswitch|antigravity_fix_completed)/.test(tLow)) {
       return false;
@@ -659,12 +659,17 @@
         '<div class="card">' +
           '<div class="card-header">' +
             '<h3 class="card-title">⚡ ERP Cloud Sync &amp; Timeclock Engine</h3>' +
-            '<span class="status-pill status-in">Active · Release v31</span>' +
+            '<span class="status-pill status-in">Active · Release v32</span>' +
           '</div>' +
-          '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 10px;">Isolated <code>POST /api/timeclock/sync</code> fast-path on Cloudflare D1/KV + KV blobs + 180s JWT leeway + wake-from-sleep auto-recovery.</p>' +
-          '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
-            '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="emp-directory">Open HR Hub ↗</button>' +
-            '<button type="button" class="btn btn-ghost btn-xs" data-action="sysctl-tab" data-tab="bot-alerts">🤖 Inspect Bot Alerts (' + unreadSentinelCount + ' unread) →</button>' +
+          '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 10px;">Release v32 live on Cloudflare D1/KV: Final Inspection Ops Hub, Digital Site Plan Studio, Timecards &amp; Payroll Run, hardened sync self-healing, and inline Antigravity Diagnostic Console.</p>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+            '<span class="status-pill ' + (st && st.integrationsHealth && st.integrationsHealth.airtableConfigured ? 'status-in' : 'status-out') + '" style="font-size:10.5px;">' +
+              (st && st.integrationsHealth && st.integrationsHealth.airtableConfigured ? '✓ Airtable Live' : 'Airtable: Pending') +
+            '</span>' +
+            '<span class="status-pill ' + (st && st.integrationsHealth && st.integrationsHealth.geminiConfigured ? 'status-in' : 'status-out') + '" style="font-size:10.5px;">' +
+              (st && st.integrationsHealth && st.integrationsHealth.geminiConfigured ? '✓ Gemini 3.5 AI Live' : 'Gemini: Fallback') +
+            '</span>' +
+            '<button type="button" class="btn btn-ghost btn-xs" style="margin-left:auto;" data-action="sysctl-tab" data-tab="bot-alerts">🤖 Inspect Bot Alerts (' + unreadSentinelCount + ' unread) →</button>' +
           '</div>' +
         '</div>' +
       '</div>';
@@ -675,17 +680,22 @@
     var agBridge = (st && st.antigravityBridge) ? st.antigravityBridge : null;
     var agBridgeOnline = Boolean(agBridge && agBridge.online);
     var agLastSeenAgo = (agBridge && agBridge.lastSeenAt) ? Math.max(0, Math.round((Date.now() - Number(agBridge.lastSeenAt)) / 1000)) : null;
-    var needsFixCount = sentinelAlertsAll.filter(function (n) {
+    var activeAlertsAll = sentinelAlertsAll.filter(function (n) { return n && n.archived !== true; });
+    var archivedAlertsAll = sentinelAlertsAll.filter(function (n) { return n && n.archived === true; });
+    var activeUnreadCount = activeAlertsAll.filter(function (n) { return !n.read; }).length;
+    var needsFixCount = activeAlertsAll.filter(function (n) {
       if (!isManualFixEligibleAlert(n)) return false;
       var j = findFixJobForAlert(n, manualFixJobs);
       return !(j && j.status === 'completed');
     }).length;
-    var filteredAlerts = sentinelAlertsAll.filter(function (n) {
+    var filteredAlerts = (curAlertFilter === 'archived' ? archivedAlertsAll : activeAlertsAll).filter(function (n) {
       var tp = String(n.sentinelType || n.type || '').toLowerCase();
       var ttl = String(n.title || '').toLowerCase();
       var msg = String(n.message || '').toLowerCase();
       var empNm = String(n.employeeName || '').toLowerCase();
-      if (curAlertFilter === 'needs-fix') {
+      if (curAlertFilter === 'archived') {
+        // show all archived items matching search
+      } else if (curAlertFilter === 'needs-fix') {
         if (!isManualFixEligibleAlert(n)) return false;
         var nfJob = findFixJobForAlert(n, manualFixJobs);
         if (nfJob && nfJob.status === 'completed') return false;
@@ -722,7 +732,9 @@
       var isDispatching = Boolean(sysCtlUi.manualFixPendingIds && sysCtlUi.manualFixPendingIds[n.id]);
       var fixBadgeHtml = '';
       var fixBtnHtml = '';
-      if (isFixed) {
+      if (n.archived) {
+        fixBadgeHtml = '<span class="status-pill status-out" style="font-size:10px; padding:1px 7px;">📦 Archived · Fixed</span>';
+      } else if (isFixed) {
         fixBadgeHtml = '<span class="status-pill status-in" style="font-size:10px; padding:1px 7px;">✅ Fixed by Antigravity</span>';
       } else if (isHealed) {
         fixBadgeHtml = '<span class="status-pill status-in" style="font-size:10px; padding:1px 7px;">✅ Self-Healed</span>';
@@ -820,10 +832,10 @@
       '<div class="card" id="sysctl-bot-alerts-panel">' +
         '<div class="card-header" style="flex-wrap:wrap; gap:10px;">' +
           '<div>' +
-            '<h2 class="card-title">🤖 Solari Sentinel Bot Alerts &amp; Connectivity Logs (' + sentinelAlertsAll.length + ')</h2>' +
+            '<h2 class="card-title">🤖 Solari Sentinel Bot Alerts &amp; Connectivity Logs (' + activeAlertsAll.length + ' active' + (archivedAlertsAll.length ? (' · ' + archivedAlertsAll.length + ' archived') : '') + ')</h2>' +
             '<p style="font-size:12px; color:var(--text-muted); margin:3px 0 0;">Bot alerts are routed exclusively to Command Center (' +
               (chatForwardingOn ? 'Rocket.Chat <code>#systemlogs</code> mirror is ON' : 'Rocket.Chat <code>#systemlogs</code> forwarding is OFF') +
-            '). Unhealed errors can be dispatched directly to the <strong>Antigravity Agent</strong> for manual fix.</p>' +
+            '). Unhealed errors can be diagnosed &amp; fixed inline with the <strong>Antigravity Agent</strong>.</p>' +
           '</div>' +
           '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
             '<span class="status-pill ' + (agBridgeOnline ? 'status-in' : 'status-break') + '" style="font-size:11px;" title="Status of the local Solari Antigravity Manual Fix sidecar">' +
@@ -834,23 +846,25 @@
             '<button type="button" class="btn btn-xs ' + (chatForwardingOn ? 'btn-emerald' : 'btn-secondary') + '" data-action="sysctl-toggle-chat-forward">' +
               'Chat #systemlogs Mirror: ' + (chatForwardingOn ? 'ON' : 'OFF') +
             '</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-alerts-archive-fixed">📦 Archive Fixed</button>' +
             '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-alerts-mark-all">Mark All Read</button>' +
             '<button type="button" class="btn btn-ghost btn-xs" data-action="sysctl-alerts-clear-read">Clear Read</button>' +
           '</div>' +
         '</div>' +
         '<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px;">' +
           '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
-            '<button type="button" class="am-tab' + (curAlertFilter === 'all' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="all">All (' + sentinelAlertsAll.length + ')</button>' +
+            '<button type="button" class="am-tab' + (curAlertFilter === 'all' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="all">Active (' + activeAlertsAll.length + ')</button>' +
             '<button type="button" class="am-tab' + (curAlertFilter === 'needs-fix' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="needs-fix">🛠 Needs Fix (' + needsFixCount + ')</button>' +
             '<button type="button" class="am-tab' + (curAlertFilter === 'critical' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="critical">Critical / Drops</button>' +
             '<button type="button" class="am-tab' + (curAlertFilter === 'vpn' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="vpn">VPN &amp; Failover</button>' +
             '<button type="button" class="am-tab' + (curAlertFilter === 'timeclock' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="timeclock">Overbreak &amp; Timeclock</button>' +
-            '<button type="button" class="am-tab' + (curAlertFilter === 'unread' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="unread">Unread (' + unreadSentinelCount + ')</button>' +
+            '<button type="button" class="am-tab' + (curAlertFilter === 'unread' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="unread">Unread (' + activeUnreadCount + ')</button>' +
+            '<button type="button" class="am-tab' + (curAlertFilter === 'archived' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="archived">📦 Archived / Fixed (' + archivedAlertsAll.length + ')</button>' +
           '</div>' +
           '<input type="search" id="sysctl-alert-search" class="input" style="width:230px; padding:6px 10px;" placeholder="Search bot alerts…" value="' + esc(sysCtlUi.alertSearch || '') + '" />' +
         '</div>' +
         '<div style="display:flex; flex-direction:column; gap:10px;">' +
-          (botAlertsListHtml || '<div class="empty-state">No Solari Sentinel Bot alerts match the current filter.</div>') +
+          (botAlertsListHtml || '<div class="empty-state">' + (curAlertFilter === 'archived' ? 'No archived alerts.' : '✅ All clear — no active unhealed alerts.') + '</div>') +
         '</div>' +
       '</div>';
 
@@ -874,7 +888,7 @@
 
       '<div class="am-tabs" style="margin-bottom:14px;">' +
         '<button type="button" class="am-tab' + (activeTab === 'systems' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="systems">🎛 Infrastructure &amp; Killswitch</button>' +
-        '<button type="button" class="am-tab' + (activeTab === 'bot-alerts' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="bot-alerts">🤖 Bot Alerts (' + (unreadSentinelCount > 0 ? (unreadSentinelCount + ' unread · ') : '') + sentinelAlertsAll.length + ')</button>' +
+        '<button type="button" class="am-tab' + (activeTab === 'bot-alerts' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="bot-alerts">🤖 Bot Alerts (' + (activeUnreadCount > 0 ? (activeUnreadCount + ' unread · ') : '') + activeAlertsAll.length + ' active)</button>' +
       '</div>' +
 
       (activeTab === 'bot-alerts' ? botAlertsTabHtml : systemsTabHtml);

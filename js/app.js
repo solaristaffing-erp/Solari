@@ -4868,6 +4868,18 @@
       } else if (action === 'sysctl-alerts-mark-all') {
         var mkRes = Solari.Store.markAllSentinelAlertsRead ? Solari.Store.markAllSentinelAlertsRead() : { ok: true, count: 0 };
         Solari.UI.showToast('Marked ' + (mkRes.count || 0) + ' bot alert(s) as read.');
+      } else if (action === 'sysctl-alerts-archive-fixed') {
+        target.disabled = true;
+        Solari.Store.archiveFixedSentinelAlerts().then(function (res) {
+          target.disabled = false;
+          if (res && res.ok) {
+            Solari.UI.showToast('Archived ' + (res.archivedCount || 0) + ' fixed/resolved alert(s).');
+            if (Solari.Store.fetchCloudState) Solari.Store.fetchCloudState({ full: true });
+            refreshSystemControlBox(true);
+          } else {
+            Solari.UI.showToast((res && res.error) || 'Failed to archive fixed alerts.');
+          }
+        });
       } else if (action === 'sysctl-alerts-clear-read') {
         var clrRes = Solari.Store.clearReadSentinelAlerts ? Solari.Store.clearReadSentinelAlerts() : { ok: true, removed: 0 };
         Solari.UI.showToast('Cleared ' + (clrRes.removed || 0) + ' acknowledged bot alert(s).');

@@ -9136,6 +9136,15 @@
     });
   }
 
+  function archiveFixedSentinelAlerts() {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/system/archive-fixed-alerts', 'POST', {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to archive fixed alerts.' };
+    });
+  }
+
   var lastExecLogStamp = {};
   var execSessionOptOutMap = {};
 
@@ -9479,6 +9488,7 @@
     triggerAntigravityManualFix: triggerAntigravityManualFix,
     getAntigravityManualFixJobs: getAntigravityManualFixJobs,
     updateAntigravityManualFixStatus: updateAntigravityManualFixStatus,
+    archiveFixedSentinelAlerts: archiveFixedSentinelAlerts,
     reportSentinelAlert: reportSentinelAlert,
     reportApiErrorToCommandCenter: reportApiErrorToCommandCenter,
     checkActiveOverbreaks: checkActiveOverbreaks,
