@@ -1844,21 +1844,27 @@
       sh.clockOutMs = sh.clockInMs + 60000;
     }
     if (payload.unpaidBreakMinutes !== undefined) {
-      var mins = Math.max(0, Number(payload.unpaidBreakMinutes) || 0);
-      var paidBreaks = (sh.breaks || []).filter(function (b) { return b.paid; });
+      var mins = Math.max(0, Math.round(Number(payload.unpaidBreakMinutes) || 0));
+      var shiftEndRef = sh.clockOutMs || nowMs();
+      var shiftDur = Math.max(0, shiftEndRef - sh.clockInMs);
+      var paidBreaks = (sh.breaks || []).filter(function (b) { return b && b.paid; });
       if (mins > 0) {
-        var bStart = sh.clockInMs + Math.floor(((sh.clockOutMs || nowMs()) - sh.clockInMs) / 2);
-        var bEnd = Math.min(sh.clockOutMs || (bStart + mins * 60000), bStart + mins * 60000);
+        var durMs = Math.min(mins * 60000, shiftDur);
+        var bStart = sh.clockInMs + Math.floor((shiftDur - durMs) / 2);
+        var bEnd = bStart + durMs;
         paidBreaks.push({
-          id: uid('brk'),
+          id: 'brk-unpaid-edit-' + sh.id,
           typeId: 'lunch-60',
           name: 'Unpaid Break (Edited)',
           paid: false,
+          expectedMinutes: mins,
           startMs: bStart,
           endMs: bEnd
         });
       }
       sh.breaks = paidBreaks;
+      sh.manualBreakOverride = true;
+      sh.manualBreakUpdatedAt = nowMs();
     }
     if (payload.projectId) {
       var proj = getProjectById(payload.projectId);
@@ -7669,6 +7675,12 @@
   }
 
   function mergeBreaksMonotonic(localBreaks, remoteBreaks, allowManualOverride) {
+    if (allowManualOverride === 'local') {
+      return (Array.isArray(localBreaks) ? localBreaks : []).filter(function (b) { return b && b.id; }).map(function (b) { return Object.assign({}, b); });
+    }
+    if (allowManualOverride === 'remote' || allowManualOverride === true) {
+      return (Array.isArray(remoteBreaks) ? remoteBreaks : []).filter(function (b) { return b && b.id; }).map(function (b) { return Object.assign({}, b); });
+    }
     var map = {};
     var order = [];
     function addList(list) {
@@ -7681,16 +7693,14 @@
           return;
         }
         var merged = Object.assign({}, prev, b);
-        if (!allowManualOverride) {
-          var prevEnd = prev.endMs ? Number(prev.endMs) : 0;
-          var nextEnd = b.endMs ? Number(b.endMs) : 0;
-          if (prevEnd && !nextEnd) {
-            merged.endMs = prev.endMs;
-          } else if (nextEnd && !prevEnd) {
-            merged.endMs = b.endMs;
-          } else if (prevEnd && nextEnd) {
-            merged.endMs = Math.min(prevEnd, nextEnd);
-          }
+        var prevEnd = prev.endMs ? Number(prev.endMs) : 0;
+        var nextEnd = b.endMs ? Number(b.endMs) : 0;
+        if (prevEnd && !nextEnd) {
+          merged.endMs = prev.endMs;
+        } else if (nextEnd && !prevEnd) {
+          merged.endMs = b.endMs;
+        } else if (prevEnd && nextEnd) {
+          merged.endMs = Math.min(prevEnd, nextEnd);
         }
         map[b.id] = merged;
       });
@@ -8084,9 +8094,20 @@
       if (!lSh) return rSh;
       var lTs = Number(lSh.updatedAt) || 0;
       var rTs = Number(rSh.updatedAt) || 0;
-      var mergedBreaks = mergeBreaksMonotonic(lSh.breaks, rSh.breaks, Boolean(rSh.manualBreakOverride || lSh.manualBreakOverride));
+      var localWins = Boolean(dirtyShiftIds[lSh.id] || (lTs > rTs) || (isRecentProtectedShift(lSh) && lTs >= rTs));
+      var lManTs = lSh.manualBreakOverride ? (Number(lSh.manualBreakUpdatedAt) || lTs || 1) : 0;
+      var rManTs = rSh.manualBreakOverride ? (Number(rSh.manualBreakUpdatedAt) || rTs || 1) : 0;
+      var breakMode = false;
+      if (lManTs > 0 || rManTs > 0) {
+        if (dirtyShiftIds[lSh.id] || lManTs > rManTs || (lManTs === rManTs && localWins)) {
+          breakMode = 'local';
+        } else {
+          breakMode = 'remote';
+        }
+      }
+      var mergedBreaks = mergeBreaksMonotonic(lSh.breaks, rSh.breaks, breakMode);
       var mergedEvents = mergeStatusEventsUnion(lSh.statusEvents, rSh.statusEvents);
-      if (dirtyShiftIds[lSh.id] || (lTs > rTs) || (isRecentProtectedShift(lSh) && lTs >= rTs)) {
+      if (localWins) {
         return Object.assign({}, lSh, { breaks: mergedBreaks, statusEvents: mergedEvents });
       }
       return Object.assign({}, rSh, { breaks: mergedBreaks, statusEvents: mergedEvents });
@@ -8748,7 +8769,20 @@
           if (!rSh || !rSh.id) return;
           var lSh = byIdTc[rSh.id];
           if (lSh) {
-            lSh.breaks = mergeBreaksMonotonic(lSh.breaks, rSh.breaks, Boolean(rSh.manualBreakOverride));
+            var stillNewerLocal = dirtyShiftIds[rSh.id] && dirtyShiftIds[rSh.id] !== dirtyStampSnapshot[rSh.id];
+            var ackBreakMode = false;
+            if (stillNewerLocal && lSh.manualBreakOverride) {
+              ackBreakMode = 'local';
+            } else if (rSh.manualBreakOverride) {
+              ackBreakMode = 'remote';
+            } else if (lSh.manualBreakOverride) {
+              ackBreakMode = 'local';
+            }
+            lSh.breaks = mergeBreaksMonotonic(lSh.breaks, rSh.breaks, ackBreakMode);
+            if (rSh.manualBreakOverride && !stillNewerLocal) {
+              lSh.manualBreakOverride = true;
+              lSh.manualBreakUpdatedAt = rSh.manualBreakUpdatedAt || lSh.manualBreakUpdatedAt || nowMs();
+            }
             lSh.statusEvents = mergeStatusEventsUnion(lSh.statusEvents, rSh.statusEvents);
             if ((Number(rSh.updatedAt) || 0) >= (Number(lSh.updatedAt) || 0)) {
               lSh.updatedAt = rSh.updatedAt;

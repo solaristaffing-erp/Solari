@@ -191,9 +191,9 @@
 
     var unpaidIntervals = [];
     (shift.breaks || []).forEach(function (brk) {
-      var bEnd = brk.endMs || refNow;
+      var bEnd = brk.endMs || endMs;
       var dur = Math.max(0, bEnd - brk.startMs);
-      if (!brk.endMs) {
+      if (!brk.endMs && !shift.clockOutMs) {
         activeBreak = brk;
       }
       var isLunchBrk = String(brk.typeId || '').toLowerCase().indexOf('lunch') !== -1 ||

@@ -1118,8 +1118,9 @@
     var emp = (state.employees || []).find(function (e) { return e.id === sh.employeeId; }) || { name: sh.employeeId };
     var inDT = formatMsToDateAndTime(sh.clockInMs, tz);
     var outDT = sh.clockOutMs ? formatMsToDateAndTime(sh.clockOutMs, tz) : formatMsToDateAndTime(Solari.Time.now(), tz);
-    var unpaidMins = Math.round(((sh.breaks || []).filter(function (b) { return !b.paid; }).reduce(function (sum, b) {
-      return sum + ((b.endMs || Solari.Time.now()) - b.startMs);
+    var endRef = sh.clockOutMs || Solari.Time.now();
+    var unpaidMins = Math.round(((sh.breaks || []).filter(function (b) { return b && !b.paid; }).reduce(function (sum, b) {
+      return sum + Math.max(0, (b.endMs || endRef) - b.startMs);
     }, 0)) / 60000);
     var seg0 = (sh.segments && sh.segments[0]) || { projectId: 'ipermit-permit-application', billable: false, note: '' };
     var allWorkflows = Solari.Store.getAllProjects().concat(Solari.Store.getSolariManagementWorkflows ? Solari.Store.getSolariManagementWorkflows() : []);
@@ -1137,7 +1138,7 @@
         '</div>' +
         '<div class="grid-2">' +
           '<div class="form-group"><label class="form-label" for="es-wf">Workflow</label><select id="es-wf" class="select">' + wfOpts + '</select></div>' +
-          '<div class="form-group"><label class="form-label" for="es-break">Unpaid Break (min)</label><input id="es-break" class="input" type="number" min="0" max="240" value="' + unpaidMins + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="es-break">Unpaid Break (min)</label><input id="es-break" class="input" type="number" min="0" max="720" value="' + unpaidMins + '" /></div>' +
         '</div>' +
         '<div style="display:flex; align-items:center; gap:12px;">' +
           '<label class="checkbox-pill"><input id="es-billable" type="checkbox"' + (seg0.billable ? ' checked' : '') + ' /><span>Billable Hours</span></label>' +
@@ -1177,6 +1178,11 @@
       });
       Solari.UI.closeModal();
       Solari.UI.showToast(res.ok ? 'Timeclock updated.' : res.error);
+      var liveDdEdit = document.getElementById('drilldown-backdrop');
+      if (res && res.ok && liveDdEdit && !liveDdEdit.hidden) {
+        var ddEmpEdit = liveDdEdit.getAttribute('data-emp-id');
+        if (ddEmpEdit) openScheduleDrillDownPopup(ddEmpEdit, { preserveFilters: true });
+      }
     });
   }
 
