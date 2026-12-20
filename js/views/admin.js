@@ -20,6 +20,7 @@
     error: '',
     proxyTest: null,
     testingProxy: false,
+    manualFixPendingIds: {},
     lastFetchedAt: 0
   };
 
@@ -67,8 +68,15 @@
   }
 
   function isHealthFailureAlert(n) {
+    if (!n || n.selfHealed === true || n.fixedByAntigravity === true) return false;
     var tLow = String((n && (n.sentinelType || n.type || n.title)) || '').toLowerCase();
-    if (tLow.indexOf('overdue_shift_resolved') !== -1 || tLow.indexOf('overbreak_resolved') !== -1) return false;
+    if (
+      tLow.indexOf('overdue_shift_resolved') !== -1 ||
+      tLow.indexOf('overbreak_resolved') !== -1 ||
+      tLow.indexOf('status_sync_recovered') !== -1 ||
+      tLow.indexOf('state_sync_recovered') !== -1 ||
+      tLow.indexOf('antigravity_fix_completed') !== -1
+    ) return false;
     return tLow.indexOf('fail') !== -1 ||
       tLow.indexOf('drop') !== -1 ||
       tLow.indexOf('error') !== -1 ||
@@ -80,6 +88,28 @@
       tLow.indexOf('desync') !== -1 ||
       tLow.indexOf('delayed_break') !== -1 ||
       tLow.indexOf('overdue_shift') !== -1;
+  }
+
+  function isManualFixEligibleAlert(n) {
+    if (!n || n.selfHealed === true || n.fixedByAntigravity === true) return false;
+    var tLow = String((n.sentinelType || n.type || n.title || '')).toLowerCase();
+    if (/(resolved|recovered|restore|overbreak|overlunch|overdue_shift|killswitch|antigravity_fix_completed)/.test(tLow)) {
+      return false;
+    }
+    return /(api_http_500|server_500|api_sync_error|state_sync_failed|status_sync_failed|failed_status_sync|client_runtime_error|delayed_break_sync|desync|error|500|fail|exception|bug)/.test(tLow);
+  }
+
+  function findFixJobForAlert(n, jobs) {
+    if (!n || !Array.isArray(jobs) || !jobs.length) return null;
+    for (var i = 0; i < jobs.length; i++) {
+      var j = jobs[i];
+      if (!j) continue;
+      if (n.id && j.alertId && j.alertId === n.id) return j;
+      if (n.sentinelKey && j.sentinelKey && j.sentinelKey === n.sentinelKey && Math.abs(Number(j.alertDispatchedAt || 0) - Number(n.dispatchedAt || n.at || 0)) < 60000) {
+        return j;
+      }
+    }
+    return null;
   }
 
   function esc(str) {
@@ -641,13 +671,27 @@
 
     var curAlertFilter = sysCtlUi.alertFilter || 'all';
     var searchQ = String(sysCtlUi.alertSearch || '').trim().toLowerCase();
+    var manualFixJobs = (st && Array.isArray(st.manualFixJobs)) ? st.manualFixJobs : [];
+    var agBridge = (st && st.antigravityBridge) ? st.antigravityBridge : null;
+    var agBridgeOnline = Boolean(agBridge && agBridge.online);
+    var agLastSeenAgo = (agBridge && agBridge.lastSeenAt) ? Math.max(0, Math.round((Date.now() - Number(agBridge.lastSeenAt)) / 1000)) : null;
+    var needsFixCount = sentinelAlertsAll.filter(function (n) {
+      if (!isManualFixEligibleAlert(n)) return false;
+      var j = findFixJobForAlert(n, manualFixJobs);
+      return !(j && j.status === 'completed');
+    }).length;
     var filteredAlerts = sentinelAlertsAll.filter(function (n) {
       var tp = String(n.sentinelType || n.type || '').toLowerCase();
       var ttl = String(n.title || '').toLowerCase();
       var msg = String(n.message || '').toLowerCase();
       var empNm = String(n.employeeName || '').toLowerCase();
-      if (curAlertFilter === 'critical') {
-        if (tp.indexOf('overdue_shift_resolved') !== -1 || tp.indexOf('overbreak_resolved') !== -1) return false;
+      if (curAlertFilter === 'needs-fix') {
+        if (!isManualFixEligibleAlert(n)) return false;
+        var nfJob = findFixJobForAlert(n, manualFixJobs);
+        if (nfJob && nfJob.status === 'completed') return false;
+      } else if (curAlertFilter === 'critical') {
+        if (n.selfHealed || n.fixedByAntigravity) return false;
+        if (tp.indexOf('overdue_shift_resolved') !== -1 || tp.indexOf('overbreak_resolved') !== -1 || tp.indexOf('recovered') !== -1) return false;
         if (!/(fail|drop|error|500|killswitch|auto_sign_out|desync|overdue_shift)/.test(tp + ' ' + ttl)) return false;
       } else if (curAlertFilter === 'vpn') {
         if (!/(command_center|vpn|failover|killswitch)/.test(tp + ' ' + ttl)) return false;
@@ -668,28 +712,70 @@
       var ptStr = ts ? Solari.Time.formatTimeInZone(ts, 'America/Los_Angeles', true) : '—';
       var phtStr = ts ? Solari.Time.formatTimeInZone(ts, 'Asia/Manila', true) : '—';
       var tLow = String(n.sentinelType || n.type || n.title || '').toLowerCase();
-      var isOkAlert = /(overdue_shift_resolved|overbreak_resolved|status_sync_recovered|recover|restore)/.test(tLow);
+      var fixJob = findFixJobForAlert(n, manualFixJobs);
+      var isFixed = Boolean(n.fixedByAntigravity || (fixJob && fixJob.status === 'completed'));
+      var isHealed = Boolean(n.selfHealed);
+      var isOkAlert = isFixed || isHealed || /(overdue_shift_resolved|overbreak_resolved|status_sync_recovered|state_sync_recovered|antigravity_fix_completed|recover|restore)/.test(tLow);
       var isCritAlert = !isOkAlert && /(overdue_shift_alert|overbreak_alert|overlunch_alert|api_http_500|server_500|client_runtime_error|state_sync_failed|status_sync_failed|delayed_break_sync|fail|killswitch|auto_sign_out|error|500|desync)/.test(tLow);
       var sevCls = isCritAlert ? 'sev-critical' : (isOkAlert ? 'sev-ok' : 'sev-warn');
+      var eligibleForManualFix = isManualFixEligibleAlert(n) && !isFixed;
+      var isDispatching = Boolean(sysCtlUi.manualFixPendingIds && sysCtlUi.manualFixPendingIds[n.id]);
+      var fixBadgeHtml = '';
+      var fixBtnHtml = '';
+      if (isFixed) {
+        fixBadgeHtml = '<span class="status-pill status-in" style="font-size:10px; padding:1px 7px;">✅ Fixed by Antigravity</span>';
+      } else if (isHealed) {
+        fixBadgeHtml = '<span class="status-pill status-in" style="font-size:10px; padding:1px 7px;">✅ Self-Healed</span>';
+      } else if (fixJob && fixJob.status === 'running') {
+        fixBadgeHtml = '<span class="status-pill status-billable" style="font-size:10px; padding:1px 7px;">⚡ Antigravity Fixing…</span>';
+      } else if (fixJob && fixJob.status === 'queued') {
+        fixBadgeHtml = '<span class="status-pill status-break" style="font-size:10px; padding:1px 7px;">🤖 Queued for Antigravity</span>';
+      } else if (fixJob && fixJob.status === 'failed') {
+        fixBadgeHtml = '<span class="status-pill status-late" style="font-size:10px; padding:1px 7px;">⚠ Fix Failed</span>';
+      } else if (eligibleForManualFix) {
+        fixBadgeHtml = '<span class="status-pill status-late" style="font-size:10px; padding:1px 7px;">🔴 Unhealed</span>';
+      }
+      if (eligibleForManualFix) {
+        var jobActive = Boolean(fixJob && (fixJob.status === 'running' || (fixJob.status === 'queued' && (Date.now() - Number(fixJob.createdAt || 0)) < 120000)));
+        var btnLabel = isDispatching
+          ? 'Dispatching…'
+          : (fixJob && fixJob.status === 'running'
+            ? '⚡ Antigravity Working…'
+            : (fixJob && fixJob.status === 'queued' && jobActive
+              ? '⏳ Queued (Antigravity)'
+              : (fixJob && fixJob.status === 'failed' ? '🛠 Retry Manual Fix' : '🛠 Manual Fix (Antigravity)')));
+        fixBtnHtml = '<button type="button" class="btn btn-primary btn-xs" data-action="sysctl-manual-fix" data-notif-id="' + esc(n.id) + '"' + ((isDispatching || jobActive) ? ' disabled' : '') + ' title="Send this unresolved error directly to the Antigravity Agent to diagnose and fix">' + esc(btnLabel) + '</button>';
+      }
+      var fixDetailHtml = '';
+      if (fixJob && (fixJob.summary || fixJob.conversationId || fixJob.fixedCommitSha)) {
+        fixDetailHtml = '<div style="font-size:11.5px; color:var(--text-secondary); margin-top:6px; padding:6px 9px; border-radius:6px; background:var(--surface-subtle, rgba(127,127,127,0.08));">' +
+          '<strong>Antigravity Agent:</strong> ' + esc(fixJob.summary || ('Status: ' + fixJob.status)) +
+          (fixJob.fixedCommitSha ? ' · Commit <code>' + esc(String(fixJob.fixedCommitSha).slice(0, 7)) + '</code>' : '') +
+          (fixJob.conversationId ? ' · Session <code>' + esc(String(fixJob.conversationId).slice(0, 8)) + '</code>' : '') +
+        '</div>';
+      }
       return '<div class="bot-alert-item ' + sevCls + (n.read ? ' is-read' : ' is-unread') + '">' +
         '<div style="flex:1; min-width:0;">' +
           '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
             '<span class="status-pill ' + (sevCls === 'sev-critical' ? 'status-late' : (sevCls === 'sev-ok' ? 'status-in' : 'status-break')) + '" style="font-size:10px; padding:1px 7px;">🤖 Solari Sentinel</span>' +
             '<strong>' + esc(n.title || 'System Alert') + '</strong>' +
             (n.employeeName ? '<span class="muted" style="font-size:11.5px;">· ' + esc(n.employeeName) + '</span>' : '') +
-            (!n.read ? '<span class="status-pill status-billable" style="font-size:10px; padding:1px 6px;">New</span>' : '') +
+            fixBadgeHtml +
+            (!n.read && !isOkAlert ? '<span class="status-pill status-billable" style="font-size:10px; padding:1px 6px;">New</span>' : '') +
           '</div>' +
           '<div style="font-size:12.5px; color:var(--text-secondary); margin-top:4px; line-height:1.45;">' + esc(n.message || '—') + '</div>' +
+          fixDetailHtml +
           '<div style="font-size:11px; color:var(--text-muted); margin-top:5px; display:flex; gap:12px; flex-wrap:wrap;">' +
             '<span class="tabular">PT: ' + esc(ptStr) + '</span>' +
             '<span class="tabular">PHT: ' + esc(phtStr) + '</span>' +
             ((n.sentinelType || n.type) ? '<span>Type: <code>' + esc(n.sentinelType || n.type) + '</code></span>' : '') +
           '</div>' +
         '</div>' +
-        '<div style="display:flex; align-items:flex-start; gap:6px; flex-shrink:0;">' +
+        '<div style="display:flex; align-items:flex-start; gap:6px; flex-shrink:0; flex-wrap:wrap; justify-content:flex-end;">' +
+          fixBtnHtml +
           (!n.read
             ? '<button type="button" class="btn btn-secondary btn-xs" data-action="mark-alert-read" data-notif-id="' + esc(n.id) + '">Acknowledge</button>'
-            : '<span style="font-size:11.5px; color:var(--text-muted);">Acknowledged</span>') +
+            : '<span style="font-size:11.5px; color:var(--text-muted); padding-top:4px;">Acknowledged</span>') +
         '</div>' +
       '</div>';
     }).join('');
@@ -701,9 +787,14 @@
             '<h2 class="card-title">🤖 Solari Sentinel Bot Alerts &amp; Connectivity Logs (' + sentinelAlertsAll.length + ')</h2>' +
             '<p style="font-size:12px; color:var(--text-muted); margin:3px 0 0;">Bot alerts are routed exclusively to Command Center (' +
               (chatForwardingOn ? 'Rocket.Chat <code>#systemlogs</code> mirror is ON' : 'Rocket.Chat <code>#systemlogs</code> forwarding is OFF') +
-            ').</p>' +
+            '). Unhealed errors can be dispatched directly to the <strong>Antigravity Agent</strong> for manual fix.</p>' +
           '</div>' +
           '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+            '<span class="status-pill ' + (agBridgeOnline ? 'status-in' : 'status-break') + '" style="font-size:11px;" title="Status of the local Solari Antigravity Manual Fix sidecar">' +
+              (agBridgeOnline
+                ? ('🟢 Antigravity Agent Online' + (agLastSeenAgo !== null ? (' (' + agLastSeenAgo + 's ago)') : ''))
+                : '⚪ Antigravity Agent Standby') +
+            '</span>' +
             '<button type="button" class="btn btn-xs ' + (chatForwardingOn ? 'btn-emerald' : 'btn-secondary') + '" data-action="sysctl-toggle-chat-forward">' +
               'Chat #systemlogs Mirror: ' + (chatForwardingOn ? 'ON' : 'OFF') +
             '</button>' +
@@ -714,6 +805,7 @@
         '<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px;">' +
           '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
             '<button type="button" class="am-tab' + (curAlertFilter === 'all' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="all">All (' + sentinelAlertsAll.length + ')</button>' +
+            '<button type="button" class="am-tab' + (curAlertFilter === 'needs-fix' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="needs-fix">🛠 Needs Fix (' + needsFixCount + ')</button>' +
             '<button type="button" class="am-tab' + (curAlertFilter === 'critical' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="critical">Critical / Drops</button>' +
             '<button type="button" class="am-tab' + (curAlertFilter === 'vpn' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="vpn">VPN &amp; Failover</button>' +
             '<button type="button" class="am-tab' + (curAlertFilter === 'timeclock' ? ' active' : '') + '" data-action="sysctl-alert-filter" data-filter="timeclock">Overbreak &amp; Timeclock</button>' +
@@ -759,6 +851,14 @@
     renderSystemControlBox: renderSystemControlBox,
     setSystemControlState: function (patch) { sysCtlUi = Object.assign({}, sysCtlUi, patch || {}); },
     getSystemControlState: function () { return sysCtlUi; },
+    getSentinelAlertById: function (state, id) {
+      if (!id) return null;
+      var list = getMergedSentinelAlerts(state, sysCtlUi.status);
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] && String(list[i].id) === String(id)) return list[i];
+      }
+      return null;
+    },
     pushHealthSample: function (sample) {
       if (!sample) return;
       sysCtlUi.healthHistory = Array.isArray(sysCtlUi.healthHistory) ? sysCtlUi.healthHistory.slice(-19) : [];

@@ -4800,6 +4800,49 @@
         Solari.Store.setEodReportConfig({ enabled: nextEodEnabled });
         Solari.UI.showToast('Automated Invoice EOD Dispatch turned ' + (nextEodEnabled ? 'ON.' : 'OFF.'));
         Solari.UI.renderAll();
+      } else if (action === 'sysctl-manual-fix') {
+        var fixNotifId = target.dataset.notifId || '';
+        var fixAlert = (Solari.Views.Admin && Solari.Views.Admin.getSentinelAlertById)
+          ? Solari.Views.Admin.getSentinelAlertById(Solari.Store.getState(), fixNotifId)
+          : null;
+        if (!fixAlert) {
+          return Solari.UI.showToast('Could not locate alert details for manual fix.');
+        }
+        var curSysState = (Solari.Views.Admin && Solari.Views.Admin.getSystemControlState)
+          ? Solari.Views.Admin.getSystemControlState()
+          : {};
+        var pendingMap = Object.assign({}, curSysState.manualFixPendingIds || {});
+        pendingMap[fixNotifId] = true;
+        if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+          Solari.Views.Admin.setSystemControlState({ manualFixPendingIds: pendingMap });
+          Solari.UI.renderAll();
+        }
+        Solari.Store.triggerAntigravityManualFix({
+          alertId: fixAlert.id || fixNotifId,
+          sentinelKey: fixAlert.sentinelKey || fixAlert.dedupeKey || '',
+          type: fixAlert.sentinelType || fixAlert.type || 'api_sync_error',
+          title: fixAlert.title || 'System Alert',
+          message: fixAlert.message || fixAlert.detail || '',
+          detail: fixAlert.detail || fixAlert.message || '',
+          employeeId: fixAlert.employeeId || '',
+          employeeName: fixAlert.employeeName || '',
+          dispatchedAt: fixAlert.dispatchedAt || fixAlert.at || Date.now(),
+          source: fixAlert.source || 'bot-alert'
+        }).then(function (res) {
+          var nextPending = Object.assign({}, ((Solari.Views.Admin && Solari.Views.Admin.getSystemControlState && Solari.Views.Admin.getSystemControlState().manualFixPendingIds) || {}));
+          delete nextPending[fixNotifId];
+          if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+            Solari.Views.Admin.setSystemControlState({ manualFixPendingIds: nextPending });
+          }
+          if (res && res.ok) {
+            Solari.UI.showToast(res.bridgeOnline
+              ? 'Dispatched to Antigravity Agent — auto-fix session starting now.'
+              : 'Queued for Antigravity Agent — will auto-run as soon as the Solari Manual Fix sidecar is active.');
+          } else {
+            Solari.UI.showToast((res && res.error) || 'Failed to dispatch Antigravity manual fix.');
+          }
+          refreshSystemControlBox(true);
+        });
       }
     } else if (action === 'am-close-drawer') {
       Solari.UI.selectAccessUser(null);

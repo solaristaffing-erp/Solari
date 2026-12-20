@@ -7133,12 +7133,58 @@
     }).sort(function (x, y) { return (Number(x.at) || 0) - (Number(y.at) || 0); }).slice(-200);
   }
 
+  var isPageUnloading = false;
+  var consecutiveGetStateNetErrors = 0;
+  var lastStateSyncAlertEmpId = '';
+
+  if (typeof global.addEventListener === 'function') {
+    global.addEventListener('beforeunload', function () { isPageUnloading = true; });
+    global.addEventListener('pagehide', function () { isPageUnloading = true; });
+    global.addEventListener('pageshow', function () { isPageUnloading = false; });
+  }
+
+  function isTransientClientOfflineError(errMsg) {
+    if (isPageUnloading) return true;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+    var low = String(errMsg || '').toLowerCase();
+    return low.indexOf('clerk_offline') !== -1 ||
+      low.indexOf('appears to be disconnected') !== -1 ||
+      low.indexOf('network request failed while offline') !== -1 ||
+      low.indexOf('aborterror') !== -1 ||
+      low.indexOf('user aborted') !== -1;
+  }
+
+  function markSyncAlertsSelfHealedLocal(empId) {
+    var s = getState();
+    if (!s || !Array.isArray(s.notifications)) return 0;
+    var targetId = String(empId || '');
+    var healedCount = 0;
+    var now = nowMs();
+    s.notifications.forEach(function (n) {
+      if (!n || n.selfHealed || n.fixedByAntigravity) return;
+      var tp = String(n.sentinelType || n.type || '').toLowerCase();
+      var isSyncErr = tp === 'api_sync_error' || tp === 'state_sync_failed' || tp === 'status_sync_failed';
+      if (!isSyncErr) return;
+      if (targetId && n.employeeId && n.employeeId !== targetId) return;
+      if ((now - Number(n.dispatchedAt || 0)) > 86400000) return;
+      n.selfHealed = true;
+      n.selfHealedAt = now;
+      n.read = true;
+      healedCount++;
+    });
+    if (healedCount > 0) save();
+    return healedCount;
+  }
+
   function reportApiErrorToCommandCenter(path, method, status, errMsg, opts) {
     if (global.SOLARI_QA_RUNNING && !(opts && opts.forceInQa)) return null;
     var cleanPath = String(path || '').split('?')[0];
-    if (!cleanPath || cleanPath === '/api/sentinel-alert' || cleanPath === '/api/system/status') return null;
+    if (!cleanPath || cleanPath === '/api/sentinel-alert' || cleanPath === '/api/system/status' || cleanPath.indexOf('/api/system/manual-fix') === 0) return null;
     var upperMethod = String(method || 'GET').toUpperCase();
     var code = Number(status) || 0;
+    if (!code && !(opts && opts.forceInQa) && isTransientClientOfflineError(errMsg)) {
+      return null;
+    }
     var dedupeKey = 'api_err:' + upperMethod + ':' + cleanPath + ':' + (code || 'net');
     var nowReal = Date.now();
     if (apiErrorReportMap[dedupeKey] && (nowReal - apiErrorReportMap[dedupeKey]) < 30000) {
@@ -7149,6 +7195,9 @@
     var is5xx = code >= 500;
     var sType = is5xx ? 'api_http_500' : 'api_sync_error';
     var msg = upperMethod + ' ' + cleanPath + ' failed (' + (code ? ('HTTP ' + code) : 'Network Error') + '): ' + String(errMsg || 'Request failed');
+    if (!is5xx && activeEmp && activeEmp.id) {
+      lastStateSyncAlertEmpId = activeEmp.id;
+    }
     return reportSentinelAlert({
       type: sType,
       sentinelKey: dedupeKey,
@@ -7355,10 +7404,13 @@
     });
     save();
 
+    var sentViaApi = false;
     if (isCloudSyncEnabled() && typeof fetch === 'function') {
       var base = getApiBaseUrl();
       if (base) {
+        sentViaApi = true;
         var reqBody = JSON.stringify({
+          id: notif.id,
           type: alertType,
           sentinelKey: sKey,
           dedupeWindowMs: dedupeWindowMs,
@@ -7387,7 +7439,16 @@
         });
       }
     }
-    notifyListeners();
+    if (sentViaApi) {
+      suppressCloudPush = true;
+      try {
+        notifyListeners();
+      } finally {
+        suppressCloudPush = false;
+      }
+    } else {
+      notifyListeners();
+    }
     return notif;
   }
 
@@ -7836,9 +7897,16 @@
       throw err;
     }).catch(function (finalErr) {
       var cleanP = String(path || '').split('?')[0];
+      var upperM = String(method || 'GET').toUpperCase();
       var code = finalErr && Number(finalErr.status);
-      if (code >= 500 || (!code && (cleanP === '/api/timeclock/sync' || cleanP === '/api/state'))) {
-        reportApiErrorToCommandCenter(cleanP, method, code || 0, (finalErr && finalErr.message) || 'Network / sync error');
+      var msgText = (finalErr && finalErr.message) || 'Network / sync error';
+      if (code >= 500) {
+        reportApiErrorToCommandCenter(cleanP, method, code, msgText);
+      } else if (!code && cleanP === '/api/state' && upperM === 'GET' && !isTransientClientOfflineError(msgText)) {
+        consecutiveGetStateNetErrors++;
+        if (consecutiveGetStateNetErrors >= 3) {
+          reportApiErrorToCommandCenter(cleanP, method, 0, msgText + ' (' + consecutiveGetStateNetErrors + ' consecutive retries failed)');
+        }
       }
       throw finalErr;
     });
@@ -8230,10 +8298,17 @@
         });
       }
       var wasFailedShiftPush = Boolean(syncFailureAlertSent && Object.keys(dirtyStampSnapshot).length > 0);
+      var hadSentSyncFailureAlert = Boolean(syncFailureAlertSent || lastStateSyncAlertEmpId);
       syncFailureAlertSent = false;
       cloudPushNeedsRetry = false;
       cloudPushRetryCount = 0;
+      consecutiveGetStateNetErrors = 0;
       cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
+      if (hadSentSyncFailureAlert) {
+        var healEmpId = (activeEmp && activeEmp.id) || lastStateSyncAlertEmpId || '';
+        lastStateSyncAlertEmpId = '';
+        markSyncAlertsSelfHealedLocal(healEmpId);
+      }
       if (wasFailedShiftPush) {
         var stOk = getState();
         var recName = (lastTimeclockAttempt && lastTimeclockAttempt.employeeName) || (activeEmp && activeEmp.name) || 'Team Member';
@@ -8258,6 +8333,18 @@
           message: recDetail,
           detail: recDetail
         });
+      } else if (hadSentSyncFailureAlert && activeEmp && activeEmp.id) {
+        reportSentinelAlert({
+          type: 'state_sync_recovered',
+          sentinelKey: 'state_sync_recovered:' + activeEmp.id,
+          dedupeWindowMs: 60000,
+          employeeId: activeEmp.id,
+          employeeName: activeEmp.name || 'Team Member',
+          employeeEmail: activeEmp.email || '',
+          title: 'Self-Healed Sync · ' + (activeEmp.name || 'Team Member'),
+          message: (activeEmp.name || 'Team Member') + ': Cloud state sync recovered automatically.',
+          detail: (activeEmp.name || 'Team Member') + ': Cloud state sync recovered automatically.'
+        });
       }
       if (res && res.state) {
         lastRemoteSignature = buildRemoteSignature(normalizeState(JSON.parse(JSON.stringify(res.state))));
@@ -8268,15 +8355,21 @@
       cloudPushRetryCount++;
       cloudSyncStatus = { state: 'error', lastSyncedAt: cloudSyncStatus.lastSyncedAt, error: err && err.message };
       var errStatus = err && Number(err.status);
+      var errStrRaw = (err && err.message) || 'Network / sync error';
       var isServer5xx = errStatus >= 500;
+      var isClientOffline = !errStatus && isTransientClientOfflineError(errStrRaw);
       var hasPendingShiftErr = Object.keys(dirtyStampSnapshot).length > 0 && !tcSyncSucceeded;
-      var shouldAlertPushErr = isServer5xx ||
-        (hasPendingShiftErr && cloudPushRetryCount >= 2 && (Date.now() - lastSyncFailureAlertAt > 30000)) ||
-        (!hasPendingShiftErr && cloudPushRetryCount >= 3 && (Date.now() - lastSyncFailureAlertAt > 45000));
+      var shouldAlertPushErr = isServer5xx || (
+        !isClientOffline && (
+          (hasPendingShiftErr && cloudPushRetryCount >= 2 && (Date.now() - lastSyncFailureAlertAt > 30000)) ||
+          (!hasPendingShiftErr && cloudPushRetryCount >= 3 && (Date.now() - lastSyncFailureAlertAt > 45000))
+        )
+      );
       if (shouldAlertPushErr) {
         lastSyncFailureAlertAt = Date.now();
         if (hasPendingShiftErr) syncFailureAlertSent = true;
-        var errStr = (err && err.message) || 'Network / sync error';
+        if (activeEmp && activeEmp.id) lastStateSyncAlertEmpId = activeEmp.id;
+        var errStr = errStrRaw;
         var att = lastTimeclockAttempt || {
           employeeId: activeEmp ? activeEmp.id : '',
           employeeName: activeEmp ? activeEmp.name : 'Team Member',
@@ -8349,6 +8442,11 @@
       fetchPath += '?since=' + encodeURIComponent(lastServerUpdatedAt);
     }
     return cloudFetchJson(fetchPath, 'GET').then(function (res) {
+      if (consecutiveGetStateNetErrors > 0) {
+        consecutiveGetStateNetErrors = 0;
+        var activeEmpGet = getActiveEmployee();
+        markSyncAlertsSelfHealedLocal(activeEmpGet && activeEmpGet.id);
+      }
       cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
       if (res && res.unchanged) {
         return res;
@@ -8621,6 +8719,33 @@
     }
     return cloudFetchJson('/api/system/proxy-test', 'POST', {}).catch(function (err) {
       return { ok: false, error: (err && err.message) || 'Failed to run Residential Proxy live test.' };
+    });
+  }
+
+  function triggerAntigravityManualFix(alertPayload) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/system/manual-fix', 'POST', alertPayload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to dispatch Antigravity manual fix.' };
+    });
+  }
+
+  function getAntigravityManualFixJobs() {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', jobs: [], bridgeOnline: false });
+    }
+    return cloudFetchJson('/api/system/manual-fix/jobs', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to fetch Antigravity fix jobs.', jobs: [], bridgeOnline: false };
+    });
+  }
+
+  function updateAntigravityManualFixStatus(payload) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/system/manual-fix/status', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to update Antigravity fix status.' };
     });
   }
 
@@ -8947,6 +9072,9 @@
     setVpnRoutingMode: setVpnRoutingMode,
     bulkToggleVpnPeers: bulkToggleVpnPeers,
     testResidentialProxy: testResidentialProxy,
+    triggerAntigravityManualFix: triggerAntigravityManualFix,
+    getAntigravityManualFixJobs: getAntigravityManualFixJobs,
+    updateAntigravityManualFixStatus: updateAntigravityManualFixStatus,
     reportSentinelAlert: reportSentinelAlert,
     reportApiErrorToCommandCenter: reportApiErrorToCommandCenter,
     checkActiveOverbreaks: checkActiveOverbreaks,
