@@ -348,8 +348,76 @@
       }
     });
 
-    // Reconcile per-user cut-off payouts using approved regular hours & approved OT ONLY,
-    // with Training / Start Date proration and late/absence deductions
+    // Reconcile per-user cut-off payouts ONCE per employee using approved regular hours & approved OT ONLY,
+    // then proportionally allocate across workflows when an employee worked multiple workflows so Client & KPI totals NEVER double-count!
+    var userNodesByEmpId = {};
+    Object.keys(clientMap).forEach(function (cName) {
+      var cNode = clientMap[cName];
+      Object.keys(cNode.workflows).forEach(function (wfId) {
+        var wNode = cNode.workflows[wfId];
+        Object.keys(wNode.users).forEach(function (uid) {
+          if (!userNodesByEmpId[uid]) userNodesByEmpId[uid] = [];
+          userNodesByEmpId[uid].push(wNode.users[uid]);
+        });
+      });
+    });
+
+    Object.keys(userNodesByEmpId).forEach(function (uid) {
+      var nodes = userNodesByEmpId[uid];
+      if (!nodes.length) return;
+      var empObj = nodes[0].emp;
+      var empShiftsInCo = cutoffShifts.filter(function (sh) { return sh && sh.employeeId === uid; });
+      var pmU = Solari.Time.computeEmployeeCutoffPayout
+        ? Solari.Time.computeEmployeeCutoffPayout(
+            empObj,
+            empShiftsInCo,
+            state.schedules || [],
+            state.ptoRequests || [],
+            startKey,
+            endKey,
+            tz,
+            now,
+            { approvedOnly: true, allShiftsForOt: state.shifts || [], candidates: state.candidates || [] }
+          )
+        : null;
+      var totalEmpPayout = pmU ? Number(pmU.totalPayoutPhp || 0) : 0;
+
+      if (nodes.length === 1) {
+        nodes[0].payoutPhp = Math.round(totalEmpPayout * 100) / 100;
+        nodes[0].totalEmpCutoffPayoutPhp = nodes[0].payoutPhp;
+        nodes[0].workflowSplitCount = 1;
+        if (pmU) nodes[0].payoutMeta = pmU;
+      } else {
+        // Proportionally allocate single employee cut-off payout across workflows by approved hours (fallback to total payable hours)
+        var totalWeight = nodes.reduce(function (s, n) { return s + (n.approvedMs || 0); }, 0);
+        var useTotalPayable = totalWeight <= 0;
+        if (useTotalPayable) {
+          totalWeight = nodes.reduce(function (s, n) { return s + (n.totalPayableMs || 0); }, 0);
+        }
+        var allocated = 0;
+        var primaryIdx = 0;
+        var maxWeight = -1;
+        nodes.forEach(function (n, idx) {
+          var w = useTotalPayable ? (n.totalPayableMs || 0) : (n.approvedMs || 0);
+          if (w > maxWeight) { maxWeight = w; primaryIdx = idx; }
+        });
+        nodes.forEach(function (n, idx) {
+          var w = useTotalPayable ? (n.totalPayableMs || 0) : (n.approvedMs || 0);
+          var share = totalWeight > 0 ? (w / totalWeight) : (idx === primaryIdx ? 1 : 0);
+          var amt = Math.round(totalEmpPayout * share * 100) / 100;
+          n.payoutPhp = amt;
+          n.totalEmpCutoffPayoutPhp = Math.round(totalEmpPayout * 100) / 100;
+          n.workflowSplitCount = nodes.length;
+          if (pmU) n.payoutMeta = pmU;
+          allocated = Math.round((allocated + amt) * 100) / 100;
+        });
+        var diffCents = Math.round((totalEmpPayout - allocated) * 100) / 100;
+        if (Math.abs(diffCents) >= 0.01) {
+          nodes[primaryIdx].payoutPhp = Math.max(0, Math.round((nodes[primaryIdx].payoutPhp + diffCents) * 100) / 100);
+        }
+      }
+    });
+
     Object.keys(clientMap).forEach(function (cName) {
       var cNode = clientMap[cName];
       cNode.payoutPhp = 0;
@@ -357,24 +425,7 @@
         var wNode = cNode.workflows[wfId];
         wNode.payoutPhp = 0;
         Object.keys(wNode.users).forEach(function (uid) {
-          var u = wNode.users[uid];
-          var empShiftsInCo = cutoffShifts.filter(function (sh) { return sh && sh.employeeId === uid; });
-          if (Solari.Time.computeEmployeeCutoffPayout) {
-            var pmU = Solari.Time.computeEmployeeCutoffPayout(
-              u.emp,
-              empShiftsInCo,
-              state.schedules || [],
-              state.ptoRequests || [],
-              startKey,
-              endKey,
-              tz,
-              now,
-              { approvedOnly: true, allShiftsForOt: state.shifts || [], candidates: state.candidates || [] }
-            );
-            u.payoutPhp = pmU.totalPayoutPhp;
-            u.payoutMeta = pmU;
-          }
-          wNode.payoutPhp = Math.round((wNode.payoutPhp + u.payoutPhp) * 100) / 100;
+          wNode.payoutPhp = Math.round((wNode.payoutPhp + (wNode.users[uid].payoutPhp || 0)) * 100) / 100;
         });
         cNode.payoutPhp = Math.round((cNode.payoutPhp + wNode.payoutPhp) * 100) / 100;
       });
@@ -853,7 +904,9 @@
                 ? '<span class="status-pill status-break" style="font-size:11px; padding:1px 7px;">⏳ ' + unappDec + 'h</span>'
                 : '<span style="color:var(--text-muted); font-size:12px;">0.00h</span>') + '</td>' +
               '<td class="tabular"><strong>' + fmtPhp(u.payoutPhp) + '</strong><div style="font-size:10.5px; color:var(--text-muted);" title="' + esc(absentDatesTip) + '">' +
-                (dedTags.length ? ('<span style="color:#b91c1c;">' + esc(dedTags.join(' · ')) + '</span>') : ((pmU.presentDays || 0) + '/' + (pmU.expectedDays || 0) + 'd · ' + fmtPhp(pmU.monthlyTotalPhp || getEmployeeMonthlySalaryPhp(u.emp)) + '/mo fixed')) +
+                (u.workflowSplitCount > 1
+                  ? ('<span>Split across ' + u.workflowSplitCount + ' workflows · ' + fmtPhp(u.totalEmpCutoffPayoutPhp) + ' total</span>')
+                  : (dedTags.length ? ('<span style="color:#b91c1c;">' + esc(dedTags.join(' · ')) + '</span>') : ((pmU.presentDays || 0) + '/' + (pmU.expectedDays || 0) + 'd · ' + fmtPhp(pmU.monthlyTotalPhp || getEmployeeMonthlySalaryPhp(u.emp)) + '/mo fixed'))) +
               '</div></td>' +
               '<td>' + statusPill + '</td>' +
               '<td style="white-space:nowrap;">' +
