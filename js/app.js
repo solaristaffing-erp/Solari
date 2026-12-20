@@ -4800,13 +4800,15 @@
         Solari.Store.setEodReportConfig({ enabled: nextEodEnabled });
         Solari.UI.showToast('Automated Invoice EOD Dispatch turned ' + (nextEodEnabled ? 'ON.' : 'OFF.'));
         Solari.UI.renderAll();
-      } else if (action === 'sysctl-manual-fix') {
+      } else if (action === 'sysctl-manual-fix' || action === 'sysctl-manual-fix-deep') {
         var fixNotifId = target.dataset.notifId || '';
+        var isDeepCodeFix = action === 'sysctl-manual-fix-deep';
+        var forceRun = isDeepCodeFix || target.dataset.force === '1';
         var fixAlert = (Solari.Views.Admin && Solari.Views.Admin.getSentinelAlertById)
           ? Solari.Views.Admin.getSentinelAlertById(Solari.Store.getState(), fixNotifId)
           : null;
         if (!fixAlert) {
-          return Solari.UI.showToast('Could not locate alert details for manual fix.');
+          return Solari.UI.showToast('Could not locate alert details for diagnostic.');
         }
         var curSysState = (Solari.Views.Admin && Solari.Views.Admin.getSystemControlState)
           ? Solari.Views.Admin.getSystemControlState()
@@ -4827,7 +4829,9 @@
           employeeId: fixAlert.employeeId || '',
           employeeName: fixAlert.employeeName || '',
           dispatchedAt: fixAlert.dispatchedAt || fixAlert.at || Date.now(),
-          source: fixAlert.source || 'bot-alert'
+          source: fixAlert.source || 'bot-alert',
+          mode: isDeepCodeFix ? 'deep-code-fix' : 'diagnostic',
+          force: forceRun
         }).then(function (res) {
           var nextPending = Object.assign({}, ((Solari.Views.Admin && Solari.Views.Admin.getSystemControlState && Solari.Views.Admin.getSystemControlState().manualFixPendingIds) || {}));
           delete nextPending[fixNotifId];
@@ -4835,11 +4839,43 @@
             Solari.Views.Admin.setSystemControlState({ manualFixPendingIds: nextPending });
           }
           if (res && res.ok) {
-            Solari.UI.showToast(res.bridgeOnline
-              ? 'Dispatched to Antigravity Agent — auto-fix session starting now.'
-              : 'Queued for Antigravity Agent — will auto-run as soon as the Solari Manual Fix sidecar is active.');
+            var jStatus = res.job && res.job.status;
+            if (jStatus === 'completed') {
+              Solari.UI.showToast('Antigravity Diagnostic completed inside Command Center — issue resolved.');
+              if (Solari.Store.fetchCloudState) Solari.Store.fetchCloudState({ full: true });
+            } else if (isDeepCodeFix) {
+              Solari.UI.showToast(res.bridgeOnline
+                ? 'Headless Antigravity Code Fix running in background — live logs streaming in Command Center.'
+                : 'Deep Code Fix queued — will run headlessly once local Antigravity sidecar is online.');
+            } else {
+              Solari.UI.showToast('Antigravity Diagnostic started inside Command Center — streaming live status.');
+            }
+            if (jStatus === 'queued' || jStatus === 'running') {
+              if (global._solariManualFixPollTimer) global.clearInterval(global._solariManualFixPollTimer);
+              var pollTicks = 0;
+              global._solariManualFixPollTimer = global.setInterval(function () {
+                pollTicks++;
+                if (pollTicks > 60 || !(Solari.UI && Solari.UI.getView && Solari.UI.getView() === 'system-control')) {
+                  global.clearInterval(global._solariManualFixPollTimer);
+                  global._solariManualFixPollTimer = null;
+                  return;
+                }
+                Solari.Store.getSystemControlStatus().then(function (stRes) {
+                  if (stRes && stRes.ok && Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+                    Solari.Views.Admin.setSystemControlState({ status: stRes, lastFetchedAt: Date.now() });
+                    Solari.UI.renderAll();
+                    var activeJobs = (stRes.manualFixJobs || []).filter(function (x) { return x && (x.status === 'running' || x.status === 'queued'); });
+                    if (!activeJobs.length) {
+                      global.clearInterval(global._solariManualFixPollTimer);
+                      global._solariManualFixPollTimer = null;
+                      if (Solari.Store.fetchCloudState) Solari.Store.fetchCloudState({ full: true });
+                    }
+                  }
+                });
+              }, 2500);
+            }
           } else {
-            Solari.UI.showToast((res && res.error) || 'Failed to dispatch Antigravity manual fix.');
+            Solari.UI.showToast((res && res.error) || 'Failed to run Antigravity diagnostic.');
           }
           refreshSystemControlBox(true);
         });

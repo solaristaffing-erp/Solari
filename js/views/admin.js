@@ -738,21 +738,57 @@
       if (eligibleForManualFix) {
         var jobActive = Boolean(fixJob && (fixJob.status === 'running' || (fixJob.status === 'queued' && (Date.now() - Number(fixJob.createdAt || 0)) < 120000)));
         var btnLabel = isDispatching
-          ? 'Dispatching…'
+          ? '⚡ Running Diagnostic…'
           : (fixJob && fixJob.status === 'running'
             ? '⚡ Antigravity Working…'
             : (fixJob && fixJob.status === 'queued' && jobActive
-              ? '⏳ Queued (Antigravity)'
-              : (fixJob && fixJob.status === 'failed' ? '🛠 Retry Manual Fix' : '🛠 Manual Fix (Antigravity)')));
-        fixBtnHtml = '<button type="button" class="btn btn-primary btn-xs" data-action="sysctl-manual-fix" data-notif-id="' + esc(n.id) + '"' + ((isDispatching || jobActive) ? ' disabled' : '') + ' title="Send this unresolved error directly to the Antigravity Agent to diagnose and fix">' + esc(btnLabel) + '</button>';
+              ? '⏳ Running in Command Center…'
+              : (fixJob && fixJob.status === 'failed' ? '🛠 Retry Diagnostic & Fix' : '🛠 Manual Fix (Antigravity)')));
+        fixBtnHtml = '<button type="button" class="btn btn-primary btn-xs" data-action="sysctl-manual-fix" data-notif-id="' + esc(n.id) + '"' + ((isDispatching || jobActive) ? ' disabled' : '') + ' title="Run Antigravity live diagnostic & auto-fix right inside Command Center">' + esc(btnLabel) + '</button>';
       }
       var fixDetailHtml = '';
-      if (fixJob && (fixJob.summary || fixJob.conversationId || fixJob.fixedCommitSha)) {
-        fixDetailHtml = '<div style="font-size:11.5px; color:var(--text-secondary); margin-top:6px; padding:6px 9px; border-radius:6px; background:var(--surface-subtle, rgba(127,127,127,0.08));">' +
-          '<strong>Antigravity Agent:</strong> ' + esc(fixJob.summary || ('Status: ' + fixJob.status)) +
-          (fixJob.fixedCommitSha ? ' · Commit <code>' + esc(String(fixJob.fixedCommitSha).slice(0, 7)) + '</code>' : '') +
-          (fixJob.conversationId ? ' · Session <code>' + esc(String(fixJob.conversationId).slice(0, 8)) + '</code>' : '') +
-        '</div>';
+      if (fixJob) {
+        var logsArr = Array.isArray(fixJob.logs) ? fixJob.logs : [];
+        var logRowsHtml = logsArr.map(function (entry) {
+          if (!entry) return '';
+          var stLow = String(entry.status || 'info').toLowerCase();
+          var icon = stLow === 'ok' ? '✓' : (stLow === 'warn' ? '⚠' : (stLow === 'error' ? '✖' : (stLow === 'running' ? '⚡' : '•')));
+          var clr = stLow === 'ok' ? '#34d399' : (stLow === 'warn' ? '#fbbf24' : (stLow === 'error' ? '#fb7185' : (stLow === 'running' ? '#60a5fa' : '#94a3b8')));
+          var tShort = entry.at ? Solari.Time.formatTimeInZone(entry.at, tz, true) : '';
+          return '<div style="display:flex; gap:8px; align-items:flex-start; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:11.5px; line-height:1.45; padding:2px 0;">' +
+            '<span style="color:' + clr + '; font-weight:700; width:14px; flex-shrink:0;">' + icon + '</span>' +
+            (tShort ? '<span style="color:#64748b; flex-shrink:0;">[' + esc(tShort) + ']</span>' : '') +
+            (entry.phase ? '<span style="color:#93c5fd; font-weight:600; flex-shrink:0;">' + esc(entry.phase) + ':</span>' : '') +
+            '<span style="color:#e2e8f0; word-break:break-word;">' + esc(entry.message || '') + '</span>' +
+          '</div>';
+        }).join('');
+        var isJobInFlight = fixJob.status === 'running' || fixJob.status === 'queued';
+        var modeLabel = fixJob.mode === 'deep-code-fix' ? 'Headless Code Fix' : 'Inline Diagnostic';
+        fixDetailHtml = '' +
+          '<div class="ag-diag-console" style="margin-top:8px; border-radius:8px; background:#0f172a; border:1px solid rgba(148,163,184,0.22); overflow:hidden;">' +
+            '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:7px 10px; background:rgba(30,41,59,0.9); border-bottom:1px solid rgba(148,163,184,0.15);">' +
+              '<div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">' +
+                '<span style="font-size:11.5px; font-weight:700; color:#f8fafc;">🤖 Antigravity Diagnostic Console</span>' +
+                '<span style="font-size:10px; padding:1px 6px; border-radius:999px; background:rgba(59,130,246,0.2); color:#93c5fd; font-weight:600;">' + esc(modeLabel) + '</span>' +
+                '<span style="font-size:10px; padding:1px 6px; border-radius:999px; background:' + (fixJob.status === 'completed' ? 'rgba(16,185,129,0.2); color:#6ee7b7;' : (fixJob.status === 'failed' ? 'rgba(244,63,94,0.2); color:#fda4af;' : 'rgba(245,158,11,0.2); color:#fcd34d;')) + ' font-weight:600; text-transform:uppercase;">' + esc(fixJob.status || 'running') + '</span>' +
+              '</div>' +
+              '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
+                (!isJobInFlight
+                  ? '<button type="button" class="btn btn-ghost btn-xs" style="color:#93c5fd; border-color:rgba(147,197,253,0.3); font-size:10.5px; padding:2px 7px;" data-action="sysctl-manual-fix" data-notif-id="' + esc(n.id) + '" data-force="1">↻ Re-run Diagnostic</button>' +
+                    '<button type="button" class="btn btn-ghost btn-xs" style="color:#c4b5fd; border-color:rgba(196,181,253,0.3); font-size:10.5px; padding:2px 7px;" data-action="sysctl-manual-fix-deep" data-notif-id="' + esc(n.id) + '" title="Run headless Antigravity codebase fix in the background and stream results here (does not open a new chat window)">🧠 Deep Code Fix</button>'
+                  : '<span style="font-size:10.5px; color:#93c5fd;">Live updating…</span>') +
+              '</div>' +
+            '</div>' +
+            '<div style="padding:8px 10px;">' +
+              (logRowsHtml || '<div style="font-family:monospace; font-size:11.5px; color:#94a3b8;">Initializing diagnostic probes…</div>') +
+              (fixJob.summary
+                ? '<div style="margin-top:7px; padding-top:7px; border-top:1px dashed rgba(148,163,184,0.2); font-size:12px; color:#f1f5f9;">' +
+                    '<strong>Result:</strong> ' + esc(fixJob.summary) +
+                    (fixJob.fixedCommitSha ? ' · Commit <code style="color:#6ee7b7;">' + esc(String(fixJob.fixedCommitSha).slice(0, 7)) + '</code>' : '') +
+                  '</div>'
+                : '') +
+            '</div>' +
+          '</div>';
       }
       return '<div class="bot-alert-item ' + sevCls + (n.read ? ' is-read' : ' is-unread') + '">' +
         '<div style="flex:1; min-width:0;">' +
