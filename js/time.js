@@ -787,46 +787,44 @@
       if (!schedByDate[sc.dateKey]) schedByDate[sc.dateKey] = sc;
     });
 
-    // Standard cut-off working days ALWAYS span the full cut-off (all Mon-Fri non-holiday weekdays
-    // plus any explicitly scheduled weekend dates) so fixed monthly salary / daily rate is preserved
-    // even when a trainee starts mid-cutoff or only partial schedules exist!
-    var expectedDateSet = {};
+    // Standard cut-off working days ALWAYS span the full cut-off (all Mon-Fri non-holiday weekdays)
+    // so the employee's fixed monthly salary & fixed daily rate are retained even on partial-period schedules!
+    var fullCutoffWorkdayList = [];
     var curD = startKey;
     var g = 0;
     while (curD <= endKey && g < 40) {
       if (!isWeekendDateKey(curD) && !holidaysMap[curD]) {
-        expectedDateSet[curD] = true;
+        fullCutoffWorkdayList.push(curD);
       }
       curD = shiftDateKey(curD, 1);
       g++;
     }
-    Object.keys(schedByDate).forEach(function (dk) {
-      if (!holidaysMap[dk]) expectedDateSet[dk] = true;
-    });
-    var fullCutoffWorkdayList = Object.keys(expectedDateSet).sort();
+    var schedDates = Object.keys(schedByDate).filter(function (dk) { return !holidaysMap[dk]; }).sort();
     var totalCutoffExpectedDays = Math.max(1, fullCutoffWorkdayList.length || countWeekdaysInRange(startKey, endKey));
 
-    // Apply Training Date per-day eligibility while retaining the employee's fixed monthly salary & fixed daily rate
-    var isProrated = false;
-    var eligibleExpectedDates = fullCutoffWorkdayList.slice();
+    // When explicit schedules exist for this cut-off, evaluate attendance/absences strictly against
+    // the employee's scheduled workdays (so unscheduled days / days off are NOT falsely marked absent),
+    // while still counting per day against the fixed daily rate derived from fixed monthly salary.
+    // When no schedules exist in the cut-off, fall back to Mon-Fri non-holiday workdays from Training Date.
+    var baseExpectedDates = schedDates.length > 0 ? schedDates : fullCutoffWorkdayList;
+    var eligibleExpectedDates = baseExpectedDates.slice();
     if (effectiveStartDate) {
       if (effectiveStartDate > endKey) {
-        isProrated = true;
         eligibleExpectedDates = [];
       } else if (effectiveStartDate > startKey) {
-        isProrated = true;
-        eligibleExpectedDates = fullCutoffWorkdayList.filter(function (dk) { return dk >= effectiveStartDate; });
+        eligibleExpectedDates = eligibleExpectedDates.filter(function (dk) { return dk >= effectiveStartDate; });
       }
     }
     // Also exclude dates after terminationDate if employee was terminated mid-cutoff
     var termDate = String((emp && emp.terminationDate) || '').trim();
     if (/^\d{4}-\d{2}-\d{2}$/.test(termDate) && termDate < endKey) {
-      isProrated = true;
       eligibleExpectedDates = eligibleExpectedDates.filter(function (dk) { return dk <= termDate; });
     }
 
+    var isProrated = eligibleExpectedDates.length < totalCutoffExpectedDays ||
+      Boolean(effectiveStartDate && effectiveStartDate > startKey);
     var prorationFactor = isProrated
-      ? (totalCutoffExpectedDays > 0 ? (eligibleExpectedDates.length / totalCutoffExpectedDays) : 0)
+      ? Math.min(1, totalCutoffExpectedDays > 0 ? (eligibleExpectedDates.length / totalCutoffExpectedDays) : 0)
       : 1;
     var cutoffFlatCapPhp = Math.round(fullCutoffFlatCapPhp * prorationFactor * 100) / 100;
     var proratedStipendCutoffPhp = Math.round((stipendMonthlyPhp / 2) * prorationFactor * 100) / 100;
