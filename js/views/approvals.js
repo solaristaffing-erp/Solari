@@ -349,12 +349,12 @@
           };
           if (Solari.Time.computeEmployeeCutoffPayout) {
             if (selCoStart && selCoEnd) {
-              var pm = Solari.Time.computeEmployeeCutoffPayout(ag.emp, ag.shifts, state.schedules || [], state.ptoRequests || [], selCoStart, selCoEnd, tz, now);
+              var pm = Solari.Time.computeEmployeeCutoffPayout(ag.emp, ag.shifts, state.schedules || [], state.ptoRequests || [], selCoStart, selCoEnd, tz, now, { approvedOnly: true, allShiftsForOt: state.shifts || [] });
               payoutSum = pm.totalPayoutPhp;
               cappedBillMs = pm.cappedRegularMs + Math.round((pm.approvedExcessHours || 0) * 3600000);
               aggMeta = Object.assign({}, pm, { cutoffsCount: 1 });
             } else {
-              // Group agent shifts by semi-monthly cut-off and sum each cut-off's capped flat payout
+              // Group agent shifts by semi-monthly cut-off and sum each cut-off's capped flat payout (approved regular & approved OT only)
               var byCo = {};
               ag.shifts.forEach(function (sh) {
                 var coObj = Solari.Time.getCutoffPeriod(sh.clockInMs, tz);
@@ -364,7 +364,7 @@
               });
               Object.keys(byCo).forEach(function (ck) {
                 var b = byCo[ck];
-                var pm = Solari.Time.computeEmployeeCutoffPayout(ag.emp, b.shifts, state.schedules || [], state.ptoRequests || [], b.startKey, b.endKey, tz, now);
+                var pm = Solari.Time.computeEmployeeCutoffPayout(ag.emp, b.shifts, state.schedules || [], state.ptoRequests || [], b.startKey, b.endKey, tz, now, { approvedOnly: true, allShiftsForOt: state.shifts || [] });
                 payoutSum += pm.totalPayoutPhp;
                 cappedBillMs += pm.cappedRegularMs + Math.round((pm.approvedExcessHours || 0) * 3600000);
                 aggMeta.presentDays += pm.presentDays;

@@ -427,6 +427,10 @@
             '</div>' +
             '<div class="timeline-event emerald">' +
               '<span class="timeline-dot emerald"></span>' +
+              '<div><div class="timeline-label">Training / Start Date</div><div class="timeline-date tabular">' + esc(formatDateSlash(emp.trainingStartDate || emp.activeStartDate || emp.hireDate)) + '</div></div>' +
+            '</div>' +
+            '<div class="timeline-event emerald">' +
+              '<span class="timeline-dot emerald"></span>' +
               '<div><div class="timeline-label">Active Start Date</div><div class="timeline-date tabular">' + esc(formatDateSlash(emp.activeStartDate || emp.hireDate)) + '</div></div>' +
             '</div>' +
             '<div class="timeline-event amber">' +
@@ -463,6 +467,10 @@
             '<div class="form-group">' +
               '<label class="form-label" for="el-hire">Hire Date</label>' +
               '<input id="el-hire" class="input" type="date" value="' + esc(emp.hireDate || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+            '</div>' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="el-training-start">Training / Start Date (Payroll Proration)</label>' +
+              '<input id="el-training-start" class="input" type="date" value="' + esc(emp.trainingStartDate || emp.activeStartDate || emp.hireDate || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
             '</div>' +
             '<div class="form-group">' +
               '<label class="form-label" for="el-active-start">Active Start Date</label>' +
