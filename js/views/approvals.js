@@ -21,11 +21,13 @@
     if (monthlyPhp > 0 && monthlyPhp < 5000 && emp.usdToPhpRate) {
       monthlyPhp = monthlyPhp * Number(emp.usdToPhpRate);
     }
-    return Number.isFinite(monthlyPhp) && monthlyPhp > 0 ? monthlyPhp : 32000;
+    var basePhp = Number.isFinite(monthlyPhp) && monthlyPhp > 0 ? monthlyPhp : 32000;
+    var stipendPhp = Math.max(0, Number(emp.internetStipendAmount || 0));
+    return basePhp + stipendPhp;
   }
 
   function getEmployeeHourlySalaryPhp(emp) {
-    // 160 standard monthly hours (80h per semi-monthly cut-off x 2), matching Solari Paystub math
+    // Standard monthly hours (160h = 80h semi-monthly x 2) using total flat monthly compensation incl. internet stipend
     return getEmployeeMonthlySalaryPhp(emp) / 160;
   }
 
@@ -228,7 +230,6 @@
       var emp = getEmployee(state, sh.employeeId);
       var m = Solari.Time.getShiftMetrics(sh, now);
       var hourlySalaryPhp = getEmployeeHourlySalaryPhp(emp);
-      var shiftPayoutPhp = ((m.billableMs || 0) / 3600000) * hourlySalaryPhp;
 
       // Resolve primary billable project for Client & Workflow categorization
       var segMatch = (sh.segments || []).find(function (sg) {
@@ -241,9 +242,6 @@
       var wfId = (proj && proj.id) || 'unassigned-wf';
       var wfName = (proj && proj.name) || 'General Workflow';
 
-      totalBillableMsAll += (m.billableMs || 0);
-      totalExcessMsAll += (m.excessBillableMs || 0);
-      totalPayoutPhpAll += shiftPayoutPhp;
       var stSh = sh.approvalStatus || 'Pending';
       if (!sh.managerSignOff || stSh === 'Pending') pendingCount++;
       if (sh.managerSignOff && sh.managerSignOff.by) signedCount++;
@@ -264,9 +262,6 @@
         };
       }
       var cNode = clientMap[clientName];
-      cNode.billableMs += (m.billableMs || 0);
-      cNode.excessMs += (m.excessBillableMs || 0);
-      cNode.payoutPhp += shiftPayoutPhp;
       cNode.shiftCount++;
       if (stSh === 'Approved') cNode.approvedCount++;
       else if (stSh === 'Rejected') cNode.rejectedCount++;
@@ -290,9 +285,6 @@
         };
       }
       var wNode = cNode.workflows[wfId];
-      wNode.billableMs += (m.billableMs || 0);
-      wNode.excessMs += (m.excessBillableMs || 0);
-      wNode.payoutPhp += shiftPayoutPhp;
       wNode.shiftCount++;
       if (stSh === 'Approved') wNode.approvedCount++;
       else if (stSh === 'Rejected') wNode.rejectedCount++;
@@ -309,6 +301,7 @@
           excessMs: 0,
           pendingExcessCount: 0,
           payoutPhp: 0,
+          payoutMeta: null,
           approvedCount: 0,
           pendingCount: 0,
           rejectedCount: 0,
@@ -318,15 +311,95 @@
       }
       var aNode = wNode.agents[emp.id];
       aNode.shifts.push(sh);
-      aNode.billableMs += (m.billableMs || 0);
       aNode.excessMs += (m.excessBillableMs || 0);
       if (m.excessBillableMs > 0 && m.excessApprovalStatus === 'Pending') aNode.pendingExcessCount++;
-      aNode.payoutPhp += shiftPayoutPhp;
       if (stSh === 'Approved') aNode.approvedCount++;
       else if (stSh === 'Rejected') aNode.rejectedCount++;
       else aNode.pendingCount++;
       if (sh.managerSignOff && sh.managerSignOff.by) aNode.signedCount++;
       if ((sh.clockInMs || 0) > aNode.latestMs) aNode.latestMs = sh.clockInMs || 0;
+    });
+
+    // Compute flat semi-monthly cut-off payouts (incl. internet stipend, deducting late/absences, excluding unapproved excess)
+    var activeCoParts = (approvalFilter.billableCutoff && approvalFilter.billableCutoff !== 'All')
+      ? String(approvalFilter.billableCutoff).split('::')
+      : [];
+    var selCoStart = activeCoParts[0] || '';
+    var selCoEnd = activeCoParts[1] || '';
+
+    Object.keys(clientMap).forEach(function (cName) {
+      var cNode = clientMap[cName];
+      Object.keys(cNode.workflows).forEach(function (wfId) {
+        var wNode = cNode.workflows[wfId];
+        Object.keys(wNode.agents).forEach(function (empId) {
+          var ag = wNode.agents[empId];
+          var payoutSum = 0;
+          var cappedBillMs = 0;
+          var aggMeta = {
+            cutoffFlatCapPhp: getEmployeeMonthlySalaryPhp(ag.emp) / 2,
+            presentDays: 0,
+            expectedDays: 0,
+            absentDays: 0,
+            totalLateMinutes: 0,
+            lateDeductionPhp: 0,
+            absenceDeductionPhp: 0,
+            undertimeDeductionPhp: 0,
+            approvedExcessPayoutPhp: 0,
+            cutoffsCount: 0
+          };
+          if (Solari.Time.computeEmployeeCutoffPayout) {
+            if (selCoStart && selCoEnd) {
+              var pm = Solari.Time.computeEmployeeCutoffPayout(ag.emp, ag.shifts, state.schedules || [], state.ptoRequests || [], selCoStart, selCoEnd, tz, now);
+              payoutSum = pm.totalPayoutPhp;
+              cappedBillMs = pm.cappedRegularMs + Math.round((pm.approvedExcessHours || 0) * 3600000);
+              aggMeta = Object.assign({}, pm, { cutoffsCount: 1 });
+            } else {
+              // Group agent shifts by semi-monthly cut-off and sum each cut-off's capped flat payout
+              var byCo = {};
+              ag.shifts.forEach(function (sh) {
+                var coObj = Solari.Time.getCutoffPeriod(sh.clockInMs, tz);
+                var ck = coObj.startKey + '::' + coObj.endKey;
+                if (!byCo[ck]) byCo[ck] = { startKey: coObj.startKey, endKey: coObj.endKey, shifts: [] };
+                byCo[ck].shifts.push(sh);
+              });
+              Object.keys(byCo).forEach(function (ck) {
+                var b = byCo[ck];
+                var pm = Solari.Time.computeEmployeeCutoffPayout(ag.emp, b.shifts, state.schedules || [], state.ptoRequests || [], b.startKey, b.endKey, tz, now);
+                payoutSum += pm.totalPayoutPhp;
+                cappedBillMs += pm.cappedRegularMs + Math.round((pm.approvedExcessHours || 0) * 3600000);
+                aggMeta.presentDays += pm.presentDays;
+                aggMeta.expectedDays += pm.expectedDays;
+                aggMeta.absentDays += pm.absentDays;
+                aggMeta.totalLateMinutes += pm.totalLateMinutes;
+                aggMeta.lateDeductionPhp += pm.lateDeductionPhp;
+                aggMeta.absenceDeductionPhp += pm.absenceDeductionPhp;
+                aggMeta.undertimeDeductionPhp += pm.undertimeDeductionPhp;
+                aggMeta.approvedExcessPayoutPhp += pm.approvedExcessPayoutPhp;
+                aggMeta.cutoffsCount++;
+              });
+            }
+          } else {
+            ag.shifts.forEach(function (sh) {
+              var m2 = Solari.Time.getShiftMetrics(sh, now);
+              cappedBillMs += (m2.billableMs || 0);
+            });
+            payoutSum = Math.min(aggMeta.cutoffFlatCapPhp, (cappedBillMs / 3600000) * ag.hourlySalaryPhp);
+          }
+          ag.billableMs = cappedBillMs;
+          ag.payoutPhp = Math.round(payoutSum * 100) / 100;
+          ag.payoutMeta = aggMeta;
+
+          wNode.billableMs += ag.billableMs;
+          wNode.excessMs += ag.excessMs;
+          wNode.payoutPhp = Math.round((wNode.payoutPhp + ag.payoutPhp) * 100) / 100;
+        });
+        cNode.billableMs += wNode.billableMs;
+        cNode.excessMs += wNode.excessMs;
+        cNode.payoutPhp = Math.round((cNode.payoutPhp + wNode.payoutPhp) * 100) / 100;
+      });
+      totalBillableMsAll += cNode.billableMs;
+      totalExcessMsAll += cNode.excessMs;
+      totalPayoutPhpAll = Math.round((totalPayoutPhpAll + cNode.payoutPhp) * 100) / 100;
     });
 
     var sortedClientNames = Object.keys(clientMap).sort();
@@ -372,6 +445,16 @@
             ? '<span class="status-pill status-in">✓ ' + ag.signedCount + '/' + totalCount + ' Signed Off</span>'
             : '<span class="status-pill status-out">' + (totalCount - ag.signedCount) + ' Awaiting Sign-Off (' + ag.signedCount + '/' + totalCount + ')</span>';
 
+          var pm = ag.payoutMeta || {};
+          var dedNotes = [];
+          if (pm.lateDeductionPhp > 0) dedNotes.push('-' + fmtPhp(pm.lateDeductionPhp) + ' late (' + pm.totalLateMinutes + 'm)');
+          if (pm.absenceDeductionPhp > 0) dedNotes.push('-' + fmtPhp(pm.absenceDeductionPhp) + ' absent (' + pm.absentDays + 'd)');
+          if (pm.undertimeDeductionPhp > 0) dedNotes.push('-' + fmtPhp(pm.undertimeDeductionPhp) + ' undertime');
+          var payoutSubHtml = dedNotes.length
+            ? ('<div style="font-size:10.5px; color:#b45309;">' + esc(dedNotes.join(' · ')) + '</div>')
+            : ('<div style="font-size:10.5px; color:var(--text-muted);">Flat ' + fmtPhp(pm.cutoffFlatCapPhp || (ag.monthlySalaryPhp / 2)) + '/cut-off' +
+                (pm.expectedDays ? (' · ' + pm.presentDays + '/' + pm.expectedDays + 'd') : '') + '</div>');
+
           return '<tr>' +
             '<td style="padding-left:34px;">' +
               '<strong>' + esc(emp.name) + '</strong>' +
@@ -380,7 +463,7 @@
             '<td class="tabular"><strong>' + esc(Solari.Time.formatDuration(ag.billableMs, false)) + '</strong> <span style="font-size:11px; color:var(--text-muted);">(' + billDec + 'h)</span></td>' +
             '<td class="tabular">' + excessCellHtml + '</td>' +
             (isManager
-              ? ('<td class="tabular"><strong>' + fmtPhp(ag.payoutPhp) + '</strong><div style="font-size:10.5px; color:var(--text-muted);">' + fmtPhp(ag.hourlySalaryPhp) + '/hr</div></td>')
+              ? ('<td class="tabular"><strong>' + fmtPhp(ag.payoutPhp) + '</strong>' + payoutSubHtml + '</td>')
               : '') +
             '<td>' + appSummaryPill + '</td>' +
             '<td>' + signSummaryPill + '</td>' +
@@ -457,7 +540,7 @@
         '<div class="card kpi-card"><div class="kpi-label">Pending Manager Sign-Off</div><div class="kpi-value tabular">' + pendingCount + '</div><div class="kpi-meta">' + signedCount + ' signed off · ' + filtered.length + ' total shifts</div></div>' +
         '<div class="card kpi-card"><div class="kpi-label">Total Billable Hours</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(totalBillableMsAll, false)) + '</div><div class="kpi-meta">' + uniqueAgentCount + ' agent(s) · ' + sortedClientNames.length + ' client(s)</div></div>' +
         '<div class="card kpi-card"><div class="kpi-label">Total Excess Hours</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(totalExcessMsAll, false)) + '</div><div class="kpi-meta">Hours exceeding 8h daily threshold</div></div>' +
-        (isManager ? '<div class="card kpi-card"><div class="kpi-label">Total Payout</div><div class="kpi-value tabular" style="color:var(--emerald);">' + fmtPhp(totalPayoutPhpAll) + '</div><div class="kpi-meta">Based on employee salary ÷ 160h/mo</div></div>' : '') +
+        (isManager ? '<div class="card kpi-card"><div class="kpi-label">Total Payout</div><div class="kpi-value tabular" style="color:var(--emerald);">' + fmtPhp(totalPayoutPhpAll) + '</div><div class="kpi-meta">Flat cut-off salary + stipend, less late/absences · unapproved excess excluded</div></div>' : '') +
       '</div>' +
 
       '<div class="card">' +

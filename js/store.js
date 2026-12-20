@@ -506,15 +506,6 @@
       seatPool: cleanSeatPool,
       updatedAt: String(rawUs.updatedAt || '')
     };
-    var rawAt = (parsed.integrations.fiAirtable && typeof parsed.integrations.fiAirtable === 'object')
-      ? parsed.integrations.fiAirtable
-      : {};
-    parsed.integrations.fiAirtable = {
-      embedUrl: String(rawAt.embedUrl || '').trim(),
-      customCities: Array.isArray(rawAt.customCities) ? rawAt.customCities.filter(Boolean) : [],
-      customContractors: Array.isArray(rawAt.customContractors) ? rawAt.customContractors.filter(Boolean) : [],
-      updatedAt: String(rawAt.updatedAt || '')
-    };
     parsed.customClients = (parsed.customClients || []).filter(function (c) {
       return c && c.name !== 'Wisconsin Vision Associates, Inc.' && c.name !== 'Solari';
     });
@@ -4989,40 +4980,6 @@
     if (isCloudSyncEnabled()) pushStateToCloud();
   }
 
-  function computeFiFollowUpMeta(disposition, tags, explicitDueDate, tz) {
-    var disp = String(disposition || '').trim();
-    var tagList = Array.isArray(tags) ? tags : [];
-    var metaSrc = (Solari.Fi02Data && Array.isArray(Solari.Fi02Data.FI_DISPOSITIONS)) ? Solari.Fi02Data.FI_DISPOSITIONS : [];
-    var tagSrc = (Solari.Fi02Data && Array.isArray(Solari.Fi02Data.FI_TAGS)) ? Solari.Fi02Data.FI_TAGS : [];
-    var dispObj = metaSrc.find(function (d) { return d && d.value === disp; });
-    var maxDays = dispObj && dispObj.triggersFollowUp ? Number(dispObj.defaultFollowUpDays || 2) : 0;
-    var reasons = [];
-    if (dispObj && dispObj.triggersFollowUp) reasons.push(disp);
-    tagList.forEach(function (tg) {
-      var found = tagSrc.find(function (t) { return t && (t.id === tg || t.label === tg); });
-      if (found && found.triggersFollowUp) {
-        reasons.push(found.label || tg);
-        var fd = Number(found.defaultFollowUpDays || 2);
-        if (fd > maxDays) maxDays = fd;
-      } else if (/f\/u|follow|future date|callback|hers|ladder|og|pending|hold|waiting|unresponsive|high priority/i.test(String(tg))) {
-        reasons.push(String(tg));
-        if (!maxDays) maxDays = /future date/i.test(String(tg)) ? 7 : 2;
-      }
-    });
-    var manualDue = String(explicitDueDate || '').trim();
-    var needs = Boolean(reasons.length > 0 || manualDue);
-    var dueDate = manualDue;
-    if (needs && !dueDate) {
-      var todayPt = Solari.Time.getDateKeyInZone(nowMs(), tz || 'America/Los_Angeles');
-      dueDate = Solari.Time.shiftDateKey(todayPt, maxDays > 0 ? maxDays : 2);
-    }
-    return {
-      needsFollowUp: needs,
-      followUpDueDate: needs ? dueDate : '',
-      followUpReason: reasons.join(' · ')
-    };
-  }
-
   function addWorkspaceLog(payload) {
     var s = getState();
     s.workspaceLogs = s.workspaceLogs || [];
@@ -5034,13 +4991,6 @@
     var startedAt = Number(p.startedAt) || (completedAt - hSec * 1000);
     if (!hSec && completedAt > startedAt) hSec = Math.round((completedAt - startedAt) / 1000);
     var proj = getProjectById(p.workflowId || 'ipermit-permit-application');
-    var jobRef = String(p.jobNumber || p.caseNumber || '').trim();
-    var dispVal = String(p.disposition || p.status || 'Completed').trim();
-    var tagsArr = Array.isArray(p.tags) ? p.tags.map(function (t) { return String(t || '').trim(); }).filter(Boolean) : [];
-    var lockedDateKey = Solari.Time.getDateKeyInZone(now, 'America/Los_Angeles');
-    var fuMeta = (p.workflowId === 'ipermit-final-inspection')
-      ? computeFiFollowUpMeta(dispVal, tagsArr, p.followUpDueDate, 'America/Los_Angeles')
-      : { needsFollowUp: false, followUpDueDate: '', followUpReason: '' };
     var item = {
       id: uid('ws'),
       instanceId: String(p.instanceId || ('inst-' + uid('mc').slice(3))),
@@ -5050,44 +5000,9 @@
       clientName: (proj && proj.client) || 'iPermit',
       workflowId: p.workflowId || 'ipermit-permit-application',
       workflowName: (proj && proj.name) || 'Workflow',
-      lockedDate: lockedDateKey,
-      caseNumber: jobRef,
-      jobNumber: jobRef,
-      address: String(p.address || '').trim(),
-      phoneNumber: String(p.phoneNumber || '').trim(),
-      contractorCode: String(p.contractorCode || '').trim(),
-      email: String(p.email || '').trim(),
-      preferredDate: String(p.preferredDate || '').trim(),
-      backupDate: String(p.backupDate || '').trim(),
-      homeownerName: String(p.homeownerName || '').trim(),
-      ladder: String(p.ladder || '').trim(),
-      systemLocation: String(p.systemLocation || '').trim(),
-      gateCode: String(p.gateCode || '').trim(),
-      inspectorRequired: String(p.inspectorRequired || '').trim(),
-      permitNumber: String(p.permitNumber || '').trim(),
-      permitStatus: String(p.permitStatus || '').trim(),
-      scopeOfWork: String(p.scopeOfWork || '').trim(),
-      sitePlanGenerated: Boolean(p.sitePlanGenerated),
-      jobSource: String(p.jobSource || '').trim(),
-      inspectionType: String(p.inspectionType || '').trim(),
-      schedulingChannel: String(p.schedulingChannel || '').trim(),
-      confirmationMethod: String(p.confirmationMethod || 'TEXT CONF - PHONE NUMBER').trim(),
-      summaryTemplate: String(p.summaryTemplate || '').trim(),
-      summaryNotes: String(p.summaryNotes || '').trim(),
+      caseNumber: String(p.caseNumber || '').trim(),
       municipality: String(p.municipality || '').trim(),
-      status: dispVal,
-      disposition: dispVal,
-      tags: tagsArr,
-      needsFollowUp: typeof p.needsFollowUp === 'boolean' ? p.needsFollowUp : fuMeta.needsFollowUp,
-      followUpDueDate: String(p.followUpDueDate || fuMeta.followUpDueDate || '').trim(),
-      followUpReason: String(p.followUpReason || fuMeta.followUpReason || '').trim(),
-      followUpResolved: Boolean(p.followUpResolved),
-      followUpResolvedAt: Number(p.followUpResolvedAt) || 0,
-      followUpResolvedBy: String(p.followUpResolvedBy || ''),
-      proofUploaded: Boolean(p.proofUploaded),
-      callLogVerified: Boolean(p.callLogVerified),
-      externalNotesDone: Boolean(p.externalNotesDone),
-      homeownerNotified: Boolean(p.homeownerNotified),
+      status: p.status || 'Completed',
       notes: String(p.notes || '').trim(),
       checklistDone: Number(p.checklistDone) || 4,
       handlingSec: hSec,
@@ -5104,7 +5019,7 @@
       id: uid('aud'),
       employeeId: active.id,
       action: 'Workspace Item Logged',
-      detail: item.caseNumber + ' (' + ((proj && proj.name) || item.workflowId) + ' · ' + item.status + (item.needsFollowUp ? (' · Follow-Up ' + (item.followUpDueDate || 'Flagged')) : '') + ')',
+      detail: item.caseNumber + ' (' + ((proj && proj.name) || item.workflowId) + ' · ' + item.status + ')',
       actor: active.name,
       at: now
     });
@@ -5130,206 +5045,6 @@
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return item;
-  }
-
-  function updateWorkspaceLog(logId, patch) {
-    var s = getState();
-    var item = (s.workspaceLogs || []).find(function (l) { return l && l.id === logId; });
-    if (!item) return null;
-    var p = patch || {};
-    var origLockedDate = item.lockedDate || Solari.Time.getDateKeyInZone(item.createdAt || nowMs(), 'America/Los_Angeles');
-    var origEmployeeId = item.employeeId;
-    var fields = ['address', 'phoneNumber', 'contractorCode', 'email', 'preferredDate', 'backupDate', 'homeownerName', 'ladder', 'systemLocation', 'gateCode', 'inspectorRequired', 'permitNumber', 'permitStatus', 'scopeOfWork', 'jobSource', 'inspectionType', 'schedulingChannel', 'confirmationMethod', 'summaryTemplate', 'summaryNotes', 'municipality', 'notes'];
-    fields.forEach(function (k) {
-      if (p[k] !== undefined) item[k] = String(p[k] || '').trim();
-    });
-    if (p.sitePlanGenerated !== undefined) item.sitePlanGenerated = Boolean(p.sitePlanGenerated);
-    if (p.jobNumber !== undefined || p.caseNumber !== undefined) {
-      var ref = String(p.jobNumber || p.caseNumber || item.caseNumber || '').trim();
-      if (ref) {
-        item.caseNumber = ref;
-        item.jobNumber = ref;
-      }
-    }
-    if (p.disposition !== undefined || p.status !== undefined) {
-      var dVal = String(p.disposition || p.status || item.status || '').trim();
-      if (dVal) {
-        item.disposition = dVal;
-        item.status = dVal;
-      }
-    }
-    if (Array.isArray(p.tags)) {
-      item.tags = p.tags.map(function (t) { return String(t || '').trim(); }).filter(Boolean);
-    }
-    ['proofUploaded', 'callLogVerified', 'externalNotesDone', 'homeownerNotified'].forEach(function (bk) {
-      if (p[bk] !== undefined) item[bk] = Boolean(p[bk]);
-    });
-    if (Number(p.handlingSec) > 0) item.handlingSec = Number(p.handlingSec);
-    if (item.workflowId === 'ipermit-final-inspection') {
-      var fu = computeFiFollowUpMeta(item.disposition || item.status, item.tags, p.followUpDueDate !== undefined ? p.followUpDueDate : item.followUpDueDate, 'America/Los_Angeles');
-      item.needsFollowUp = typeof p.needsFollowUp === 'boolean' ? p.needsFollowUp : fu.needsFollowUp;
-      item.followUpDueDate = fu.followUpDueDate || (p.followUpDueDate ? String(p.followUpDueDate).trim() : '');
-      item.followUpReason = fu.followUpReason || item.followUpReason || '';
-      if (p.followUpResolved !== undefined) {
-        item.followUpResolved = Boolean(p.followUpResolved);
-      } else if (['Final Scheduled', 'Rough Scheduled', 'Re Scheduled', 'Completed', 'Cancelled', 'Customer Declined', 'Cancelled / Exception'].indexOf(item.disposition) !== -1 && !item.needsFollowUp) {
-        item.followUpResolved = true;
-      } else if (item.needsFollowUp) {
-        item.followUpResolved = false;
-      }
-    }
-    if (origEmployeeId) item.employeeId = origEmployeeId;
-    item.lockedDate = origLockedDate;
-    item.updatedAt = nowMs();
-    dirtyWorkspaceLogIds[item.id] = item.updatedAt;
-    notifyListeners();
-    if (isCloudSyncEnabled()) pushStateToCloud();
-    return item;
-  }
-
-  function resolveFiFollowUp(logId, note) {
-    var s = getState();
-    var item = (s.workspaceLogs || []).find(function (l) { return l && l.id === logId; });
-    if (!item) return { ok: false, error: 'Job log not found.' };
-    var active = getActiveEmployee();
-    item.followUpResolved = true;
-    item.followUpResolvedAt = nowMs();
-    item.followUpResolvedBy = (active && active.name) || 'Agent';
-    if (note) {
-      item.notes = (item.notes ? (item.notes + ' · ') : '') + '[Follow-Up Resolved: ' + String(note).trim() + ']';
-    }
-    item.updatedAt = nowMs();
-    dirtyWorkspaceLogIds[item.id] = item.updatedAt;
-    emitAction('resolveFiFollowUp', item.caseNumber || item.id);
-    notifyListeners();
-    if (isCloudSyncEnabled()) pushStateToCloud();
-    return { ok: true, item: item };
-  }
-
-  function getFiAirtableConfig() {
-    var s = getState();
-    var rawAt = (s.integrations && s.integrations.fiAirtable) || {};
-    return {
-      embedUrl: String(rawAt.embedUrl || '').trim(),
-      customCities: Array.isArray(rawAt.customCities) ? rawAt.customCities.slice() : [],
-      customContractors: Array.isArray(rawAt.customContractors) ? rawAt.customContractors.slice() : [],
-      updatedAt: String(rawAt.updatedAt || '')
-    };
-  }
-
-  function normalizeAirtableEmbedUrl(raw) {
-    var v = String(raw || '').trim();
-    if (!v) return '';
-    if (v.toLowerCase().indexOf('https://') !== 0) return '';
-    if (v.indexOf('airtable.com/') !== -1 && v.indexOf('airtable.com/embed/') === -1) {
-      return v.replace('https://airtable.com/', 'https://airtable.com/embed/');
-    }
-    return v;
-  }
-
-  function setFiAirtableConfig(patch) {
-    if (!(isSupervisorOrUp() || hasPermission('manage_integrations'))) {
-      return { ok: false, error: 'Supervisor or Admin role required to configure Airtable integration.' };
-    }
-    var s = getState();
-    s.integrations = s.integrations || {};
-    var prev = getFiAirtableConfig();
-    var p = patch || {};
-    var nextUrl = prev.embedUrl;
-    if (p.embedUrl !== undefined) {
-      var rawU = String(p.embedUrl || '').trim();
-      if (!rawU) {
-        nextUrl = '';
-      } else {
-        var norm = normalizeAirtableEmbedUrl(rawU);
-        if (!norm) return { ok: false, error: 'Please enter a valid https:// Airtable view URL.' };
-        nextUrl = norm;
-      }
-    }
-    s.integrations.fiAirtable = {
-      embedUrl: nextUrl,
-      customCities: Array.isArray(p.customCities) ? p.customCities : prev.customCities,
-      customContractors: Array.isArray(p.customContractors) ? p.customContractors : prev.customContractors,
-      updatedAt: new Date().toISOString()
-    };
-    save();
-    emitAction('fiAirtableConfig', nextUrl ? 'Updated Airtable embed URL' : 'Updated Airtable Codebook');
-    notifyListeners();
-    if (isCloudSyncEnabled()) pushStateToCloud({ forceFull: true });
-    return { ok: true, config: getFiAirtableConfig() };
-  }
-
-  function addFiCodebookEntry(kind, entry) {
-    if (!(isSupervisorOrUp() || hasPermission('manage_integrations'))) {
-      return { ok: false, error: 'Supervisor or Admin role required to add Codebook rules.' };
-    }
-    var cfg = getFiAirtableConfig();
-    var e = entry || {};
-    if (kind === 'contractor') {
-      var cname = String(e.contractor || e.name || '').trim();
-      if (!cname) return { ok: false, error: 'Contractor name is required.' };
-      var nextCon = cfg.customContractors.filter(function (x) { return x && String(x.contractor || '').toLowerCase() !== cname.toLowerCase(); });
-      nextCon.unshift({ contractor: cname, rule: String(e.rule || e.notes || '').trim(), custom: true });
-      return setFiAirtableConfig({ customContractors: nextCon });
-    }
-    var cityName = String(e.city || e.name || '').trim();
-    if (!cityName) return { ok: false, error: 'City / Town name is required.' };
-    var nextCities = cfg.customCities.filter(function (x) { return x && String(x.city || '').toLowerCase() !== cityName.toLowerCase(); });
-    nextCities.unshift({
-      city: cityName,
-      channel: String(e.channel || 'portal').trim(),
-      portalUrl: String(e.portalUrl || '').trim(),
-      phone: String(e.phone || '').trim(),
-      outOfState: Boolean(e.outOfState),
-      vpnRequired: Boolean(e.vpnRequired || e.outOfState),
-      advanceLimitDays: Number(e.advanceLimitDays) || 7,
-      timeframeInstructions: String(e.timeframeInstructions || '').trim(),
-      ladderRule: String(e.ladderRule || '').trim(),
-      notes: String(e.notes || '').trim(),
-      custom: true
-    });
-    return setFiAirtableConfig({ customCities: nextCities });
-  }
-
-  function importFiCodebookCsv(rows) {
-    if (!(isSupervisorOrUp() || hasPermission('manage_integrations'))) {
-      return { ok: false, error: 'Supervisor or Admin role required to import Codebook CSV.' };
-    }
-    var arr = Array.isArray(rows) ? rows : [];
-    var cfg = getFiAirtableConfig();
-    var cities = cfg.customCities.slice();
-    var contractors = cfg.customContractors.slice();
-    var added = 0;
-    arr.forEach(function (r) {
-      if (!r || typeof r !== 'object') return;
-      var city = String(r.city || r.City || r.municipality || r.Municipality || '').trim();
-      var contractor = String(r.contractor || r.Contractor || r.account || r.Account || '').trim();
-      if (contractor && !city) {
-        contractors = contractors.filter(function (x) { return x && String(x.contractor || '').toLowerCase() !== contractor.toLowerCase(); });
-        contractors.unshift({ contractor: contractor, rule: String(r.rule || r.notes || r.Notes || r.guidelines || '').trim(), custom: true });
-        added++;
-      } else if (city) {
-        var stStr = String(r.state || r.State || '').trim().toUpperCase();
-        var oos = Boolean(r.outOfState || (stStr && stStr !== 'CA' && stStr !== 'CALIFORNIA'));
-        cities = cities.filter(function (x) { return x && String(x.city || '').toLowerCase() !== city.toLowerCase(); });
-        cities.unshift({
-          city: city,
-          channel: String(r.channel || r.Channel || 'portal').trim(),
-          portalUrl: String(r.portalUrl || r.portal || r.url || r.URL || '').trim(),
-          phone: String(r.phone || r.Phone || '').trim(),
-          outOfState: oos,
-          vpnRequired: Boolean(r.vpnRequired || oos),
-          advanceLimitDays: Number(r.advanceLimitDays || r.advanceDays || 7) || 7,
-          timeframeInstructions: String(r.timeframeInstructions || r.timeframe || '').trim(),
-          ladderRule: String(r.ladderRule || r.ladder || '').trim(),
-          notes: String(r.notes || r.Notes || '').trim(),
-          custom: true
-        });
-        added++;
-      }
-    });
-    if (added > 0) setFiAirtableConfig({ customCities: cities, customContractors: contractors });
-    return { ok: true, added: added };
   }
 
   function deleteWorkspaceLog(logId) {
@@ -5567,7 +5282,7 @@
     var cid = String(candidateId || '').trim();
     if (!cid) return Promise.resolve({ ok: false, emailSent: false, error: 'Missing candidate ID.' });
     if (!isCloudSyncEnabled() && !global.SOLARI_API_BASE_URL) {
-      return Promise.resolve({ ok: false, emailSent: false, offline: true, error: 'Cloud Worker email requires hosted QA login.' });
+      return Promise.resolve({ ok: false, emailSent: false, offline: true, error: 'Cloud Worker email requires hosted ERP login.' });
     }
     return cloudFetchJson('/api/recruitment/send-applicant-confirmation', 'POST', { candidateId: cid }).then(function (res) {
       var s = getState();
@@ -7215,9 +6930,6 @@
     if (typeof global.SOLARI_API_BASE_URL === 'string') {
       return global.SOLARI_API_BASE_URL.replace(/\/+$/, '');
     }
-    if (global.SOLARI_ENV === 'qa' && global.location && global.location.hostname === 'qa.solaristaffing.net') {
-      return global.location.origin.replace(/\/+$/, '');
-    }
     var cfg = global.SOLARI_CLERK_CONFIG || {};
     return (cfg.apiBaseUrl || '').replace(/\/+$/, '');
   }
@@ -7463,58 +7175,12 @@
     }).sort(function (x, y) { return (Number(x.at) || 0) - (Number(y.at) || 0); }).slice(-200);
   }
 
-  var isPageUnloading = false;
-  var consecutiveGetStateNetErrors = 0;
-  var lastStateSyncAlertEmpId = '';
-
-  if (typeof global.addEventListener === 'function') {
-    global.addEventListener('beforeunload', function () { isPageUnloading = true; });
-    global.addEventListener('pagehide', function () { isPageUnloading = true; });
-    global.addEventListener('pageshow', function () { isPageUnloading = false; });
-  }
-
-  function isTransientClientOfflineError(errMsg) {
-    if (isPageUnloading) return true;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
-    var low = String(errMsg || '').toLowerCase();
-    return low.indexOf('clerk_offline') !== -1 ||
-      low.indexOf('appears to be disconnected') !== -1 ||
-      low.indexOf('network request failed while offline') !== -1 ||
-      low.indexOf('aborterror') !== -1 ||
-      low.indexOf('user aborted') !== -1;
-  }
-
-  function markSyncAlertsSelfHealedLocal(empId) {
-    var s = getState();
-    if (!s || !Array.isArray(s.notifications)) return 0;
-    var targetId = String(empId || '');
-    var healedCount = 0;
-    var now = nowMs();
-    s.notifications.forEach(function (n) {
-      if (!n || n.selfHealed || n.fixedByAntigravity) return;
-      var tp = String(n.sentinelType || n.type || '').toLowerCase();
-      var isSyncErr = tp === 'api_sync_error' || tp === 'state_sync_failed' || tp === 'status_sync_failed';
-      if (!isSyncErr) return;
-      if (targetId && n.employeeId && n.employeeId !== targetId) return;
-      if ((now - Number(n.dispatchedAt || 0)) > 86400000) return;
-      n.selfHealed = true;
-      n.selfHealedAt = now;
-      n.read = true;
-      healedCount++;
-    });
-    if (healedCount > 0) save();
-    return healedCount;
-  }
-
   function reportApiErrorToCommandCenter(path, method, status, errMsg, opts) {
     if (global.SOLARI_QA_RUNNING && !(opts && opts.forceInQa)) return null;
     var cleanPath = String(path || '').split('?')[0];
-    if (!cleanPath || cleanPath === '/api/sentinel-alert' || cleanPath === '/api/system/status' || cleanPath.indexOf('/api/system/manual-fix') === 0) return null;
+    if (!cleanPath || cleanPath === '/api/sentinel-alert' || cleanPath === '/api/system/status') return null;
     var upperMethod = String(method || 'GET').toUpperCase();
     var code = Number(status) || 0;
-    if (!code && !(opts && opts.forceInQa) && isTransientClientOfflineError(errMsg)) {
-      return null;
-    }
     var dedupeKey = 'api_err:' + upperMethod + ':' + cleanPath + ':' + (code || 'net');
     var nowReal = Date.now();
     if (apiErrorReportMap[dedupeKey] && (nowReal - apiErrorReportMap[dedupeKey]) < 30000) {
@@ -7525,9 +7191,6 @@
     var is5xx = code >= 500;
     var sType = is5xx ? 'api_http_500' : 'api_sync_error';
     var msg = upperMethod + ' ' + cleanPath + ' failed (' + (code ? ('HTTP ' + code) : 'Network Error') + '): ' + String(errMsg || 'Request failed');
-    if (!is5xx && activeEmp && activeEmp.id) {
-      lastStateSyncAlertEmpId = activeEmp.id;
-    }
     return reportSentinelAlert({
       type: sType,
       sentinelKey: dedupeKey,
@@ -7734,13 +7397,10 @@
     });
     save();
 
-    var sentViaApi = false;
     if (isCloudSyncEnabled() && typeof fetch === 'function') {
       var base = getApiBaseUrl();
       if (base) {
-        sentViaApi = true;
         var reqBody = JSON.stringify({
-          id: notif.id,
           type: alertType,
           sentinelKey: sKey,
           dedupeWindowMs: dedupeWindowMs,
@@ -7769,16 +7429,7 @@
         });
       }
     }
-    if (sentViaApi) {
-      suppressCloudPush = true;
-      try {
-        notifyListeners();
-      } finally {
-        suppressCloudPush = false;
-      }
-    } else {
-      notifyListeners();
-    }
+    notifyListeners();
     return notif;
   }
 
@@ -8227,16 +7878,9 @@
       throw err;
     }).catch(function (finalErr) {
       var cleanP = String(path || '').split('?')[0];
-      var upperM = String(method || 'GET').toUpperCase();
       var code = finalErr && Number(finalErr.status);
-      var msgText = (finalErr && finalErr.message) || 'Network / sync error';
-      if (code >= 500) {
-        reportApiErrorToCommandCenter(cleanP, method, code, msgText);
-      } else if (!code && cleanP === '/api/state' && upperM === 'GET' && !isTransientClientOfflineError(msgText)) {
-        consecutiveGetStateNetErrors++;
-        if (consecutiveGetStateNetErrors >= 3) {
-          reportApiErrorToCommandCenter(cleanP, method, 0, msgText + ' (' + consecutiveGetStateNetErrors + ' consecutive retries failed)');
-        }
+      if (code >= 500 || (!code && (cleanP === '/api/timeclock/sync' || cleanP === '/api/state'))) {
+        reportApiErrorToCommandCenter(cleanP, method, code || 0, (finalErr && finalErr.message) || 'Network / sync error');
       }
       throw finalErr;
     });
@@ -8628,17 +8272,10 @@
         });
       }
       var wasFailedShiftPush = Boolean(syncFailureAlertSent && Object.keys(dirtyStampSnapshot).length > 0);
-      var hadSentSyncFailureAlert = Boolean(syncFailureAlertSent || lastStateSyncAlertEmpId);
       syncFailureAlertSent = false;
       cloudPushNeedsRetry = false;
       cloudPushRetryCount = 0;
-      consecutiveGetStateNetErrors = 0;
       cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
-      if (hadSentSyncFailureAlert) {
-        var healEmpId = (activeEmp && activeEmp.id) || lastStateSyncAlertEmpId || '';
-        lastStateSyncAlertEmpId = '';
-        markSyncAlertsSelfHealedLocal(healEmpId);
-      }
       if (wasFailedShiftPush) {
         var stOk = getState();
         var recName = (lastTimeclockAttempt && lastTimeclockAttempt.employeeName) || (activeEmp && activeEmp.name) || 'Team Member';
@@ -8663,18 +8300,6 @@
           message: recDetail,
           detail: recDetail
         });
-      } else if (hadSentSyncFailureAlert && activeEmp && activeEmp.id) {
-        reportSentinelAlert({
-          type: 'state_sync_recovered',
-          sentinelKey: 'state_sync_recovered:' + activeEmp.id,
-          dedupeWindowMs: 60000,
-          employeeId: activeEmp.id,
-          employeeName: activeEmp.name || 'Team Member',
-          employeeEmail: activeEmp.email || '',
-          title: 'Self-Healed Sync · ' + (activeEmp.name || 'Team Member'),
-          message: (activeEmp.name || 'Team Member') + ': Cloud state sync recovered automatically.',
-          detail: (activeEmp.name || 'Team Member') + ': Cloud state sync recovered automatically.'
-        });
       }
       if (res && res.state) {
         lastRemoteSignature = buildRemoteSignature(normalizeState(JSON.parse(JSON.stringify(res.state))));
@@ -8685,21 +8310,15 @@
       cloudPushRetryCount++;
       cloudSyncStatus = { state: 'error', lastSyncedAt: cloudSyncStatus.lastSyncedAt, error: err && err.message };
       var errStatus = err && Number(err.status);
-      var errStrRaw = (err && err.message) || 'Network / sync error';
       var isServer5xx = errStatus >= 500;
-      var isClientOffline = !errStatus && isTransientClientOfflineError(errStrRaw);
       var hasPendingShiftErr = Object.keys(dirtyStampSnapshot).length > 0 && !tcSyncSucceeded;
-      var shouldAlertPushErr = isServer5xx || (
-        !isClientOffline && (
-          (hasPendingShiftErr && cloudPushRetryCount >= 2 && (Date.now() - lastSyncFailureAlertAt > 30000)) ||
-          (!hasPendingShiftErr && cloudPushRetryCount >= 3 && (Date.now() - lastSyncFailureAlertAt > 45000))
-        )
-      );
+      var shouldAlertPushErr = isServer5xx ||
+        (hasPendingShiftErr && cloudPushRetryCount >= 2 && (Date.now() - lastSyncFailureAlertAt > 30000)) ||
+        (!hasPendingShiftErr && cloudPushRetryCount >= 3 && (Date.now() - lastSyncFailureAlertAt > 45000));
       if (shouldAlertPushErr) {
         lastSyncFailureAlertAt = Date.now();
         if (hasPendingShiftErr) syncFailureAlertSent = true;
-        if (activeEmp && activeEmp.id) lastStateSyncAlertEmpId = activeEmp.id;
-        var errStr = errStrRaw;
+        var errStr = (err && err.message) || 'Network / sync error';
         var att = lastTimeclockAttempt || {
           employeeId: activeEmp ? activeEmp.id : '',
           employeeName: activeEmp ? activeEmp.name : 'Team Member',
@@ -8772,11 +8391,6 @@
       fetchPath += '?since=' + encodeURIComponent(lastServerUpdatedAt);
     }
     return cloudFetchJson(fetchPath, 'GET').then(function (res) {
-      if (consecutiveGetStateNetErrors > 0) {
-        consecutiveGetStateNetErrors = 0;
-        var activeEmpGet = getActiveEmployee();
-        markSyncAlertsSelfHealedLocal(activeEmpGet && activeEmpGet.id);
-      }
       cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
       if (res && res.unchanged) {
         return res;
@@ -9052,99 +8666,6 @@
     });
   }
 
-  function fetchLiveAirtableFiCodebook(forceRefresh) {
-    if (!isCloudSyncEnabled()) {
-      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
-    }
-    return cloudFetchJson('/api/airtable/fi-codebook' + (forceRefresh ? '?refresh=1' : ''), 'GET').catch(function (err) {
-      return { ok: false, error: (err && err.message) || 'Failed to load live Airtable Final Inspections Codebook.' };
-    });
-  }
-
-  function fetchLiveAirtableBases(forceRefresh) {
-    if (!isCloudSyncEnabled()) {
-      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
-    }
-    return cloudFetchJson('/api/airtable/bases' + (forceRefresh ? '?refresh=1' : ''), 'GET').catch(function (err) {
-      return { ok: false, error: (err && err.message) || 'Failed to load Airtable bases list.' };
-    });
-  }
-
-  function fetchLiveAirtableTables(baseId) {
-    if (!isCloudSyncEnabled()) {
-      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
-    }
-    return cloudFetchJson('/api/airtable/base-tables?baseId=' + encodeURIComponent(String(baseId || '')), 'GET').catch(function (err) {
-      return { ok: false, error: (err && err.message) || 'Failed to load Airtable base tables.' };
-    });
-  }
-
-  function fetchLiveAirtableRecords(baseId, tableId, query) {
-    if (!isCloudSyncEnabled()) {
-      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
-    }
-    var qs = 'baseId=' + encodeURIComponent(String(baseId || '')) +
-      '&tableId=' + encodeURIComponent(String(tableId || '')) +
-      (query ? ('&q=' + encodeURIComponent(String(query))) : '');
-    return cloudFetchJson('/api/airtable/table-records?' + qs, 'GET').catch(function (err) {
-      return { ok: false, error: (err && err.message) || 'Failed to load Airtable table records.' };
-    });
-  }
-
-  function fetchLiveAirtableContractorSearch(code) {
-    if (!isCloudSyncEnabled()) {
-      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
-    }
-    return cloudFetchJson('/api/airtable/contractor-search?code=' + encodeURIComponent(String(code || '')), 'GET').catch(function (err) {
-      return { ok: false, error: (err && err.message) || 'Failed to search Airtable contractor notes.' };
-    });
-  }
-
-  function generateAiSitePlan(payload) {
-    if (!isCloudSyncEnabled()) {
-      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
-    }
-    return cloudFetchJson('/api/ai/generate-site-plan', 'POST', payload || {}).catch(function (err) {
-      return { ok: false, error: (err && err.message) || 'Failed to generate site plan with Gemini.' };
-    });
-  }
-
-  function triggerAntigravityManualFix(alertPayload) {
-    if (!isCloudSyncEnabled()) {
-      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
-    }
-    return cloudFetchJson('/api/system/manual-fix', 'POST', alertPayload || {}).catch(function (err) {
-      return { ok: false, error: (err && err.message) || 'Failed to dispatch Antigravity manual fix.' };
-    });
-  }
-
-  function getAntigravityManualFixJobs() {
-    if (!isCloudSyncEnabled()) {
-      return Promise.resolve({ ok: false, reason: 'disabled', jobs: [], bridgeOnline: false });
-    }
-    return cloudFetchJson('/api/system/manual-fix/jobs', 'GET').catch(function (err) {
-      return { ok: false, error: (err && err.message) || 'Failed to fetch Antigravity fix jobs.', jobs: [], bridgeOnline: false };
-    });
-  }
-
-  function updateAntigravityManualFixStatus(payload) {
-    if (!isCloudSyncEnabled()) {
-      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
-    }
-    return cloudFetchJson('/api/system/manual-fix/status', 'POST', payload || {}).catch(function (err) {
-      return { ok: false, error: (err && err.message) || 'Failed to update Antigravity fix status.' };
-    });
-  }
-
-  function archiveFixedSentinelAlerts() {
-    if (!isCloudSyncEnabled()) {
-      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
-    }
-    return cloudFetchJson('/api/system/archive-fixed-alerts', 'POST', {}).catch(function (err) {
-      return { ok: false, error: (err && err.message) || 'Failed to archive fixed alerts.' };
-    });
-  }
-
   var lastExecLogStamp = {};
   var execSessionOptOutMap = {};
 
@@ -9406,12 +8927,6 @@
     recordSimAttempt: recordSimAttempt,
     clearSimAttempts: clearSimAttempts,
     updateWorkspaceLogStatus: updateWorkspaceLogStatus,
-    updateWorkspaceLog: updateWorkspaceLog,
-    resolveFiFollowUp: resolveFiFollowUp,
-    getFiAirtableConfig: getFiAirtableConfig,
-    setFiAirtableConfig: setFiAirtableConfig,
-    addFiCodebookEntry: addFiCodebookEntry,
-    importFiCodebookCsv: importFiCodebookCsv,
     deleteWorkspaceLog: deleteWorkspaceLog,
     addInvoicingRecord: addInvoicingRecord,
     updateInvoicingRecord: updateInvoicingRecord,
@@ -9460,8 +8975,6 @@
     callBackendApi: callBackendApi,
     syncAuthenticatedUser: syncAuthenticatedUser,
     configureCloudSync: configureCloudSync,
-    isCloudSyncEnabled: isCloudSyncEnabled,
-    getApiBaseUrl: getApiBaseUrl,
     isCloudUserSynced: isCloudUserSynced,
     resetCloudSyncSession: resetCloudSyncSession,
     applyRemoteState: applyRemoteState,
@@ -9479,16 +8992,6 @@
     setVpnRoutingMode: setVpnRoutingMode,
     bulkToggleVpnPeers: bulkToggleVpnPeers,
     testResidentialProxy: testResidentialProxy,
-    fetchLiveAirtableFiCodebook: fetchLiveAirtableFiCodebook,
-    fetchLiveAirtableBases: fetchLiveAirtableBases,
-    fetchLiveAirtableTables: fetchLiveAirtableTables,
-    fetchLiveAirtableRecords: fetchLiveAirtableRecords,
-    fetchLiveAirtableContractorSearch: fetchLiveAirtableContractorSearch,
-    generateAiSitePlan: generateAiSitePlan,
-    triggerAntigravityManualFix: triggerAntigravityManualFix,
-    getAntigravityManualFixJobs: getAntigravityManualFixJobs,
-    updateAntigravityManualFixStatus: updateAntigravityManualFixStatus,
-    archiveFixedSentinelAlerts: archiveFixedSentinelAlerts,
     reportSentinelAlert: reportSentinelAlert,
     reportApiErrorToCommandCenter: reportApiErrorToCommandCenter,
     checkActiveOverbreaks: checkActiveOverbreaks,
