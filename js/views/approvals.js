@@ -5,12 +5,33 @@
 
   var approvalFilter = {
     billableStatus: 'All',
-    billableCutoff: '',
+    billableClient: 'All',
+    billableCutoff: 'All',
     billableEmployeeId: 'All',
     billableWorkflowId: 'All',
+    collapsedClients: {},
+    collapsedWorkflows: {},
     leaveStatus: 'All',
     disputeStatus: 'All'
   };
+
+  function getEmployeeMonthlySalaryPhp(emp) {
+    if (!emp) return 32000;
+    var monthlyPhp = Number(emp.monthlyCompensation || emp.monthlySalary || 32000);
+    if (monthlyPhp > 0 && monthlyPhp < 5000 && emp.usdToPhpRate) {
+      monthlyPhp = monthlyPhp * Number(emp.usdToPhpRate);
+    }
+    return Number.isFinite(monthlyPhp) && monthlyPhp > 0 ? monthlyPhp : 32000;
+  }
+
+  function getEmployeeHourlySalaryPhp(emp) {
+    // 160 standard monthly hours (80h per semi-monthly cut-off x 2), matching Solari Paystub math
+    return getEmployeeMonthlySalaryPhp(emp) / 160;
+  }
+
+  function fmtPhp(val) {
+    return '₱' + Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
 
   function esc(str) {
     return String(str == null ? '' : str)
@@ -41,8 +62,11 @@
   function renderTimesheetBillables(state) {
     var tz = state.selectedTimezone;
     var now = Solari.Time.now();
-    var canApprove = Solari.Store.isSupervisorOrUp() || Solari.Store.hasPermission('approve_timesheets');
     var isManager = Solari.Store.isManagerOrUp();
+
+    var allProjects = (Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : (Solari.Data.PROJECTS || [])).concat(
+      Solari.Store.getSolariManagementWorkflows ? Solari.Store.getSolariManagementWorkflows() : []
+    );
 
     var billableShifts = (state.shifts || []).filter(function (sh) {
       return isBillableShift(sh, now);
@@ -50,24 +74,111 @@
       return b.clockInMs - a.clockInMs;
     });
 
-    var cutoffOptions = Solari.Time.getPayrollCutoffOptions ? Solari.Time.getPayrollCutoffOptions(now, tz, 6) : [];
-    if (!approvalFilter.billableCutoff && cutoffOptions.length > 0) {
-      approvalFilter.billableCutoff = cutoffOptions[0].startKey + '::' + cutoffOptions[0].endKey;
-    } else if (!approvalFilter.billableCutoff) {
+    // Collect available clients from billable shifts & configured projects
+    var clientSet = {};
+    billableShifts.forEach(function (sh) {
+      var segs = sh.segments || [];
+      if (segs.length) {
+        segs.forEach(function (sg) {
+          var p = sg && sg.projectId ? Solari.Store.getProjectById(sg.projectId) : null;
+          if (p && p.client) clientSet[p.client] = true;
+        });
+      } else {
+        var empFallback = getEmployee(state, sh.employeeId);
+        clientSet[empFallback.assignedClient || 'Solari'] = true;
+      }
+    });
+    allProjects.forEach(function (p) { if (p && p.client && !p.internal) clientSet[p.client] = true; });
+    var clientList = Object.keys(clientSet).sort();
+
+    // Filter workflows by selected Client
+    var availableProjects = allProjects.filter(function (p) {
+      if (!p || p.internal) return false;
+      if (approvalFilter.billableClient && approvalFilter.billableClient !== 'All') {
+        return p.client === approvalFilter.billableClient;
+      }
+      return true;
+    });
+    if (approvalFilter.billableWorkflowId && approvalFilter.billableWorkflowId !== 'All') {
+      var wfStillValid = availableProjects.some(function (p) { return p.id === approvalFilter.billableWorkflowId; });
+      if (!wfStillValid) approvalFilter.billableWorkflowId = 'All';
+    }
+
+    // Sync "All Users" dropdown with the selected Workflow (and Client)
+    var syncedEmpIds = {};
+    var hasWfScope = Boolean(approvalFilter.billableWorkflowId && approvalFilter.billableWorkflowId !== 'All');
+    var hasClientScope = Boolean(approvalFilter.billableClient && approvalFilter.billableClient !== 'All');
+    if (hasWfScope || hasClientScope) {
+      (state.employees || []).forEach(function (e) {
+        if (!e) return;
+        var assignedWfs = Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : [];
+        var allocWfs = (e.allocations || []).map(function (a) { return a && a.projectId; }).filter(Boolean);
+        var wfPool = assignedWfs.concat(allocWfs);
+        if (hasWfScope) {
+          if (wfPool.indexOf(approvalFilter.billableWorkflowId) !== -1) syncedEmpIds[e.id] = true;
+        } else if (hasClientScope) {
+          if (String(e.assignedClient || '') === approvalFilter.billableClient) syncedEmpIds[e.id] = true;
+        }
+      });
+      billableShifts.forEach(function (sh) {
+        if (!sh) return;
+        var segs = sh.segments || [];
+        var match = segs.some(function (sg) {
+          if (!sg || !sg.projectId) return false;
+          if (hasWfScope) return sg.projectId === approvalFilter.billableWorkflowId;
+          var p = Solari.Store.getProjectById(sg.projectId);
+          return p && p.client === approvalFilter.billableClient;
+        });
+        if (match) syncedEmpIds[sh.employeeId] = true;
+      });
+      (state.schedules || []).forEach(function (sc) {
+        if (!sc || !sc.employeeId) return;
+        if (hasWfScope) {
+          var pSel = Solari.Store.getProjectById(approvalFilter.billableWorkflowId);
+          if (sc.projectId === approvalFilter.billableWorkflowId || (pSel && sc.workflow === pSel.name)) {
+            syncedEmpIds[sc.employeeId] = true;
+          }
+        }
+      });
+    }
+
+    var syncedEmployees = (state.employees || []).filter(function (e) {
+      if (!hasWfScope && !hasClientScope) return true;
+      return Boolean(syncedEmpIds[e.id]);
+    }).slice().sort(function (a, b) {
+      return String(a.name || '').localeCompare(String(b.name || ''));
+    });
+
+    if (approvalFilter.billableEmployeeId && approvalFilter.billableEmployeeId !== 'All') {
+      var empStillValid = syncedEmployees.some(function (e) { return e.id === approvalFilter.billableEmployeeId; });
+      if (!empStillValid) approvalFilter.billableEmployeeId = 'All';
+    }
+
+    var cutoffOptions = Solari.Time.getPayrollCutoffOptions ? Solari.Time.getPayrollCutoffOptions(now, tz, 8) : [];
+    if (!approvalFilter.billableCutoff) {
       approvalFilter.billableCutoff = 'All';
     }
-    var cutoffLabelMap = {};
-    cutoffOptions.forEach(function (co) {
-      cutoffLabelMap[co.startKey + '::' + co.endKey] = co.label;
-    });
 
     var filtered = billableShifts.filter(function (sh) {
       if (approvalFilter.billableEmployeeId && approvalFilter.billableEmployeeId !== 'All' && sh.employeeId !== approvalFilter.billableEmployeeId) {
         return false;
       }
-      if (approvalFilter.billableWorkflowId && approvalFilter.billableWorkflowId !== 'All') {
+      if (hasClientScope) {
+        var hasClientMatch = (sh.segments || []).some(function (sg) {
+          var p = sg && sg.projectId ? Solari.Store.getProjectById(sg.projectId) : null;
+          return p && p.client === approvalFilter.billableClient;
+        });
+        if (!hasClientMatch) return false;
+      }
+      if (hasWfScope) {
         var hasWfMatch = (sh.segments || []).some(function (sg) { return sg && sg.projectId === approvalFilter.billableWorkflowId; });
         if (!hasWfMatch) return false;
+      }
+      if (approvalFilter.billableCutoff && approvalFilter.billableCutoff !== 'All') {
+        var coParts = String(approvalFilter.billableCutoff).split('::');
+        var dkCo = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
+        if (coParts[0] && dkCo < coParts[0]) return false;
+        if (coParts[1] && dkCo > coParts[1]) return false;
       }
       var stSh = sh.approvalStatus || 'Pending';
       if (approvalFilter.billableStatus === 'Pending') {
@@ -83,166 +194,284 @@
       } else if (approvalFilter.billableStatus === 'SignedOff') {
         if (!sh.managerSignOff || !sh.managerSignOff.by) return false;
       }
-      if (approvalFilter.billableCutoff && approvalFilter.billableCutoff !== 'All') {
-        var coParts = String(approvalFilter.billableCutoff).split('::');
-        var dkCo = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
-        if (coParts[0] && dkCo < coParts[0]) return false;
-        if (coParts[1] && dkCo > coParts[1]) return false;
-      }
       return true;
     });
+
     var billCutoffOpts = '<option value="All"' + (approvalFilter.billableCutoff === 'All' ? ' selected' : '') + '>All Payroll Cut-offs</option>' +
       cutoffOptions.map(function (co) {
         var val = co.startKey + '::' + co.endKey;
         return '<option value="' + esc(val) + '"' + (approvalFilter.billableCutoff === val ? ' selected' : '') + '>' + esc(co.label) + '</option>';
       }).join('');
-    var billEmpOpts = '<option value="All"' + (approvalFilter.billableEmployeeId === 'All' ? ' selected' : '') + '>All Users</option>' +
-      (state.employees || []).map(function (e) {
-        return '<option value="' + esc(e.id) + '"' + (approvalFilter.billableEmployeeId === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';
+    var billClientOpts = '<option value="All"' + (approvalFilter.billableClient === 'All' ? ' selected' : '') + '>All Clients</option>' +
+      clientList.map(function (c) {
+        return '<option value="' + esc(c) + '"' + (approvalFilter.billableClient === c ? ' selected' : '') + '>' + esc(c) + '</option>';
       }).join('');
-    var billProjects = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : (Solari.Data.PROJECTS || []);
     var billWfOpts = '<option value="All"' + (approvalFilter.billableWorkflowId === 'All' ? ' selected' : '') + '>All Workflows</option>' +
-      billProjects.map(function (p) {
+      availableProjects.map(function (p) {
         return '<option value="' + esc(p.id) + '"' + (approvalFilter.billableWorkflowId === p.id ? ' selected' : '') + '>' + esc(p.client + ' · ' + p.name) + '</option>';
       }).join('');
+    var billEmpOpts = '<option value="All"' + (approvalFilter.billableEmployeeId === 'All' ? ' selected' : '') + '>All Users (' + syncedEmployees.length + ')</option>' +
+      syncedEmployees.map(function (e) {
+        return '<option value="' + esc(e.id) + '"' + (approvalFilter.billableEmployeeId === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';
+      }).join('');
 
-    var totals = Solari.Time.summarizeShifts(filtered, now);
-    var pendingCount = filtered.filter(function (sh) {
-      return !sh.managerSignOff || (sh.approvalStatus || 'Pending') === 'Pending';
-    }).length;
-    var signedCount = filtered.filter(function (sh) {
-      return Boolean(sh.managerSignOff && sh.managerSignOff.by);
-    }).length;
+    // Hierarchical Aggregation: Client -> Workflow -> Agent
+    var clientMap = {};
+    var totalBillableMsAll = 0;
+    var totalExcessMsAll = 0;
+    var totalPayoutPhpAll = 0;
+    var pendingCount = 0;
+    var signedCount = 0;
+    var uniqueAgentKeys = {};
 
-    var groupMap = {};
-    var groups = [];
     filtered.forEach(function (sh) {
       var emp = getEmployee(state, sh.employeeId);
       var m = Solari.Time.getShiftMetrics(sh, now);
-      var shCutoff = Solari.Time.getCutoffPeriod ? Solari.Time.getCutoffPeriod(sh.clockInMs, tz) : null;
-      var coKey = (approvalFilter.billableCutoff && approvalFilter.billableCutoff !== 'All')
-        ? approvalFilter.billableCutoff
-        : (shCutoff ? (shCutoff.startKey + '::' + shCutoff.endKey) : 'all::all');
-      var coLabel = cutoffLabelMap[coKey] || (shCutoff ? (shCutoff.startKey + ' – ' + shCutoff.endKey) : 'Payroll Cut-off');
-      var gKey = String(emp.id || sh.employeeId) + '||' + coKey;
-      if (!groupMap[gKey]) {
-        groupMap[gKey] = {
-          key: gKey,
-          emp: emp,
-          cutoffKey: coKey,
-          cutoffLabel: coLabel,
-          shifts: [],
-          clients: {},
+      var hourlySalaryPhp = getEmployeeHourlySalaryPhp(emp);
+      var shiftPayoutPhp = ((m.billableMs || 0) / 3600000) * hourlySalaryPhp;
+
+      // Resolve primary billable project for Client & Workflow categorization
+      var segMatch = (sh.segments || []).find(function (sg) {
+        if (!sg || !sg.projectId) return false;
+        if (hasWfScope) return sg.projectId === approvalFilter.billableWorkflowId;
+        return sg.billable && String(sg.projectId).indexOf('solari-mgmt-') !== 0;
+      }) || (sh.segments && sh.segments[0]) || null;
+      var proj = segMatch && segMatch.projectId ? Solari.Store.getProjectById(segMatch.projectId) : null;
+      var clientName = (proj && proj.client) || emp.assignedClient || 'Solari';
+      var wfId = (proj && proj.id) || 'unassigned-wf';
+      var wfName = (proj && proj.name) || 'General Workflow';
+
+      totalBillableMsAll += (m.billableMs || 0);
+      totalExcessMsAll += (m.excessBillableMs || 0);
+      totalPayoutPhpAll += shiftPayoutPhp;
+      var stSh = sh.approvalStatus || 'Pending';
+      if (!sh.managerSignOff || stSh === 'Pending') pendingCount++;
+      if (sh.managerSignOff && sh.managerSignOff.by) signedCount++;
+      uniqueAgentKeys[emp.id] = true;
+
+      if (!clientMap[clientName]) {
+        clientMap[clientName] = {
+          name: clientName,
           workflows: {},
           billableMs: 0,
-          excessBillableMs: 0,
+          excessMs: 0,
+          payoutPhp: 0,
+          shiftCount: 0,
+          approvedCount: 0,
+          pendingCount: 0,
+          rejectedCount: 0,
+          signedCount: 0
+        };
+      }
+      var cNode = clientMap[clientName];
+      cNode.billableMs += (m.billableMs || 0);
+      cNode.excessMs += (m.excessBillableMs || 0);
+      cNode.payoutPhp += shiftPayoutPhp;
+      cNode.shiftCount++;
+      if (stSh === 'Approved') cNode.approvedCount++;
+      else if (stSh === 'Rejected') cNode.rejectedCount++;
+      else cNode.pendingCount++;
+      if (sh.managerSignOff && sh.managerSignOff.by) cNode.signedCount++;
+
+      if (!cNode.workflows[wfId]) {
+        cNode.workflows[wfId] = {
+          id: wfId,
+          name: wfName,
+          clientName: clientName,
+          agents: {},
+          billableMs: 0,
+          excessMs: 0,
+          payoutPhp: 0,
+          shiftCount: 0,
+          approvedCount: 0,
+          pendingCount: 0,
+          rejectedCount: 0,
+          signedCount: 0
+        };
+      }
+      var wNode = cNode.workflows[wfId];
+      wNode.billableMs += (m.billableMs || 0);
+      wNode.excessMs += (m.excessBillableMs || 0);
+      wNode.payoutPhp += shiftPayoutPhp;
+      wNode.shiftCount++;
+      if (stSh === 'Approved') wNode.approvedCount++;
+      else if (stSh === 'Rejected') wNode.rejectedCount++;
+      else wNode.pendingCount++;
+      if (sh.managerSignOff && sh.managerSignOff.by) wNode.signedCount++;
+
+      if (!wNode.agents[emp.id]) {
+        wNode.agents[emp.id] = {
+          emp: emp,
+          hourlySalaryPhp: hourlySalaryPhp,
+          monthlySalaryPhp: getEmployeeMonthlySalaryPhp(emp),
+          shifts: [],
+          billableMs: 0,
+          excessMs: 0,
           pendingExcessCount: 0,
-          revenue: 0,
+          payoutPhp: 0,
           approvedCount: 0,
           pendingCount: 0,
           rejectedCount: 0,
           signedCount: 0,
           latestMs: 0
         };
-        groups.push(groupMap[gKey]);
       }
-      var grp = groupMap[gKey];
-      grp.shifts.push(sh);
-      grp.billableMs += (m.billableMs || 0);
-      grp.excessBillableMs += (m.excessBillableMs || 0);
-      if (m.excessBillableMs > 0 && m.excessApprovalStatus === 'Pending') grp.pendingExcessCount++;
-      grp.revenue += (m.revenue || 0);
-      var stSh = sh.approvalStatus || 'Pending';
-      if (stSh === 'Approved') grp.approvedCount++;
-      else if (stSh === 'Rejected') grp.rejectedCount++;
-      else grp.pendingCount++;
-      if (sh.managerSignOff && sh.managerSignOff.by) grp.signedCount++;
-      if ((sh.clockInMs || 0) > grp.latestMs) grp.latestMs = sh.clockInMs || 0;
-      (sh.segments || []).forEach(function (sg) {
-        if (!sg || !sg.projectId) return;
-        var p = Solari.Store.getProjectById(sg.projectId);
-        if (p) {
-          if (p.client) grp.clients[p.client] = true;
-          if (p.name) grp.workflows[p.name] = true;
-        }
+      var aNode = wNode.agents[emp.id];
+      aNode.shifts.push(sh);
+      aNode.billableMs += (m.billableMs || 0);
+      aNode.excessMs += (m.excessBillableMs || 0);
+      if (m.excessBillableMs > 0 && m.excessApprovalStatus === 'Pending') aNode.pendingExcessCount++;
+      aNode.payoutPhp += shiftPayoutPhp;
+      if (stSh === 'Approved') aNode.approvedCount++;
+      else if (stSh === 'Rejected') aNode.rejectedCount++;
+      else aNode.pendingCount++;
+      if (sh.managerSignOff && sh.managerSignOff.by) aNode.signedCount++;
+      if ((sh.clockInMs || 0) > aNode.latestMs) aNode.latestMs = sh.clockInMs || 0;
+    });
+
+    var sortedClientNames = Object.keys(clientMap).sort();
+    var uniqueAgentCount = Object.keys(uniqueAgentKeys).length;
+
+    var treeHtml = sortedClientNames.map(function (cName) {
+      var cNode = clientMap[cName];
+      var cCollapsed = Boolean(approvalFilter.collapsedClients[cName]);
+      var wfKeys = Object.keys(cNode.workflows).sort(function (a, b) {
+        return String(cNode.workflows[a].name || '').localeCompare(String(cNode.workflows[b].name || ''));
       });
-    });
 
-    groups.sort(function (a, b) {
-      return (b.latestMs - a.latestMs) || String(a.emp.name || '').localeCompare(String(b.emp.name || ''));
-    });
+      var wfBlocksHtml = cCollapsed ? '' : wfKeys.map(function (wfKey) {
+        var wNode = cNode.workflows[wfKey];
+        var wfStateKey = cName + '::' + wfKey;
+        var wCollapsed = Boolean(approvalFilter.collapsedWorkflows[wfStateKey]);
+        var agentList = Object.keys(wNode.agents).map(function (aid) { return wNode.agents[aid]; }).sort(function (a, b) {
+          return (b.latestMs - a.latestMs) || String(a.emp.name || '').localeCompare(String(b.emp.name || ''));
+        });
 
-    var rowsHtml = groups.map(function (grp) {
-      var emp = grp.emp;
-      var totalCount = grp.shifts.length;
-      var clientListTxt = Object.keys(grp.clients).join(', ') || (emp.assignedClient || 'Solari');
-      var wfListTxt = Object.keys(grp.workflows).slice(0, 2).join(', ');
-      var totalHoursDec = (grp.billableMs / 3600000).toFixed(2);
-      var excessTagHtml = grp.excessBillableMs > 0
-        ? ('<div style="font-size:10.5px; margin-top:2px;"><span class="status-pill ' +
-            (grp.pendingExcessCount > 0 ? 'status-break' : 'status-in') +
-            '" style="padding:1px 6px; font-size:10px;">+' + esc(Solari.Time.formatDuration(grp.excessBillableMs, false)) +
-            ' excess' + (grp.pendingExcessCount > 0 ? (' (' + grp.pendingExcessCount + ' pending)') : '') + '</span></div>')
-        : '';
+        var agentRowsHtml = wCollapsed ? '' : agentList.map(function (ag) {
+          var emp = ag.emp;
+          var totalCount = ag.shifts.length;
+          var billDec = (ag.billableMs / 3600000).toFixed(2);
+          var excessDec = (ag.excessMs / 3600000).toFixed(2);
+          var excessCellHtml = ag.excessMs > 0
+            ? ('<span class="status-pill ' + (ag.pendingExcessCount > 0 ? 'status-break' : 'status-in') + '" style="padding:2px 7px; font-size:11px;">+' +
+                esc(Solari.Time.formatDuration(ag.excessMs, false)) + ' (' + excessDec + 'h)' +
+                (ag.pendingExcessCount > 0 ? (' · ' + ag.pendingExcessCount + ' pend') : '') + '</span>')
+            : '<span style="color:var(--text-muted); font-size:12px;">0m</span>';
 
-      var appSummaryPill = '';
-      if (grp.approvedCount === totalCount && totalCount > 0) {
-        appSummaryPill = '<span class="status-pill status-in">All Approved (' + totalCount + '/' + totalCount + ')</span>';
-      } else if (grp.rejectedCount === totalCount && totalCount > 0) {
-        appSummaryPill = '<span class="status-pill status-late">Rejected (' + totalCount + ')</span>';
-      } else {
-        appSummaryPill = '<span class="status-pill status-break">' + grp.pendingCount + ' Pending · ' + grp.approvedCount + ' Approved' +
-          (grp.rejectedCount ? (' · ' + grp.rejectedCount + ' Rej') : '') + '</span>';
-      }
+          var appSummaryPill = '';
+          if (ag.approvedCount === totalCount && totalCount > 0) {
+            appSummaryPill = '<span class="status-pill status-in">All Approved (' + totalCount + '/' + totalCount + ')</span>';
+          } else if (ag.rejectedCount === totalCount && totalCount > 0) {
+            appSummaryPill = '<span class="status-pill status-late">Rejected (' + totalCount + ')</span>';
+          } else {
+            appSummaryPill = '<span class="status-pill status-break">' + ag.pendingCount + ' Pending · ' + ag.approvedCount + ' Approved' +
+              (ag.rejectedCount ? (' · ' + ag.rejectedCount + ' Rej') : '') + '</span>';
+          }
 
-      var signSummaryPill = grp.signedCount === totalCount && totalCount > 0
-        ? '<span class="status-pill status-in">✓ ' + grp.signedCount + '/' + totalCount + ' Signed Off</span>'
-        : '<span class="status-pill status-out">' + (totalCount - grp.signedCount) + ' Awaiting Sign-Off (' + grp.signedCount + '/' + totalCount + ')</span>';
+          var signSummaryPill = ag.signedCount === totalCount && totalCount > 0
+            ? '<span class="status-pill status-in">✓ ' + ag.signedCount + '/' + totalCount + ' Signed Off</span>'
+            : '<span class="status-pill status-out">' + (totalCount - ag.signedCount) + ' Awaiting Sign-Off (' + ag.signedCount + '/' + totalCount + ')</span>';
 
-      return '<tr>' +
-        '<td>' +
-          '<button type="button" class="btn-ghost btn-xs" style="padding:0; font-weight:700; font-size:13px; text-align:left;" data-action="wfm-sched-drill" data-emp-id="' + esc(emp.id) + '" title="Open Schedule &amp; Timeclock Drill-Down">' + esc(emp.name) + ' ↗</button>' +
-          '<div style="font-size:11px; color:var(--text-muted);">' + esc(clientListTxt) + (wfListTxt ? (' · ' + esc(wfListTxt)) : '') + '</div>' +
-        '</td>' +
-        '<td><strong>' + esc(grp.cutoffLabel) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + totalCount + ' logged shift' + (totalCount === 1 ? '' : 's') + '</div></td>' +
-        '<td class="tabular"><strong>' + esc(Solari.Time.formatDuration(grp.billableMs, false)) + '</strong> <span style="font-size:11px; color:var(--text-muted);">(' + totalHoursDec + 'h)</span>' + excessTagHtml + '</td>' +
-        (isManager ? '<td class="tabular"><strong>$' + grp.revenue.toFixed(2) + '</strong></td>' : '') +
-        '<td>' + appSummaryPill + '</td>' +
-        '<td>' + signSummaryPill + '</td>' +
-        '<td style="white-space:nowrap;">' +
-          '<button type="button" class="btn btn-primary btn-xs" data-action="open-timecard-modal" data-emp-id="' + esc(emp.id) + '" data-cutoff-key="' + esc(grp.cutoffKey) + '">📋 Timecard</button>' +
-        '</td>' +
-      '</tr>';
+          return '<tr>' +
+            '<td style="padding-left:34px;">' +
+              '<strong>' + esc(emp.name) + '</strong>' +
+              '<div style="font-size:11px; color:var(--text-muted);">' + esc(emp.employeeId || emp.id) + ' · ' + totalCount + ' shift' + (totalCount === 1 ? '' : 's') + '</div>' +
+            '</td>' +
+            '<td class="tabular"><strong>' + esc(Solari.Time.formatDuration(ag.billableMs, false)) + '</strong> <span style="font-size:11px; color:var(--text-muted);">(' + billDec + 'h)</span></td>' +
+            '<td class="tabular">' + excessCellHtml + '</td>' +
+            (isManager
+              ? ('<td class="tabular"><strong>' + fmtPhp(ag.payoutPhp) + '</strong><div style="font-size:10.5px; color:var(--text-muted);">' + fmtPhp(ag.hourlySalaryPhp) + '/hr</div></td>')
+              : '') +
+            '<td>' + appSummaryPill + '</td>' +
+            '<td>' + signSummaryPill + '</td>' +
+            '<td style="white-space:nowrap;">' +
+              '<button type="button" class="btn btn-primary btn-xs" data-action="wfm-sched-drill" data-emp-id="' + esc(emp.id) + '" data-cutoff-key="' + esc(approvalFilter.billableCutoff || 'All') + '" title="Open Interactive Schedule &amp; Shift Details Drill-Down">📅 Schedule Drill-Down</button>' +
+            '</td>' +
+          '</tr>';
+        }).join('');
+
+        return '<div class="tc-wf-block" data-tc-wf-block="' + esc(wfStateKey) + '">' +
+          '<div class="tc-wf-head" data-action="tc-toggle-wf" data-tc-key="' + esc(wfStateKey) + '">' +
+            '<div style="display:flex; align-items:center; gap:8px;">' +
+              '<span class="tc-chev">' + (wCollapsed ? '▸' : '▾') + '</span>' +
+              '<strong>' + esc(wNode.name) + '</strong>' +
+              '<span class="status-pill status-out" style="font-size:10.5px; padding:1px 7px;">' + agentList.length + ' agent' + (agentList.length === 1 ? '' : 's') + ' · ' + wNode.shiftCount + ' shift' + (wNode.shiftCount === 1 ? '' : 's') + '</span>' +
+            '</div>' +
+            '<div class="tc-head-metrics tabular">' +
+              '<span>Billable: <strong>' + esc(Solari.Time.formatDuration(wNode.billableMs, false)) + '</strong></span>' +
+              '<span>Excess: <strong>' + esc(Solari.Time.formatDuration(wNode.excessMs, false)) + '</strong></span>' +
+              (isManager ? ('<span>Payout: <strong style="color:var(--emerald);">' + fmtPhp(wNode.payoutPhp) + '</strong></span>') : '') +
+            '</div>' +
+          '</div>' +
+          (wCollapsed
+            ? ''
+            : ('<div class="table-wrap">' +
+                '<table>' +
+                  '<thead><tr>' +
+                    '<th style="padding-left:34px;">Agent</th>' +
+                    '<th>Total Billable Hours</th>' +
+                    '<th>Total Excess Hours</th>' +
+                    (isManager ? '<th>Total Payout</th>' : '') +
+                    '<th>Approval Summary</th>' +
+                    '<th>Approval Manager Status</th>' +
+                    '<th>Actions</th>' +
+                  '</tr></thead>' +
+                  '<tbody>' + agentRowsHtml + '</tbody>' +
+                '</table>' +
+              '</div>')) +
+        '</div>';
+      }).join('');
+
+      return '<div class="tc-client-card" data-tc-client-card="' + esc(cName) + '">' +
+        '<div class="tc-client-head" data-action="tc-toggle-client" data-tc-key="' + esc(cName) + '">' +
+          '<div style="display:flex; align-items:center; gap:8px;">' +
+            '<span class="tc-chev">' + (cCollapsed ? '▸' : '▾') + '</span>' +
+            '<span style="font-size:14px; font-weight:800;">🏢 ' + esc(cName) + '</span>' +
+            '<span class="status-pill status-billable" style="font-size:10.5px; padding:1px 8px;">' + wfKeys.length + ' workflow' + (wfKeys.length === 1 ? '' : 's') + ' · ' + cNode.shiftCount + ' shift' + (cNode.shiftCount === 1 ? '' : 's') + '</span>' +
+          '</div>' +
+          '<div class="tc-head-metrics tabular">' +
+            '<span>Total Billable: <strong>' + esc(Solari.Time.formatDuration(cNode.billableMs, false)) + '</strong></span>' +
+            '<span>Total Excess: <strong>' + esc(Solari.Time.formatDuration(cNode.excessMs, false)) + '</strong></span>' +
+            (isManager ? ('<span>Total Payout: <strong style="color:var(--emerald);">' + fmtPhp(cNode.payoutPhp) + '</strong></span>') : '') +
+            '<span class="status-pill ' + (cNode.pendingCount > 0 ? 'status-break' : 'status-in') + '" style="font-size:10.5px;">' + cNode.approvedCount + '/' + cNode.shiftCount + ' Approved</span>' +
+          '</div>' +
+        '</div>' +
+        wfBlocksHtml +
+      '</div>';
     }).join('');
 
     return '' +
       '<div class="page-header">' +
         '<div>' +
-          '<h1 class="page-title">Approval Center · Timesheet &amp; Billables</h1>' +
-          '<p class="page-subtitle">Consolidated cut-off hours per employee in <strong>' + esc(tz) + '</strong> · Open <strong>Timecard</strong> for schedule drilldown, daily approvals, &amp; timeclock logs</p>' +
+          '<h1 class="page-title">Approval Center · Timecards</h1>' +
+          '<p class="page-subtitle">Categorized by <strong>Client → Workflow → Agent</strong> in <strong>' + esc(tz) + '</strong> · Open <strong>Schedule Drill-Down</strong> under Actions for shift details, approvals, &amp; timeclock logs</p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
           '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="wfm-timesheets">← All Timesheets</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="emp-payroll">HR Payroll →</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="approval-disputes">Dispute &amp; Correction →</button>' +
         '</div>' +
       '</div>' +
 
       '<div class="' + (isManager ? 'grid-4' : 'grid-3') + '">' +
-        '<div class="card kpi-card"><div class="kpi-label">Pending Manager Sign-Off</div><div class="kpi-value tabular">' + pendingCount + '</div><div class="kpi-meta">Cut-off shifts awaiting sign-off</div></div>' +
-        '<div class="card kpi-card"><div class="kpi-label">Signed-Off Billables</div><div class="kpi-value tabular">' + signedCount + '</div><div class="kpi-meta">Manager verified in cut-off</div></div>' +
-        '<div class="card kpi-card"><div class="kpi-label">Cut-off Total Hours</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(totals.billableMs, false)) + '</div><div class="kpi-meta">' + groups.length + ' employee cut-off(s) · ' + filtered.length + ' shifts</div></div>' +
-        (isManager ? '<div class="card kpi-card"><div class="kpi-label">Est. Billable Total</div><div class="kpi-value tabular">$' + totals.revenue.toFixed(2) + '</div><div class="kpi-meta">Selected Payroll Cut-off total</div></div>' : '') +
+        '<div class="card kpi-card"><div class="kpi-label">Pending Manager Sign-Off</div><div class="kpi-value tabular">' + pendingCount + '</div><div class="kpi-meta">' + signedCount + ' signed off · ' + filtered.length + ' total shifts</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Total Billable Hours</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(totalBillableMsAll, false)) + '</div><div class="kpi-meta">' + uniqueAgentCount + ' agent(s) · ' + sortedClientNames.length + ' client(s)</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Total Excess Hours</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(totalExcessMsAll, false)) + '</div><div class="kpi-meta">Hours exceeding 8h daily threshold</div></div>' +
+        (isManager ? '<div class="card kpi-card"><div class="kpi-label">Total Payout</div><div class="kpi-value tabular" style="color:var(--emerald);">' + fmtPhp(totalPayoutPhpAll) + '</div><div class="kpi-meta">Based on employee salary ÷ 160h/mo</div></div>' : '') +
       '</div>' +
 
       '<div class="card">' +
-        '<div class="am-toolbar">' +
-          '<div class="am-toolbar-left">' +
-            '<h2 class="card-title" style="margin:0;">Cut-off Billable Summary (' + groups.length + ' users · ' + filtered.length + ' shifts)</h2>' +
+        '<div class="am-toolbar" style="margin-bottom:12px;">' +
+          '<div class="am-toolbar-left" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+            '<h2 class="card-title" style="margin:0;">Timecards Breakdown (' + uniqueAgentCount + ' agents · ' + filtered.length + ' shifts)</h2>' +
+            '<button type="button" class="btn btn-ghost btn-xs" data-action="tc-expand-all">Expand All</button>' +
+            '<button type="button" class="btn btn-ghost btn-xs" data-action="tc-collapse-all">Collapse All</button>' +
           '</div>' +
           '<div class="am-toolbar-right">' +
-            '<select id="app-billable-emp" class="select" style="width:auto;">' + billEmpOpts + '</select>' +
-            '<select id="app-billable-workflow" class="select" style="width:auto;">' + billWfOpts + '</select>' +
             '<select id="app-billable-cutoff" class="select" style="width:auto;">' + billCutoffOpts + '</select>' +
+            '<select id="app-billable-client" class="select" style="width:auto;">' + billClientOpts + '</select>' +
+            '<select id="app-billable-workflow" class="select" style="width:auto;">' + billWfOpts + '</select>' +
+            '<select id="app-billable-emp" class="select" style="width:auto;">' + billEmpOpts + '</select>' +
             '<select id="app-billable-filter" class="select" style="width:auto;">' +
               '<option value="All"' + (approvalFilter.billableStatus === 'All' ? ' selected' : '') + '>All Statuses</option>' +
               '<option value="Pending"' + (approvalFilter.billableStatus === 'Pending' ? ' selected' : '') + '>Pending</option>' +
@@ -254,14 +483,7 @@
             '</select>' +
           '</div>' +
         '</div>' +
-        '<div class="table-wrap">' +
-          '<table>' +
-            '<thead><tr><th>Employee</th><th>Payroll Cut-off</th><th>Total Hours</th>' +
-              (isManager ? '<th>Est. Value</th>' : '') +
-              '<th>Approval Summary</th><th>Approval Manager Sign-Off</th><th>Actions</th></tr></thead>' +
-            '<tbody>' + (rowsHtml || '<tr><td colspan="' + (isManager ? 7 : 6) + '" class="empty-state">No billable timeclock entries match this cut-off filter.</td></tr>') + '</tbody>' +
-          '</table>' +
-        '</div>' +
+        (treeHtml || '<div class="empty-state" style="padding:28px;">No billable timecards match the selected filters.</div>') +
       '</div>';
   }
 
@@ -615,10 +837,35 @@
     renderLeaveAbsence: renderLeaveAbsence,
     renderDisputesCorrections: renderDisputesCorrections,
     setBillableFilter: function (v) { approvalFilter.billableStatus = v || 'All'; },
+    setBillableClient: function (v) { approvalFilter.billableClient = v || 'All'; approvalFilter.billableWorkflowId = 'All'; approvalFilter.billableEmployeeId = 'All'; },
     setBillableCutoff: function (v) { approvalFilter.billableCutoff = v || 'All'; },
     setBillableCadence: function (v) { approvalFilter.billableCutoff = v || 'All'; },
     setBillableEmployee: function (v) { approvalFilter.billableEmployeeId = v || 'All'; },
-    setBillableWorkflow: function (v) { approvalFilter.billableWorkflowId = v || 'All'; },
+    setBillableWorkflow: function (v) { approvalFilter.billableWorkflowId = v || 'All'; approvalFilter.billableEmployeeId = 'All'; },
+    toggleClientNode: function (cKey) {
+      if (!cKey) return;
+      approvalFilter.collapsedClients[cKey] = !approvalFilter.collapsedClients[cKey];
+    },
+    toggleWorkflowNode: function (wKey) {
+      if (!wKey) return;
+      approvalFilter.collapsedWorkflows[wKey] = !approvalFilter.collapsedWorkflows[wKey];
+    },
+    expandAllTimecards: function () {
+      approvalFilter.collapsedClients = {};
+      approvalFilter.collapsedWorkflows = {};
+    },
+    collapseAllTimecards: function (state) {
+      var now = Solari.Time.now();
+      (state && state.shifts || []).forEach(function (sh) {
+        if (!isBillableShift(sh, now)) return;
+        var sg = (sh.segments || [])[0];
+        var p = sg && sg.projectId ? Solari.Store.getProjectById(sg.projectId) : null;
+        var cName = (p && p.client) || 'Solari';
+        approvalFilter.collapsedClients[cName] = true;
+      });
+    },
+    getEmployeeMonthlySalaryPhp: getEmployeeMonthlySalaryPhp,
+    getEmployeeHourlySalaryPhp: getEmployeeHourlySalaryPhp,
     setLeaveFilter: function (v) { approvalFilter.leaveStatus = v || 'All'; },
     setDisputeFilter: function (v) { approvalFilter.disputeStatus = v || 'All'; }
   };

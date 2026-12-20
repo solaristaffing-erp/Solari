@@ -251,7 +251,7 @@
       'deletedWorkflowIds', 'deletedShiftIds', 'deletedScheduleIds', 'deletedAnnouncementIds', 'deletedInvoicingIds',
       'deletedCandidateIds', 'deletedRequisitionIds',
       'customHolidays', 'deletedHolidayIds', 'executiveActivityLogs', 'invoicingTracker', 'fiOutboundQueue', 'eodEmailLogs',
-      'timeclockModifications', 'payrollDisputes', 'notifications'
+      'timeclockModifications', 'payrollDisputes', 'payrollRuns', 'payslips', 'notifications'
     ];
     arrayKeys.forEach(function (k) {
       if (!Array.isArray(parsed[k])) parsed[k] = seed[k] || [];
@@ -505,6 +505,15 @@
       seatUrls: cleanSeatUrls,
       seatPool: cleanSeatPool,
       updatedAt: String(rawUs.updatedAt || '')
+    };
+    var rawAt = (parsed.integrations.fiAirtable && typeof parsed.integrations.fiAirtable === 'object')
+      ? parsed.integrations.fiAirtable
+      : {};
+    parsed.integrations.fiAirtable = {
+      embedUrl: String(rawAt.embedUrl || '').trim(),
+      customCities: Array.isArray(rawAt.customCities) ? rawAt.customCities.filter(Boolean) : [],
+      customContractors: Array.isArray(rawAt.customContractors) ? rawAt.customContractors.filter(Boolean) : [],
+      updatedAt: String(rawAt.updatedAt || '')
     };
     parsed.customClients = (parsed.customClients || []).filter(function (c) {
       return c && c.name !== 'Wisconsin Vision Associates, Inc.' && c.name !== 'Solari';
@@ -4980,6 +4989,40 @@
     if (isCloudSyncEnabled()) pushStateToCloud();
   }
 
+  function computeFiFollowUpMeta(disposition, tags, explicitDueDate, tz) {
+    var disp = String(disposition || '').trim();
+    var tagList = Array.isArray(tags) ? tags : [];
+    var metaSrc = (Solari.Fi02Data && Array.isArray(Solari.Fi02Data.FI_DISPOSITIONS)) ? Solari.Fi02Data.FI_DISPOSITIONS : [];
+    var tagSrc = (Solari.Fi02Data && Array.isArray(Solari.Fi02Data.FI_TAGS)) ? Solari.Fi02Data.FI_TAGS : [];
+    var dispObj = metaSrc.find(function (d) { return d && d.value === disp; });
+    var maxDays = dispObj && dispObj.triggersFollowUp ? Number(dispObj.defaultFollowUpDays || 2) : 0;
+    var reasons = [];
+    if (dispObj && dispObj.triggersFollowUp) reasons.push(disp);
+    tagList.forEach(function (tg) {
+      var found = tagSrc.find(function (t) { return t && (t.id === tg || t.label === tg); });
+      if (found && found.triggersFollowUp) {
+        reasons.push(found.label || tg);
+        var fd = Number(found.defaultFollowUpDays || 2);
+        if (fd > maxDays) maxDays = fd;
+      } else if (/f\/u|follow|future date|callback|hers|ladder|og|pending|hold|waiting|unresponsive|high priority/i.test(String(tg))) {
+        reasons.push(String(tg));
+        if (!maxDays) maxDays = /future date/i.test(String(tg)) ? 7 : 2;
+      }
+    });
+    var manualDue = String(explicitDueDate || '').trim();
+    var needs = Boolean(reasons.length > 0 || manualDue);
+    var dueDate = manualDue;
+    if (needs && !dueDate) {
+      var todayPt = Solari.Time.getDateKeyInZone(nowMs(), tz || 'America/Los_Angeles');
+      dueDate = Solari.Time.shiftDateKey(todayPt, maxDays > 0 ? maxDays : 2);
+    }
+    return {
+      needsFollowUp: needs,
+      followUpDueDate: needs ? dueDate : '',
+      followUpReason: reasons.join(' · ')
+    };
+  }
+
   function addWorkspaceLog(payload) {
     var s = getState();
     s.workspaceLogs = s.workspaceLogs || [];
@@ -4991,6 +5034,13 @@
     var startedAt = Number(p.startedAt) || (completedAt - hSec * 1000);
     if (!hSec && completedAt > startedAt) hSec = Math.round((completedAt - startedAt) / 1000);
     var proj = getProjectById(p.workflowId || 'ipermit-permit-application');
+    var jobRef = String(p.jobNumber || p.caseNumber || '').trim();
+    var dispVal = String(p.disposition || p.status || 'Completed').trim();
+    var tagsArr = Array.isArray(p.tags) ? p.tags.map(function (t) { return String(t || '').trim(); }).filter(Boolean) : [];
+    var lockedDateKey = Solari.Time.getDateKeyInZone(now, 'America/Los_Angeles');
+    var fuMeta = (p.workflowId === 'ipermit-final-inspection')
+      ? computeFiFollowUpMeta(dispVal, tagsArr, p.followUpDueDate, 'America/Los_Angeles')
+      : { needsFollowUp: false, followUpDueDate: '', followUpReason: '' };
     var item = {
       id: uid('ws'),
       instanceId: String(p.instanceId || ('inst-' + uid('mc').slice(3))),
@@ -5000,9 +5050,44 @@
       clientName: (proj && proj.client) || 'iPermit',
       workflowId: p.workflowId || 'ipermit-permit-application',
       workflowName: (proj && proj.name) || 'Workflow',
-      caseNumber: String(p.caseNumber || '').trim(),
+      lockedDate: lockedDateKey,
+      caseNumber: jobRef,
+      jobNumber: jobRef,
+      address: String(p.address || '').trim(),
+      phoneNumber: String(p.phoneNumber || '').trim(),
+      contractorCode: String(p.contractorCode || '').trim(),
+      email: String(p.email || '').trim(),
+      preferredDate: String(p.preferredDate || '').trim(),
+      backupDate: String(p.backupDate || '').trim(),
+      homeownerName: String(p.homeownerName || '').trim(),
+      ladder: String(p.ladder || '').trim(),
+      systemLocation: String(p.systemLocation || '').trim(),
+      gateCode: String(p.gateCode || '').trim(),
+      inspectorRequired: String(p.inspectorRequired || '').trim(),
+      permitNumber: String(p.permitNumber || '').trim(),
+      permitStatus: String(p.permitStatus || '').trim(),
+      scopeOfWork: String(p.scopeOfWork || '').trim(),
+      sitePlanGenerated: Boolean(p.sitePlanGenerated),
+      jobSource: String(p.jobSource || '').trim(),
+      inspectionType: String(p.inspectionType || '').trim(),
+      schedulingChannel: String(p.schedulingChannel || '').trim(),
+      confirmationMethod: String(p.confirmationMethod || 'TEXT CONF - PHONE NUMBER').trim(),
+      summaryTemplate: String(p.summaryTemplate || '').trim(),
+      summaryNotes: String(p.summaryNotes || '').trim(),
       municipality: String(p.municipality || '').trim(),
-      status: p.status || 'Completed',
+      status: dispVal,
+      disposition: dispVal,
+      tags: tagsArr,
+      needsFollowUp: typeof p.needsFollowUp === 'boolean' ? p.needsFollowUp : fuMeta.needsFollowUp,
+      followUpDueDate: String(p.followUpDueDate || fuMeta.followUpDueDate || '').trim(),
+      followUpReason: String(p.followUpReason || fuMeta.followUpReason || '').trim(),
+      followUpResolved: Boolean(p.followUpResolved),
+      followUpResolvedAt: Number(p.followUpResolvedAt) || 0,
+      followUpResolvedBy: String(p.followUpResolvedBy || ''),
+      proofUploaded: Boolean(p.proofUploaded),
+      callLogVerified: Boolean(p.callLogVerified),
+      externalNotesDone: Boolean(p.externalNotesDone),
+      homeownerNotified: Boolean(p.homeownerNotified),
       notes: String(p.notes || '').trim(),
       checklistDone: Number(p.checklistDone) || 4,
       handlingSec: hSec,
@@ -5019,7 +5104,7 @@
       id: uid('aud'),
       employeeId: active.id,
       action: 'Workspace Item Logged',
-      detail: item.caseNumber + ' (' + ((proj && proj.name) || item.workflowId) + ' · ' + item.status + ')',
+      detail: item.caseNumber + ' (' + ((proj && proj.name) || item.workflowId) + ' · ' + item.status + (item.needsFollowUp ? (' · Follow-Up ' + (item.followUpDueDate || 'Flagged')) : '') + ')',
       actor: active.name,
       at: now
     });
@@ -5045,6 +5130,206 @@
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return item;
+  }
+
+  function updateWorkspaceLog(logId, patch) {
+    var s = getState();
+    var item = (s.workspaceLogs || []).find(function (l) { return l && l.id === logId; });
+    if (!item) return null;
+    var p = patch || {};
+    var origLockedDate = item.lockedDate || Solari.Time.getDateKeyInZone(item.createdAt || nowMs(), 'America/Los_Angeles');
+    var origEmployeeId = item.employeeId;
+    var fields = ['address', 'phoneNumber', 'contractorCode', 'email', 'preferredDate', 'backupDate', 'homeownerName', 'ladder', 'systemLocation', 'gateCode', 'inspectorRequired', 'permitNumber', 'permitStatus', 'scopeOfWork', 'jobSource', 'inspectionType', 'schedulingChannel', 'confirmationMethod', 'summaryTemplate', 'summaryNotes', 'municipality', 'notes'];
+    fields.forEach(function (k) {
+      if (p[k] !== undefined) item[k] = String(p[k] || '').trim();
+    });
+    if (p.sitePlanGenerated !== undefined) item.sitePlanGenerated = Boolean(p.sitePlanGenerated);
+    if (p.jobNumber !== undefined || p.caseNumber !== undefined) {
+      var ref = String(p.jobNumber || p.caseNumber || item.caseNumber || '').trim();
+      if (ref) {
+        item.caseNumber = ref;
+        item.jobNumber = ref;
+      }
+    }
+    if (p.disposition !== undefined || p.status !== undefined) {
+      var dVal = String(p.disposition || p.status || item.status || '').trim();
+      if (dVal) {
+        item.disposition = dVal;
+        item.status = dVal;
+      }
+    }
+    if (Array.isArray(p.tags)) {
+      item.tags = p.tags.map(function (t) { return String(t || '').trim(); }).filter(Boolean);
+    }
+    ['proofUploaded', 'callLogVerified', 'externalNotesDone', 'homeownerNotified'].forEach(function (bk) {
+      if (p[bk] !== undefined) item[bk] = Boolean(p[bk]);
+    });
+    if (Number(p.handlingSec) > 0) item.handlingSec = Number(p.handlingSec);
+    if (item.workflowId === 'ipermit-final-inspection') {
+      var fu = computeFiFollowUpMeta(item.disposition || item.status, item.tags, p.followUpDueDate !== undefined ? p.followUpDueDate : item.followUpDueDate, 'America/Los_Angeles');
+      item.needsFollowUp = typeof p.needsFollowUp === 'boolean' ? p.needsFollowUp : fu.needsFollowUp;
+      item.followUpDueDate = fu.followUpDueDate || (p.followUpDueDate ? String(p.followUpDueDate).trim() : '');
+      item.followUpReason = fu.followUpReason || item.followUpReason || '';
+      if (p.followUpResolved !== undefined) {
+        item.followUpResolved = Boolean(p.followUpResolved);
+      } else if (['Final Scheduled', 'Rough Scheduled', 'Re Scheduled', 'Completed', 'Cancelled', 'Customer Declined', 'Cancelled / Exception'].indexOf(item.disposition) !== -1 && !item.needsFollowUp) {
+        item.followUpResolved = true;
+      } else if (item.needsFollowUp) {
+        item.followUpResolved = false;
+      }
+    }
+    if (origEmployeeId) item.employeeId = origEmployeeId;
+    item.lockedDate = origLockedDate;
+    item.updatedAt = nowMs();
+    dirtyWorkspaceLogIds[item.id] = item.updatedAt;
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return item;
+  }
+
+  function resolveFiFollowUp(logId, note) {
+    var s = getState();
+    var item = (s.workspaceLogs || []).find(function (l) { return l && l.id === logId; });
+    if (!item) return { ok: false, error: 'Job log not found.' };
+    var active = getActiveEmployee();
+    item.followUpResolved = true;
+    item.followUpResolvedAt = nowMs();
+    item.followUpResolvedBy = (active && active.name) || 'Agent';
+    if (note) {
+      item.notes = (item.notes ? (item.notes + ' · ') : '') + '[Follow-Up Resolved: ' + String(note).trim() + ']';
+    }
+    item.updatedAt = nowMs();
+    dirtyWorkspaceLogIds[item.id] = item.updatedAt;
+    emitAction('resolveFiFollowUp', item.caseNumber || item.id);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, item: item };
+  }
+
+  function getFiAirtableConfig() {
+    var s = getState();
+    var rawAt = (s.integrations && s.integrations.fiAirtable) || {};
+    return {
+      embedUrl: String(rawAt.embedUrl || '').trim(),
+      customCities: Array.isArray(rawAt.customCities) ? rawAt.customCities.slice() : [],
+      customContractors: Array.isArray(rawAt.customContractors) ? rawAt.customContractors.slice() : [],
+      updatedAt: String(rawAt.updatedAt || '')
+    };
+  }
+
+  function normalizeAirtableEmbedUrl(raw) {
+    var v = String(raw || '').trim();
+    if (!v) return '';
+    if (v.toLowerCase().indexOf('https://') !== 0) return '';
+    if (v.indexOf('airtable.com/') !== -1 && v.indexOf('airtable.com/embed/') === -1) {
+      return v.replace('https://airtable.com/', 'https://airtable.com/embed/');
+    }
+    return v;
+  }
+
+  function setFiAirtableConfig(patch) {
+    if (!(isSupervisorOrUp() || hasPermission('manage_integrations'))) {
+      return { ok: false, error: 'Supervisor or Admin role required to configure Airtable integration.' };
+    }
+    var s = getState();
+    s.integrations = s.integrations || {};
+    var prev = getFiAirtableConfig();
+    var p = patch || {};
+    var nextUrl = prev.embedUrl;
+    if (p.embedUrl !== undefined) {
+      var rawU = String(p.embedUrl || '').trim();
+      if (!rawU) {
+        nextUrl = '';
+      } else {
+        var norm = normalizeAirtableEmbedUrl(rawU);
+        if (!norm) return { ok: false, error: 'Please enter a valid https:// Airtable view URL.' };
+        nextUrl = norm;
+      }
+    }
+    s.integrations.fiAirtable = {
+      embedUrl: nextUrl,
+      customCities: Array.isArray(p.customCities) ? p.customCities : prev.customCities,
+      customContractors: Array.isArray(p.customContractors) ? p.customContractors : prev.customContractors,
+      updatedAt: new Date().toISOString()
+    };
+    save();
+    emitAction('fiAirtableConfig', nextUrl ? 'Updated Airtable embed URL' : 'Updated Airtable Codebook');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud({ forceFull: true });
+    return { ok: true, config: getFiAirtableConfig() };
+  }
+
+  function addFiCodebookEntry(kind, entry) {
+    if (!(isSupervisorOrUp() || hasPermission('manage_integrations'))) {
+      return { ok: false, error: 'Supervisor or Admin role required to add Codebook rules.' };
+    }
+    var cfg = getFiAirtableConfig();
+    var e = entry || {};
+    if (kind === 'contractor') {
+      var cname = String(e.contractor || e.name || '').trim();
+      if (!cname) return { ok: false, error: 'Contractor name is required.' };
+      var nextCon = cfg.customContractors.filter(function (x) { return x && String(x.contractor || '').toLowerCase() !== cname.toLowerCase(); });
+      nextCon.unshift({ contractor: cname, rule: String(e.rule || e.notes || '').trim(), custom: true });
+      return setFiAirtableConfig({ customContractors: nextCon });
+    }
+    var cityName = String(e.city || e.name || '').trim();
+    if (!cityName) return { ok: false, error: 'City / Town name is required.' };
+    var nextCities = cfg.customCities.filter(function (x) { return x && String(x.city || '').toLowerCase() !== cityName.toLowerCase(); });
+    nextCities.unshift({
+      city: cityName,
+      channel: String(e.channel || 'portal').trim(),
+      portalUrl: String(e.portalUrl || '').trim(),
+      phone: String(e.phone || '').trim(),
+      outOfState: Boolean(e.outOfState),
+      vpnRequired: Boolean(e.vpnRequired || e.outOfState),
+      advanceLimitDays: Number(e.advanceLimitDays) || 7,
+      timeframeInstructions: String(e.timeframeInstructions || '').trim(),
+      ladderRule: String(e.ladderRule || '').trim(),
+      notes: String(e.notes || '').trim(),
+      custom: true
+    });
+    return setFiAirtableConfig({ customCities: nextCities });
+  }
+
+  function importFiCodebookCsv(rows) {
+    if (!(isSupervisorOrUp() || hasPermission('manage_integrations'))) {
+      return { ok: false, error: 'Supervisor or Admin role required to import Codebook CSV.' };
+    }
+    var arr = Array.isArray(rows) ? rows : [];
+    var cfg = getFiAirtableConfig();
+    var cities = cfg.customCities.slice();
+    var contractors = cfg.customContractors.slice();
+    var added = 0;
+    arr.forEach(function (r) {
+      if (!r || typeof r !== 'object') return;
+      var city = String(r.city || r.City || r.municipality || r.Municipality || '').trim();
+      var contractor = String(r.contractor || r.Contractor || r.account || r.Account || '').trim();
+      if (contractor && !city) {
+        contractors = contractors.filter(function (x) { return x && String(x.contractor || '').toLowerCase() !== contractor.toLowerCase(); });
+        contractors.unshift({ contractor: contractor, rule: String(r.rule || r.notes || r.Notes || r.guidelines || '').trim(), custom: true });
+        added++;
+      } else if (city) {
+        var stStr = String(r.state || r.State || '').trim().toUpperCase();
+        var oos = Boolean(r.outOfState || (stStr && stStr !== 'CA' && stStr !== 'CALIFORNIA'));
+        cities = cities.filter(function (x) { return x && String(x.city || '').toLowerCase() !== city.toLowerCase(); });
+        cities.unshift({
+          city: city,
+          channel: String(r.channel || r.Channel || 'portal').trim(),
+          portalUrl: String(r.portalUrl || r.portal || r.url || r.URL || '').trim(),
+          phone: String(r.phone || r.Phone || '').trim(),
+          outOfState: oos,
+          vpnRequired: Boolean(r.vpnRequired || oos),
+          advanceLimitDays: Number(r.advanceLimitDays || r.advanceDays || 7) || 7,
+          timeframeInstructions: String(r.timeframeInstructions || r.timeframe || '').trim(),
+          ladderRule: String(r.ladderRule || r.ladder || '').trim(),
+          notes: String(r.notes || r.Notes || '').trim(),
+          custom: true
+        });
+        added++;
+      }
+    });
+    if (added > 0) setFiAirtableConfig({ customCities: cities, customContractors: contractors });
+    return { ok: true, added: added };
   }
 
   function deleteWorkspaceLog(logId) {
@@ -5282,7 +5567,7 @@
     var cid = String(candidateId || '').trim();
     if (!cid) return Promise.resolve({ ok: false, emailSent: false, error: 'Missing candidate ID.' });
     if (!isCloudSyncEnabled() && !global.SOLARI_API_BASE_URL) {
-      return Promise.resolve({ ok: false, emailSent: false, offline: true, error: 'Cloud Worker email requires hosted ERP login.' });
+      return Promise.resolve({ ok: false, emailSent: false, offline: true, error: 'Cloud Worker email requires hosted QA login.' });
     }
     return cloudFetchJson('/api/recruitment/send-applicant-confirmation', 'POST', { candidateId: cid }).then(function (res) {
       var s = getState();
@@ -5304,6 +5589,48 @@
     }).catch(function (err) {
       return { ok: false, emailSent: false, error: (err && err.message) || 'Failed to send confirmation email.' };
     });
+  }
+
+  function savePayrollRun(runRec) {
+    if (!runRec || !runRec.cutoffKey) return { ok: false, error: 'Missing cut-off key.' };
+    var s = getState();
+    s.payrollRuns = Array.isArray(s.payrollRuns) ? s.payrollRuns : [];
+    var active = getActiveEmployee();
+    var rec = Object.assign({}, runRec, {
+      id: runRec.id || uid('prun'),
+      finalizedBy: runRec.finalizedBy || (active && active.name) || 'Manager',
+      finalizedAt: nowMs(),
+      status: runRec.status || 'Finalized'
+    });
+    var idx = s.payrollRuns.findIndex(function (r) { return r && r.cutoffKey === rec.cutoffKey; });
+    if (idx !== -1) s.payrollRuns[idx] = rec;
+    else s.payrollRuns.unshift(rec);
+    save();
+    emitAction('savePayrollRun', rec.cutoffLabel || rec.cutoffKey);
+    notifyListeners();
+    return { ok: true, record: rec };
+  }
+
+  function savePayslip(psObj) {
+    if (!psObj || !psObj.paystubId) return { ok: false, error: 'Missing Paystub ID.' };
+    var s = getState();
+    s.payslips = Array.isArray(s.payslips) ? s.payslips : [];
+    var copy = Object.assign({}, psObj, { updatedAt: nowMs() });
+    var idx = s.payslips.findIndex(function (p) { return p && p.paystubId === copy.paystubId; });
+    if (idx !== -1) s.payslips[idx] = copy;
+    else s.payslips.unshift(copy);
+    save();
+    emitAction('savePayslip', copy.paystubId);
+    notifyListeners();
+    return { ok: true, record: copy };
+  }
+
+  function deletePayslip(paystubId) {
+    var s = getState();
+    s.payslips = (s.payslips || []).filter(function (p) { return p && p.paystubId !== paystubId; });
+    save();
+    notifyListeners();
+    return { ok: true };
   }
 
   function deleteInvoicingRecord(recordId) {
@@ -6887,6 +7214,9 @@
   function getApiBaseUrl() {
     if (typeof global.SOLARI_API_BASE_URL === 'string') {
       return global.SOLARI_API_BASE_URL.replace(/\/+$/, '');
+    }
+    if (global.SOLARI_ENV === 'qa' && global.location && global.location.hostname === 'qa.solaristaffing.net') {
+      return global.location.origin.replace(/\/+$/, '');
     }
     var cfg = global.SOLARI_CLERK_CONFIG || {};
     return (cfg.apiBaseUrl || '').replace(/\/+$/, '');
@@ -8722,6 +9052,63 @@
     });
   }
 
+  function fetchLiveAirtableFiCodebook(forceRefresh) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/airtable/fi-codebook' + (forceRefresh ? '?refresh=1' : ''), 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load live Airtable Final Inspections Codebook.' };
+    });
+  }
+
+  function fetchLiveAirtableBases(forceRefresh) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/airtable/bases' + (forceRefresh ? '?refresh=1' : ''), 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load Airtable bases list.' };
+    });
+  }
+
+  function fetchLiveAirtableTables(baseId) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/airtable/base-tables?baseId=' + encodeURIComponent(String(baseId || '')), 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load Airtable base tables.' };
+    });
+  }
+
+  function fetchLiveAirtableRecords(baseId, tableId, query) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    var qs = 'baseId=' + encodeURIComponent(String(baseId || '')) +
+      '&tableId=' + encodeURIComponent(String(tableId || '')) +
+      (query ? ('&q=' + encodeURIComponent(String(query))) : '');
+    return cloudFetchJson('/api/airtable/table-records?' + qs, 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load Airtable table records.' };
+    });
+  }
+
+  function fetchLiveAirtableContractorSearch(code) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/airtable/contractor-search?code=' + encodeURIComponent(String(code || '')), 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to search Airtable contractor notes.' };
+    });
+  }
+
+  function generateAiSitePlan(payload) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/ai/generate-site-plan', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to generate site plan with Gemini.' };
+    });
+  }
+
   function triggerAntigravityManualFix(alertPayload) {
     if (!isCloudSyncEnabled()) {
       return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
@@ -9010,6 +9397,12 @@
     recordSimAttempt: recordSimAttempt,
     clearSimAttempts: clearSimAttempts,
     updateWorkspaceLogStatus: updateWorkspaceLogStatus,
+    updateWorkspaceLog: updateWorkspaceLog,
+    resolveFiFollowUp: resolveFiFollowUp,
+    getFiAirtableConfig: getFiAirtableConfig,
+    setFiAirtableConfig: setFiAirtableConfig,
+    addFiCodebookEntry: addFiCodebookEntry,
+    importFiCodebookCsv: importFiCodebookCsv,
     deleteWorkspaceLog: deleteWorkspaceLog,
     addInvoicingRecord: addInvoicingRecord,
     updateInvoicingRecord: updateInvoicingRecord,
@@ -9018,6 +9411,9 @@
     setEodReportConfig: setEodReportConfig,
     sendEodReportEmail: sendEodReportEmail,
     sendApplicantConfirmationEmail: sendApplicantConfirmationEmail,
+    savePayrollRun: savePayrollRun,
+    savePayslip: savePayslip,
+    deletePayslip: deletePayslip,
     deleteInvoicingRecord: deleteInvoicingRecord,
     importInvoicingCsvRows: importInvoicingCsvRows,
     isCaliforniaAssignedCityRow: isCaliforniaAssignedCityRow,
@@ -9055,6 +9451,8 @@
     callBackendApi: callBackendApi,
     syncAuthenticatedUser: syncAuthenticatedUser,
     configureCloudSync: configureCloudSync,
+    isCloudSyncEnabled: isCloudSyncEnabled,
+    getApiBaseUrl: getApiBaseUrl,
     isCloudUserSynced: isCloudUserSynced,
     resetCloudSyncSession: resetCloudSyncSession,
     applyRemoteState: applyRemoteState,
@@ -9072,6 +9470,12 @@
     setVpnRoutingMode: setVpnRoutingMode,
     bulkToggleVpnPeers: bulkToggleVpnPeers,
     testResidentialProxy: testResidentialProxy,
+    fetchLiveAirtableFiCodebook: fetchLiveAirtableFiCodebook,
+    fetchLiveAirtableBases: fetchLiveAirtableBases,
+    fetchLiveAirtableTables: fetchLiveAirtableTables,
+    fetchLiveAirtableRecords: fetchLiveAirtableRecords,
+    fetchLiveAirtableContractorSearch: fetchLiveAirtableContractorSearch,
+    generateAiSitePlan: generateAiSitePlan,
     triggerAntigravityManualFix: triggerAntigravityManualFix,
     getAntigravityManualFixJobs: getAntigravityManualFixJobs,
     updateAntigravityManualFixStatus: updateAntigravityManualFixStatus,

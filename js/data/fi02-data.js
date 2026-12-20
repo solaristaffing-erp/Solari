@@ -298,6 +298,19 @@
       advanceLimitDays: 14,
       timeframeInstructions: 'San Jose portal displays inspection window at 7:30 AM day-of.',
       notes: 'If inspection time is consumed, Request to Duplicate instead of paying reinspection fees. Service Champions North ladder/tech jobs reassign to Jess and Jose.'
+    },
+    {
+      city: 'Lexington, MA (Town)',
+      channel: 'portal',
+      outOfState: true,
+      vpnRequired: true,
+      portalUrl: 'https://lexingtonma.portal.opengov.com',
+      phone: '781-698-4530',
+      advanceLimitDays: 7,
+      timeframeInstructions: 'Town of Lexington OpenGov portal posts inspection slot by 7:30 AM ET; observe mandatory 1-week advance scheduling rule.',
+      ladderRule: 'Confirm attic/roof ladder readiness before booking via OpenGov portal.',
+      contractorOnsiteRequired: false,
+      notes: 'OUT-OF-STATE VPN REQUIRED: Must connect US WireGuard VPN before opening lexingtonma.portal.opengov.com (non-US IPs receive Cloudflare "Sorry, you have been blocked"). Authenticate via saved Airtable portal login.'
     }
   ];
 
@@ -313,7 +326,9 @@
     { contractor: 'Redlands Air Pros', rule: 'Double-check HOA gate codes before leaving Redlands voicemail.' },
     { contractor: 'Service Champions North', rule: 'Jobs needing a ladder or technician MUST be reassigned to Jess and Jose.' },
     { contractor: 'Service Champions Plumbing', rule: 'Special plumbing / repipe jobs MUST be reassigned to Vicki Hidalgo.' },
-    { contractor: 'Desert Sun Electrical', rule: 'Out-of-state electrical coordinates via Inspections Dept (Karen Brown); expired out-of-state permits escalate to Dulce via Helio.' }
+    { contractor: 'Desert Sun Electrical', rule: 'Out-of-state electrical coordinates via Inspections Dept (Karen Brown); expired out-of-state permits escalate to Dulce via Helio.' },
+    { contractor: 'Jetson Account', rule: 'Jetson out-of-state / municipal jobs: verify US VPN active before portal launch, confirm 7-day advance notice window, and double-check contractor tech & ladder notes.' },
+    { contractor: 'ARS / Rescue Rooter', rule: 'Check last ARS note for HERS status, expired permit alerts, and city permit readiness before offering dates.' }
   ];
 
   var SCENARIOS = [
@@ -884,10 +899,157 @@
     }
   ];
 
+  var FI_DISPOSITIONS = [
+    { value: 'New', label: 'New', triggersFollowUp: false, defaultFollowUpDays: 0 },
+    { value: 'Pending', label: 'Pending', triggersFollowUp: true, defaultFollowUpDays: 2 },
+    { value: 'Hold', label: 'Hold', triggersFollowUp: true, defaultFollowUpDays: 2 },
+    { value: 'Failed', label: 'Failed', triggersFollowUp: true, defaultFollowUpDays: 1 },
+    { value: 'Completed', label: 'Completed', triggersFollowUp: false, defaultFollowUpDays: 0 },
+    { value: 'Final Scheduled', label: 'Final Scheduled', triggersFollowUp: false, defaultFollowUpDays: 0 },
+    { value: 'Rough Scheduled', label: 'Rough Scheduled', triggersFollowUp: false, defaultFollowUpDays: 0 },
+    { value: 'Re Scheduled', label: 'Re Scheduled', triggersFollowUp: false, defaultFollowUpDays: 0 },
+    { value: 'Mail Certified Letter', label: 'Mail Certified Letter', triggersFollowUp: true, defaultFollowUpDays: 7 },
+    { value: 'Mail Certified Letter 2', label: 'Mail Certified Letter 2', triggersFollowUp: true, defaultFollowUpDays: 7 },
+    { value: 'No Result', label: 'No Result', triggersFollowUp: true, defaultFollowUpDays: 1 },
+    { value: 'Needs Attention', label: 'Needs Attention', triggersFollowUp: true, defaultFollowUpDays: 1 },
+    { value: 'Emailed City', label: 'Emailed City', triggersFollowUp: true, defaultFollowUpDays: 2 },
+    { value: 'Pending City Response', label: 'Pending City Response', triggersFollowUp: true, defaultFollowUpDays: 2 },
+    { value: 'Future Date', label: 'Future Date', triggersFollowUp: true, defaultFollowUpDays: 7, useFollowUpDueDateReminder: true },
+    { value: 'Cancelled', label: 'Cancelled', triggersFollowUp: false, defaultFollowUpDays: 0 },
+    { value: 'Mail Certified Letter 3', label: 'Mail Certified Letter 3', triggersFollowUp: true, defaultFollowUpDays: 7 },
+    { value: 'Customer Declined', label: 'Customer Declined', triggersFollowUp: false, defaultFollowUpDays: 0 }
+  ];
+
+  var FI_CONFIRMATIONS = [
+    { value: 'TEXT CONF - PHONE NUMBER', label: 'TEXT CONF - PHONE NUMBER' },
+    { value: 'EMAIL CONF - EMAIL ADDRESS', label: 'EMAIL CONF - EMAIL ADDRESS' }
+  ];
+
+  var FI_TAG_NAMES = [
+    'HIGH PRIORITY',
+    '21 DAYS (EMAIL AND SCHEDULE)',
+    '3RD PARTY ELECTRICAL INSPECTION NEEDED',
+    'A2L COMPLIANCE',
+    'ACCOUNT BLOCKED - CHAMPION HVAC',
+    'ACCT ON HOLD',
+    'ADDITIONAL INFORMATION NEEDED',
+    'ADEEDO',
+    'CALL CONTRACTOR TO BOOK LADDER',
+    'CALL H/O',
+    'CALL INSPECTOR',
+    'CERT LETTER FOLLOW UP',
+    'CERTIFIED LETTER MAILED TO H/O',
+    'CERTIFIED LETTER MAILED-COMPLETED',
+    'CHANGE TO PENDING',
+    'CHECK DUCT REPORT STATUS',
+    'CHECK IF INSPECTION IS SCHEDULED',
+    'CITY OF LA-CHECK IF INSPECTION IS SCHEDULED',
+    'COMPLETED H/O JF',
+    'CORRECTIONS TBD',
+    'COUNTY ALAMEDA-UPLOAD HERS',
+    'EMAIL CONTRACTOR CONFIRMATION',
+    'F/U - HIGH PRIORITY',
+    'F/U GSR',
+    'F/U PORTAL',
+    'F/U SMOKE',
+    'F/U WAITING TO BE FINALIZED',
+    'F/U WITH CITY',
+    'F/U WITH CONTRACTOR',
+    'F/U WITH H/O',
+    'FILE IN PERSON',
+    'FIRST TAG',
+    'FOLLOW UP NEEDED',
+    'FOLLOW UP W/ CITY',
+    'FOLLOW UP W/ CONTRACTOR',
+    'FOLLOW UP WITH H/O',
+    'FOLLOWED UP',
+    'FUTURE DATE',
+    'INDIO-CHECK IF INSPECTION IS SCHEDULED',
+    'IPERMIT PROVIDING LADDER',
+    'JW',
+    'LA COUNTY-CHECK IF INSPECTION IS SCHEDULED',
+    'MAILING DEPT - NEED TO MAIL CERTIFIED LETTER TO H/O - FIX',
+    'MAILING DEPT. SEND CERT LETTER TO CITY (SAN ANTONIO)',
+    'MAILING-CERTIFIED LETTER MAILED-COMPLETED',
+    'MAILING-NEED TO MAIL CERTIFIED LETTER TO H/O',
+    'MANOMETER COMPLETED',
+    'MANOMETER NEEDED',
+    'NEED SIGNED SMOKE FORM',
+    'NEED TO MAIL CERTIFIED LETTER TO HOMEOWNER',
+    'NEED TO RESCHEDULE INSPECTION',
+    'NOTIFY CONTRACTOR-TECH ON SITE',
+    'ORANGE',
+    'PERMIT EXTENDED',
+    'PROVIDE PERMIT DOCS',
+    'PROVIDE TIMEFRAME-CONTRACTOR',
+    'PROVIDE TIMEFRAME-H/O',
+    "REC'D H/O JF",
+    "REC'D H/O MISSED CALL",
+    "REC'D H/O VM",
+    'RECEIVED SCP VIA E-MAIL',
+    'RECEIVED SCP VIA MAIL',
+    'REMOVE HOLD',
+    'RETURNED H/O VM',
+    'ROUGH INSPECTION',
+    'SCHEDULE TODAY',
+    'SCN FUTURE DATE',
+    'SCN LIVERMORE L720.2',
+    'SCN MARTINEZ L720.3',
+    'SCN POWER L720.6',
+    'SCN ROCKLIN L720.4',
+    'SCN SAN JOSE L720.5',
+    'SCP EMAILED TO CONTRACTOR',
+    'SCP SUBMITTED',
+    'SENT TO ADDRESSERS TO MAIL',
+    'SENT TO OUTSOURCE TO MAIL CERTIFIED LETTER TO H/O',
+    'SPECIAL PLUMBING',
+    'TAKEN CARE OF',
+    'TENTATIVE',
+    'UNRESPONSIVE H/O - NOTIFY CONTRACTOR',
+    'UPLOAD HERS TO CITY/COUNTY PORTAL',
+    'VALLEJO-UPLOAD HERS',
+    'WAITING FOR SCP',
+    'WATER HEATER'
+  ];
+
+  var FI_TAGS = FI_TAG_NAMES.map(function (name) {
+    var triggers = /^(HIGH PRIORITY|F\/U|FOLLOW UP|FUTURE DATE|SCN FUTURE DATE|CALL |CHECK |NEED|WAITING|ACCT ON HOLD|ACCOUNT BLOCKED|ADDITIONAL INFORMATION|CHANGE TO PENDING|CORRECTIONS|CERT LETTER FOLLOW UP|UNRESPONSIVE|UPLOAD HERS|VALLEJO-UPLOAD HERS|COUNTY ALAMEDA-UPLOAD HERS|IPERMIT PROVIDING LADDER|MANOMETER NEEDED|MAILING-NEED|MAILING DEPT|SCHEDULE TODAY|21 DAYS)/i.test(name);
+    var days = /21 DAYS/i.test(name) ? 21 : (/FUTURE DATE/i.test(name) ? 7 : (/HIGH PRIORITY|SCHEDULE TODAY/i.test(name) ? 1 : (triggers ? 2 : 0)));
+    return { id: name, label: name, triggersFollowUp: triggers, defaultFollowUpDays: days };
+  });
+
+  var FI_CALL_SCRIPT = [
+    {
+      step: '1. Greeting',
+      script: '"Hello, this is [Your Name] calling from iPermit. How are you doing today?"'
+    },
+    {
+      step: '2. Purpose of Call',
+      script: '"I am calling to coordinate and schedule your Final Inspection. First, please confirm your property address, phone number, and email for confirmation receipts."'
+    },
+    {
+      step: '3. Account Review',
+      script: '"Thank you — just one moment while I pull up your job record and review city/contractor guidelines."'
+    },
+    {
+      step: '4. Probing Questions (Never Assume)',
+      bullets: [
+        'a. Do you have your printed/original approved Permit documents ready on site?',
+        'b. Will an inspector need a ladder to access attic or roof equipment (or contractor tech)?',
+        'c. Is there a gate code, locked side yard, or pets we should note for the inspector?',
+        'd. What is your Preferred Date AND Backup Date (allowing at least 7 calendar days advance notice)?'
+      ]
+    }
+  ];
+
   Solari.Fi02Data = {
     SOP_V13: SOP_V13,
     CITY_GUIDES: CITY_GUIDES,
     CONTRACTOR_GUIDES: CONTRACTOR_GUIDES,
-    SCENARIOS: SCENARIOS
+    SCENARIOS: SCENARIOS,
+    FI_DISPOSITIONS: FI_DISPOSITIONS,
+    FI_CONFIRMATIONS: FI_CONFIRMATIONS,
+    FI_TAGS: FI_TAGS,
+    FI_CALL_SCRIPT: FI_CALL_SCRIPT
   };
 })(window);

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "latestReleaseId": "rel-v30-command-center-killswitch",
-  "updatedAt": "2026-12-18T07:00:00.000Z",
+  "latestReleaseId": "rel-v36-qa-gemini-siteplan-auth-fix",
+  "updatedAt": "2026-12-18T23:08:00.000Z",
   "releases": [
     {
       "id": "ann-rel-day1",
@@ -306,7 +306,7 @@
       "pinned": false,
       "category": "ERP Releases",
       "title": "Release v27 — Live Sync Fix, Client Hub & HR Hub, 8h Billable Cap, EOD Fix & US VPN Seats",
-      "body": "Platform Release v27 Highlights:\n• Permanent Live Sync & Auth Fix: Delta-only state uploads (`PUT /api/state`), conditional `?since=` reads, KV `/api/blobs` offloading for attachments/resumes, proactive <25s Clerk JWT refresh, and 90s Worker leeway eliminate Token Expired retry loops.\n• Home & Navigation Overhaul: Scoped Recent Activity Feed to own updates (all updates visible to Admin/CEO only), removed Client Tools Quick-Links, added My Approved Timesheet Summary, renamed Client Tools → Client Hub (moving FI02 Simulation & adding Workflow Resources with SOP Builder and Client Training Materials), and renamed Employee Management → HR Hub.\n• Reporting, Schedules & 8h Billable Cap: Scoped Automated EOD to Invoice workflow with server-side clock-out dispatch, added Schedule workflow filter & sort, replaced cadence with Payroll Cut-off & All Statuses filter, added 8-hour daily billable cap with Manager >8h excess approval + Shift Details modal.\n• HR Hub, Team Chat & US VPN Seats: Added Wise Account & multi-file attachment uploads on Employees, Recruitment Fail status, Rejected auto-archive, HR Recruitment Notes, stripped salary details from `/apply`, disabled unused Rocket.Chat VideoConf banners, and provisioned us6–us11 dedicated US VPN browser seats.",
+      "body": "Platform Release v27 Highlights:\n• Permanent Live Sync & Auth Fix: Delta-only state uploads (`PUT /api/state`), conditional `?since=` reads, KV `/api/blobs` offloading for attachments/resumes, proactive <25s Clerk JWT refresh, and 90s Worker leeway eliminate Token Expired retry loops.\n• Home & Navigation Overhaul: Scoped Recent Activity Feed to own updates (all updates visible to Admin/CEO only), removed Client Tools Quick-Links, added My Approved Timesheet Summary, renamed Client Tools → Client Hub (moving FI02 Simulation & adding Workflow Resources with SOP Builder and Client Training Materials), and renamed Employee Management → HR Hub.\n• Reporting, Schedules & 8h Billables Cap: Scoped Automated EOD to Invoice workflow with server-side clock-out dispatch, added Schedule workflow filter & sort, replaced cadence with Payroll Cut-off & All Statuses filter, added 8-hour daily billable cap with Manager >8h excess approval + Shift Details modal.\n• HR Hub, Team Chat & US VPN Seats: Added Wise Account & multi-file attachment uploads on Employees, Recruitment Fail status, Rejected auto-archive, HR Recruitment Notes, stripped salary details from `/apply`, disabled unused Rocket.Chat VideoConf banners, and provisioned us6–us11 dedicated US VPN browser seats.",
       "author": "Solari ERP Team · Release Notes",
       "createdAt": 1797559200000,
       "updatedAt": 1797559200000
@@ -339,13 +339,25 @@
       "id": "ann-rel-v30",
       "releaseId": "rel-v30-command-center-killswitch",
       "dateKey": "2026-12-18",
-      "pinned": true,
+      "pinned": false,
       "category": "ERP Releases",
       "title": "Release v30 — Personal Executive Command Center, Auto-Failover Watchdog & Emergency Killswitch",
       "body": "Platform Release v30 Highlights:\n• Personal Command Center (Executive / Admin Only): Consolidated all Solari operational infrastructure into a single control panel under Access Level → Command Center with live health status and 1-click ON/OFF toggles for WireGuard VPN, Los Angeles Residential ISP Proxy, Legacy US Browser Seats, Team Chat & Jitsi Video, Automated Invoice EOD, and Cloud Sync.\n• 30-Second Auto-Failover Watchdog & Emergency Killswitch: Automatically reverts WireGuard agents from Residential Proxy to Direct Vultr US if the proxy fails health checks (and auto-heals on recovery), plus 1-click Emergency Killswitch to revert routing and pause all VPN peers with instant restore.",
       "author": "Solari ERP Team · Release Notes",
       "createdAt": 1797577200000,
       "updatedAt": 1797577200000
+    },
+    {
+      "id": "ann-rel-v32",
+      "releaseId": "rel-v32-ops-hub-siteplan-payroll-command-center",
+      "dateKey": "2026-12-20",
+      "pinned": true,
+      "category": "ERP Releases",
+      "title": "Release v32 — Final Inspection Operations Hub, Digital Site Plan Studio, Timecards Revamp, HR Hub Payroll & Command Center Antigravity Console",
+      "body": "Platform Release v32 Highlights:\n• Final Inspection Operations Hub & Live Airtable Integration: Structured 3-section Inspection Workspace (H/O Info, Inspection Details, Summary & 1–9 Copy Templates), Contractor Overview auto-match, Backup 2nd H/O Availability, Future Date Follow-Up Ledger modal, Confirmation dropdown, 18 Dispositions & 84 searchable Job Tags.\n• Permit Application Tools & Digital Site Plan Studio: Read-only Airtable auto-match, interactive Google Earth & Pages-style Vector Site Plan Editor with Gemini Auto-Draw (`gemini-3.5-flash-lite` + local vision fallback), US Letter PDF export, and integrated Permit Policies PDF Reader/Editor.\n• Timecards Revamp & HR Hub Payroll: Brand-red topbar, Sentinel contrast upgrade, Client → Workflow → Agent Timecards with synced Payroll Cut-Off filter & Shift Drill-Down Details, Excess Hours, Salary/hr Payout, plus HR Hub Payroll Run & Solari Paystub Generator.\n• Command Center Antigravity Diagnostic Console & Sync Hardening: Eliminated false-positive offline/tab-unload sync alerts, added automatic self-heal tracking, and integrated an inline Antigravity Diagnostic & Manual Fix Console directly inside Command Center → Bot Alerts.",
+      "author": "Solari ERP Team · Release Notes",
+      "createdAt": 1797775800000,
+      "updatedAt": 1797775800000
     }
   ]
 }

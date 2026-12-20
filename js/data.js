@@ -83,13 +83,14 @@
 
   var WORKSPACE_PLAYBOOKS = {
     'ipermit-final-inspection': {
-      title: 'Final Inspection',
-      sla: '24h Turnaround · >= 97% QA',
+      title: 'Final Inspection (Antigravity SOP)',
+      sla: '1-Wk Advance Rule · <= 5.0m AHT',
       steps: [
-        'Verify field inspector sign-off and photo evidence',
-        'Cross-check closed permit packet against municipal checklist',
-        'Upload final inspection clearance & closeout certificate',
-        'Update iPermit status to Inspection Completed'
+        'Call Intake & Homeowner Verification: confirm Name, Address, Phone, Email & copy Job# / Permit#',
+        'Job Verification & Airtable Codebook: audit City/Contractor notes, HERS status, Ladder, System Location & Gate Code',
+        'Out-of-State & Portal Protocol: verify US WireGuard VPN for out-of-state portals (e.g., Lexington, MA OpenGov)',
+        'Inspection Scheduling Compliance: confirm Preferred & Backup Dates (>=7 days advance) & site readiness before calling city',
+        'Call Logging, Disposition & Follow-Up Alerts: upload proof FIRST, set Disposition + Call Tags, verify auto follow-up alerts'
       ]
     },
     'ipermit-invoice': {
@@ -1298,7 +1299,7 @@
       workflow: 'Final Inspection',
       sopStep: 'SOP Steps 1–3, 11–12',
       tag: 'Primary Portal',
-      url: 'https://pro.ipermitusa.com',
+      url: 'https://ipermitpro.com',
       desc: 'Primary permit management, status boxes & inspection scheduling',
       requiresUsIp: true
     },
@@ -1435,7 +1436,7 @@
       workflow: 'Permit Application',
       sopStep: 'SOP Steps 1–4',
       tag: 'Primary Portal',
-      url: 'https://pro.ipermitusa.com',
+      url: 'https://ipermitpro.com',
       desc: 'Validate applicant entity/license, submit intake packet & log jurisdiction tracking #',
       requiresUsIp: true
     },
@@ -1482,7 +1483,7 @@
       workflow: 'Auditing',
       sopStep: 'SOP Steps 1–4',
       tag: 'Audit Queue',
-      url: 'https://pro.ipermitusa.com',
+      url: 'https://ipermitpro.com',
       desc: 'Audit parcel, owner, contractor fields, required stamps & attachment legibility',
       requiresUsIp: true
     },
@@ -1518,7 +1519,7 @@
       workflow: 'Mailing',
       sopStep: 'SOP Steps 1–4',
       tag: 'Mailing Queue',
-      url: 'https://pro.ipermitusa.com',
+      url: 'https://ipermitpro.com',
       desc: 'Verify OG/OTC mailing destination, attach carrier tracking # & confirm dispatch',
       requiresUsIp: true
     },
@@ -1868,7 +1869,7 @@
       pinned: false,
       category: 'ERP Releases',
       title: 'Release v27 — Live Sync Fix, Client Hub & HR Hub, 8h Billable Cap, EOD Fix & US VPN Seats',
-      body: 'Platform Release v27 Highlights:\n• Permanent Live Sync & Auth Fix: Delta-only state uploads (`PUT /api/state`), conditional `?since=` reads, KV `/api/blobs` offloading for attachments/resumes, proactive <25s Clerk JWT refresh, and 90s Worker leeway eliminate Token Expired retry loops.\n• Home & Navigation Overhaul: Scoped Recent Activity Feed to own updates (all updates visible to Admin/CEO only), removed Client Tools Quick-Links, added My Approved Timesheet Summary, renamed Client Tools → Client Hub (moving FI02 Simulation & adding Workflow Resources with SOP Builder and Client Training Materials), and renamed Employee Management → HR Hub.\n• Reporting, Schedules & 8h Billables Cap: Scoped Automated EOD to Invoice workflow with server-side clock-out dispatch, added Schedule workflow filter & sort, replaced cadence with Payroll Cut-off & All Statuses filter, added 8-hour daily billable cap with Manager >8h excess approval + Shift Details modal.\n• HR Hub, Team Chat & US VPN Seats: Added Wise Account & multi-file attachment uploads on Employees, Recruitment Fail status, Rejected auto-archive, HR Recruitment Notes, stripped salary details from `/apply`, disabled unused Rocket.Chat VideoConf banners, and provisioned us6–us11 dedicated US VPN browser seats.',
+      body: 'Platform Release v27 Highlights:\n• Permanent Live Sync & Auth Fix: Delta-only state uploads (`PUT /api/state`), conditional `?since=` reads, KV `/api/blobs` offloading for attachments/resumes, proactive <25s Clerk JWT refresh, and 90s Worker leeway eliminate Token Expired retry loops.\n• Home & Navigation Overhaul: Scoped Recent Activity Feed to own updates (all updates visible to Admin/CEO only), removed Client Tools Quick-Links, added My Approved Timesheet Summary, renamed Client Tools → Client Hub (moving FI02 Simulation & adding Workflow Resources with SOP Builder and Client Training Materials), and renamed Employee Management → HR Hub.\n• Reporting, Schedules & 8h Billable Cap: Scoped Automated EOD to Invoice workflow with server-side clock-out dispatch, added Schedule workflow filter & sort, replaced cadence with Payroll Cut-off & All Statuses filter, added 8-hour daily billable cap with Manager >8h excess approval + Shift Details modal.\n• HR Hub, Team Chat & US VPN Seats: Added Wise Account & multi-file attachment uploads on Employees, Recruitment Fail status, Rejected auto-archive, HR Recruitment Notes, stripped salary details from `/apply`, disabled unused Rocket.Chat VideoConf banners, and provisioned us6–us11 dedicated US VPN browser seats.',
       author: 'Solari ERP Team · Release Notes',
       createdAt: Date.UTC(2026, 11, 18, 2, 0, 0)
     },
@@ -1909,12 +1910,23 @@
       id: 'ann-rel-v31',
       releaseId: 'rel-v31-timecard-drilldown-command-center-health',
       dateKey: '2026-12-18',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v31 — Timesheet & Billables Timecard Drilldown + Command Center Health Meter & Bot Alerts Tab',
       body: 'Platform Release v31 Highlights:\n• Consolidated Cut-off Hours & Timecard Drilldown: Approval Center · Timesheet & Billables now rolls up total hours per employee for the chosen Payroll Cut-off. Click Timecard to open the schedule drilldown and per-day approvals, then click Details on any day for full chronological daily timeclock logs.\n• Command Center Bot Alerts Tab: Solari Sentinel Bot alerts now route out of Rocket.Chat #systemlogs directly into a dedicated Bot Alerts tab inside Command Center (with optional #systemlogs mirror toggle).\n• Live Connectivity & System Health Meter: Real-time 0–100% health score across ERP API/D1, WireGuard VPN, US Residential Proxy, VPS Watchdog, and Team Chat with latency probes, connectivity-drop counts, and 30s health trend history.',
       author: 'Solari ERP Team · Release Notes',
       createdAt: Date.UTC(2026, 11, 18, 8, 45, 0)
+    },
+    {
+      id: 'ann-rel-v32',
+      releaseId: 'rel-v32-ops-hub-siteplan-payroll-command-center',
+      dateKey: '2026-12-20',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v32 — Final Inspection Operations Hub, Digital Site Plan Studio, Timecards Revamp, HR Hub Payroll & Command Center Antigravity Console',
+      body: 'Platform Release v32 Highlights:\n• Final Inspection Operations Hub & Live Airtable Integration: Structured 3-section Inspection Workspace (H/O Info, Inspection Details, Summary & 1–9 Copy Templates), Contractor Overview auto-match, Backup 2nd H/O Availability, Future Date Follow-Up Ledger modal, Confirmation dropdown, 18 Dispositions & 84 searchable Job Tags.\n• Permit Application Tools & Digital Site Plan Studio: Read-only Airtable auto-match, interactive Google Earth & Pages-style Vector Site Plan Editor with Gemini Auto-Draw (gemini-3.5-flash-lite + local vision fallback), US Letter PDF export, and integrated Permit Policies PDF Reader/Editor.\n• Timecards Revamp & HR Hub Payroll: Brand-red topbar, Sentinel contrast upgrade, Client → Workflow → Agent Timecards with synced Payroll Cut-Off filter & Shift Drill-Down Details, Excess Hours, Salary/hr Payout, plus HR Hub Payroll Run & Solari Paystub Generator.\n• Command Center Antigravity Diagnostic Console & Sync Hardening: Eliminated false-positive offline/tab-unload sync alerts, added automatic self-heal tracking, and integrated an inline Antigravity Diagnostic & Manual Fix Console directly inside Command Center → Bot Alerts.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: Date.UTC(2026, 11, 20, 14, 10, 0)
     }
   ];
 
