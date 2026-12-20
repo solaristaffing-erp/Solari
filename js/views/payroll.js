@@ -369,7 +369,7 @@
               endKey,
               tz,
               now,
-              { approvedOnly: true, allShiftsForOt: state.shifts || [] }
+              { approvedOnly: true, allShiftsForOt: state.shifts || [], candidates: state.candidates || [] }
             );
             u.payoutPhp = pmU.totalPayoutPhp;
             u.payoutMeta = pmU;
@@ -434,12 +434,12 @@
         coData.endKey,
         state.selectedTimezone || 'America/Los_Angeles',
         Solari.Time.now(),
-        { approvedOnly: basis === 'approved', allShiftsForOt: state.shifts || [] }
+        { approvedOnly: basis === 'approved', allShiftsForOt: state.shifts || [], candidates: state.candidates || [] }
       );
       effectiveStartDate = pmPs.effectiveStartDate || effectiveStartDate;
       isProrated = Boolean(pmPs.isProrated);
       if (isProrated) {
-        prorationNote = 'Prorated from ' + effectiveStartDate + ' (' + pmPs.expectedDays + '/' + pmPs.totalCutoffExpectedDays + ' workdays)';
+        prorationNote = 'Training Start ' + effectiveStartDate + ' (' + pmPs.expectedDays + '/' + pmPs.totalCutoffExpectedDays + ' workdays · ₱' + Number(pmPs.dailyRatePhp || 0).toFixed(2) + '/day)';
       }
       regularHours = Number((pmPs.cappedRegularMs / 3600000).toFixed(2));
       otHours = Number((pmPs.approvedExcessHours || 0).toFixed(2));
@@ -451,10 +451,9 @@
 
       var hasAnyApprovedRegular = pmPs.presentDays > 0 || regularHours > 0;
       if (basis === 'approved' && !hasAnyApprovedRegular) {
-        // Strictly exclude unapproved entries from Est. Payout & Payslip
+        // Strictly exclude unapproved entries from Est. Payout, while preserving auto-detected Absences (no clock-in)
         regularAmount = 0;
         stipendAmount = 0;
-        absenceDeduction = 0;
         lateDeduction = 0;
         miscDed = 0;
       } else {
@@ -825,20 +824,27 @@
 
           var pmU = u.payoutMeta || {};
           var otDec = ((u.approvedOtMs || 0) / 3600000).toFixed(2);
+          var absentDatesTip = Array.isArray(pmU.absentDates) && pmU.absentDates.length
+            ? ('Absent (no clock-in): ' + pmU.absentDates.join(', '))
+            : '';
           var prorateTag = pmU.isProrated
-            ? (' <span class="status-pill status-billable" style="font-size:10px; padding:1px 6px;">Prorated from ' + esc(pmU.effectiveStartDate) + '</span>')
+            ? (' <span class="status-pill status-billable" style="font-size:10px; padding:1px 6px;" title="Fixed monthly salary retained · counted per day from Training Date">Training: ' + esc(pmU.effectiveStartDate) + ' (' + (pmU.presentDays || 0) + '/' + (pmU.expectedDays || 0) + 'd)</span>')
+            : '';
+          var absentBadgeHtml = pmU.absentDays > 0
+            ? (' <span class="status-pill status-late" style="font-size:10px; padding:1px 6px;" title="' + esc(absentDatesTip) + '">⚠ ' + pmU.absentDays + 'd Absent</span>')
             : '';
           var dedTags = [];
-          if (pmU.absentDays > 0) dedTags.push(pmU.absentDays + 'd absent');
+          if (pmU.absentDays > 0) dedTags.push(pmU.absentDays + 'd absent (-' + fmtPhp(pmU.absenceDeductionPhp || 0) + ')');
           if (pmU.totalLateMinutes > 0) dedTags.push(pmU.totalLateMinutes + 'm late');
 
           userRows.push(
             '<tr>' +
               '<td style="padding-left:34px;">' +
-                '<strong>' + esc(u.emp.name) + '</strong>' + prorateTag +
+                '<strong>' + esc(u.emp.name) + '</strong>' + prorateTag + absentBadgeHtml +
                 '<div style="font-size:11px; color:var(--text-muted);">' + esc(u.emp.employeeId || u.emp.id) +
                   (u.emp.wiseAccount ? (' · Wise: ' + esc(u.emp.wiseAccount)) : ' · Direct Deposit') +
-                  (pmU.effectiveStartDate ? (' · Start: ' + esc(pmU.effectiveStartDate)) : '') + '</div>' +
+                  (pmU.effectiveStartDate ? (' · Training/Start: ' + esc(pmU.effectiveStartDate)) : '') +
+                  (pmU.dailyRatePhp ? (' · ' + fmtPhp(pmU.dailyRatePhp) + '/day') : '') + '</div>' +
               '</td>' +
               '<td class="tabular"><strong>' + esc(Solari.Time.formatDuration(u.totalPayableMs, false)) + '</strong> <span style="font-size:11px; color:var(--text-muted);">(' + totalDec + 'h)</span></td>' +
               '<td class="tabular"><span class="status-pill status-in" style="font-size:11px; padding:1px 7px;">✓ ' + appDec + 'h</span>' +
@@ -846,8 +852,8 @@
               '<td class="tabular">' + (u.unapprovedMs > 0
                 ? '<span class="status-pill status-break" style="font-size:11px; padding:1px 7px;">⏳ ' + unappDec + 'h</span>'
                 : '<span style="color:var(--text-muted); font-size:12px;">0.00h</span>') + '</td>' +
-              '<td class="tabular"><strong>' + fmtPhp(u.payoutPhp) + '</strong><div style="font-size:10.5px; color:var(--text-muted);">' +
-                (dedTags.length ? ('<span style="color:#b45309;">' + esc(dedTags.join(' · ')) + '</span>') : (fmtPhp(u.hourlyPhp) + '/hr · Approved only')) +
+              '<td class="tabular"><strong>' + fmtPhp(u.payoutPhp) + '</strong><div style="font-size:10.5px; color:var(--text-muted);" title="' + esc(absentDatesTip) + '">' +
+                (dedTags.length ? ('<span style="color:#b91c1c;">' + esc(dedTags.join(' · ')) + '</span>') : ((pmU.presentDays || 0) + '/' + (pmU.expectedDays || 0) + 'd · ' + fmtPhp(pmU.monthlyTotalPhp || getEmployeeMonthlySalaryPhp(u.emp)) + '/mo fixed')) +
               '</div></td>' +
               '<td>' + statusPill + '</td>' +
               '<td style="white-space:nowrap;">' +

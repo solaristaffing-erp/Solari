@@ -3118,6 +3118,19 @@
     var prevS = (existingOpts && existingOpts.preserveFilters && ddEl.querySelector('#dd-status-filter')) ? ddEl.querySelector('#dd-status-filter').value : '';
     var prevScroll = (existingOpts && existingOpts.preserveFilters && ddEl.querySelector('.drilldown-body')) ? ddEl.querySelector('.drilldown-body').scrollTop : 0;
 
+    var ddCoParts = prevCo && prevCo.indexOf('::') !== -1 ? prevCo.split('::') : [];
+    var ddCurCo = Solari.Time.getCutoffPeriod ? Solari.Time.getCutoffPeriod(now, tz) : { startKey: '', endKey: '' };
+    var ddPmStart = ddCoParts[0] || ddCurCo.startKey;
+    var ddPmEnd = ddCoParts[1] || ddCurCo.endKey;
+    var ddPayoutInfo = Solari.Time.computeEmployeeCutoffPayout
+      ? Solari.Time.computeEmployeeCutoffPayout(emp, shifts, state.schedules || [], state.ptoRequests || [], ddPmStart, ddPmEnd, tz, now, { approvedOnly: true, allShiftsForOt: state.shifts || [], candidates: state.candidates || [] })
+      : null;
+    var ddTrainDate = ddPayoutInfo ? (ddPayoutInfo.effectiveStartDate || '') : (Solari.Time.getEmployeeEffectiveStartDate ? Solari.Time.getEmployeeEffectiveStartDate(emp, state.candidates || []) : '');
+    var ddAbsCount = ddPayoutInfo ? Number(ddPayoutInfo.absentDays || 0) : 0;
+    var ddAbsTip = ddPayoutInfo && Array.isArray(ddPayoutInfo.absentDates) && ddPayoutInfo.absentDates.length
+      ? ('Auto-detected Absent (no clock-in): ' + ddPayoutInfo.absentDates.join(', '))
+      : 'No absences detected in cut-off';
+
     ddEl.setAttribute('data-emp-id', emp.id);
     ddEl.setAttribute('data-selected-shift-id', selectedShiftId || '');
     ddEl.innerHTML =
@@ -3125,7 +3138,7 @@
         '<div class="drilldown-header">' +
           '<div>' +
             '<h2 style="margin:0; font-size:15px;">Interactive Schedule &amp; Timeclock Drill-Down · ' + escHtml(emp.name) + '</h2>' +
-            '<div style="color:#64748b; font-size:11.5px;">ID: ' + escHtml(emp.employeeId) + ' · Role: ' + escHtml((emp.roles || ['Agent']).join(', ')) + ' (' + (empIsBillableRole ? 'Billable' : 'Non-Billable') + ') · TZ: ' + escHtml(tz) + '</div>' +
+            '<div style="color:#64748b; font-size:11.5px;">ID: ' + escHtml(emp.employeeId) + ' · Role: ' + escHtml((emp.roles || ['Agent']).join(', ')) + ' (' + (empIsBillableRole ? 'Billable' : 'Non-Billable') + ')' + (ddTrainDate ? (' · Training Date: ' + escHtml(ddTrainDate)) : '') + ' · TZ: ' + escHtml(tz) + '</div>' +
           '</div>' +
           '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
             '<select id="dd-cutoff-filter" class="select" style="width:auto; padding:3px 7px; font-size:11.5px;">' + cutoffOptsDd + '</select>' +
@@ -3145,6 +3158,7 @@
             '<span class="drilldown-summary-chip">Billable (40h Cap + App. OT): <strong id="dd-sum-bill" style="color:var(--emerald);">0h 00m</strong></span>' +
             '<span class="drilldown-summary-chip">Eligible OT: <strong id="dd-sum-ot">0.00h</strong></span>' +
             '<span class="drilldown-summary-chip">Approved OT: <strong id="dd-sum-app-ot" style="color:var(--emerald);">0.00h</strong></span>' +
+            '<span class="drilldown-summary-chip" title="' + escHtml(ddAbsTip) + '">Absences (No Clock-In): <strong style="color:' + (ddAbsCount > 0 ? '#b91c1c' : 'var(--emerald)') + ';">' + ddAbsCount + 'd</strong></span>' +
           '</div>' +
           shiftDetailHtml +
           '<div class="drilldown-grid">' +

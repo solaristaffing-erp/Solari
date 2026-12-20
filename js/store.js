@@ -2062,6 +2062,7 @@
       assignedClient: (payload.assignedClient || getDefaultClientName()).trim(),
       assignedWorkflows: Array.isArray(payload.assignedWorkflows) ? payload.assignedWorkflows.slice() : [],
       hireDate: payload.hireDate || todayDk,
+      trainingStartDate: payload.trainingStartDate || resolvedActiveStart,
       activeStartDate: resolvedActiveStart,
       suspensionStart: payload.suspensionStart || '',
       suspensionEnd: payload.suspensionEnd || '',
@@ -3780,6 +3781,9 @@
       });
     }
     if (existing) {
+      if (cand.trainingStartDate && !existing.trainingStartDate) {
+        existing.trainingStartDate = cand.trainingStartDate;
+      }
       cand.linkedEmployeeId = existing.id;
       cand.interviewStatus = 'Hired · User Account Ready (' + (existing.employeeId || existing.id) + ')';
       markCandidateDirty(cand);
@@ -3812,6 +3816,7 @@
       name: (draft.firstName + ' ' + draft.lastName).trim() || cand.name,
       status: 'Active',
       activeStartDate: draft.activeStartDate,
+      trainingStartDate: cand.trainingStartDate || draft.activeStartDate,
       hireDate: draft.activeStartDate,
       email: draft.email,
       location: draft.location,
@@ -3895,6 +3900,12 @@
     if (patch.trainingStartDate !== undefined) {
       c.trainingStartDate = String(patch.trainingStartDate || '').trim();
       delete c.manuallyUnarchived;
+      var linkedEmpT = c.linkedEmployeeId
+        ? (s.employees || []).find(function (e) { return e && e.id === c.linkedEmployeeId; })
+        : (c.email ? (s.employees || []).find(function (e) { return e && String(e.email || '').trim().toLowerCase() === String(c.email || '').trim().toLowerCase(); }) : null);
+      if (linkedEmpT && c.trainingStartDate) {
+        linkedEmpT.trainingStartDate = c.trainingStartDate;
+      }
     }
     if (patch.recruitmentNotes !== undefined) {
       c.recruitmentNotes = String(patch.recruitmentNotes || '').trim();

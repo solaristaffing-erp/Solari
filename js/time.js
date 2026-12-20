@@ -580,9 +580,30 @@
     });
   }
 
-  function getEmployeeEffectiveStartDate(emp) {
+  function getEmployeeEffectiveStartDate(emp, allCandidates) {
     if (!emp) return '';
-    var cands = [emp.trainingStartDate, emp.activeStartDate, emp.hireDate];
+    var directTrain = String(emp.trainingStartDate || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(directTrain)) return directTrain;
+    // Fall back to linked Recruitment candidate's trainingStartDate if available
+    var candList = Array.isArray(allCandidates)
+      ? allCandidates
+      : ((Solari.Store && typeof Solari.Store.getState === 'function' && Solari.Store.getState())
+          ? (Solari.Store.getState().candidates || [])
+          : []);
+    if (candList.length) {
+      var empMail = String(emp.email || '').trim().toLowerCase();
+      var matchedCand = candList.find(function (c) {
+        if (!c) return false;
+        if (c.linkedEmployeeId && c.linkedEmployeeId === emp.id) return true;
+        if (empMail && String(c.email || '').trim().toLowerCase() === empMail) return true;
+        return false;
+      });
+      if (matchedCand) {
+        var cTrain = String(matchedCand.trainingStartDate || '').trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(cTrain)) return cTrain;
+      }
+    }
+    var cands = [emp.activeStartDate, emp.hireDate];
     for (var i = 0; i < cands.length; i++) {
       var v = String(cands[i] || '').trim();
       if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
@@ -748,10 +769,16 @@
       endKey = autoCo.endKey;
     }
 
-    // Resolve employee Training / Start Date for proration
-    var effectiveStartDate = getEmployeeEffectiveStartDate(emp);
+    // Resolve employee Training Date (prioritizes trainingStartDate, linked candidate trainingStartDate, activeStartDate, hireDate)
+    var effectiveStartDate = getEmployeeEffectiveStartDate(emp, options.candidates);
 
-    // Build employee's scheduled days inside cut-off
+    // Resolve US/company holidays in cut-off year so holidays are never falsely flagged as absences
+    var cutoffYear = Number(String(startKey).slice(0, 4)) || new Date(ref).getUTCFullYear();
+    var holidaysMap = (Solari.Store && typeof Solari.Store.getAllHolidaysMap === 'function')
+      ? Solari.Store.getAllHolidaysMap(cutoffYear)
+      : (typeof getUsHolidaysMap === 'function' ? getUsHolidaysMap(cutoffYear) : {});
+
+    // Build employee's explicit schedules inside cut-off
     var empId = emp ? emp.id : '';
     var schedByDate = {};
     (allSchedules || []).forEach(function (sc) {
@@ -759,39 +786,52 @@
       if (sc.dateKey < startKey || sc.dateKey > endKey) return;
       if (!schedByDate[sc.dateKey]) schedByDate[sc.dateKey] = sc;
     });
-    var schedDates = Object.keys(schedByDate).sort();
-    var expectedDates = [];
-    if (schedDates.length > 0) {
-      expectedDates = schedDates;
-    } else {
-      var curD = startKey;
-      var g = 0;
-      while (curD <= endKey && g < 40) {
-        if (!isWeekendDateKey(curD)) expectedDates.push(curD);
-        curD = shiftDateKey(curD, 1);
-        g++;
-      }
-    }
-    var totalCutoffExpectedDays = Math.max(1, expectedDates.length || countWeekdaysInRange(startKey, endKey));
 
-    // Apply Training / Start Date Proration
+    // Standard cut-off working days ALWAYS span the full cut-off (all Mon-Fri non-holiday weekdays
+    // plus any explicitly scheduled weekend dates) so fixed monthly salary / daily rate is preserved
+    // even when a trainee starts mid-cutoff or only partial schedules exist!
+    var expectedDateSet = {};
+    var curD = startKey;
+    var g = 0;
+    while (curD <= endKey && g < 40) {
+      if (!isWeekendDateKey(curD) && !holidaysMap[curD]) {
+        expectedDateSet[curD] = true;
+      }
+      curD = shiftDateKey(curD, 1);
+      g++;
+    }
+    Object.keys(schedByDate).forEach(function (dk) {
+      if (!holidaysMap[dk]) expectedDateSet[dk] = true;
+    });
+    var fullCutoffWorkdayList = Object.keys(expectedDateSet).sort();
+    var totalCutoffExpectedDays = Math.max(1, fullCutoffWorkdayList.length || countWeekdaysInRange(startKey, endKey));
+
+    // Apply Training Date per-day eligibility while retaining the employee's fixed monthly salary & fixed daily rate
     var isProrated = false;
-    var eligibleExpectedDates = expectedDates.slice();
+    var eligibleExpectedDates = fullCutoffWorkdayList.slice();
     if (effectiveStartDate) {
       if (effectiveStartDate > endKey) {
         isProrated = true;
         eligibleExpectedDates = [];
       } else if (effectiveStartDate > startKey) {
         isProrated = true;
-        eligibleExpectedDates = expectedDates.filter(function (dk) { return dk >= effectiveStartDate; });
+        eligibleExpectedDates = fullCutoffWorkdayList.filter(function (dk) { return dk >= effectiveStartDate; });
       }
     }
+    // Also exclude dates after terminationDate if employee was terminated mid-cutoff
+    var termDate = String((emp && emp.terminationDate) || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(termDate) && termDate < endKey) {
+      isProrated = true;
+      eligibleExpectedDates = eligibleExpectedDates.filter(function (dk) { return dk <= termDate; });
+    }
+
     var prorationFactor = isProrated
       ? (totalCutoffExpectedDays > 0 ? (eligibleExpectedDates.length / totalCutoffExpectedDays) : 0)
       : 1;
     var cutoffFlatCapPhp = Math.round(fullCutoffFlatCapPhp * prorationFactor * 100) / 100;
     var proratedStipendCutoffPhp = Math.round((stipendMonthlyPhp / 2) * prorationFactor * 100) / 100;
     var expectedDays = isProrated ? eligibleExpectedDates.length : totalCutoffExpectedDays;
+    // Fixed daily rate anchored to employee's fixed monthly salary (monthlyTotal / 2 / full cut-off workdays)
     var dailyRatePhp = fullCutoffFlatCapPhp / totalCutoffExpectedDays;
     var hourlyRatePhp = dailyRatePhp / 8;
     var perMinRatePhp = hourlyRatePhp / 60;
@@ -903,24 +943,41 @@
     var presentDays = 0;
     var pendingUnapprovedDays = 0;
     var absentDays = 0;
+    var absentDates = [];
     var totalLateMinutes = 0;
     var totalUndertimeHours = 0;
     var totalCappedRegularMs = 0;
+    var curNowMinsInTz = getMinutesSinceMidnightInZone(ref, tz);
 
     eligibleExpectedDates.forEach(function (dk) {
       if (dk > todayKey) return;
-      elapsedExpectedDays++;
       var activeDayEntry = approvedDayMap[dk];
       var loggedEntry = loggedDayMap[dk];
       var dayPtoHrs = Math.min(8, Number(ptoByDate[dk] || 0));
+      var sc = schedByDate[dk];
+
+      // On today's date, if no clock-in yet and shift hasn't ended yet, don't prematurely mark absent
+      if (dk === todayKey && !loggedEntry && dayPtoHrs < 4) {
+        var todayEnded = false;
+        if (sc && !sc.flexible && sc.end && /^([01]?\d|2[0-3]):([0-5]\d)$/.test(String(sc.end).trim())) {
+          var sTzEnd = normalizeTimeZone(sc.timezone && sc.timezone !== 'General' ? sc.timezone : tz);
+          var ep = String(sc.end).trim().split(':').map(Number);
+          var endMins = ep[0] * 60 + ep[1];
+          var nowMinsEnd = getMinutesSinceMidnightInZone(ref, sTzEnd);
+          if (nowMinsEnd > endMins) todayEnded = true;
+        }
+        if (!todayEnded) return;
+      }
+
+      elapsedExpectedDays++;
       if (activeDayEntry) {
         presentDays++;
         totalCappedRegularMs += activeDayEntry.regularMs;
-        var sc = schedByDate[dk];
         var dayLateMins = 0;
-        if (sc && !sc.flexible && sc.start && /^([01]?\d|2[0-3]):([0-5]\d)$/.test(String(sc.start).trim())) {
-          var sTz = normalizeTimeZone(sc.timezone && sc.timezone !== 'General' ? sc.timezone : tz);
-          var sp = String(sc.start).trim().split(':').map(Number);
+        var schedStartStr = (sc && !sc.flexible && sc.start) ? String(sc.start).trim() : (emp && emp.scheduledStart ? String(emp.scheduledStart).trim() : '');
+        if (schedStartStr && /^([01]?\d|2[0-3]):([0-5]\d)$/.test(schedStartStr)) {
+          var sTz = normalizeTimeZone((sc && sc.timezone && sc.timezone !== 'General') ? sc.timezone : tz);
+          var sp = schedStartStr.split(':').map(Number);
           var schedMins = sp[0] * 60 + sp[1];
           var actualMins = getMinutesSinceMidnightInZone(activeDayEntry.earliestClockInMs, sTz);
           if (actualMins > schedMins + 10) {
@@ -938,10 +995,12 @@
         presentDays++;
         totalCappedRegularMs += Math.min(8, dayPtoHrs) * 3600000;
       } else if (approvedOnly && loggedEntry) {
-        // Logged shift exists but is still Pending/Unapproved — excluded from payout, not penalized as an absence
+        // Clock-in WAS captured, awaiting approval — excluded from payout until approved, NOT marked absent
         pendingUnapprovedDays++;
       } else {
+        // Automatically identify absent whenever NO clock-in is captured on an eligible workday
         absentDays++;
+        absentDates.push(dk);
       }
     });
 
@@ -1011,6 +1070,7 @@
       presentDays: presentDays,
       pendingUnapprovedDays: pendingUnapprovedDays,
       absentDays: absentDays,
+      absentDates: absentDates,
       totalLateMinutes: totalLateMinutes,
       totalUndertimeHours: Math.round(totalUndertimeHours * 100) / 100,
       lateDeductionPhp: lateDeductionPhp,
