@@ -838,18 +838,20 @@
       '</td>';
 
       if (!isAllUsersView) {
-        // 3A. Individual User View (Roles below Director) — exact 11 columns:
-        // 1. Client/Workflow, 2. Clock In, 3. Clock Out, 4. Breaks, 5. Net Hours, 6. Billable,
-        // 7. Overtime, 8. Apply OT, 9. Approval Status, 10. Approved By, 11. Actions / Request Mod
-        var clockInCell = '<td class="tabular"><strong>' + esc(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(dateKey) + '</div></td>';
-        var clockOutCell = '<td class="tabular">' +
+        // 3A. Individual User View (Roles below Director) — Date as first column:
+        // 1. Date, 2. Client/Workflow, 3. Clock In, 4. Clock Out, 5. Breaks, 6. Net Hours, 7. Billable,
+        // 8. Overtime, 9. Apply OT, 10. Approval Status, 11. Approved By, 12. Actions / Request Mod
+        var dateCell = '<td class="tabular" style="white-space:nowrap;"><strong>' + esc(dateKey) + '</strong></td>';
+        var clockInCell = '<td class="tabular" style="white-space:nowrap;"><strong>' + esc(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + '</strong></td>';
+        var clockOutCell = '<td class="tabular" style="white-space:nowrap;">' +
           (sh.clockOutMs
             ? ('<strong>' + esc(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) + '</strong>' +
-                (clockOutDateKey && clockOutDateKey !== dateKey ? '<div style="font-size:11px; color:var(--text-muted);">' + esc(clockOutDateKey) + '</div>' : ''))
+                (clockOutDateKey && clockOutDateKey !== dateKey ? '<div style="font-size:10.5px; color:var(--text-muted);">' + esc(clockOutDateKey) + '</div>' : ''))
             : '<span class="status-pill status-in">Active</span>') +
           (sh.autoClockOut ? '<div style="font-size:10px; color:#b45309;">Auto Clock-Out</div>' : '') +
         '</td>';
         return '<tr>' +
+          dateCell +
           clientWfCell +
           clockInCell +
           clockOutCell +
@@ -885,9 +887,9 @@
     }).join('');
 
     var tableHeadersHtml = !isAllUsersView
-      ? '<tr><th>Client / Workflow</th><th>Clock In</th><th>Clock Out</th><th>Breaks</th><th>Net Hours</th><th>Billable</th><th>Overtime</th><th>Apply OT</th><th>Approval Status</th><th>Approved By</th><th>Actions / Request Mod</th></tr>'
+      ? '<tr><th>Date</th><th>Client / Workflow</th><th>Clock In</th><th>Clock Out</th><th>Breaks</th><th>Net Hours</th><th>Billable</th><th>Overtime</th><th>Apply OT</th><th>Approval Status</th><th>Approved By</th><th>Actions / Request Mod</th></tr>'
       : '<tr><th>Employee</th><th>Date</th><th>Client / Workflow</th><th>Window</th><th>Breaks</th><th>Net Hours</th><th>Billable</th><th>Overtime</th><th>Apply OT</th><th>Approval Status</th><th>Approved By</th><th>Actions</th></tr>';
-    var colSpanEmpty = !isAllUsersView ? 11 : 12;
+    var colSpanEmpty = 12;
 
     return '' +
       '<div class="page-header">' +

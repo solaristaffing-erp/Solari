@@ -2870,7 +2870,7 @@
         '<td class="tabular" style="white-space:nowrap;"><strong>' + escHtml(winStr) + '</strong> <span style="font-size:10px; color:var(--text-muted);">' + escHtml(tzShort) + '</span></td>' +
         '<td class="dd-wf-cell" title="' + escHtml(sc.workflow || '—') + '">' + escHtml(wfShort) + '</td>' +
         '<td><span class="status-pill ' + pillCls + '">' + escHtml(st.label) + '</span></td>' +
-        '<td><div class="dd-actions-cell">' + (acts.join('') || '—') + '</div></td>' +
+        '<td class="dd-actions-td"><div class="dd-actions-cell">' + (acts.join('') || '—') + '</div></td>' +
       '</tr>';
     }).join('');
 
@@ -2905,22 +2905,30 @@
       }
 
       var applyOtBtns = [];
-      if (eligOtMs > 0) {
+      if (isSupUp) {
+        // Supervisors and up: ONLY show OT Approval controls (no Apply OT / Cancel OT)
+        if (eligOtMs > 0) {
+          if (hasOtReq && otStatus === 'Pending') {
+            applyOtBtns.push('<button type="button" class="btn btn-emerald btn-xs" data-dd-fn="approveOt" data-dd-arg="' + escHtml(sh.id) + '" title="Approve OT Request">Approve</button>');
+            applyOtBtns.push('<button type="button" class="btn btn-secondary btn-xs danger-text" data-dd-fn="rejectOt" data-dd-arg="' + escHtml(sh.id) + '" title="Reject OT Request">Reject</button>');
+            applyOtBtns.push('<button type="button" class="btn-ghost btn-xs danger-text" data-dd-fn="deleteOt" data-dd-arg="' + escHtml(sh.id) + '" title="Delete OT Request">Del</button>');
+          } else if (otStatus === 'Approved') {
+            applyOtBtns.push('<span class="status-pill status-in">✓ Approved</span>');
+            applyOtBtns.push('<button type="button" class="btn-ghost btn-xs danger-text" data-dd-fn="deleteOt" data-dd-arg="' + escHtml(sh.id) + '" title="Delete OT Request">Del</button>');
+          } else if (otStatus === 'Rejected') {
+            applyOtBtns.push('<span class="status-pill status-late">Rejected</span>');
+            applyOtBtns.push('<button type="button" class="btn-ghost btn-xs danger-text" data-dd-fn="deleteOt" data-dd-arg="' + escHtml(sh.id) + '" title="Delete OT Request">Del</button>');
+          } else {
+            applyOtBtns.push('<span style="font-size:10px; color:var(--text-muted);">Awaiting Req</span>');
+          }
+        }
+      } else if (eligOtMs > 0) {
         if (!hasOtReq && otStatus !== 'Approved' && canSelfOt) {
           applyOtBtns.push('<button type="button" class="btn btn-primary btn-xs" data-dd-fn="applyOt" data-dd-arg="' + escHtml(sh.id) + '">Apply OT</button>');
-        } else if (hasOtReq && otStatus === 'Pending') {
-          if (canSelfOt) {
-            applyOtBtns.push('<button type="button" class="btn btn-secondary btn-xs" data-dd-fn="cancelOt" data-dd-arg="' + escHtml(sh.id) + '">Cancel OT</button>');
-          }
-          if (isSupUp) {
-            applyOtBtns.push('<button type="button" class="btn btn-emerald btn-xs" data-dd-fn="approveOt" data-dd-arg="' + escHtml(sh.id) + '" title="Approve OT Request">✓</button>');
-            applyOtBtns.push('<button type="button" class="btn btn-secondary btn-xs danger-text" data-dd-fn="rejectOt" data-dd-arg="' + escHtml(sh.id) + '" title="Reject OT Request">✕</button>');
-          }
+        } else if (hasOtReq && otStatus === 'Pending' && canSelfOt) {
+          applyOtBtns.push('<button type="button" class="btn btn-secondary btn-xs" data-dd-fn="cancelOt" data-dd-arg="' + escHtml(sh.id) + '">Cancel OT</button>');
         } else if (otStatus === 'Rejected' && canSelfOt) {
           applyOtBtns.push('<button type="button" class="btn btn-secondary btn-xs" data-dd-fn="applyOt" data-dd-arg="' + escHtml(sh.id) + '">Re-Apply</button>');
-        }
-        if (isSupUp && (hasOtReq || otStatus === 'Approved' || otStatus === 'Rejected')) {
-          applyOtBtns.push('<button type="button" class="btn-ghost btn-xs danger-text" data-dd-fn="deleteOt" data-dd-arg="' + escHtml(sh.id) + '" title="Delete OT Request (Supervisor+)">Del OT</button>');
         }
       }
 
@@ -2932,7 +2940,7 @@
         sActs.unshift('<button type="button" class="btn btn-emerald btn-xs" data-dd-fn="approveShift" data-dd-arg="' + escHtml(sh.id) + '">Approve</button>');
       }
       if (isMgrUp) sActs.push('<button type="button" class="btn btn-secondary btn-xs" data-dd-fn="editShift" data-dd-arg="' + escHtml(sh.id) + '">Edit</button>');
-      if (canDeleteShift) sActs.push('<button type="button" class="btn-ghost btn-xs danger-text" data-dd-fn="deleteShift" data-dd-arg="' + escHtml(sh.id) + '" title="Delete timeclock entry">Delete</button>');
+      if (canDeleteShift) sActs.push('<button type="button" class="btn-ghost btn-xs danger-text" data-dd-fn="deleteShift" data-dd-arg="' + escHtml(sh.id) + '" title="Delete timeclock entry">Del</button>');
 
       var signTxt = sh.managerSignOff && sh.managerSignOff.by
         ? ('<div style="font-size:9.5px; color:var(--emerald);">✓ ' + escHtml(sh.managerSignOff.by) + '</div>')
@@ -2943,13 +2951,14 @@
 
       return '<tr data-row-kind="shift" data-row-date="' + escHtml(dk || '') + '" data-row-month="' + escHtml(String(dk || '').slice(0, 7)) + '" data-row-status="' + escHtml(sh.approvalStatus || 'Pending') + '" data-net-ms="' + (m.netWorkedMs || 0) + '" data-bill-ms="' + (effBillMs || 0) + '" data-elig-ot-ms="' + (eligOtMs || 0) + '" data-app-ot-ms="' + (appOtMs || 0) + '"' + (isSel ? ' style="background:rgba(185,28,28,0.06);"' : '') + '>' +
         '<td class="tabular" style="white-space:nowrap;">' + escHtml(dk) + '</td>' +
-        '<td class="tabular" style="white-space:nowrap;">' + escHtml(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + '<div style="font-size:10px; color:var(--text-muted);">→ ' + (sh.clockOutMs ? escHtml(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : 'Active') + '</div></td>' +
+        '<td class="tabular" style="white-space:nowrap;">' + escHtml(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + '</td>' +
+        '<td class="tabular" style="white-space:nowrap;">' + (sh.clockOutMs ? escHtml(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : '<span class="status-pill status-in">Active</span>') + '</td>' +
         '<td class="dd-wf-cell" title="' + escHtml(wfFull) + '">' + escHtml(wfShort) + '</td>' +
         '<td class="tabular">' + billLabel + '</td>' +
         '<td class="tabular">' + otCellHtml + '</td>' +
-        '<td><div class="dd-actions-cell">' + (applyOtBtns.join('') || '<span style="color:var(--text-muted);">—</span>') + '</div></td>' +
+        '<td style="text-align:center; white-space:nowrap;"><div class="dd-ot-cell">' + (applyOtBtns.join('') || '<span style="color:var(--text-muted);">—</span>') + '</div></td>' +
         '<td><span class="status-pill ' + ((sh.approvalStatus || 'Pending') === 'Approved' ? 'status-in' : ((sh.approvalStatus || '') === 'Rejected' ? 'status-late' : 'status-break')) + '">' + escHtml(sh.approvalStatus || 'Pending') + '</span>' + signTxt + '</td>' +
-        '<td><div class="dd-actions-cell">' + sActs.join('') + '</div></td>' +
+        '<td class="dd-actions-td"><div class="dd-actions-cell">' + sActs.join('') + '</div></td>' +
       '</tr>';
     }).join('');
 
@@ -3005,7 +3014,7 @@
               ? '<button type="button" class="btn btn-emerald btn-xs" data-dd-fn="approveOt" data-dd-arg="' + escHtml(detailSh.id) + '">✓ Approve OT</button>' +
                 '<button type="button" class="btn btn-danger btn-xs" data-dd-fn="rejectOt" data-dd-arg="' + escHtml(detailSh.id) + '">Reject OT</button>'
               : '') +
-            (dEligOtMs > 0 && dOtSt === 'Eligible' ? '<button type="button" class="btn btn-primary btn-xs" data-dd-fn="applyOt" data-dd-arg="' + escHtml(detailSh.id) + '">Apply OT</button>' : '') +
+            (!isSupUp && dEligOtMs > 0 && dOtSt === 'Eligible' ? '<button type="button" class="btn btn-primary btn-xs" data-dd-fn="applyOt" data-dd-arg="' + escHtml(detailSh.id) + '">Apply OT</button>' : '') +
             (canDeleteShift ? '<button type="button" class="btn btn-danger btn-xs" data-dd-fn="deleteShift" data-dd-arg="' + escHtml(detailSh.id) + '">Delete Shift</button>' : '') +
             '<button type="button" class="btn btn-secondary btn-xs" data-dd-fn="fullShiftLog" data-dd-arg="' + escHtml(detailSh.id) + '">Full Log ↗</button>' +
             '<button type="button" class="btn btn-ghost btn-xs" data-dd-fn="shiftDetails" data-dd-arg="">Close</button>' +
@@ -3135,14 +3144,14 @@
           '<div class="drilldown-grid">' +
             '<div class="drilldown-box">' +
               '<h3><span>Assigned Schedules (' + scheds.length + ')</span></h3>' +
-              '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Window</th><th>Workflow</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
+              '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Window</th><th>Workflow</th><th>Status</th><th class="dd-th-center">Actions</th></tr></thead><tbody>' +
                 (schedRows || '<tr><td colspan="5" class="empty-state">No schedules assigned yet.</td></tr>') +
               '</tbody></table></div>' +
             '</div>' +
             '<div class="drilldown-box">' +
               '<h3><span>Logged Timeclocks &amp; Overtime (' + shifts.length + ')</span></h3>' +
-              '<div class="table-wrap"><table><thead><tr><th>Date</th><th>In / Out</th><th>Workflow</th><th>Billable</th><th>Overtime</th><th>Apply OT</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
-                (shiftRows || '<tr><td colspan="8" class="empty-state">No timeclock entries recorded yet.</td></tr>') +
+              '<div class="table-wrap"><table><thead><tr><th>Date</th><th>In</th><th>Out</th><th>Workflow</th><th>Billable</th><th>Overtime</th><th class="dd-th-center">' + (isSupUp ? 'OT Approval' : 'Apply OT') + '</th><th>Status</th><th class="dd-th-center">Actions</th></tr></thead><tbody>' +
+                (shiftRows || '<tr><td colspan="9" class="empty-state">No timeclock entries recorded yet.</td></tr>') +
               '</tbody></table></div>' +
             '</div>' +
           '</div>' +

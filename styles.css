@@ -5445,8 +5445,8 @@ body.chat-popout-mode .chat-layout {
 
 .drilldown-grid {
   display: grid;
-  grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.48fr);
-  gap: 12px;
+  grid-template-columns: minmax(0, 0.74fr) minmax(0, 1.64fr);
+  gap: 10px;
   align-items: stretch;
 }
 
@@ -5495,17 +5495,36 @@ body.chat-popout-mode .chat-layout {
 }
 
 .drilldown-box .dd-wf-cell {
-  max-width: 125px;
+  max-width: 112px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.drilldown-box th.dd-th-center {
+  text-align: center;
+}
+
+.drilldown-box td.dd-actions-td {
+  width: 1%;
+  white-space: nowrap;
+  text-align: center;
+}
+
 .drilldown-box .dd-actions-cell {
-  display: flex;
-  flex-wrap: wrap;
+  display: inline-flex;
+  flex-wrap: nowrap;
   gap: 3px;
   align-items: center;
+  justify-content: center;
+}
+
+.drilldown-box .dd-ot-cell {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 3px;
+  align-items: center;
+  justify-content: center;
 }
 
 .drilldown-box .btn-xs {
