@@ -320,75 +320,128 @@
       if ((sh.clockInMs || 0) > aNode.latestMs) aNode.latestMs = sh.clockInMs || 0;
     });
 
-    // Compute flat semi-monthly cut-off payouts (incl. internet stipend, deducting late/absences, excluding unapproved excess)
+    // Compute flat semi-monthly cut-off payouts ONCE per unique agent across all workflows,
+    // then proportionally allocate across workflows so multi-workflow agents NEVER double-count!
     var activeCoParts = (approvalFilter.billableCutoff && approvalFilter.billableCutoff !== 'All')
       ? String(approvalFilter.billableCutoff).split('::')
       : [];
     var selCoStart = activeCoParts[0] || '';
     var selCoEnd = activeCoParts[1] || '';
 
+    var agNodesByEmpId = {};
     Object.keys(clientMap).forEach(function (cName) {
       var cNode = clientMap[cName];
       Object.keys(cNode.workflows).forEach(function (wfId) {
         var wNode = cNode.workflows[wfId];
         Object.keys(wNode.agents).forEach(function (empId) {
-          var ag = wNode.agents[empId];
-          var payoutSum = 0;
-          var cappedBillMs = 0;
-          var aggMeta = {
-            cutoffFlatCapPhp: getEmployeeMonthlySalaryPhp(ag.emp) / 2,
-            presentDays: 0,
-            expectedDays: 0,
-            absentDays: 0,
-            totalLateMinutes: 0,
-            lateDeductionPhp: 0,
-            absenceDeductionPhp: 0,
-            undertimeDeductionPhp: 0,
-            approvedExcessPayoutPhp: 0,
-            cutoffsCount: 0
-          };
-          if (Solari.Time.computeEmployeeCutoffPayout) {
-            if (selCoStart && selCoEnd) {
-              var pm = Solari.Time.computeEmployeeCutoffPayout(ag.emp, ag.shifts, state.schedules || [], state.ptoRequests || [], selCoStart, selCoEnd, tz, now);
-              payoutSum = pm.totalPayoutPhp;
-              cappedBillMs = pm.cappedRegularMs + Math.round((pm.approvedExcessHours || 0) * 3600000);
-              aggMeta = Object.assign({}, pm, { cutoffsCount: 1 });
-            } else {
-              // Group agent shifts by semi-monthly cut-off and sum each cut-off's capped flat payout
-              var byCo = {};
-              ag.shifts.forEach(function (sh) {
-                var coObj = Solari.Time.getCutoffPeriod(sh.clockInMs, tz);
-                var ck = coObj.startKey + '::' + coObj.endKey;
-                if (!byCo[ck]) byCo[ck] = { startKey: coObj.startKey, endKey: coObj.endKey, shifts: [] };
-                byCo[ck].shifts.push(sh);
-              });
-              Object.keys(byCo).forEach(function (ck) {
-                var b = byCo[ck];
-                var pm = Solari.Time.computeEmployeeCutoffPayout(ag.emp, b.shifts, state.schedules || [], state.ptoRequests || [], b.startKey, b.endKey, tz, now);
-                payoutSum += pm.totalPayoutPhp;
-                cappedBillMs += pm.cappedRegularMs + Math.round((pm.approvedExcessHours || 0) * 3600000);
-                aggMeta.presentDays += pm.presentDays;
-                aggMeta.expectedDays += pm.expectedDays;
-                aggMeta.absentDays += pm.absentDays;
-                aggMeta.totalLateMinutes += pm.totalLateMinutes;
-                aggMeta.lateDeductionPhp += pm.lateDeductionPhp;
-                aggMeta.absenceDeductionPhp += pm.absenceDeductionPhp;
-                aggMeta.undertimeDeductionPhp += pm.undertimeDeductionPhp;
-                aggMeta.approvedExcessPayoutPhp += pm.approvedExcessPayoutPhp;
-                aggMeta.cutoffsCount++;
-              });
-            }
-          } else {
-            ag.shifts.forEach(function (sh) {
-              var m2 = Solari.Time.getShiftMetrics(sh, now);
-              cappedBillMs += (m2.billableMs || 0);
-            });
-            payoutSum = Math.min(aggMeta.cutoffFlatCapPhp, (cappedBillMs / 3600000) * ag.hourlySalaryPhp);
-          }
-          ag.billableMs = cappedBillMs;
-          ag.payoutPhp = Math.round(payoutSum * 100) / 100;
-          ag.payoutMeta = aggMeta;
+          if (!agNodesByEmpId[empId]) agNodesByEmpId[empId] = [];
+          agNodesByEmpId[empId].push(wNode.agents[empId]);
+        });
+      });
+    });
 
+    Object.keys(agNodesByEmpId).forEach(function (empId) {
+      var nodes = agNodesByEmpId[empId];
+      if (!nodes.length) return;
+      var empObj = nodes[0].emp;
+      var allEmpFilteredShifts = [];
+      nodes.forEach(function (n) {
+        var nBill = 0;
+        n.shifts.forEach(function (sh) {
+          allEmpFilteredShifts.push(sh);
+          var m2 = Solari.Time.getShiftMetrics(sh, now);
+          nBill += (m2.billableMs || 0);
+        });
+        n.billableMs = nBill;
+      });
+
+      var payoutSum = 0;
+      var cappedBillMsAll = 0;
+      var aggMeta = {
+        cutoffFlatCapPhp: getEmployeeMonthlySalaryPhp(empObj) / 2,
+        presentDays: 0,
+        expectedDays: 0,
+        absentDays: 0,
+        totalLateMinutes: 0,
+        lateDeductionPhp: 0,
+        absenceDeductionPhp: 0,
+        undertimeDeductionPhp: 0,
+        approvedExcessPayoutPhp: 0,
+        cutoffsCount: 0
+      };
+      if (Solari.Time.computeEmployeeCutoffPayout) {
+        if (selCoStart && selCoEnd) {
+          var pm = Solari.Time.computeEmployeeCutoffPayout(empObj, allEmpFilteredShifts, state.schedules || [], state.ptoRequests || [], selCoStart, selCoEnd, tz, now, { approvedOnly: true, allShiftsForOt: state.shifts || [], candidates: state.candidates || [] });
+          payoutSum = pm.totalPayoutPhp;
+          cappedBillMsAll = pm.cappedRegularMs + Math.round((pm.approvedExcessHours || 0) * 3600000);
+          aggMeta = Object.assign({}, pm, { cutoffsCount: 1 });
+        } else {
+          var byCo = {};
+          allEmpFilteredShifts.forEach(function (sh) {
+            var coObj = Solari.Time.getCutoffPeriod(sh.clockInMs, tz);
+            var ck = coObj.startKey + '::' + coObj.endKey;
+            if (!byCo[ck]) byCo[ck] = { startKey: coObj.startKey, endKey: coObj.endKey, shifts: [] };
+            byCo[ck].shifts.push(sh);
+          });
+          Object.keys(byCo).forEach(function (ck) {
+            var b = byCo[ck];
+            var pm = Solari.Time.computeEmployeeCutoffPayout(empObj, b.shifts, state.schedules || [], state.ptoRequests || [], b.startKey, b.endKey, tz, now, { approvedOnly: true, allShiftsForOt: state.shifts || [], candidates: state.candidates || [] });
+            payoutSum += pm.totalPayoutPhp;
+            cappedBillMsAll += pm.cappedRegularMs + Math.round((pm.approvedExcessHours || 0) * 3600000);
+            aggMeta.presentDays += pm.presentDays;
+            aggMeta.expectedDays += pm.expectedDays;
+            aggMeta.absentDays += pm.absentDays;
+            aggMeta.totalLateMinutes += pm.totalLateMinutes;
+            aggMeta.lateDeductionPhp += pm.lateDeductionPhp;
+            aggMeta.absenceDeductionPhp += pm.absenceDeductionPhp;
+            aggMeta.undertimeDeductionPhp += pm.undertimeDeductionPhp;
+            aggMeta.approvedExcessPayoutPhp += pm.approvedExcessPayoutPhp;
+            aggMeta.cutoffsCount++;
+          });
+        }
+      } else {
+        cappedBillMsAll = nodes.reduce(function (s, n) { return s + (n.billableMs || 0); }, 0);
+        payoutSum = Math.min(aggMeta.cutoffFlatCapPhp, (cappedBillMsAll / 3600000) * nodes[0].hourlySalaryPhp);
+      }
+
+      if (nodes.length === 1) {
+        nodes[0].billableMs = cappedBillMsAll;
+        nodes[0].payoutPhp = Math.round(payoutSum * 100) / 100;
+        nodes[0].payoutMeta = aggMeta;
+      } else {
+        var totalW = nodes.reduce(function (s, n) { return s + (n.billableMs || 0); }, 0);
+        var allocPay = 0;
+        var primaryIdx = 0;
+        var maxW = -1;
+        nodes.forEach(function (n, idx) {
+          if ((n.billableMs || 0) > maxW) { maxW = n.billableMs || 0; primaryIdx = idx; }
+        });
+        nodes.forEach(function (n, idx) {
+          var share = totalW > 0 ? ((n.billableMs || 0) / totalW) : (idx === primaryIdx ? 1 : 0);
+          n.billableMs = Math.round(cappedBillMsAll * share);
+          n.payoutPhp = Math.round(payoutSum * share * 100) / 100;
+          n.payoutMeta = aggMeta;
+          allocPay = Math.round((allocPay + n.payoutPhp) * 100) / 100;
+        });
+        var diffC = Math.round((payoutSum - allocPay) * 100) / 100;
+        if (Math.abs(diffC) >= 0.01) {
+          nodes[primaryIdx].payoutPhp = Math.max(0, Math.round((nodes[primaryIdx].payoutPhp + diffC) * 100) / 100);
+        }
+      }
+    });
+
+    Object.keys(clientMap).forEach(function (cName) {
+      var cNode = clientMap[cName];
+      cNode.billableMs = 0;
+      cNode.excessMs = 0;
+      cNode.payoutPhp = 0;
+      Object.keys(cNode.workflows).forEach(function (wfId) {
+        var wNode = cNode.workflows[wfId];
+        wNode.billableMs = 0;
+        wNode.excessMs = 0;
+        wNode.payoutPhp = 0;
+        Object.keys(wNode.agents).forEach(function (empId) {
+          var ag = wNode.agents[empId];
           wNode.billableMs += ag.billableMs;
           wNode.excessMs += ag.excessMs;
           wNode.payoutPhp = Math.round((wNode.payoutPhp + ag.payoutPhp) * 100) / 100;

@@ -26,7 +26,7 @@
     if (global.SOLARI_CLERK_CONFIG && global.SOLARI_CLERK_CONFIG.apiBaseUrl) {
       return String(global.SOLARI_CLERK_CONFIG.apiBaseUrl).replace(/\/+$/, '');
     }
-    if (global.location && /^https?:/.test(global.location.protocol) && global.location.hostname === 'qa.solaristaffing.net') {
+    if (global.location && /^https?:/.test(global.location.protocol) && (global.location.hostname === 'erp.solaristaffing.net' || global.location.hostname === 'qa.solaristaffing.net')) {
       return global.location.origin;
     }
     return '';

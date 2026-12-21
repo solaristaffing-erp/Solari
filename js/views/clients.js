@@ -170,6 +170,11 @@
     var empMonthlyMap = {};
     var detailBucket = {};
 
+    var otMap = Solari.Time.computeShiftOvertimeMap
+      ? Solari.Time.computeShiftOvertimeMap(state.shifts || [], state.employees || [], tz, now)
+      : {};
+    var approvedOtHrsByEmpWeek = {};
+
     (state.shifts || []).forEach(function (sh) {
       var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
       if (dk.slice(0, 7) !== monthKey) return;
@@ -179,9 +184,20 @@
         role: 'Specialist',
         hourlyRate: 0
       };
-      var m = Solari.Time.getShiftMetrics(sh, now);
+      // Auto-billability & Training/Start Date proration
+      if (Solari.Time.isEmployeeAutoBillable && !Solari.Time.isEmployeeAutoBillable(emp)) return;
+      var effStart = Solari.Time.getEmployeeEffectiveStartDate ? Solari.Time.getEmployeeEffectiveStartDate(emp) : '';
+      if (effStart && dk < effStart) return;
+
+      var oi = otMap[sh.id] || null;
+      var m = oi ? oi.metrics : Solari.Time.getShiftMetrics(sh, now);
       var weekOf = getWeekOfMondayKey(dk);
-      var shCapScale = (m.rawBillableMs > 0 && m.billableMs < m.rawBillableMs) ? (m.billableMs / m.rawBillableMs) : 1;
+      if (oi && oi.otStatus === 'Approved' && oi.approvedOtMs > 0) {
+        var otKey = emp.id + '::' + weekOf;
+        approvedOtHrsByEmpWeek[otKey] = (approvedOtHrsByEmpWeek[otKey] || 0) + (oi.approvedOtMs / 3600000);
+      }
+      var effBillTargetMs = oi ? (oi.effectiveBillableMs || 0) : (m.billableMs || 0);
+      var shCapScale = (m.rawBillableMs > 0 && effBillTargetMs < m.rawBillableMs) ? (effBillTargetMs / m.rawBillableMs) : 1;
       var shWfBucket = {};
 
       (sh.segments || []).forEach(function (seg) {
@@ -313,10 +329,15 @@
       u.weeklyBreakdown = wkKeys.map(function (wk) {
         var w = u.weeklyMap[wk];
         var wkExRec = excessApprovals[monthKey + '::' + empId + '::' + wk] || empMonthRec || null;
+        var approvedOtWkHrs = approvedOtHrsByEmpWeek[empId + '::' + wk] || 0;
+        var allowedCapWithApprovedOt = 40 + approvedOtWkHrs;
         w.excessHours = Math.max(0, w.actualHours - 40);
-        w.excessApproved = Boolean(wkExRec && wkExRec.status === 'Approved');
-        w.excessRecord = wkExRec;
-        w.authorizedHours = (w.excessHours > 0 && !w.excessApproved) ? 40 : w.actualHours;
+        w.approvedOtHours = Math.round(approvedOtWkHrs * 100) / 100;
+        w.excessApproved = Boolean((wkExRec && wkExRec.status === 'Approved') || (w.excessHours > 0 && w.actualHours <= allowedCapWithApprovedOt + 0.01));
+        w.excessRecord = wkExRec || (approvedOtWkHrs > 0 ? { status: 'Approved', approvedBy: 'OT Approved' } : null);
+        w.authorizedHours = (w.excessHours > 0 && !w.excessApproved)
+          ? Math.min(w.actualHours, allowedCapWithApprovedOt)
+          : w.actualHours;
         if (w.actualHours > maxWkHrs) maxWkHrs = w.actualHours;
         if (w.excessHours > 0.001) {
           overWeekKey = overWeekKey || wk;

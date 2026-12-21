@@ -1414,6 +1414,20 @@
     });
   }
 
+  function isDirectorOrUp() {
+    var roles = getEffectiveRoles();
+    return roles.some(function (r) {
+      return r === 'Director' || r === 'Executive' || r === 'Admin' || r === 'CEO';
+    });
+  }
+
+  function isAdminOrUp() {
+    var roles = getEffectiveRoles();
+    return roles.some(function (r) {
+      return r === 'Admin' || r === 'CEO';
+    });
+  }
+
   function isSupervisorOrUp() {
     var roles = getEffectiveRoles();
     return roles.some(function (r) {
@@ -1830,21 +1844,27 @@
       sh.clockOutMs = sh.clockInMs + 60000;
     }
     if (payload.unpaidBreakMinutes !== undefined) {
-      var mins = Math.max(0, Number(payload.unpaidBreakMinutes) || 0);
-      var paidBreaks = (sh.breaks || []).filter(function (b) { return b.paid; });
+      var mins = Math.max(0, Math.round(Number(payload.unpaidBreakMinutes) || 0));
+      var shiftEndRef = sh.clockOutMs || nowMs();
+      var shiftDur = Math.max(0, shiftEndRef - sh.clockInMs);
+      var paidBreaks = (sh.breaks || []).filter(function (b) { return b && b.paid; });
       if (mins > 0) {
-        var bStart = sh.clockInMs + Math.floor(((sh.clockOutMs || nowMs()) - sh.clockInMs) / 2);
-        var bEnd = Math.min(sh.clockOutMs || (bStart + mins * 60000), bStart + mins * 60000);
+        var durMs = Math.min(mins * 60000, shiftDur);
+        var bStart = sh.clockInMs + Math.floor((shiftDur - durMs) / 2);
+        var bEnd = bStart + durMs;
         paidBreaks.push({
-          id: uid('brk'),
+          id: 'brk-unpaid-edit-' + sh.id,
           typeId: 'lunch-60',
           name: 'Unpaid Break (Edited)',
           paid: false,
+          expectedMinutes: mins,
           startMs: bStart,
           endMs: bEnd
         });
       }
       sh.breaks = paidBreaks;
+      sh.manualBreakOverride = true;
+      sh.manualBreakUpdatedAt = nowMs();
     }
     if (payload.projectId) {
       var proj = getProjectById(payload.projectId);
@@ -1886,6 +1906,48 @@
         if (idx === 0) seg.startMs = sh.clockInMs;
         if (idx === sh.segments.length - 1 && sh.clockOutMs) seg.endMs = sh.clockOutMs;
       });
+    }
+    // Always clamp breaks & segments strictly within [clockInMs, clockOutMs] when edited so inverted/overflowing entries cannot occur
+    if (sh.clockInMs) {
+      var clampEnd = sh.clockOutMs || null;
+      if (Array.isArray(sh.breaks)) {
+        sh.breaks = sh.breaks.filter(Boolean).map(function (b) {
+          var bs = Math.max(sh.clockInMs, Number(b.startMs) || sh.clockInMs);
+          var be = b.endMs != null ? Number(b.endMs) : null;
+          if (clampEnd) {
+            if (bs > clampEnd) bs = clampEnd;
+            if (be == null || be > clampEnd) be = clampEnd;
+          }
+          if (be != null && be < bs) be = bs;
+          return Object.assign({}, b, { startMs: bs, endMs: be });
+        }).filter(function (b) {
+          return !clampEnd || (b.endMs != null && b.endMs > b.startMs);
+        });
+      }
+      if (Array.isArray(sh.segments) && sh.segments.length) {
+        var cleanSegs = [];
+        for (var si = 0; si < sh.segments.length; si++) {
+          var sg = sh.segments[si];
+          if (!sg) continue;
+          var sStart = si === 0 ? sh.clockInMs : Math.max(sh.clockInMs, Number(sg.startMs) || sh.clockInMs);
+          var sEnd = sg.endMs != null ? Number(sg.endMs) : clampEnd;
+          if (clampEnd) {
+            if (sStart >= clampEnd) continue;
+            if (sEnd == null || sEnd > clampEnd) sEnd = clampEnd;
+            if (sEnd <= sStart) continue;
+          }
+          if (cleanSegs.length && cleanSegs[cleanSegs.length - 1].endMs && sStart < cleanSegs[cleanSegs.length - 1].endMs) {
+            sStart = cleanSegs[cleanSegs.length - 1].endMs;
+            if (clampEnd && sEnd <= sStart) continue;
+          }
+          cleanSegs.push(Object.assign({}, sg, { startMs: sStart, endMs: sEnd }));
+        }
+        if (cleanSegs.length) {
+          cleanSegs[0].startMs = sh.clockInMs;
+          if (clampEnd) cleanSegs[cleanSegs.length - 1].endMs = clampEnd;
+          sh.segments = cleanSegs;
+        }
+      }
     }
     var actor = getActiveEmployee();
     s.auditTrail = s.auditTrail || [];
@@ -2042,6 +2104,7 @@
       assignedClient: (payload.assignedClient || getDefaultClientName()).trim(),
       assignedWorkflows: Array.isArray(payload.assignedWorkflows) ? payload.assignedWorkflows.slice() : [],
       hireDate: payload.hireDate || todayDk,
+      trainingStartDate: payload.trainingStartDate || resolvedActiveStart,
       activeStartDate: resolvedActiveStart,
       suspensionStart: payload.suspensionStart || '',
       suspensionEnd: payload.suspensionEnd || '',
@@ -2506,16 +2569,40 @@
   }
 
   function approveShiftExcessHours(shiftId, approved, note) {
-    if (!isManagerOrUp()) {
-      return { ok: false, error: 'Only Managers and up can approve billable hours exceeding 8h.' };
+    if (!isSupervisorOrUp()) {
+      return { ok: false, error: 'Only Supervisor and above can approve or decline overtime hours.' };
     }
     var s = getState();
     var sh = (s.shifts || []).find(function (item) { return item && item.id === shiftId; });
     if (!sh) return { ok: false, error: 'Shift not found.' };
     var actor = getActiveEmployee();
     var nextStatus = approved ? 'Approved' : 'Rejected';
+    var tz = s.selectedTimezone || 'America/Los_Angeles';
+    var otMap = Solari.Time.computeShiftOvertimeMap ? Solari.Time.computeShiftOvertimeMap(s.shifts || [], s.employees || [], tz, nowMs()) : {};
+    var otInfo = otMap[shiftId] || null;
+    var eligibleMs = otInfo ? (otInfo.eligibleOtMs || 0) : (Solari.Time.getShiftMetrics(sh, nowMs()).excessBillableMs || 0);
+    var prevReq = sh.otRequest && typeof sh.otRequest === 'object' ? sh.otRequest : null;
+    var reqMs = (prevReq && Number(prevReq.requestedMs) > 0) ? Number(prevReq.requestedMs) : eligibleMs;
+    sh.otRequest = Object.assign({}, prevReq || {
+      id: uid('ot'),
+      shiftId: sh.id,
+      employeeId: sh.employeeId,
+      dateKey: Solari.Time.getDateKeyInZone(sh.clockInMs, tz),
+      appliedBy: (actor && actor.name) || 'Supervisor',
+      appliedById: (actor && actor.id) || '',
+      appliedAt: nowMs(),
+      reason: String(note || '').trim()
+    }, {
+      eligibleMs: eligibleMs,
+      requestedMs: reqMs,
+      requestedHours: Math.round((reqMs / 3600000) * 100) / 100,
+      status: nextStatus,
+      reviewedBy: actor ? actor.name : 'Supervisor',
+      reviewedAt: nowMs(),
+      reviewNote: String(note || '').trim()
+    });
     sh.excessApprovalStatus = nextStatus;
-    sh.excessApprovedBy = actor ? actor.name : 'Manager';
+    sh.excessApprovedBy = actor ? actor.name : 'Supervisor';
     sh.excessApprovedAt = nowMs();
     sh.excessApprovalNote = String(note || '').trim();
     markShiftDirty(sh);
@@ -2524,15 +2611,146 @@
     s.auditTrail.unshift({
       id: uid('aud'),
       employeeId: sh.employeeId || '',
-      action: 'Excess Billable Hours ' + nextStatus,
-      detail: ((emp && emp.name) || sh.employeeId) + ' (>8h shift excess): ' + nextStatus + (sh.excessApprovalNote ? (' · ' + sh.excessApprovalNote) : ''),
-      actor: (actor && actor.name) || 'Manager',
+      action: 'Overtime Request ' + nextStatus,
+      detail: ((emp && emp.name) || sh.employeeId) + ' (' + (reqMs / 3600000).toFixed(2) + 'h OT): ' + nextStatus + (sh.excessApprovalNote ? (' · ' + sh.excessApprovalNote) : ''),
+      actor: (actor && actor.name) || 'Supervisor',
       at: nowMs()
     });
     emitAction('approveShiftExcessHours', shiftId + ' -> ' + nextStatus);
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return { ok: true, shift: sh, status: nextStatus };
+  }
+
+  function applyOvertimeRequest(shiftId, payload) {
+    var s = getState();
+    var sh = (s.shifts || []).find(function (item) { return item && item.id === shiftId; });
+    if (!sh) return { ok: false, error: 'Shift not found.' };
+    var actor = getActiveEmployee();
+    if (!isSupervisorOrUp() && (!actor || sh.employeeId !== actor.id)) {
+      return { ok: false, error: 'You can only apply overtime on your own shifts.' };
+    }
+    var tz = s.selectedTimezone || 'America/Los_Angeles';
+    var otMap = Solari.Time.computeShiftOvertimeMap ? Solari.Time.computeShiftOvertimeMap(s.shifts || [], s.employees || [], tz, nowMs()) : {};
+    var otInfo = otMap[shiftId] || null;
+    var eligibleMs = otInfo ? (otInfo.eligibleOtMs || 0) : (Solari.Time.getShiftMetrics(sh, nowMs()).excessBillableMs || 0);
+    if (eligibleMs <= 0) {
+      return { ok: false, error: 'No eligible overtime (>8h/day or >40h/week) recorded on this shift.' };
+    }
+    var eligibleHours = Math.round((eligibleMs / 3600000) * 100) / 100;
+    var reqHoursInput = payload && payload.requestedHours !== undefined && payload.requestedHours !== ''
+      ? Number(payload.requestedHours)
+      : eligibleHours;
+    if (!Number.isFinite(reqHoursInput) || reqHoursInput <= 0) {
+      return { ok: false, error: 'Requested OT hours must be greater than 0.' };
+    }
+    if (reqHoursInput > eligibleHours + 0.01) {
+      reqHoursInput = eligibleHours;
+    }
+    var reqMs = Math.min(eligibleMs, Math.round(reqHoursInput * 3600000));
+    if (reqMs <= 0) reqMs = eligibleMs;
+    var reason = String((payload && payload.reason) || '').trim();
+    sh.otRequest = {
+      id: uid('ot'),
+      shiftId: sh.id,
+      employeeId: sh.employeeId,
+      dateKey: Solari.Time.getDateKeyInZone(sh.clockInMs, tz),
+      eligibleMs: eligibleMs,
+      dailyOtMs: otInfo ? (otInfo.dailyOtMs || 0) : 0,
+      weeklyOtMs: otInfo ? (otInfo.weeklyOtMs || 0) : 0,
+      requestedMs: reqMs,
+      requestedHours: Math.round((reqMs / 3600000) * 100) / 100,
+      reason: reason,
+      status: 'Pending',
+      appliedBy: actor ? actor.name : 'Employee',
+      appliedById: actor ? actor.id : '',
+      appliedAt: nowMs()
+    };
+    sh.excessApprovalStatus = 'Pending';
+    markShiftDirty(sh);
+    s.auditTrail = Array.isArray(s.auditTrail) ? s.auditTrail : [];
+    var emp = (s.employees || []).find(function (e) { return e && e.id === sh.employeeId; });
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: sh.employeeId || '',
+      action: 'Overtime Applied',
+      detail: ((emp && emp.name) || sh.employeeId) + ' applied ' + sh.otRequest.requestedHours.toFixed(2) + 'h OT on ' + sh.otRequest.dateKey + (reason ? (' · ' + reason) : ''),
+      actor: (actor && actor.name) || 'Employee',
+      at: nowMs()
+    });
+    emitAction('applyOvertimeRequest', shiftId + ' (' + sh.otRequest.requestedHours.toFixed(2) + 'h)');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, shift: sh, otRequest: sh.otRequest };
+  }
+
+  function cancelOvertimeRequest(shiftId) {
+    var s = getState();
+    var sh = (s.shifts || []).find(function (item) { return item && item.id === shiftId; });
+    if (!sh) return { ok: false, error: 'Shift not found.' };
+    var actor = getActiveEmployee();
+    var isOwner = Boolean(actor && sh.employeeId === actor.id);
+    if (!isOwner && !isSupervisorOrUp()) {
+      return { ok: false, error: 'You do not have permission to cancel this OT request.' };
+    }
+    if (!sh.otRequest) {
+      return { ok: false, error: 'No submitted OT request found on this shift.' };
+    }
+    if (sh.otRequest.status === 'Approved' && !isSupervisorOrUp()) {
+      return { ok: false, error: 'Approved OT requests can only be removed by a Supervisor or above.' };
+    }
+    var prevHrs = Number(sh.otRequest.requestedHours || 0);
+    delete sh.otRequest;
+    sh.excessApprovalStatus = 'None';
+    delete sh.excessApprovedBy;
+    delete sh.excessApprovedAt;
+    delete sh.excessApprovalNote;
+    markShiftDirty(sh);
+    s.auditTrail = Array.isArray(s.auditTrail) ? s.auditTrail : [];
+    var emp = (s.employees || []).find(function (e) { return e && e.id === sh.employeeId; });
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: sh.employeeId || '',
+      action: 'Overtime Request Cancelled',
+      detail: ((emp && emp.name) || sh.employeeId) + ' withdrew ' + prevHrs.toFixed(2) + 'h OT request',
+      actor: (actor && actor.name) || 'Employee',
+      at: nowMs()
+    });
+    emitAction('cancelOvertimeRequest', shiftId);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, shift: sh };
+  }
+
+  function deleteOvertimeRequest(shiftId) {
+    if (!isSupervisorOrUp()) {
+      return { ok: false, error: 'Only Supervisor and above have permission to delete OT requests.' };
+    }
+    var s = getState();
+    var sh = (s.shifts || []).find(function (item) { return item && item.id === shiftId; });
+    if (!sh) return { ok: false, error: 'Shift not found.' };
+    var actor = getActiveEmployee();
+    var prevHrs = sh.otRequest ? Number(sh.otRequest.requestedHours || 0) : 0;
+    delete sh.otRequest;
+    sh.excessApprovalStatus = 'None';
+    delete sh.excessApprovedBy;
+    delete sh.excessApprovedAt;
+    delete sh.excessApprovalNote;
+    markShiftDirty(sh);
+    s.auditTrail = Array.isArray(s.auditTrail) ? s.auditTrail : [];
+    var emp = (s.employees || []).find(function (e) { return e && e.id === sh.employeeId; });
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: sh.employeeId || '',
+      action: 'Overtime Request Deleted',
+      detail: ((emp && emp.name) || sh.employeeId) + ' (' + prevHrs.toFixed(2) + 'h OT) deleted by ' + ((actor && actor.name) || 'Supervisor'),
+      actor: (actor && actor.name) || 'Supervisor',
+      at: nowMs()
+    });
+    emitAction('deleteOvertimeRequest', shiftId);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, shift: sh };
   }
 
   function approveMonthlyExcessHours(monthKey, employeeId, totalHours, weekOf) {
@@ -3114,6 +3332,7 @@
     }
     emp.status = nextStatus === 'Hired' ? 'Active' : nextStatus;
     if (payload.hireDate !== undefined) emp.hireDate = payload.hireDate;
+    if (payload.trainingStartDate !== undefined) emp.trainingStartDate = payload.trainingStartDate;
     if (payload.activeStartDate !== undefined) emp.activeStartDate = payload.activeStartDate;
     if (payload.suspensionStart !== undefined) emp.suspensionStart = payload.suspensionStart;
     if (payload.suspensionEnd !== undefined) emp.suspensionEnd = payload.suspensionEnd;
@@ -3604,6 +3823,9 @@
       });
     }
     if (existing) {
+      if (cand.trainingStartDate && !existing.trainingStartDate) {
+        existing.trainingStartDate = cand.trainingStartDate;
+      }
       cand.linkedEmployeeId = existing.id;
       cand.interviewStatus = 'Hired · User Account Ready (' + (existing.employeeId || existing.id) + ')';
       markCandidateDirty(cand);
@@ -3636,6 +3858,7 @@
       name: (draft.firstName + ' ' + draft.lastName).trim() || cand.name,
       status: 'Active',
       activeStartDate: draft.activeStartDate,
+      trainingStartDate: cand.trainingStartDate || draft.activeStartDate,
       hireDate: draft.activeStartDate,
       email: draft.email,
       location: draft.location,
@@ -3719,6 +3942,12 @@
     if (patch.trainingStartDate !== undefined) {
       c.trainingStartDate = String(patch.trainingStartDate || '').trim();
       delete c.manuallyUnarchived;
+      var linkedEmpT = c.linkedEmployeeId
+        ? (s.employees || []).find(function (e) { return e && e.id === c.linkedEmployeeId; })
+        : (c.email ? (s.employees || []).find(function (e) { return e && String(e.email || '').trim().toLowerCase() === String(c.email || '').trim().toLowerCase(); }) : null);
+      if (linkedEmpT && c.trainingStartDate) {
+        linkedEmpT.trainingStartDate = c.trainingStartDate;
+      }
     }
     if (patch.recruitmentNotes !== undefined) {
       c.recruitmentNotes = String(patch.recruitmentNotes || '').trim();
@@ -3919,7 +4148,7 @@
     var existingCeoToken = prevCtr.ceoSigningToken || payload.ceoSigningToken || ('ceo-' + existingToken);
     var signBaseUrl = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
       ? (global.location.origin + (global.location.pathname && global.location.pathname.indexOf('qa.html') !== -1 ? '/qa.html' : '/'))
-      : 'https://qa.solaristaffing.net/';
+      : 'https://erp.solaristaffing.net/';
     contract.signingToken = existingToken;
     contract.signingUrl = payload.signingUrl || prevCtr.signingUrl || (signBaseUrl + '?sign=' + encodeURIComponent(existingToken));
     contract.ceoSigningToken = existingCeoToken;
@@ -5608,6 +5837,7 @@
     save();
     emitAction('savePayrollRun', rec.cutoffLabel || rec.cutoffKey);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return { ok: true, record: rec };
   }
 
@@ -5622,6 +5852,7 @@
     save();
     emitAction('savePayslip', copy.paystubId);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return { ok: true, record: copy };
   }
 
@@ -5630,7 +5861,84 @@
     s.payslips = (s.payslips || []).filter(function (p) { return p && p.paystubId !== paystubId; });
     save();
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return { ok: true };
+  }
+
+  function sendPayslipFinalApprovalEmail(payslipObj) {
+    if (!payslipObj || !payslipObj.employeeId) {
+      return Promise.resolve({ ok: false, emailSent: false, error: 'Missing payslip or employee ID.' });
+    }
+    var s = getState();
+    var emp = (s.employees || []).find(function (e) { return e && e.id === payslipObj.employeeId; });
+    var toEmail = String((payslipObj.employeeEmail || (emp && emp.email)) || '').trim();
+    if (!toEmail || toEmail.indexOf('@') === -1) {
+      return Promise.resolve({ ok: false, emailSent: false, error: 'No valid work email on file for ' + (payslipObj.employeeName || payslipObj.employeeId) + '.' });
+    }
+    if (!isCloudSyncEnabled() && !global.SOLARI_API_BASE_URL) {
+      return Promise.resolve({ ok: false, emailSent: false, offline: true, error: 'Automated paystub email requires hosted ERP cloud sync.' });
+    }
+    var payload = {
+      employeeId: payslipObj.employeeId,
+      toEmail: toEmail,
+      payslip: Object.assign({}, payslipObj, { employeeEmail: toEmail })
+    };
+    return cloudFetchJson('/api/payroll/send-payslip-email', 'POST', payload).then(function (res) {
+      var st = getState();
+      st.payslips = Array.isArray(st.payslips) ? st.payslips : [];
+      var found = st.payslips.find(function (p) { return p && p.paystubId === payslipObj.paystubId; });
+      if (found) {
+        if (res && res.emailSent) {
+          found.emailSent = true;
+          found.emailSentAt = res.sentAt || nowMs();
+          found.emailProvider = res.provider || 'cloudflare_email_service';
+          found.emailMessageId = res.messageId || '';
+          found.emailTo = toEmail;
+          found.emailError = '';
+        } else if (res && res.error) {
+          found.emailError = String(res.error);
+        }
+        save();
+        notifyListeners();
+        if (isCloudSyncEnabled()) pushStateToCloud();
+      }
+      return res;
+    }).catch(function (err) {
+      return { ok: false, emailSent: false, error: (err && err.message) || 'Failed to dispatch paystub email.' };
+    });
+  }
+
+  function finalizePayslipApproval(psObj) {
+    if (!isManagerOrUp()) {
+      return Promise.resolve({ ok: false, emailSent: false, error: 'Only Manager and above can grant Final Approval on paystubs.' });
+    }
+    if (!psObj || !psObj.paystubId) {
+      return Promise.resolve({ ok: false, emailSent: false, error: 'Missing Paystub ID.' });
+    }
+    var actor = getActiveEmployee();
+    var s = getState();
+    var emp = (s.employees || []).find(function (e) { return e && e.id === psObj.employeeId; });
+    var finalized = Object.assign({}, psObj, {
+      employeeEmail: psObj.employeeEmail || (emp && emp.email) || '',
+      paymentStatus: 'Final Approved',
+      finalApproved: true,
+      finalApprovedBy: (actor && actor.name) || 'Manager',
+      finalApprovedAt: nowMs()
+    });
+    savePayslip(finalized);
+    s.auditTrail = Array.isArray(s.auditTrail) ? s.auditTrail : [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: finalized.employeeId || '',
+      action: 'Paystub Final Approved',
+      detail: finalized.paystubId + ' for ' + finalized.employeeName + ' (' + finalized.payPeriod + ') finalized by ' + finalized.finalApprovedBy,
+      actor: finalized.finalApprovedBy,
+      at: nowMs()
+    });
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return sendPayslipFinalApprovalEmail(finalized).then(function (emailRes) {
+      return Object.assign({ ok: true, record: finalized }, emailRes || {});
+    });
   }
 
   function deleteInvoicingRecord(recordId) {
@@ -7420,6 +7728,12 @@
   }
 
   function mergeBreaksMonotonic(localBreaks, remoteBreaks, allowManualOverride) {
+    if (allowManualOverride === 'local') {
+      return (Array.isArray(localBreaks) ? localBreaks : []).filter(function (b) { return b && b.id; }).map(function (b) { return Object.assign({}, b); });
+    }
+    if (allowManualOverride === 'remote' || allowManualOverride === true) {
+      return (Array.isArray(remoteBreaks) ? remoteBreaks : []).filter(function (b) { return b && b.id; }).map(function (b) { return Object.assign({}, b); });
+    }
     var map = {};
     var order = [];
     function addList(list) {
@@ -7432,16 +7746,14 @@
           return;
         }
         var merged = Object.assign({}, prev, b);
-        if (!allowManualOverride) {
-          var prevEnd = prev.endMs ? Number(prev.endMs) : 0;
-          var nextEnd = b.endMs ? Number(b.endMs) : 0;
-          if (prevEnd && !nextEnd) {
-            merged.endMs = prev.endMs;
-          } else if (nextEnd && !prevEnd) {
-            merged.endMs = b.endMs;
-          } else if (prevEnd && nextEnd) {
-            merged.endMs = Math.min(prevEnd, nextEnd);
-          }
+        var prevEnd = prev.endMs ? Number(prev.endMs) : 0;
+        var nextEnd = b.endMs ? Number(b.endMs) : 0;
+        if (prevEnd && !nextEnd) {
+          merged.endMs = prev.endMs;
+        } else if (nextEnd && !prevEnd) {
+          merged.endMs = b.endMs;
+        } else if (prevEnd && nextEnd) {
+          merged.endMs = Math.min(prevEnd, nextEnd);
         }
         map[b.id] = merged;
       });
@@ -7463,12 +7775,58 @@
     }).sort(function (x, y) { return (Number(x.at) || 0) - (Number(y.at) || 0); }).slice(-200);
   }
 
+  var isPageUnloading = false;
+  var consecutiveGetStateNetErrors = 0;
+  var lastStateSyncAlertEmpId = '';
+
+  if (typeof global.addEventListener === 'function') {
+    global.addEventListener('beforeunload', function () { isPageUnloading = true; });
+    global.addEventListener('pagehide', function () { isPageUnloading = true; });
+    global.addEventListener('pageshow', function () { isPageUnloading = false; });
+  }
+
+  function isTransientClientOfflineError(errMsg) {
+    if (isPageUnloading) return true;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+    var low = String(errMsg || '').toLowerCase();
+    return low.indexOf('clerk_offline') !== -1 ||
+      low.indexOf('appears to be disconnected') !== -1 ||
+      low.indexOf('network request failed while offline') !== -1 ||
+      low.indexOf('aborterror') !== -1 ||
+      low.indexOf('user aborted') !== -1;
+  }
+
+  function markSyncAlertsSelfHealedLocal(empId) {
+    var s = getState();
+    if (!s || !Array.isArray(s.notifications)) return 0;
+    var targetId = String(empId || '');
+    var healedCount = 0;
+    var now = nowMs();
+    s.notifications.forEach(function (n) {
+      if (!n || n.selfHealed || n.fixedByAntigravity) return;
+      var tp = String(n.sentinelType || n.type || '').toLowerCase();
+      var isSyncErr = tp === 'api_sync_error' || tp === 'state_sync_failed' || tp === 'status_sync_failed';
+      if (!isSyncErr) return;
+      if (targetId && n.employeeId && n.employeeId !== targetId) return;
+      if ((now - Number(n.dispatchedAt || 0)) > 86400000) return;
+      n.selfHealed = true;
+      n.selfHealedAt = now;
+      n.read = true;
+      healedCount++;
+    });
+    if (healedCount > 0) save();
+    return healedCount;
+  }
+
   function reportApiErrorToCommandCenter(path, method, status, errMsg, opts) {
     if (global.SOLARI_QA_RUNNING && !(opts && opts.forceInQa)) return null;
     var cleanPath = String(path || '').split('?')[0];
-    if (!cleanPath || cleanPath === '/api/sentinel-alert' || cleanPath === '/api/system/status') return null;
+    if (!cleanPath || cleanPath === '/api/sentinel-alert' || cleanPath === '/api/system/status' || cleanPath.indexOf('/api/system/manual-fix') === 0) return null;
     var upperMethod = String(method || 'GET').toUpperCase();
     var code = Number(status) || 0;
+    if (!code && !(opts && opts.forceInQa) && isTransientClientOfflineError(errMsg)) {
+      return null;
+    }
     var dedupeKey = 'api_err:' + upperMethod + ':' + cleanPath + ':' + (code || 'net');
     var nowReal = Date.now();
     if (apiErrorReportMap[dedupeKey] && (nowReal - apiErrorReportMap[dedupeKey]) < 30000) {
@@ -7479,6 +7837,9 @@
     var is5xx = code >= 500;
     var sType = is5xx ? 'api_http_500' : 'api_sync_error';
     var msg = upperMethod + ' ' + cleanPath + ' failed (' + (code ? ('HTTP ' + code) : 'Network Error') + '): ' + String(errMsg || 'Request failed');
+    if (!is5xx && activeEmp && activeEmp.id) {
+      lastStateSyncAlertEmpId = activeEmp.id;
+    }
     return reportSentinelAlert({
       type: sType,
       sentinelKey: dedupeKey,
@@ -7685,10 +8046,13 @@
     });
     save();
 
+    var sentViaApi = false;
     if (isCloudSyncEnabled() && typeof fetch === 'function') {
       var base = getApiBaseUrl();
       if (base) {
+        sentViaApi = true;
         var reqBody = JSON.stringify({
+          id: notif.id,
           type: alertType,
           sentinelKey: sKey,
           dedupeWindowMs: dedupeWindowMs,
@@ -7717,7 +8081,16 @@
         });
       }
     }
-    notifyListeners();
+    if (sentViaApi) {
+      suppressCloudPush = true;
+      try {
+        notifyListeners();
+      } finally {
+        suppressCloudPush = false;
+      }
+    } else {
+      notifyListeners();
+    }
     return notif;
   }
 
@@ -7774,9 +8147,20 @@
       if (!lSh) return rSh;
       var lTs = Number(lSh.updatedAt) || 0;
       var rTs = Number(rSh.updatedAt) || 0;
-      var mergedBreaks = mergeBreaksMonotonic(lSh.breaks, rSh.breaks, Boolean(rSh.manualBreakOverride || lSh.manualBreakOverride));
+      var localWins = Boolean(dirtyShiftIds[lSh.id] || (lTs > rTs) || (isRecentProtectedShift(lSh) && lTs >= rTs));
+      var lManTs = lSh.manualBreakOverride ? (Number(lSh.manualBreakUpdatedAt) || lTs || 1) : 0;
+      var rManTs = rSh.manualBreakOverride ? (Number(rSh.manualBreakUpdatedAt) || rTs || 1) : 0;
+      var breakMode = false;
+      if (lManTs > 0 || rManTs > 0) {
+        if (dirtyShiftIds[lSh.id] || lManTs > rManTs || (lManTs === rManTs && localWins)) {
+          breakMode = 'local';
+        } else {
+          breakMode = 'remote';
+        }
+      }
+      var mergedBreaks = mergeBreaksMonotonic(lSh.breaks, rSh.breaks, breakMode);
       var mergedEvents = mergeStatusEventsUnion(lSh.statusEvents, rSh.statusEvents);
-      if (dirtyShiftIds[lSh.id] || (lTs > rTs) || (isRecentProtectedShift(lSh) && lTs >= rTs)) {
+      if (localWins) {
         return Object.assign({}, lSh, { breaks: mergedBreaks, statusEvents: mergedEvents });
       }
       return Object.assign({}, rSh, { breaks: mergedBreaks, statusEvents: mergedEvents });
@@ -8166,9 +8550,16 @@
       throw err;
     }).catch(function (finalErr) {
       var cleanP = String(path || '').split('?')[0];
+      var upperM = String(method || 'GET').toUpperCase();
       var code = finalErr && Number(finalErr.status);
-      if (code >= 500 || (!code && (cleanP === '/api/timeclock/sync' || cleanP === '/api/state'))) {
-        reportApiErrorToCommandCenter(cleanP, method, code || 0, (finalErr && finalErr.message) || 'Network / sync error');
+      var msgText = (finalErr && finalErr.message) || 'Network / sync error';
+      if (code >= 500) {
+        reportApiErrorToCommandCenter(cleanP, method, code, msgText);
+      } else if (!code && cleanP === '/api/state' && upperM === 'GET' && !isTransientClientOfflineError(msgText)) {
+        consecutiveGetStateNetErrors++;
+        if (consecutiveGetStateNetErrors >= 3) {
+          reportApiErrorToCommandCenter(cleanP, method, 0, msgText + ' (' + consecutiveGetStateNetErrors + ' consecutive retries failed)');
+        }
       }
       throw finalErr;
     });
@@ -8431,7 +8822,20 @@
           if (!rSh || !rSh.id) return;
           var lSh = byIdTc[rSh.id];
           if (lSh) {
-            lSh.breaks = mergeBreaksMonotonic(lSh.breaks, rSh.breaks, Boolean(rSh.manualBreakOverride));
+            var stillNewerLocal = dirtyShiftIds[rSh.id] && dirtyShiftIds[rSh.id] !== dirtyStampSnapshot[rSh.id];
+            var ackBreakMode = false;
+            if (stillNewerLocal && lSh.manualBreakOverride) {
+              ackBreakMode = 'local';
+            } else if (rSh.manualBreakOverride) {
+              ackBreakMode = 'remote';
+            } else if (lSh.manualBreakOverride) {
+              ackBreakMode = 'local';
+            }
+            lSh.breaks = mergeBreaksMonotonic(lSh.breaks, rSh.breaks, ackBreakMode);
+            if (rSh.manualBreakOverride && !stillNewerLocal) {
+              lSh.manualBreakOverride = true;
+              lSh.manualBreakUpdatedAt = rSh.manualBreakUpdatedAt || lSh.manualBreakUpdatedAt || nowMs();
+            }
             lSh.statusEvents = mergeStatusEventsUnion(lSh.statusEvents, rSh.statusEvents);
             if ((Number(rSh.updatedAt) || 0) >= (Number(lSh.updatedAt) || 0)) {
               lSh.updatedAt = rSh.updatedAt;
@@ -8560,10 +8964,17 @@
         });
       }
       var wasFailedShiftPush = Boolean(syncFailureAlertSent && Object.keys(dirtyStampSnapshot).length > 0);
+      var hadSentSyncFailureAlert = Boolean(syncFailureAlertSent || lastStateSyncAlertEmpId);
       syncFailureAlertSent = false;
       cloudPushNeedsRetry = false;
       cloudPushRetryCount = 0;
+      consecutiveGetStateNetErrors = 0;
       cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
+      if (hadSentSyncFailureAlert) {
+        var healEmpId = (activeEmp && activeEmp.id) || lastStateSyncAlertEmpId || '';
+        lastStateSyncAlertEmpId = '';
+        markSyncAlertsSelfHealedLocal(healEmpId);
+      }
       if (wasFailedShiftPush) {
         var stOk = getState();
         var recName = (lastTimeclockAttempt && lastTimeclockAttempt.employeeName) || (activeEmp && activeEmp.name) || 'Team Member';
@@ -8588,6 +8999,18 @@
           message: recDetail,
           detail: recDetail
         });
+      } else if (hadSentSyncFailureAlert && activeEmp && activeEmp.id) {
+        reportSentinelAlert({
+          type: 'state_sync_recovered',
+          sentinelKey: 'state_sync_recovered:' + activeEmp.id,
+          dedupeWindowMs: 60000,
+          employeeId: activeEmp.id,
+          employeeName: activeEmp.name || 'Team Member',
+          employeeEmail: activeEmp.email || '',
+          title: 'Self-Healed Sync · ' + (activeEmp.name || 'Team Member'),
+          message: (activeEmp.name || 'Team Member') + ': Cloud state sync recovered automatically.',
+          detail: (activeEmp.name || 'Team Member') + ': Cloud state sync recovered automatically.'
+        });
       }
       if (res && res.state) {
         lastRemoteSignature = buildRemoteSignature(normalizeState(JSON.parse(JSON.stringify(res.state))));
@@ -8598,15 +9021,21 @@
       cloudPushRetryCount++;
       cloudSyncStatus = { state: 'error', lastSyncedAt: cloudSyncStatus.lastSyncedAt, error: err && err.message };
       var errStatus = err && Number(err.status);
+      var errStrRaw = (err && err.message) || 'Network / sync error';
       var isServer5xx = errStatus >= 500;
+      var isClientOffline = !errStatus && isTransientClientOfflineError(errStrRaw);
       var hasPendingShiftErr = Object.keys(dirtyStampSnapshot).length > 0 && !tcSyncSucceeded;
-      var shouldAlertPushErr = isServer5xx ||
-        (hasPendingShiftErr && cloudPushRetryCount >= 2 && (Date.now() - lastSyncFailureAlertAt > 30000)) ||
-        (!hasPendingShiftErr && cloudPushRetryCount >= 3 && (Date.now() - lastSyncFailureAlertAt > 45000));
+      var shouldAlertPushErr = isServer5xx || (
+        !isClientOffline && (
+          (hasPendingShiftErr && cloudPushRetryCount >= 2 && (Date.now() - lastSyncFailureAlertAt > 30000)) ||
+          (!hasPendingShiftErr && cloudPushRetryCount >= 3 && (Date.now() - lastSyncFailureAlertAt > 45000))
+        )
+      );
       if (shouldAlertPushErr) {
         lastSyncFailureAlertAt = Date.now();
         if (hasPendingShiftErr) syncFailureAlertSent = true;
-        var errStr = (err && err.message) || 'Network / sync error';
+        if (activeEmp && activeEmp.id) lastStateSyncAlertEmpId = activeEmp.id;
+        var errStr = errStrRaw;
         var att = lastTimeclockAttempt || {
           employeeId: activeEmp ? activeEmp.id : '',
           employeeName: activeEmp ? activeEmp.name : 'Team Member',
@@ -8679,6 +9108,11 @@
       fetchPath += '?since=' + encodeURIComponent(lastServerUpdatedAt);
     }
     return cloudFetchJson(fetchPath, 'GET').then(function (res) {
+      if (consecutiveGetStateNetErrors > 0) {
+        consecutiveGetStateNetErrors = 0;
+        var activeEmpGet = getActiveEmployee();
+        markSyncAlertsSelfHealedLocal(activeEmpGet && activeEmpGet.id);
+      }
       cloudSyncStatus = { state: 'synced', lastSyncedAt: Date.now(), error: null };
       if (res && res.unchanged) {
         return res;
@@ -8954,6 +9388,38 @@
     });
   }
 
+  function runTimeclockMonitorAudit() {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/monitor/timeclock-audit', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to run Payroll & Timeclock Monitor audit.' };
+    });
+  }
+
+  function runTimeclockMonitorRepair(payload) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/monitor/timeclock-repair', 'POST', payload || { mode: 'auto_safe' }).then(function (res) {
+      if (res && res.ok && !((payload || {}).dryRun) && Number(res.fixedCount || 0) > 0 && typeof fetchCloudState === 'function') {
+        fetchCloudState({ full: true });
+      }
+      return res;
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to run Payroll & Timeclock repair.' };
+    });
+  }
+
+  function toggleTimeclockMonitorAutoHeal(enabled) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/monitor/timeclock-repair', 'POST', { action: 'toggle_auto_heal', enabled: Boolean(enabled) }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to toggle Timeclock Auto-Heal Watchdog.' };
+    });
+  }
+
   function fetchLiveAirtableFiCodebook(forceRefresh) {
     if (!isCloudSyncEnabled()) {
       return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
@@ -9008,6 +9474,42 @@
     }
     return cloudFetchJson('/api/ai/generate-site-plan', 'POST', payload || {}).catch(function (err) {
       return { ok: false, error: (err && err.message) || 'Failed to generate site plan with Gemini.' };
+    });
+  }
+
+  function triggerAntigravityManualFix(alertPayload) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/system/manual-fix', 'POST', alertPayload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to dispatch Antigravity manual fix.' };
+    });
+  }
+
+  function getAntigravityManualFixJobs() {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', jobs: [], bridgeOnline: false });
+    }
+    return cloudFetchJson('/api/system/manual-fix/jobs', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to fetch Antigravity fix jobs.', jobs: [], bridgeOnline: false };
+    });
+  }
+
+  function updateAntigravityManualFixStatus(payload) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/system/manual-fix/status', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to update Antigravity fix status.' };
+    });
+  }
+
+  function archiveFixedSentinelAlerts() {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/system/archive-fixed-alerts', 'POST', {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to archive fixed alerts.' };
     });
   }
 
@@ -9159,6 +9661,8 @@
     toggleRolePermission: toggleRolePermission,
     isManagerialView: isManagerialView,
     isManagerOrUp: isManagerOrUp,
+    isDirectorOrUp: isDirectorOrUp,
+    isAdminOrUp: isAdminOrUp,
     isSupervisorOrUp: isSupervisorOrUp,
     isHomeTeamExempt: isHomeTeamExempt,
     getVisibleEmployeesForHome: getVisibleEmployeesForHome,
@@ -9202,6 +9706,9 @@
     approveShiftsBulk: approveShiftsBulk,
     signOffShiftsBulk: signOffShiftsBulk,
     approveShiftExcessHours: approveShiftExcessHours,
+    applyOvertimeRequest: applyOvertimeRequest,
+    cancelOvertimeRequest: cancelOvertimeRequest,
+    deleteOvertimeRequest: deleteOvertimeRequest,
     markAllSentinelAlertsRead: markAllSentinelAlertsRead,
     clearReadSentinelAlerts: clearReadSentinelAlerts,
     setSentinelChatForwarding: setSentinelChatForwarding,
@@ -9289,6 +9796,8 @@
     savePayrollRun: savePayrollRun,
     savePayslip: savePayslip,
     deletePayslip: deletePayslip,
+    sendPayslipFinalApprovalEmail: sendPayslipFinalApprovalEmail,
+    finalizePayslipApproval: finalizePayslipApproval,
     deleteInvoicingRecord: deleteInvoicingRecord,
     importInvoicingCsvRows: importInvoicingCsvRows,
     isCaliforniaAssignedCityRow: isCaliforniaAssignedCityRow,
@@ -9345,12 +9854,19 @@
     setVpnRoutingMode: setVpnRoutingMode,
     bulkToggleVpnPeers: bulkToggleVpnPeers,
     testResidentialProxy: testResidentialProxy,
+    runTimeclockMonitorAudit: runTimeclockMonitorAudit,
+    runTimeclockMonitorRepair: runTimeclockMonitorRepair,
+    toggleTimeclockMonitorAutoHeal: toggleTimeclockMonitorAutoHeal,
     fetchLiveAirtableFiCodebook: fetchLiveAirtableFiCodebook,
     fetchLiveAirtableBases: fetchLiveAirtableBases,
     fetchLiveAirtableTables: fetchLiveAirtableTables,
     fetchLiveAirtableRecords: fetchLiveAirtableRecords,
     fetchLiveAirtableContractorSearch: fetchLiveAirtableContractorSearch,
     generateAiSitePlan: generateAiSitePlan,
+    triggerAntigravityManualFix: triggerAntigravityManualFix,
+    getAntigravityManualFixJobs: getAntigravityManualFixJobs,
+    updateAntigravityManualFixStatus: updateAntigravityManualFixStatus,
+    archiveFixedSentinelAlerts: archiveFixedSentinelAlerts,
     reportSentinelAlert: reportSentinelAlert,
     reportApiErrorToCommandCenter: reportApiErrorToCommandCenter,
     checkActiveOverbreaks: checkActiveOverbreaks,

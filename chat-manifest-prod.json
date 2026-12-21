@@ -1,0 +1,30 @@
+{
+  "id": "/chat",
+  "name": "Solari Team Chat",
+  "short_name": "Solari Chat",
+  "description": "Standalone mobile & desktop team chat app for SOLARI STAFFING ERP",
+  "start_url": "/chat",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": [
+    "standalone",
+    "window-controls-overlay"
+  ],
+  "orientation": "any",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/assets/chat-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/assets/chat-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

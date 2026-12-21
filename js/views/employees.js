@@ -427,6 +427,10 @@
             '</div>' +
             '<div class="timeline-event emerald">' +
               '<span class="timeline-dot emerald"></span>' +
+              '<div><div class="timeline-label">Training / Start Date</div><div class="timeline-date tabular">' + esc(formatDateSlash(emp.trainingStartDate || emp.activeStartDate || emp.hireDate)) + '</div></div>' +
+            '</div>' +
+            '<div class="timeline-event emerald">' +
+              '<span class="timeline-dot emerald"></span>' +
               '<div><div class="timeline-label">Active Start Date</div><div class="timeline-date tabular">' + esc(formatDateSlash(emp.activeStartDate || emp.hireDate)) + '</div></div>' +
             '</div>' +
             '<div class="timeline-event amber">' +
@@ -463,6 +467,10 @@
             '<div class="form-group">' +
               '<label class="form-label" for="el-hire">Hire Date</label>' +
               '<input id="el-hire" class="input" type="date" value="' + esc(emp.hireDate || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+            '</div>' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="el-training-start">Training / Start Date (Payroll Proration)</label>' +
+              '<input id="el-training-start" class="input" type="date" value="' + esc(emp.trainingStartDate || emp.activeStartDate || emp.hireDate || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
             '</div>' +
             '<div class="form-group">' +
               '<label class="form-label" for="el-active-start">Active Start Date</label>' +
@@ -1148,7 +1156,7 @@
     var reqStatusCls = reqStatusPillClassUi(reqStatus);
     var hostOriginRec = (typeof window !== 'undefined' && window.location && window.location.origin && window.location.origin.indexOf('http') === 0)
       ? window.location.origin
-      : 'https://qa.solaristaffing.net';
+      : (typeof window !== 'undefined' && window.SOLARI_ENV === 'qa' ? 'https://qa.solaristaffing.net' : 'https://erp.solaristaffing.net');
     var applyUrl = hostOriginRec + '/apply?req=' + encodeURIComponent(r.id);
     var salaryStr = r.salaryOffered ? formatPhp(r.salaryOffered) + '/mo' : '₱32,000.00/mo';
     var jdName = r.jobDescriptionName || r.resumeAttachmentName || '';
@@ -1240,7 +1248,7 @@
 
     var hostOriginRec = (typeof window !== 'undefined' && window.location && window.location.origin && window.location.origin.indexOf('http') === 0)
       ? window.location.origin
-      : 'https://qa.solaristaffing.net';
+      : (typeof window !== 'undefined' && window.SOLARI_ENV === 'qa' ? 'https://qa.solaristaffing.net' : 'https://erp.solaristaffing.net');
 
     function renderSingleReqCard(r) {
       var count = cands.filter(function (c) { return c.reqId === r.id; }).length;
@@ -1685,7 +1693,7 @@
       : { enabled: false, workspaceUrl: '', defaultPath: 'home', compactLayout: false };
     var hostOrigin = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
       ? global.location.origin
-      : 'https://qa.solaristaffing.net';
+      : (global.SOLARI_ENV === 'qa' ? 'https://qa.solaristaffing.net' : 'https://erp.solaristaffing.net');
     var cbHint = rc.workspaceUrl
       ? (rc.workspaceUrl + '/_oauth/google')
       : 'https://<your-workspace>.rocket.chat/_oauth/google';

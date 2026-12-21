@@ -5384,16 +5384,16 @@ body.chat-popout-mode .chat-layout {
   background: rgba(15, 23, 42, 0.56);
   display: grid;
   place-items: center;
-  padding: 20px;
+  padding: 12px;
   z-index: 900;
 }
 
 .drilldown-modal {
   background: var(--surface, #ffffff);
   border: 1px solid var(--border, #e2e8f0);
-  border-radius: 14px;
-  width: min(1420px, 96vw);
-  max-height: 92vh;
+  border-radius: 12px;
+  width: min(1600px, 98vw);
+  max-height: 94vh;
   display: flex;
   flex-direction: column;
   box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
@@ -5404,45 +5404,84 @@ body.chat-popout-mode .chat-layout {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 14px 20px;
+  gap: 8px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--border, #e2e8f0);
   background: var(--surface, #ffffff);
   flex-wrap: wrap;
 }
 
 .drilldown-body {
-  padding: 16px 20px;
+  padding: 10px 14px;
   overflow-y: auto;
   flex: 1 1 auto;
   min-height: 0;
   background: var(--surface-subtle, #f8fafc);
 }
 
+.drilldown-summary-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 8px;
+  font-size: 11.5px;
+}
+
+.drilldown-summary-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-subtle, #f8fafc);
+  border: 1px solid var(--border, #e2e8f0);
+  white-space: nowrap;
+}
+
 .drilldown-grid {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: 16px;
+  grid-template-columns: minmax(0, 0.74fr) minmax(0, 1.64fr);
+  gap: 10px;
+  align-items: stretch;
 }
 
 .drilldown-box {
   background: var(--surface, #ffffff);
   border: 1px solid var(--border, #e2e8f0);
   border-radius: 10px;
-  padding: 14px;
+  padding: 10px 11px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  max-height: 42vh;
-  min-height: 200px;
+  max-height: calc(94vh - 155px);
+  min-height: 300px;
 }
 
 .drilldown-box .table-wrap {
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: auto;
   flex: 1 1 auto;
   min-height: 0;
   border: 1px solid var(--border, #e2e8f0);
-  border-radius: 8px;
+  border-radius: 7px;
+}
+
+.drilldown-box table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+
+.drilldown-box table th,
+.drilldown-box table td {
+  padding: 5px 6px;
+  vertical-align: middle;
 }
 
 .drilldown-box .table-wrap thead th {
@@ -5450,16 +5489,71 @@ body.chat-popout-mode .chat-layout {
   top: 0;
   z-index: 2;
   background: var(--surface-subtle, #f8fafc);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.drilldown-box .dd-wf-cell {
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drilldown-box th.dd-th-center {
+  text-align: center;
+}
+
+.drilldown-box td.dd-actions-td {
+  width: 1%;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.drilldown-box .dd-actions-cell {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 3px;
+  align-items: center;
+  justify-content: center;
+}
+
+.drilldown-box .dd-ot-cell {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 3px;
+  align-items: center;
+  justify-content: center;
+}
+
+.drilldown-box .btn-xs {
+  padding: 2px 6px;
+  font-size: 10.5px;
+  line-height: 1.25;
+}
+
+.drilldown-box .status-pill {
+  padding: 1px 6px;
+  font-size: 10px;
 }
 
 .drilldown-box h3 {
-  margin: 0 0 10px;
-  font-size: 14.5px;
+  margin: 0 0 7px;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1120px) {
   .drilldown-grid {
     grid-template-columns: 1fr;
+  }
+  .drilldown-box {
+    max-height: 44vh;
+    min-height: 200px;
   }
 }
 
@@ -5839,6 +5933,21 @@ body.chat-popout-mode .rc-embed-frame {
   letter-spacing: 0.02em;
 }
 
+.paystub-banner-brand-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.paystub-banner-logo {
+  height: 28px;
+  width: auto;
+  background: #ffffff;
+  border-radius: 4px;
+  padding: 2px 5px;
+  object-fit: contain;
+}
+
 .paystub-banner-brand {
   font-size: 16px;
 }
@@ -5976,10 +6085,25 @@ body.chat-popout-mode .rc-embed-frame {
 }
 
 .paystub-footer-id {
-  margin-top: 16px;
+  margin-top: 14px;
   font-size: 11px;
   font-style: italic;
   color: #6b7280;
+}
+
+.paystub-privacy-notice {
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-top: 1px solid #d1d5db;
+  background: #f8fafc;
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 1.45;
+  color: #4b5563;
+}
+
+.paystub-privacy-notice strong {
+  color: #1f3d73;
 }
 
 @media (max-width: 900px) {

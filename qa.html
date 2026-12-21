@@ -43,7 +43,7 @@
   <div class="auth-gate" id="auth-gate" hidden>
     <div class="auth-card">
       <div class="auth-logo-banner">
-        <img src="assets/solari-logo.png?v=20261208b" alt="SolariStaffingPH" />
+        <img src="assets/solari-logo.png" alt="SolariStaffingPH" />
       </div>
       <div class="auth-brand-row" style="justify-content:center; text-align:center;">
         <div>
@@ -119,8 +119,8 @@
     <aside class="sidebar" id="sidebar">
       <div class="brand">
         <div class="brand-logo-wrap" aria-label="Solari Staffing QA">
-          <img src="assets/solari-logo.png?v=20261208b" alt="Solari Staffing" class="brand-logo-full" />
-          <img src="assets/favicon.png?v=20261208" alt="Solari Staffing" class="brand-logo-compact" />
+          <img src="assets/solari-logo.png" alt="Solari Staffing" class="brand-logo-full" />
+          <img src="assets/favicon.png" alt="Solari Staffing" class="brand-logo-compact" />
           <span class="qa-tag" style="margin-left:6px;">QA</span>
         </div>
         <button type="button" class="icon-btn sidebar-collapse-btn" id="btn-collapse-sidebar" aria-label="Collapse sidebar" title="Collapse / expand sidebar">
@@ -139,6 +139,10 @@
         </button>
 
         <div class="nav-group-label" data-nav-group="client-tools">Client Hub</div>
+        <button class="nav-item" data-view="fi-simulator" data-group="client-tools" data-tooltip="FI02 Simulation">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+          <span class="nav-label">FI02 Simulation</span>
+        </button>
         <button class="nav-item" data-view="client-tools" data-group="client-tools" data-tooltip="Client Hub Quick Links">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
           <span class="nav-label">Quick Links</span>
@@ -167,9 +171,9 @@
         </button>
 
         <div class="nav-group-label" data-nav-group="approvals">Approval Center</div>
-        <button class="nav-item" data-view="approval-timesheets" data-group="approvals" data-tooltip="Timecards">
+        <button class="nav-item" data-view="approval-timesheets" data-group="approvals" data-tooltip="Timesheet & Billables">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-          <span class="nav-label">Timecards</span>
+          <span class="nav-label">Timesheet &amp; Billables</span>
           <span class="nav-pill" id="nav-approval-ts-pending" hidden>0</span>
         </button>
         <button class="nav-item" data-view="approval-leave" data-group="approvals" data-tooltip="Leave & Absence">
@@ -410,6 +414,8 @@
   <script defer src="js/views/admin.js"></script>
   <script defer src="js/views/permit-tools.js"></script>
   <script defer src="js/views/workspace.js"></script>
+  <script defer src="js/views/fi-simulator-engine.js"></script>
+  <script defer src="js/views/fi-simulator.js"></script>
   <script defer src="js/views/client-tools.js"></script>
   <script defer src="js/views/reporting.js"></script>
   <script defer src="js/ui.js"></script>

@@ -7,7 +7,7 @@ var DEFAULT_FOLDER_NAME = 'Solari Contractor Agreements';
 var SENDER_EMAIL = 'jp@solaristaffing.com';
 var SENDER_NAME = 'JP Zapanta · Solari Staffing Recruitment';
 var COMPANY_CC_EMAILS = ['daryl@solaristaffing.com', 'jp@solaristaffing.com'];
-var LOGO_URL = 'https://qa.solaristaffing.net/assets/solari-logo.png';
+var LOGO_URL = 'https://erp.solaristaffing.net/assets/solari-logo.png';
 
 function buildCcString(primaryRecipient, extraList, senderAddress) {
   var excludePrimary = String(primaryRecipient || '').trim().toLowerCase();

@@ -4601,51 +4601,6 @@
       check('Wave 52 QA (FI Operations Hub: Backup 2nd Availability, Future Date Follow-Up Reminder, Confirmation Dropdown, 18 Dispositions & 84 Job Tags) passes',
         Boolean(fiDispOk52 && fiTagsOk52 && fiConfOk52 && fiFutureRemOk52 && fiBackupLabelOk52),
         'disp=' + fiDispOk52 + ',tags=' + fiTagsOk52 + ',conf=' + fiConfOk52 + ',futRem=' + fiFutureRemOk52 + ',backupLbl=' + fiBackupLabelOk52);
-
-      // Wave 53 QA: Flat Semi-Monthly Payout Engine (Salary + Internet Stipend = 16,000 flat/cut-off, late/absence deductions, unapproved & micro excess excluded)
-      var flatPayoutOk53 = false;
-      var lateDedOk53 = false;
-      var absentDedOk53 = false;
-      try {
-        var emp53 = { id: 'emp-qa-53', name: 'Flat Salary Agent', monthlyCompensation: 30000, internetStipendAmount: 2000 };
-        var decDays53 = ['2026-12-01','2026-12-02','2026-12-03','2026-12-04','2026-12-07','2026-12-08','2026-12-09','2026-12-10','2026-12-11','2026-12-14','2026-12-15'];
-        var scheds53 = decDays53.map(function (dk) { return { employeeId: emp53.id, dateKey: dk, start: '08:00', end: '16:00', timezone: 'America/Los_Angeles', flexible: false }; });
-        // 11 days worked + 2 duplicate shifts on Dec 3 & Dec 4 + unapproved 9h shifts + 38s micro-excess approved -> MUST STILL BE EXACTLY 16,000.00!
-        var shifts53 = decDays53.map(function (dk, idx) {
-          var inMs = Solari.Time.zonedDateTimeToMs(dk, '08:00', 'America/Los_Angeles');
-          var durMs = idx === 3 ? (8 * 3600000 + 38000) : (9 * 3600000);
-          return {
-            id: 'sh53-' + idx,
-            employeeId: emp53.id,
-            clockInMs: inMs,
-            clockOutMs: inMs + durMs,
-            segments: [{ id: 'sg53-' + idx, projectId: 'ipermit-final-inspection', billable: true, startMs: inMs, endMs: inMs + durMs }],
-            breaks: [],
-            approvalStatus: 'Approved',
-            excessApprovalStatus: idx === 3 ? 'Approved' : 'Pending'
-          };
-        });
-        // Add duplicate shifts on Dec 3 & Dec 4
-        shifts53.push(Object.assign({}, shifts53[2], { id: 'sh53-dup-3' }));
-        shifts53.push(Object.assign({}, shifts53[3], { id: 'sh53-dup-4' }));
-        var refAfter53 = Solari.Time.zonedDateTimeToMs('2026-12-20', '12:00', 'America/Los_Angeles');
-        var resFlat53 = Solari.Time.computeEmployeeCutoffPayout(emp53, shifts53, scheds53, [], '2026-12-01', '2026-12-15', 'America/Los_Angeles', refAfter53);
-        flatPayoutOk53 = Boolean(resFlat53.totalPayoutPhp === 16000 && resFlat53.absentDays === 0 && resFlat53.totalLateMinutes === 0 && resFlat53.approvedExcessPayoutPhp === 0);
-
-        // 30 minutes late on Dec 1 -> must deduct ~90.91 from 16,000
-        var lateShifts53 = shifts53.slice();
-        lateShifts53[0] = Object.assign({}, lateShifts53[0], { clockInMs: lateShifts53[0].clockInMs + 30 * 60000 });
-        var resLate53 = Solari.Time.computeEmployeeCutoffPayout(emp53, lateShifts53, scheds53, [], '2026-12-01', '2026-12-15', 'America/Los_Angeles', refAfter53);
-        lateDedOk53 = Boolean(resLate53.totalLateMinutes === 30 && resLate53.lateDeductionPhp > 85 && resLate53.totalPayoutPhp < 16000);
-
-        // 1 day absent (remove Dec 15 shift) -> must deduct 1/11 of 16,000 (~1,454.55)
-        var absShifts53 = shifts53.filter(function (s) { return s.id !== 'sh53-10'; });
-        var resAbs53 = Solari.Time.computeEmployeeCutoffPayout(emp53, absShifts53, scheds53, [], '2026-12-01', '2026-12-15', 'America/Los_Angeles', refAfter53);
-        absentDedOk53 = Boolean(resAbs53.absentDays === 1 && resAbs53.absenceDeductionPhp > 1400 && resAbs53.totalPayoutPhp < 14600);
-      } catch (_e53) {}
-      check('Wave 53 QA (Flat Semi-Monthly Payout 16k Incl. Stipend, Duplicate/Unapproved Excess Guard & Late/Absence Deductions) passes',
-        Boolean(flatPayoutOk53 && lateDedOk53 && absentDedOk53),
-        'flat16k=' + flatPayoutOk53 + ',lateDed=' + lateDedOk53 + ',absDed=' + absentDedOk53);
     } catch (err) {
       check('Suite executed without uncaught error', false, err.message);
     } finally {

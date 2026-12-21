@@ -17,7 +17,7 @@
     tsCadence: 'All',
     tsWorkflowId: 'All',
     tsEmployeeId: 'All',
-    tsCategoryTab: 'billable'
+    tsCategoryTab: 'all'
   };
 
   function esc(str) {
@@ -660,14 +660,16 @@
     var tz = state.selectedTimezone;
     var now = Solari.Time.now();
     var activeEmp = Solari.Store.getActiveEmployee();
-    var showAll = Solari.Store.hasPermission('view_team_timesheets');
+    var isAllUsersView = Solari.Store.isDirectorOrUp
+      ? Solari.Store.isDirectorOrUp()
+      : Solari.Store.hasPermission('view_team_timesheets');
     var todayKey = Solari.Time.getDateKeyInZone(now, tz);
     var daysBack = wfmFilter.payPeriod === '7d' ? 7 : (wfmFilter.payPeriod === '14d' ? 14 : (wfmFilter.payPeriod === '30d' ? 30 : 3650));
     var minKey = Solari.Time.shiftDateKey(todayKey, -daysBack);
 
     return (state.shifts || []).filter(function (sh) {
-      if (!showAll && sh.employeeId !== activeEmp.id) return false;
-      if (showAll && wfmFilter.tsEmployeeId !== 'All' && sh.employeeId !== wfmFilter.tsEmployeeId) return false;
+      if (!isAllUsersView && sh.employeeId !== activeEmp.id) return false;
+      if (isAllUsersView && wfmFilter.tsEmployeeId !== 'All' && sh.employeeId !== wfmFilter.tsEmployeeId) return false;
       var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
       if (wfmFilter.payPeriod === 'custom') {
         if (wfmFilter.tsCustomStart && dk < wfmFilter.tsCustomStart) return false;
@@ -700,30 +702,70 @@
     var tz = state.selectedTimezone;
     var now = Solari.Time.now();
     var activeEmp = Solari.Store.getActiveEmployee();
-    var showAll = Solari.Store.hasPermission('view_team_timesheets');
-    var canApprove = Solari.Store.isSupervisorOrUp() || Solari.Store.hasPermission('approve_timesheets');
+    var isAllUsersView = Solari.Store.isDirectorOrUp
+      ? Solari.Store.isDirectorOrUp()
+      : Solari.Store.hasPermission('view_team_timesheets');
+    var isSupUp = Solari.Store.isSupervisorOrUp();
+    var canApprove = isSupUp || Solari.Store.hasPermission('approve_timesheets');
     var canSeeRevenue = Solari.Store.isManagerOrUp() || Solari.Store.hasPermission('view_revenue');
     var canEditShift = Solari.Store.isManagerOrUp();
-    var canEditBillable = Solari.Store.hasPermission('edit_billable');
-    var canDeleteShift = Solari.Store.hasPermission('delete_shift');
+    var canDeleteShift = Solari.Store.hasPermission('delete_shift') || isSupUp;
     var canManualShift = Solari.Store.hasPermission('log_manual_shift');
+
+    // Compute shared OT (>8h/day or >40h/week) and 40h billable cap (with approved OT exemption) across all shifts
+    var otMap = Solari.Time.computeShiftOvertimeMap
+      ? Solari.Time.computeShiftOvertimeMap(state.shifts || [], state.employees || [], tz, now)
+      : {};
 
     var allFilteredShifts = getFilteredShifts(state);
     var billableShifts = [];
     var nonBillableShifts = [];
     allFilteredShifts.forEach(function (sh) {
-      var sm = Solari.Time.getShiftMetrics(sh, now);
-      if (sm.billableMs > 0) billableShifts.push(sh);
+      var shEmp = getEmployee(state, sh.employeeId);
+      var autoBill = Solari.Time.isEmployeeAutoBillable ? Solari.Time.isEmployeeAutoBillable(shEmp) : true;
+      var oi = otMap[sh.id];
+      var isBill = oi ? oi.isShiftBillable : autoBill;
+      if (isBill) billableShifts.push(sh);
       else nonBillableShifts.push(sh);
     });
-    if (wfmFilter.tsCategoryTab !== 'billable' && wfmFilter.tsCategoryTab !== 'non-billable') {
-      wfmFilter.tsCategoryTab = 'billable';
-    }
-    var shifts = wfmFilter.tsCategoryTab === 'non-billable' ? nonBillableShifts : billableShifts;
 
-    var totals = Solari.Time.summarizeShifts(shifts, now);
-    var empOpts = '<option value="All"' + (wfmFilter.tsEmployeeId === 'All' ? ' selected' : '') + '>All Users</option>' + state.employees.map(function (e) {
-      return '<option value="' + esc(e.id) + '"' + (wfmFilter.tsEmployeeId === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';
+    var shifts = allFilteredShifts;
+    if (isAllUsersView) {
+      if (wfmFilter.tsCategoryTab !== 'all' && wfmFilter.tsCategoryTab !== 'billable' && wfmFilter.tsCategoryTab !== 'non-billable') {
+        wfmFilter.tsCategoryTab = 'all';
+      }
+      if (wfmFilter.tsCategoryTab === 'billable') shifts = billableShifts;
+      else if (wfmFilter.tsCategoryTab === 'non-billable') shifts = nonBillableShifts;
+    }
+
+    // Aggregate KPI totals using the shared 40h cap + approved OT exemption engine
+    var totalNetMs = 0;
+    var totalBillMs = 0;
+    var totalNonBillMs = 0;
+    var totalEligibleOtMs = 0;
+    var totalApprovedOtMs = 0;
+    var totalRevenue = 0;
+    shifts.forEach(function (sh) {
+      var oi = otMap[sh.id];
+      var m = oi ? oi.metrics : Solari.Time.getShiftMetrics(sh, now);
+      totalNetMs += m.netWorkedMs || 0;
+      totalBillMs += oi ? (oi.effectiveBillableMs || 0) : (m.billableMs || 0);
+      totalNonBillMs += oi ? (oi.effectiveNonBillableMs || 0) : (m.nonBillableMs || 0);
+      totalEligibleOtMs += oi ? (oi.eligibleOtMs || 0) : (m.excessBillableMs || 0);
+      totalApprovedOtMs += oi ? (oi.approvedOtMs || 0) : 0;
+      totalRevenue += oi ? (oi.effectiveRevenue || 0) : (m.revenue || 0);
+    });
+
+    var activeAutoBillable = Solari.Time.isEmployeeAutoBillable ? Solari.Time.isEmployeeAutoBillable(activeEmp) : true;
+    var empOpts = '<option value="All"' + (wfmFilter.tsEmployeeId === 'All' ? ' selected' : '') + '>All Users (' + (state.employees || []).length + ')</option>' +
+      (state.employees || []).slice().sort(function (a, b) {
+        return String(a.name || '').localeCompare(String(b.name || ''));
+      }).map(function (e) {
+        return '<option value="' + esc(e.id) + '"' + (wfmFilter.tsEmployeeId === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';
+      }).join('');
+    var wfProjects = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : (Solari.Data.PROJECTS || []);
+    var wfOpts = '<option value="All"' + (wfmFilter.tsWorkflowId === 'All' ? ' selected' : '') + '>Per Workflow (All)</option>' + wfProjects.map(function (p) {
+      return '<option value="' + esc(p.id) + '"' + (wfmFilter.tsWorkflowId === p.id ? ' selected' : '') + '>' + esc(p.client + ' · ' + p.name) + '</option>';
     }).join('');
     var wfProjects = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : (Solari.Data.PROJECTS || []);
     var wfOpts = '<option value="All"' + (wfmFilter.tsWorkflowId === 'All' ? ' selected' : '') + '>Per Workflow (All)</option>' + wfProjects.map(function (p) {
@@ -732,51 +774,141 @@
 
     var rowsHtml = shifts.map(function (sh) {
       var emp = getEmployee(state, sh.employeeId);
-      var m = Solari.Time.getShiftMetrics(sh, now);
+      var oi = otMap[sh.id] || null;
+      var m = oi ? oi.metrics : Solari.Time.getShiftMetrics(sh, now);
       var dateKey = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
+      var clockOutDateKey = sh.clockOutMs ? Solari.Time.getDateKeyInZone(sh.clockOutMs, tz) : '';
       var primaryProj = sh.segments && sh.segments[0] ? getProject(sh.segments[0].projectId) : Solari.Data.PROJECTS[0];
       var status = sh.approvalStatus || 'Pending';
       var statusBadge = status === 'Approved' ? 'status-in' : (status === 'Rejected' ? 'status-late' : 'status-break');
-      var signOffNote = (sh.managerSignOff && sh.managerSignOff.by)
-        ? ('<div style="font-size:10.5px; color:var(--text-muted); margin-top:2px;">Signed: ' + esc(sh.managerSignOff.by) + '</div>')
-        : '';
-      var cutoffMeta = Solari.Time.getCutoffPeriod ? Solari.Time.getCutoffPeriod(sh.clockInMs, tz) : null;
-      var cutoffLabel = cutoffMeta ? cutoffMeta.label : 'Semi-Monthly Cut-off';
-      var excessNoteHtml = m.excessBillableMs > 0
-        ? ('<div style="font-size:10.5px; margin-top:2px;"><span class="status-pill ' +
-            (m.excessApprovalStatus === 'Approved' ? 'status-in' : (m.excessApprovalStatus === 'Rejected' ? 'status-late' : 'status-break')) +
-            '" style="padding:1px 6px; font-size:10px;">+' + esc(Solari.Time.formatDuration(m.excessBillableMs, false)) + ' excess (' + esc(m.excessApprovalStatus) + ')</span></div>')
-        : '';
+      var approvedByText = (sh.managerSignOff && sh.managerSignOff.by) || sh.approvedBy || '—';
 
+      var isRoleBillable = oi ? oi.autoBillable : (Solari.Time.isEmployeeAutoBillable ? Solari.Time.isEmployeeAutoBillable(emp) : true);
+      var effBillMs = oi ? oi.effectiveBillableMs : m.billableMs;
+      var eligOtMs = oi ? oi.eligibleOtMs : m.excessBillableMs;
+      var otStatus = oi ? oi.otStatus : (eligOtMs > 0 ? m.excessApprovalStatus : 'None');
+      var hasOtReq = Boolean(sh.otRequest && typeof sh.otRequest === 'object');
+      var canSelfOt = Boolean(activeEmp && sh.employeeId === activeEmp.id) || isSupUp;
+
+      var billableCellHtml = isRoleBillable
+        ? ('<strong>' + esc(Solari.Time.formatDuration(effBillMs, false)) + '</strong>' +
+            (oi && oi.cappedBy40h ? '<div style="font-size:10px; color:#b45309;">40h/wk cap</div>' : '') +
+            (oi && oi.approvedOtMs > 0 ? '<div style="font-size:10px; color:var(--emerald);">incl. +' + (oi.approvedOtMs / 3600000).toFixed(2) + 'h OT</div>' : ''))
+        : '<span class="status-pill status-out" style="font-size:10.5px; padding:1px 7px;">Non-Billable</span>';
+
+      var otCellHtml = '<span style="color:var(--text-muted);">0.00h</span>';
+      if (eligOtMs > 0) {
+        var otPillCls = otStatus === 'Approved' ? 'status-in' : (otStatus === 'Rejected' ? 'status-late' : (otStatus === 'Pending' ? 'status-break' : 'status-out'));
+        var otBreakdownTip = 'Daily (>8h/d): ' + ((oi ? oi.dailyOtMs : 0) / 3600000).toFixed(2) + 'h · Weekly (>40h/wk): ' + ((oi ? oi.weeklyOtMs : 0) / 3600000).toFixed(2) + 'h';
+        otCellHtml = '<div title="' + esc(otBreakdownTip) + '"><strong>+' + (eligOtMs / 3600000).toFixed(2) + 'h</strong></div>' +
+          '<span class="status-pill ' + otPillCls + '" style="font-size:10px; padding:1px 6px;">' + esc(otStatus) + '</span>';
+      }
+
+      var applyOtParts = [];
+      if (eligOtMs > 0) {
+        if (!hasOtReq && otStatus !== 'Approved' && canSelfOt) {
+          applyOtParts.push('<button type="button" class="btn btn-primary btn-xs" data-action="open-apply-ot-modal" data-shift-id="' + esc(sh.id) + '">Apply OT</button>');
+        } else if (hasOtReq && otStatus === 'Pending') {
+          if (canSelfOt) {
+            applyOtParts.push('<button type="button" class="btn btn-secondary btn-xs" data-action="cancel-ot-request" data-shift-id="' + esc(sh.id) + '">Cancel OT Request</button>');
+          }
+          if (isSupUp) {
+            applyOtParts.push('<button type="button" class="btn btn-emerald btn-xs" data-action="approve-ot-request" data-shift-id="' + esc(sh.id) + '" title="Approve OT">Approve</button>');
+            applyOtParts.push('<button type="button" class="btn-ghost btn-xs danger-text" data-action="reject-ot-request" data-shift-id="' + esc(sh.id) + '" title="Reject OT">Reject</button>');
+          }
+        } else if (otStatus === 'Rejected' && canSelfOt) {
+          applyOtParts.push('<button type="button" class="btn btn-secondary btn-xs" data-action="open-apply-ot-modal" data-shift-id="' + esc(sh.id) + '">Apply OT</button>');
+        }
+        if (isSupUp && (hasOtReq || otStatus === 'Approved' || otStatus === 'Rejected')) {
+          applyOtParts.push('<button type="button" class="btn-ghost btn-xs danger-text" data-action="delete-ot-request" data-shift-id="' + esc(sh.id) + '" title="Delete OT Request (Supervisor+)">Delete OT</button>');
+        }
+      }
+      var applyOtCellHtml = applyOtParts.length
+        ? ('<div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' + applyOtParts.join('') + '</div>')
+        : '<span style="color:var(--text-muted);">—</span>';
+
+      var clientWfCell = '<td><strong>' + esc(primaryProj ? primaryProj.client : 'Solari') + '</strong><div style="font-size:11.5px; color:var(--text-muted);">' + esc(primaryProj ? primaryProj.name : 'Workflow') + '</div></td>';
+      var breaksCell = '<td class="tabular">' + esc(Solari.Time.formatDuration(m.unpaidBreakMs, false)) + ' unpaid</td>';
+      var netCell = '<td class="tabular"><strong>' + esc(Solari.Time.formatDuration(m.netWorkedMs, false)) + '</strong></td>';
+      var statusCell = '<td><span class="status-pill ' + statusBadge + '">' + esc(status) + '</span></td>';
+      var approvedByCell = '<td>' + (approvedByText !== '—'
+        ? ('<span style="font-size:12px; font-weight:600;">' + esc(approvedByText) + '</span>' + (sh.managerSignOff && sh.managerSignOff.by ? '<div style="font-size:10px; color:var(--emerald);">Signed Off</div>' : ''))
+        : '<span style="color:var(--text-muted);">—</span>') + '</td>';
+      var actionsCell = '<td style="white-space:nowrap;">' +
+        '<button type="button" class="btn btn-secondary btn-xs" data-action="open-shift-details-modal" data-shift-id="' + esc(sh.id) + '">Details</button> ' +
+        (canEditShift ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-edit-shift-modal" data-shift-id="' + esc(sh.id) + '">Edit</button> ' : '') +
+        '<button type="button" class="btn-ghost btn-xs" data-action="open-timeclock-mod-modal" data-shift-id="' + esc(sh.id) + '">Request Mod</button> ' +
+        (canDeleteShift ? '<button type="button" class="btn-ghost btn-xs danger-text" data-action="delete-shift" data-shift-id="' + esc(sh.id) + '">Delete</button>' : '') +
+      '</td>';
+
+      if (!isAllUsersView) {
+        // 3A. Individual User View (Roles below Director) — Date as first column:
+        // 1. Date, 2. Client/Workflow, 3. Clock In, 4. Clock Out, 5. Breaks, 6. Net Hours, 7. Billable,
+        // 8. Overtime, 9. Apply OT, 10. Approval Status, 11. Approved By, 12. Actions / Request Mod
+        var dateCell = '<td class="tabular" style="white-space:nowrap;"><strong>' + esc(dateKey) + '</strong></td>';
+        var clockInCell = '<td class="tabular" style="white-space:nowrap;"><strong>' + esc(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + '</strong></td>';
+        var clockOutCell = '<td class="tabular" style="white-space:nowrap;">' +
+          (sh.clockOutMs
+            ? ('<strong>' + esc(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) + '</strong>' +
+                (clockOutDateKey && clockOutDateKey !== dateKey ? '<div style="font-size:10.5px; color:var(--text-muted);">' + esc(clockOutDateKey) + '</div>' : ''))
+            : '<span class="status-pill status-in">Active</span>') +
+          (sh.autoClockOut ? '<div style="font-size:10px; color:#b45309;">Auto Clock-Out</div>' : '') +
+        '</td>';
+        return '<tr>' +
+          dateCell +
+          clientWfCell +
+          clockInCell +
+          clockOutCell +
+          breaksCell +
+          netCell +
+          '<td class="tabular">' + billableCellHtml + '</td>' +
+          '<td class="tabular">' + otCellHtml + '</td>' +
+          '<td>' + applyOtCellHtml + '</td>' +
+          statusCell +
+          approvedByCell +
+          actionsCell +
+        '</tr>';
+      }
+
+      // 3B. Admin and Above View (All Users) — Client/Workflow before Window, no redundant cut-off summary
       return '<tr>' +
-        (showAll ? '<td><strong>' + esc(emp.name) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(cutoffLabel) + '</div></td>' : '') +
-        '<td class="tabular">' + esc(dateKey) + (!showAll ? '<div style="font-size:11px; color:var(--text-muted);">' + esc(cutoffLabel) + '</div>' : '') + '</td>' +
-        '<td class="tabular">' + esc(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + ' → ' +
+        '<td><strong>' + esc(emp.name) + '</strong><div style="font-size:10.5px; color:var(--text-muted);">' + esc((emp.roles || ['Agent']).join(', ')) + ' · ' + (isRoleBillable ? 'Billable' : 'Non-Billable') + '</div></td>' +
+        '<td class="tabular" style="white-space:nowrap;">' + esc(dateKey) + '</td>' +
+        clientWfCell +
+        '<td class="tabular" style="white-space:nowrap;">' + esc(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + ' → ' +
           (sh.clockOutMs ? esc(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : '<span class="status-pill status-in">Active</span>') +
-          (sh.autoClockOut ? '<div style="font-size:10.5px; color:#b45309;">Auto Clock-Out (&gt;9h Idle)</div>' : '') +
+          (sh.autoClockOut ? '<div style="font-size:10px; color:#b45309;">Auto Clock-Out (&gt;9h Idle)</div>' : '') +
         '</td>' +
-        '<td>' + esc(primaryProj.client) + '<div style="font-size:11.5px; color:var(--text-muted);">' + esc(primaryProj.name) + '</div></td>' +
-        '<td class="tabular">' + esc(Solari.Time.formatDuration(m.unpaidBreakMs, false)) + ' unpaid</td>' +
-        '<td class="tabular"><strong>' + esc(Solari.Time.formatDuration(m.netWorkedMs, false)) + '</strong></td>' +
-        '<td class="tabular"><strong>' + esc(Solari.Time.formatDuration(m.billableMs, false)) + '</strong>' + excessNoteHtml + '</td>' +
-        '<td><span class="status-pill ' + statusBadge + '">' + esc(status) + '</span>' + signOffNote + '</td>' +
-        '<td style="white-space:nowrap;">' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-action="open-shift-details-modal" data-shift-id="' + esc(sh.id) + '">Details</button> ' +
-          (canEditShift ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-edit-shift-modal" data-shift-id="' + esc(sh.id) + '">Edit</button> ' : '') +
-          '<button type="button" class="btn-ghost btn-xs" data-action="open-timeclock-mod-modal" data-shift-id="' + esc(sh.id) + '">Request Mod</button> ' +
-          (canEditBillable && (!primaryProj || primaryProj.client !== 'Solari Management') ? '<button type="button" class="btn-ghost btn-xs" data-action="toggle-billable" data-shift-id="' + esc(sh.id) + '">Billable</button> ' : '') +
-          (canDeleteShift ? '<button type="button" class="btn-ghost btn-xs danger-text" data-action="delete-shift" data-shift-id="' + esc(sh.id) + '">Delete</button>' : '') +
-        '</td>' +
+        breaksCell +
+        netCell +
+        '<td class="tabular">' + billableCellHtml + '</td>' +
+        '<td class="tabular">' + otCellHtml + '</td>' +
+        '<td>' + applyOtCellHtml + '</td>' +
+        statusCell +
+        approvedByCell +
+        actionsCell +
       '</tr>';
     }).join('');
+
+    var tableHeadersHtml = !isAllUsersView
+      ? '<tr><th>Date</th><th>Client / Workflow</th><th>Clock In</th><th>Clock Out</th><th>Breaks</th><th>Net Hours</th><th>Billable</th><th>Overtime</th><th>Apply OT</th><th>Approval Status</th><th>Approved By</th><th>Actions / Request Mod</th></tr>'
+      : '<tr><th>Employee</th><th>Date</th><th>Client / Workflow</th><th>Window</th><th>Breaks</th><th>Net Hours</th><th>Billable</th><th>Overtime</th><th>Apply OT</th><th>Approval Status</th><th>Approved By</th><th>Actions</th></tr>';
+    var colSpanEmpty = 12;
 
     return '' +
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">WFM · Timesheets</h1>' +
-          '<p class="page-subtitle">Filterable by user, workflow &amp; Payroll Cut-off in <strong>' + esc(tz) + '</strong> · 8h daily billable cap applied</p>' +
+          '<p class="page-subtitle">' +
+            (isAllUsersView
+              ? 'All Users view in <strong>' + esc(tz) + '</strong> · 40h/wk billable lock enforced (approved OT exempt)'
+              : 'Personal timesheets in <strong>' + esc(tz) + '</strong> · Auto-classified as <strong>' + (activeAutoBillable ? 'Billable (Agent)' : 'Non-Billable (' + esc((activeEmp && activeEmp.roles ? activeEmp.roles.join(', ') : 'Staff')) + ')') + '</strong> · 40h/wk billable lock (approved OT exempt)') +
+          '</p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+          (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp()
+            ? '<button type="button" class="btn btn-primary btn-sm" data-action="open-timeclock-monitor" title="Run Payroll & Timeclock Monitor Agent to inspect and fix timeclock system errors">⏱ Timeclock Monitor</button>'
+            : '') +
           (canApprove ? '<button type="button" class="btn btn-emerald btn-sm" data-view-jump="approval-timesheets">Approval Center →</button>' : '') +
           (Solari.Store.hasPermission('view_billables') ? '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="client-billables">Linked Billables →</button>' : '') +
           '<button type="button" class="btn btn-secondary btn-sm" data-action="open-payroll-dispute-modal">+ Submit Dispute</button>' +
@@ -786,24 +918,27 @@
       '</div>' +
 
       '<div class="' + (canSeeRevenue ? 'grid-4' : 'grid-3') + '">' +
-        '<div class="card kpi-card"><div class="kpi-label">Filtered Net Hours</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(totals.netWorkedMs, false)) + '</div><div class="kpi-meta">' + totals.shiftCount + ' entries</div></div>' +
-        '<div class="card kpi-card"><div class="kpi-label">Billable Hours</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(totals.billableMs, false)) + '</div><div class="kpi-meta tabular">Non-billable: ' + esc(Solari.Time.formatDuration(totals.nonBillableMs, false)) + '</div></div>' +
-        '<div class="card kpi-card"><div class="kpi-label">Pending Approval</div><div class="kpi-value tabular">' + shifts.filter(function (s) { return (s.approvalStatus || 'Pending') === 'Pending'; }).length + '</div><div class="kpi-meta">Timesheet records</div></div>' +
-        (canSeeRevenue ? '<div class="card kpi-card"><div class="kpi-label">Est. Billable Revenue</div><div class="kpi-value tabular">$' + totals.revenue.toFixed(2) + '</div><div class="kpi-meta">Per Client Profile workflow rates</div></div>' : '') +
+        '<div class="card kpi-card"><div class="kpi-label">Filtered Net Hours</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(totalNetMs, false)) + '</div><div class="kpi-meta">' + shifts.length + ' entries</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Billable Hours</div><div class="kpi-value tabular">' + esc(Solari.Time.formatDuration(totalBillMs, false)) + '</div><div class="kpi-meta tabular">Non-billable: ' + esc(Solari.Time.formatDuration(totalNonBillMs, false)) + '</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Overtime (&gt;8h/d or &gt;40h/wk)</div><div class="kpi-value tabular">' + (totalApprovedOtMs / 3600000).toFixed(2) + 'h <span style="font-size:13px; color:var(--text-muted); font-weight:600;">app.</span></div><div class="kpi-meta tabular">Eligible OT: ' + (totalEligibleOtMs / 3600000).toFixed(2) + 'h · Pending: ' + shifts.filter(function (s) { return (s.approvalStatus || 'Pending') === 'Pending'; }).length + '</div></div>' +
+        (canSeeRevenue ? '<div class="card kpi-card"><div class="kpi-label">Est. Billable Revenue</div><div class="kpi-value tabular">$' + totalRevenue.toFixed(2) + '</div><div class="kpi-meta">Per Client Profile rates (40h cap + approved OT)</div></div>' : '') +
       '</div>' +
 
-      '<div class="am-tabs" style="margin-bottom:12px;">' +
-        '<button type="button" class="am-tab' + (wfmFilter.tsCategoryTab === 'billable' ? ' active' : '') + '" data-action="wfm-ts-tab" data-tab="billable">Billable (' + billableShifts.length + ')</button>' +
-        '<button type="button" class="am-tab' + (wfmFilter.tsCategoryTab === 'non-billable' ? ' active' : '') + '" data-action="wfm-ts-tab" data-tab="non-billable">Non-Billable (' + nonBillableShifts.length + ')</button>' +
-      '</div>' +
+      (isAllUsersView
+        ? '<div class="am-tabs" style="margin-bottom:12px;">' +
+            '<button type="button" class="am-tab' + (wfmFilter.tsCategoryTab === 'all' ? ' active' : '') + '" data-action="wfm-ts-tab" data-tab="all">All Users (' + allFilteredShifts.length + ')</button>' +
+            '<button type="button" class="am-tab' + (wfmFilter.tsCategoryTab === 'billable' ? ' active' : '') + '" data-action="wfm-ts-tab" data-tab="billable">Billable · Agents (' + billableShifts.length + ')</button>' +
+            '<button type="button" class="am-tab' + (wfmFilter.tsCategoryTab === 'non-billable' ? ' active' : '') + '" data-action="wfm-ts-tab" data-tab="non-billable">Non-Billable · Other Roles (' + nonBillableShifts.length + ')</button>' +
+          '</div>'
+        : '') +
 
       '<div class="card">' +
         '<div class="am-toolbar">' +
           '<div class="am-toolbar-left">' +
-            '<h2 class="card-title" style="margin:0;">Logged ' + (wfmFilter.tsCategoryTab === 'non-billable' ? 'Non-Billable' : 'Billable') + ' Timesheets (' + shifts.length + ')</h2>' +
+            '<h2 class="card-title" style="margin:0;">' + (isAllUsersView ? 'All Users Timesheets (' + shifts.length + ')' : 'My Logged Timesheets (' + shifts.length + ')') + '</h2>' +
           '</div>' +
           '<div class="am-toolbar-right">' +
-            (showAll ? '<select id="wfm-ts-emp" class="select" style="width:auto;">' + empOpts + '</select>' : '') +
+            (isAllUsersView ? '<select id="wfm-ts-emp" class="select" style="width:auto;">' + empOpts + '</select>' : '') +
             '<select id="wfm-ts-workflow" class="select" style="width:auto;">' + wfOpts + '</select>' +
             '<select id="wfm-ts-status" class="select" style="width:auto;">' +
               '<option value="All"' + (wfmFilter.tsStatus === 'All' ? ' selected' : '') + '>All Statuses</option>' +
@@ -835,8 +970,8 @@
         '</div>' +
         '<div class="table-wrap">' +
           '<table>' +
-            '<thead><tr>' + (showAll ? '<th>Employee</th>' : '') + '<th>Date</th><th>Window</th><th>Client / Workflow</th><th>Breaks</th><th>Net Hours</th><th>Billable</th><th>Approval</th><th>Actions</th></tr></thead>' +
-            '<tbody>' + (rowsHtml || '<tr><td colspan="9" class="empty-state">No timesheet records match the current filters.</td></tr>') + '</tbody>' +
+            '<thead>' + tableHeadersHtml + '</thead>' +
+            '<tbody>' + (rowsHtml || '<tr><td colspan="' + colSpanEmpty + '" class="empty-state">No timesheet records match the current filters.</td></tr>') + '</tbody>' +
           '</table>' +
         '</div>' +
       '</div>';
@@ -862,7 +997,7 @@
     setCadenceFilter: function (c) { wfmFilter.tsCadence = c || 'All'; },
     setWorkflowFilter: function (wfId) { wfmFilter.tsWorkflowId = wfId || 'All'; },
     setEmployeeFilter: function (id) { wfmFilter.tsEmployeeId = id; },
-    setTimesheetTab: function (tab) { wfmFilter.tsCategoryTab = tab === 'non-billable' ? 'non-billable' : 'billable'; },
-    getTimesheetTab: function () { return wfmFilter.tsCategoryTab || 'billable'; }
+    setTimesheetTab: function (tab) { wfmFilter.tsCategoryTab = (tab === 'billable' || tab === 'non-billable') ? tab : 'all'; },
+    getTimesheetTab: function () { return wfmFilter.tsCategoryTab || 'all'; }
   };
 })(window);
