@@ -5315,7 +5315,9 @@
       if (action === 'sysctl-tab') {
         var nextSysTab = target.dataset.tab === 'bot-alerts'
           ? 'bot-alerts'
-          : (target.dataset.tab === 'timeclock-monitor' ? 'timeclock-monitor' : 'systems');
+          : (target.dataset.tab === 'timeclock-monitor'
+              ? 'timeclock-monitor'
+              : (target.dataset.tab === 'sync-monitor' ? 'sync-monitor' : 'systems'));
         if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
           Solari.Views.Admin.setSystemControlState({ tab: nextSysTab });
         }
@@ -5325,7 +5327,32 @@
           if (!curStMon.tcMonitor && !curStMon.tcMonitorLoading) {
             refreshTimeclockMonitor();
           }
+        } else if (nextSysTab === 'sync-monitor') {
+          var curSyMon = Solari.Views.Admin && Solari.Views.Admin.getSystemControlState ? Solari.Views.Admin.getSystemControlState() : {};
+          if (!curSyMon.syncMonitor && !curSyMon.syncMonitorLoading) {
+            refreshSyncIntegrityMonitor();
+          }
         }
+      } else if (action === 'sysctl-syncmon-audit') {
+        refreshSyncIntegrityMonitor();
+      } else if (action === 'sysctl-syncmon-filter') {
+        if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+          Solari.Views.Admin.setSystemControlState({ syncMonitorFilter: target.dataset.filter || 'all' });
+        }
+        Solari.UI.renderAll();
+      } else if (action === 'sysctl-syncmon-clear-bugs' || action === 'sysctl-syncmon-clear-drops') {
+        var clearScope = action === 'sysctl-syncmon-clear-drops' ? 'drops' : 'bugs';
+        if (!global.confirm('Clear resolved ' + (clearScope === 'drops' ? 'blocked data-drop' : 'captured bug') + ' entries from Command Center?')) return;
+        target.disabled = true;
+        Solari.Store.clearSyncIntegrityMonitor(clearScope).then(function (res) {
+          target.disabled = false;
+          if (res && res.ok) {
+            Solari.UI.showToast('Cleared ' + (clearScope === 'drops' ? 'blocked data-drop' : 'captured bug') + ' logs.');
+            refreshSyncIntegrityMonitor();
+          } else {
+            Solari.UI.showToast((res && res.error) || 'Failed to clear monitor logs.');
+          }
+        });
       } else if (action === 'sysctl-alert-filter') {
         if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
           Solari.Views.Admin.setSystemControlState({ alertFilter: target.dataset.filter || 'all' });
@@ -5356,8 +5383,11 @@
         Solari.UI.showToast(fwdRes && fwdRes.ok ? ('Rocket.Chat #systemlogs mirror turned ' + (nextFwd ? 'ON.' : 'OFF (Command Center only).')) : ((fwdRes && fwdRes.error) || 'Failed to update alert routing.'));
       } else if (action === 'sysctl-refresh') {
         refreshSystemControlBox();
-        if (Solari.Views.Admin && Solari.Views.Admin.getSystemControlState && Solari.Views.Admin.getSystemControlState().tab === 'timeclock-monitor') {
+        var curRefreshTab = Solari.Views.Admin && Solari.Views.Admin.getSystemControlState ? Solari.Views.Admin.getSystemControlState().tab : '';
+        if (curRefreshTab === 'timeclock-monitor') {
           refreshTimeclockMonitor();
+        } else if (curRefreshTab === 'sync-monitor') {
+          refreshSyncIntegrityMonitor();
         }
       } else if (action === 'sysctl-mode-residential') {
         target.disabled = true;
@@ -7179,6 +7209,70 @@
     '</div>';
     Solari.UI.openModal('⏱ Payroll & Timeclock Monitor Agent', bodyHtml, '');
   }
+
+  function refreshSyncIntegrityMonitor() {
+    if (!(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())) return;
+    if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+      Solari.Views.Admin.setSystemControlState({ syncMonitorLoading: true, syncMonitorError: '' });
+    }
+    Solari.UI.renderAll();
+    Solari.Store.runSyncIntegrityAudit().then(function (res) {
+      if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+        if (res && res.ok) {
+          Solari.Views.Admin.setSystemControlState({
+            syncMonitorLoading: false,
+            syncMonitorError: '',
+            syncMonitor: res
+          });
+        } else {
+          Solari.Views.Admin.setSystemControlState({
+            syncMonitorLoading: false,
+            syncMonitorError: (res && res.error) || 'Unable to run Sync Integrity audit.'
+          });
+        }
+      }
+      Solari.UI.renderAll();
+    });
+  }
+
+  function installGlobalBugCapture() {
+    if (global.__solariBugCaptureInstalled) return;
+    global.__solariBugCaptureInstalled = true;
+    global.addEventListener('error', function (ev) {
+      try {
+        var msg = (ev && (ev.message || (ev.error && ev.error.message))) || '';
+        if (!msg || /ResizeObserver loop|Script error\.?$/i.test(msg)) return;
+        if (Solari.Store && typeof Solari.Store.reportClientBug === 'function') {
+          var activeView = (Solari.UI && Solari.UI.getView) ? Solari.UI.getView() : '';
+          Solari.Store.reportClientBug({
+            kind: 'js_error',
+            message: msg,
+            stack: (ev.error && ev.error.stack) || '',
+            source: (ev.filename || '') + (ev.lineno ? (':' + ev.lineno + (ev.colno ? (':' + ev.colno) : '')) : ''),
+            view: activeView
+          });
+        }
+      } catch (_e) {}
+    });
+    global.addEventListener('unhandledrejection', function (ev) {
+      try {
+        var reason = ev && ev.reason;
+        var msg = (reason && (reason.message || String(reason))) || 'Unhandled promise rejection';
+        if (!msg || /AbortError|ResizeObserver/i.test(msg)) return;
+        if (Solari.Store && typeof Solari.Store.reportClientBug === 'function') {
+          var activeView = (Solari.UI && Solari.UI.getView) ? Solari.UI.getView() : '';
+          Solari.Store.reportClientBug({
+            kind: 'unhandled_rejection',
+            message: msg,
+            stack: (reason && reason.stack) || '',
+            source: 'Promise',
+            view: activeView
+          });
+        }
+      } catch (_e) {}
+    });
+  }
+  installGlobalBugCapture();
 
   function refreshTimeclockMonitor(inModal) {
     if (!(Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp())) return;

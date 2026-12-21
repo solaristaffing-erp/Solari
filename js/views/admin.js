@@ -28,7 +28,11 @@
     tcMonitorFilter: 'all',
     tcMonitorSearch: '',
     tcMonitorError: '',
-    tcMonitorLastRun: null
+    tcMonitorLastRun: null,
+    syncMonitor: null,
+    syncMonitorLoading: false,
+    syncMonitorError: '',
+    syncMonitorFilter: 'all'
   };
 
   function isSentinelBotNotification(n) {
@@ -520,6 +524,26 @@
               '<span class="tabular">Watchdog →</span>' +
             '</div>' +
           '</div>' +
+          (function () {
+            var smLive = sysCtlUi.syncMonitor || (st && st.syncIntegrity) || null;
+            var smBugs = smLive ? Number(smLive.bugCount || (Array.isArray(smLive.clientBugs) ? smLive.clientBugs.length : 0)) : 0;
+            var smDrops = smLive ? Number(smLive.blockedDropCount || (Array.isArray(smLive.blockedDrops) ? smLive.blockedDrops.length : 0)) : 0;
+            var smAnom = smLive ? Number(smLive.anomalyCount || (Array.isArray(smLive.anomalies) ? smLive.anomalies.length : 0)) : 0;
+            var smOk = smLive ? (smAnom === 0 && smDrops === 0 && smBugs === 0) : null;
+            var smStat = smLive
+              ? (smOk ? ('Shield ON · 0 bugs') : (smDrops + ' drops · ' + smBugs + ' bugs'))
+              : 'Shield ON · Audit';
+            return '<div class="health-sub-tile" style="cursor:pointer;" data-action="sysctl-tab" data-tab="sync-monitor" title="Open Sync Integrity & Bug Capture Monitor">' +
+              '<div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">' +
+                '<span style="font-size:11.5px; font-weight:600; color:var(--text-primary);">Sync &amp; Bug Guard</span>' +
+                '<span class="health-dot ' + (smOk === true ? 'is-up' : (smOk === false ? 'is-down' : 'is-idle')) + '"></span>' +
+              '</div>' +
+              '<div style="font-size:11px; color:var(--text-muted); display:flex; justify-content:space-between; margin-top:3px;">' +
+                '<span>' + esc(smStat) + '</span>' +
+                '<span class="tabular">Monitor →</span>' +
+              '</div>' +
+            '</div>';
+          })() +
         '</div>' +
       '</div>';
   }
@@ -584,7 +608,9 @@
 
     var activeTab = sysCtlUi.tab === 'bot-alerts'
       ? 'bot-alerts'
-      : (sysCtlUi.tab === 'timeclock-monitor' ? 'timeclock-monitor' : 'systems');
+      : (sysCtlUi.tab === 'timeclock-monitor'
+          ? 'timeclock-monitor'
+          : (sysCtlUi.tab === 'sync-monitor' ? 'sync-monitor' : 'systems'));
 
     var systemsTabHtml = '' +
       '<div class="card" id="sysctl-killswitch-card" style="margin-bottom:16px; border:1px solid var(--border-strong);">' +
@@ -899,12 +925,19 @@
       var tcAuditBadgeData = (sysCtlUi.tcMonitor && sysCtlUi.tcMonitor.audit) || (st && st.timeclockMonitor) || null;
       var tcIssueCount = tcAuditBadgeData && tcAuditBadgeData.stats ? Number(tcAuditBadgeData.stats.totalFindings || 0) : null;
       var timeclockMonitorTabHtml = renderTimeclockMonitorPanel(state, { inModal: false });
+      var syncMonBadge = sysCtlUi.syncMonitor || (st && st.syncIntegrity) || null;
+      var syncAlertCnt = syncMonBadge
+        ? (Number(syncMonBadge.blockedDropCount || (Array.isArray(syncMonBadge.blockedDrops) ? syncMonBadge.blockedDrops.length : 0)) +
+           Number(syncMonBadge.bugCount || (Array.isArray(syncMonBadge.clientBugs) ? syncMonBadge.clientBugs.length : 0)) +
+           Number(syncMonBadge.anomalyCount || (Array.isArray(syncMonBadge.anomalies) ? syncMonBadge.anomalies.length : 0)))
+        : null;
+      var syncMonitorTabHtml = renderSyncMonitorPanel(state);
 
     return '' +
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">Command Center</h1>' +
-          '<p class="page-subtitle">Personal executive infrastructure control box — live connectivity health meter, Bot Alerts monitor, Payroll &amp; Timeclock Monitor Agent, Auto-Failover Watchdog &amp; Emergency VPN Killswitch.</p>' +
+          '<p class="page-subtitle">Personal executive infrastructure control box — live connectivity health meter, Bot Alerts monitor, Payroll &amp; Timeclock Monitor Agent, Sync Integrity &amp; Bug Guard, Auto-Failover Watchdog &amp; Emergency VPN Killswitch.</p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
           '<span style="font-size:12px; color:var(--text-muted);">Updated: ' + esc(lastSyncLabel) + '</span>' +
@@ -922,9 +955,166 @@
         '<button type="button" class="am-tab' + (activeTab === 'systems' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="systems">🎛 Infrastructure &amp; Killswitch</button>' +
         '<button type="button" class="am-tab' + (activeTab === 'bot-alerts' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="bot-alerts">🤖 Bot Alerts (' + (activeUnreadCount > 0 ? (activeUnreadCount + ' unread · ') : '') + activeAlertsAll.length + ' active)</button>' +
         '<button type="button" class="am-tab' + (activeTab === 'timeclock-monitor' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="timeclock-monitor">⏱ Payroll &amp; Timeclock Monitor' + (tcIssueCount !== null ? (' (' + (tcIssueCount > 0 ? (tcIssueCount + ' issues') : '100% clean') + ')') : '') + '</button>' +
+        '<button type="button" class="am-tab' + (activeTab === 'sync-monitor' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="sync-monitor">🛡️ Sync &amp; Bug Monitor' + (syncAlertCnt !== null ? (' (' + (syncAlertCnt > 0 ? (syncAlertCnt + ' captured') : 'Protected') + ')') : '') + '</button>' +
       '</div>' +
 
-      (activeTab === 'bot-alerts' ? botAlertsTabHtml : (activeTab === 'timeclock-monitor' ? timeclockMonitorTabHtml : systemsTabHtml));
+      (activeTab === 'bot-alerts'
+        ? botAlertsTabHtml
+        : (activeTab === 'timeclock-monitor'
+            ? timeclockMonitorTabHtml
+            : (activeTab === 'sync-monitor' ? syncMonitorTabHtml : systemsTabHtml)));
+  }
+
+  function renderSyncMonitorPanel(state) {
+    var tz = (state && state.selectedTimezone) || 'America/Los_Angeles';
+    var sm = sysCtlUi.syncMonitor || null;
+    var filter = sysCtlUi.syncMonitorFilter || 'all';
+    var collections = (sm && sm.collections) || {};
+    var anomalies = (sm && Array.isArray(sm.anomalies)) ? sm.anomalies : [];
+    var blockedDrops = (sm && Array.isArray(sm.blockedDrops)) ? sm.blockedDrops : [];
+    var clientBugs = (sm && Array.isArray(sm.clientBugs)) ? sm.clientBugs : [];
+    var wlByAgent = (sm && Array.isArray(sm.workspaceLogsByAgent)) ? sm.workspaceLogsByAgent : [];
+    var score = sm && typeof sm.healthScore === 'number' ? sm.healthScore : 100;
+    var scoreCls = score >= 95 ? 'status-in' : (score >= 75 ? 'status-break' : 'status-late');
+    var fmtWhen = function (ms) {
+      if (!ms) return '—';
+      try { return Solari.Time.getDateKeyInZone(ms, tz) + ' ' + Solari.Time.formatTimeInZone(ms, tz, true); } catch (_e) { return new Date(ms).toLocaleString(); }
+    };
+
+    var filteredBugs = clientBugs.filter(function (b) {
+      if (!b) return false;
+      if (filter === 'js') return b.kind === 'js_error' || b.kind === 'unhandled_rejection';
+      if (filter === 'sync') return b.kind === 'sync_error' || b.kind === 'api_error';
+      return true;
+    });
+
+    var colKeys = [
+      { key: 'workspaceLogs', label: 'Workspace Logs (FI / Permit / Mailing)' },
+      { key: 'invoicingTracker', label: 'Invoicing Tracker' },
+      { key: 'shifts', label: 'Timeclock Shifts' },
+      { key: 'employees', label: 'Employees Directory' },
+      { key: 'schedules', label: 'WFM Schedules' },
+      { key: 'candidates', label: 'Recruitment Candidates' },
+      { key: 'payslips', label: 'Saved Payslips' },
+      { key: 'payrollRuns', label: 'Payroll Runs' }
+    ];
+
+    var colRowsHtml = colKeys.map(function (c) {
+      var info = collections[c.key] || {};
+      var count = typeof info.count === 'number' ? info.count : ((state && Array.isArray(state[c.key])) ? state[c.key].length : 0);
+      var tomb = typeof info.tombstones === 'number' ? info.tombstones : 0;
+      var guardTxt = info.guarded !== false ? '🛡️ Protected (Merge + Guardrail)' : 'Unchecked';
+      return '<tr>' +
+        '<td><strong>' + esc(c.label) + '</strong></td>' +
+        '<td class="tabular"><strong>' + count + '</strong></td>' +
+        '<td class="tabular">' + tomb + '</td>' +
+        '<td><span class="status-pill status-in" style="font-size:11px;">' + esc(guardTxt) + '</span></td>' +
+      '</tr>';
+    }).join('');
+
+    var agentWlHtml = wlByAgent.map(function (r) {
+      return '<tr>' +
+        '<td><strong>' + esc(r.agentName || 'Unknown') + '</strong></td>' +
+        '<td>' + esc(r.workflowName || r.workflowId || '—') + '</td>' +
+        '<td class="tabular"><strong>' + (r.count || 0) + '</strong></td>' +
+        '<td class="tabular" style="font-size:11.5px; color:var(--text-muted);">' + esc(fmtWhen(r.latestAt)) + '</td>' +
+      '</tr>';
+    }).join('');
+
+    var dropsHtml = blockedDrops.map(function (d) {
+      return '<tr>' +
+        '<td class="tabular" style="white-space:nowrap; font-size:11.5px;">' + esc(fmtWhen(d.at)) + '</td>' +
+        '<td><span class="status-pill status-late" style="font-size:10.5px;">BLOCKED DROP</span></td>' +
+        '<td><strong>' + esc(d.collection || '—') + '</strong></td>' +
+        '<td class="tabular"><strong>+' + (d.rescuedCount || 0) + ' rescued</strong> (' + (d.prevCount || 0) + ' &rarr; ' + (d.attemptedCount || 0) + ')</td>' +
+        '<td>' + esc(d.actor || 'Unknown') + (d.isDelta ? ' <span class="badge badge-slate">delta</span>' : '') + '</td>' +
+        '<td style="font-size:11px; color:var(--text-muted); max-width:240px; word-break:break-word;"><code>' + esc((d.sampleIds || []).join(', ') || '—') + '</code></td>' +
+      '</tr>';
+    }).join('');
+
+    var bugsHtml = filteredBugs.map(function (b) {
+      var kindCls = (b.kind === 'sync_error' || b.kind === 'api_error') ? 'status-break' : 'status-late';
+      return '<tr>' +
+        '<td class="tabular" style="white-space:nowrap; font-size:11.5px;">' + esc(fmtWhen(b.lastSeenAt || b.at)) + '</td>' +
+        '<td><span class="status-pill ' + kindCls + '" style="font-size:10.5px;">' + esc(b.kind || 'js_error') + '</span></td>' +
+        '<td class="tabular"><strong>&times;' + (b.hits || 1) + '</strong></td>' +
+        '<td>' + esc(b.actorName || 'Anonymous') + (b.view ? '<div style="font-size:10.5px; color:var(--text-muted);">' + esc(b.view) + '</div>' : '') + '</td>' +
+        '<td style="max-width:380px;">' +
+          '<div style="font-weight:600; font-size:12px; color:var(--text-primary); word-break:break-word;">' + esc(b.message || 'Unknown error') + '</div>' +
+          (b.source ? '<div style="font-size:10.5px; color:var(--text-muted);">' + esc(b.source) + '</div>' : '') +
+          (b.stack ? '<details style="margin-top:4px;"><summary style="font-size:10.5px; cursor:pointer; color:var(--primary);">Stack trace</summary><pre style="font-size:10px; white-space:pre-wrap; margin:4px 0 0; max-height:140px; overflow:auto; background:var(--surface-subtle); padding:6px; border-radius:6px;">' + esc(b.stack) + '</pre></details>' : '') +
+        '</td>' +
+      '</tr>';
+    }).join('');
+
+    return '' +
+      '<div class="card" style="margin-bottom:14px; border:1px solid var(--border-strong);">' +
+        '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
+          '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+            '<h2 class="card-title">🛡️ Sync Integrity Guardrail &amp; Live Bug Capture Monitor</h2>' +
+            '<span class="status-pill ' + scoreCls + '">Integrity: ' + score + '%</span>' +
+            '<span class="status-pill status-in">Pre-Commit Data-Drop Shield: ACTIVE</span>' +
+            (sm && sm.d1Version ? '<span class="status-pill status-billable">D1 CAS v' + sm.d1Version + '</span>' : '') +
+          '</div>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+            '<button type="button" class="btn btn-primary btn-xs" data-action="sysctl-syncmon-audit"' + (sysCtlUi.syncMonitorLoading ? ' disabled' : '') + '>' + (sysCtlUi.syncMonitorLoading ? 'Auditing…' : '🔄 Run Live Sync Audit') + '</button>' +
+          '</div>' +
+        '</div>' +
+        '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 12px; line-height:1.5;">' +
+          'Monitors every cloud write (<code>PUT /api/state</code>) in real time. Any attempt by a stale tab, delta sync, or privileged override to silently drop records (<code>workspaceLogs</code>, <code>invoicingTracker</code>, <code>shifts</code>, <code>employees</code>, <code>schedules</code>, <code>candidates</code>, <code>payslips</code>) without explicit tombstone IDs is <strong>automatically blocked &amp; rescued before committing to D1</strong>, and logged below alongside live client-side JS runtime errors and sync failures.' +
+        '</p>' +
+        (sysCtlUi.syncMonitorError ? '<div style="padding:8px 10px; border-radius:8px; background:#fef2f2; color:#b91c1c; font-size:12px; margin-bottom:10px;">' + esc(sysCtlUi.syncMonitorError) + '</div>' : '') +
+        (anomalies.length
+          ? '<div style="padding:10px 12px; border-radius:8px; background:#fffbeb; border:1px solid #f59e0b; color:#92400e; font-size:12px; margin-bottom:12px;"><strong>⚠ Structural Anomalies Detected (' + anomalies.length + '):</strong><ul style="margin:6px 0 0 18px;">' +
+              anomalies.map(function (a) { return '<li>' + esc(a) + '</li>'; }).join('') +
+            '</ul></div>'
+          : '<div style="padding:8px 12px; border-radius:8px; background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.25); color:#047857; font-size:12px; margin-bottom:12px;">✅ Zero structural anomalies detected across D1 collections &amp; Worker merge paths.</div>') +
+        '<div class="grid-2">' +
+          '<div>' +
+            '<div style="font-weight:700; font-size:12.5px; margin-bottom:6px;">Guarded D1 Collections</div>' +
+            '<div class="table-wrap"><table>' +
+              '<thead><tr><th>Collection</th><th>Live Records</th><th>Tombstones</th><th>Guardrail</th></tr></thead>' +
+              '<tbody>' + colRowsHtml + '</tbody>' +
+            '</table></div>' +
+          '</div>' +
+          '<div>' +
+            '<div style="font-weight:700; font-size:12.5px; margin-bottom:6px;">Live Workspace Logs by Agent &amp; Workflow (D1 Verified)</div>' +
+            '<div class="table-wrap"><table>' +
+              '<thead><tr><th>Agent</th><th>Workflow</th><th>Logs</th><th>Latest Entry</th></tr></thead>' +
+              '<tbody>' + (agentWlHtml || '<tr><td colspan="4" class="empty-state">Click "Run Live Sync Audit" to load live D1 breakdown.</td></tr>') + '</tbody>' +
+            '</table></div>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="card" style="margin-bottom:14px;">' +
+        '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
+          '<div><h3 class="card-title">🛑 Blocked Silent Data-Drops &amp; Rescued Overwrites (' + blockedDrops.length + ')</h3>' +
+          '<div style="font-size:11.5px; color:var(--text-muted);">Every incident where the server guardrail caught and rescued records that would otherwise have been overwritten.</div></div>' +
+          (blockedDrops.length ? '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-syncmon-clear-drops">🧹 Clear Resolved Drops</button>' : '') +
+        '</div>' +
+        '<div class="table-wrap"><table>' +
+          '<thead><tr><th>Timestamp</th><th>Action</th><th>Collection</th><th>Rescued</th><th>Triggered By</th><th>Sample Rescued IDs</th></tr></thead>' +
+          '<tbody>' + (dropsHtml || '<tr><td colspan="6" class="empty-state">✅ No silent data-drop attempts recorded.</td></tr>') + '</tbody>' +
+        '</table></div>' +
+      '</div>' +
+
+      '<div class="card">' +
+        '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
+          '<div><h3 class="card-title">🐛 Captured Runtime Bugs &amp; Sync Errors (' + clientBugs.length + ')</h3>' +
+          '<div style="font-size:11.5px; color:var(--text-muted);">Auto-captured from all live browsers (<code>window.onerror</code>, unhandled promise rejections &amp; failed cloud syncs).</div></div>' +
+          '<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">' +
+            '<button type="button" class="btn btn-xs ' + (filter === 'all' ? 'btn-primary' : 'btn-secondary') + '" data-action="sysctl-syncmon-filter" data-filter="all">All (' + clientBugs.length + ')</button>' +
+            '<button type="button" class="btn btn-xs ' + (filter === 'js' ? 'btn-primary' : 'btn-secondary') + '" data-action="sysctl-syncmon-filter" data-filter="js">JS / Promise</button>' +
+            '<button type="button" class="btn btn-xs ' + (filter === 'sync' ? 'btn-primary' : 'btn-secondary') + '" data-action="sysctl-syncmon-filter" data-filter="sync">Sync / API</button>' +
+            (clientBugs.length ? '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-syncmon-clear-bugs">🧹 Clear Bugs</button>' : '') +
+          '</div>' +
+        '</div>' +
+        '<div class="table-wrap"><table>' +
+          '<thead><tr><th>Last Seen</th><th>Type</th><th>Hits</th><th>User / View</th><th>Error &amp; Stack</th></tr></thead>' +
+          '<tbody>' + (bugsHtml || '<tr><td colspan="5" class="empty-state">✅ Zero captured bugs or runtime errors.</td></tr>') + '</tbody>' +
+        '</table></div>' +
+      '</div>';
   }
 
   function renderTimeclockMonitorPanel(state, opts) {
