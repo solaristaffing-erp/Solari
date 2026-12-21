@@ -1098,6 +1098,65 @@
           '<div style="display:flex; flex-direction:column; gap:5px; font-size:12px;">' + docsLines + '</div>' +
         '</div>' +
       '</div>' +
+      (canManage ? (function () {
+        var ai = c.aiInterview || null;
+        var defaultLvl = (ai && ai.level) ? ai.level : (Solari.Store.inferAiInterviewLevel ? Solari.Store.inferAiInterviewLevel(c, req) : 'agent');
+        var aiSt = (ai && ai.status) ? String(ai.status) : 'not_sent';
+        var aiStLabel = aiSt === 'scored' && ai.overallScore != null
+          ? ('Scored · ' + Number(ai.overallScore).toFixed(1) + '/5')
+          : (aiSt === 'completed' ? 'Completed' : (aiSt === 'in_progress' ? 'In Progress' : (aiSt === 'invited' ? 'Invited' : (aiSt === 'expired' ? 'Expired' : 'Not Sent'))));
+        var aiStCls = aiSt === 'scored' ? 'status-in' : (aiSt === 'completed' || aiSt === 'invited' ? 'status-billable' : (aiSt === 'in_progress' ? 'status-break' : 'status-out'));
+        var lvlOpts = [
+          ['agent', 'Agent (7 Qs · ~10–11m)'],
+          ['supervisor', 'Supervisor / TL (7 Qs · ~12–13m)'],
+          ['manager', 'Manager / Ops Mgr (7 Qs · ~13–14m)']
+        ].map(function (pair) {
+          return '<option value="' + pair[0] + '"' + (defaultLvl === pair[0] ? ' selected' : '') + '>' + esc(pair[1]) + '</option>';
+        }).join('');
+        var studioSessionHref = 'ai-interview-studio.html' + (ai && ai.sessionId ? ('?session=' + encodeURIComponent(ai.sessionId)) : '');
+        return '<div class="ats-ai-interview-box" style="margin-top:12px; padding:11px 13px; border:1px solid var(--border-strong, var(--border)); border-radius:9px; background:var(--surface-subtle);">' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">' +
+            '<div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">' +
+              '<strong style="font-size:12.5px;">🎥 AI Initial Interview (Post-Resume Review)</strong>' +
+              '<span class="status-pill ' + aiStCls + '" style="font-size:10.5px; padding:1px 7px;">AI Screen: ' + esc(aiStLabel) + '</span>' +
+              (ai && ai.emailSent ? '<span class="status-pill status-in" style="font-size:10px; padding:1px 6px;">✉️ Invite Emailed</span>' : '') +
+            '</div>' +
+            '<a href="' + esc(studioSessionHref) + '" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs" style="font-weight:600;">Open Review in Studio ↗</a>' +
+          '</div>' +
+          '<div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;">' +
+            '<div class="form-group" style="margin:0; flex:1 1 210px;">' +
+              '<label class="form-label" for="cand-ai-level" style="font-size:11px;">Interview Track / Level</label>' +
+              '<select id="cand-ai-level" class="select" style="font-size:12px; padding:6px 9px;">' + lvlOpts + '</select>' +
+            '</div>' +
+            '<button type="button" class="btn btn-primary btn-xs" data-action="cand-generate-ai-interview" data-cand-id="' + esc(c.id) + '" style="height:32px;">' +
+              (ai && ai.inviteUrl ? '↻ Regenerate Interview Link' : '🎥 Generate Interview Link') +
+            '</button>' +
+          '</div>' +
+          (c.stage === 'Applied'
+            ? '<label style="display:inline-flex; align-items:center; gap:6px; margin-top:7px; font-size:11.5px; color:var(--text-secondary); cursor:pointer;">' +
+                '<input type="checkbox" id="cand-ai-move-screening" checked />' +
+                '<span>Also move pipeline stage from <strong>Applied → Screening</strong> when generating link</span>' +
+              '</label>'
+            : '') +
+          (ai && ai.inviteUrl
+            ? '<div style="margin-top:9px; padding-top:9px; border-top:1px dashed var(--border); display:flex; flex-direction:column; gap:7px;">' +
+                '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+                  '<input type="text" class="input tabular" id="cand-ai-invite-url" readonly value="' + esc(ai.inviteUrl) + '" style="flex:1 1 260px; font-size:11.5px; padding:5px 8px; background:var(--surface, #fff);" />' +
+                  '<button type="button" class="btn btn-secondary btn-xs" data-action="cand-copy-ai-interview-link" data-cand-id="' + esc(c.id) + '">📋 Copy Link</button>' +
+                  '<button type="button" class="btn btn-emerald btn-xs" data-action="cand-email-ai-interview-invite" data-cand-id="' + esc(c.id) + '"' + (!c.email ? ' disabled title="Add candidate email first"' : '') + '>' +
+                    (ai.emailSent ? '✉️ Resend Invite Email' : '✉️ Email Invite to Applicant') +
+                  '</button>' +
+                '</div>' +
+                '<div style="font-size:11px; color:var(--text-muted); display:flex; gap:10px; flex-wrap:wrap;">' +
+                  '<span>Track: <strong>' + esc(String(ai.level || 'agent').toUpperCase()) + '</strong></span>' +
+                  '<span>Session: <code>' + esc(ai.sessionId || '—') + '</code></span>' +
+                  (ai.invitedAt ? '<span>Created: ' + esc(Solari.Time.formatDateInZone(Date.parse(ai.invitedAt) || Date.now(), tz)) + '</span>' : '') +
+                  (ai.emailError ? '<span style="color:var(--rose);">Email error: ' + esc(ai.emailError) + '</span>' : '') +
+                '</div>' +
+              '</div>'
+            : '<div style="font-size:11.5px; color:var(--text-muted); margin-top:6px;">Select the role level after reviewing the applicant\'s resume, then generate a tokenized link to send their AI-hosted initial screening interview.</div>') +
+        '</div>';
+      })() : '') +
       '<div class="modal-actions" style="margin-top:14px; flex-wrap:wrap; justify-content:space-between;">' +
         '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
           (canManage
@@ -1393,6 +1452,18 @@
       }).join('');
       var roleLabel = req ? req.title : 'General Pool';
 
+      var aiInt = c.aiInterview || null;
+      var aiPillHtml = '';
+      if (aiInt && aiInt.status && aiInt.status !== 'not_sent') {
+        var aiCardTxt = (aiInt.overallScore != null)
+          ? ('🎥 AI Screen: ' + Number(aiInt.overallScore).toFixed(1) + '/5')
+          : ('🎥 AI Screen: ' + (aiInt.status === 'in_progress' ? 'In Progress' : (aiInt.status === 'completed' ? 'Completed' : (aiInt.status === 'expired' ? 'Expired' : 'Invited'))));
+        var aiCardCls = aiInt.overallScore != null
+          ? (Number(aiInt.overallScore) >= 3.5 ? 'status-in' : (Number(aiInt.overallScore) >= 2.8 ? 'status-break' : 'status-late'))
+          : (aiInt.status === 'in_progress' ? 'status-break' : (aiInt.status === 'expired' ? 'status-out' : 'status-billable'));
+        aiPillHtml = '<span class="status-pill ' + aiCardCls + '" style="padding:1px 5px; font-size:9.5px;">' + esc(aiCardTxt) + '</span>';
+      }
+
       return '<div class="kanban-card ats-card" data-cand-client="' + esc(cClient) + '" data-cand-workflow="' + esc(cWf) + '">' +
         '<div class="ats-card-compact">' +
           '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">' +
@@ -1408,6 +1479,7 @@
             (c.trainingStartDate ? '<span class="ats-wf-chip" style="background:#ecfdf5; border-color:#a7f3d0; color:#047857;">🎓 ' + esc(c.trainingStartDate) + '</span>' : '') +
           '</div>' +
           '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' +
+            aiPillHtml +
             (examStatus !== 'Not Requested' ? examBadge : '') + ctrBadge +
             (appStatus !== 'Active'
               ? '<span class="status-pill ' + appStatusCls + '" style="padding:1px 5px; font-size:9.5px;">Status: ' + esc(appStatus) + '</span>'
@@ -1511,6 +1583,7 @@
         '</div>' +
         (canManage
           ? '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+              '<a href="ai-interview-studio.html" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">🎥 AI Interview Studio ↗</a>' +
               '<button type="button" class="btn btn-secondary btn-sm" data-action="open-contract-bridge-setup">⚙ Google Docs &amp; Email Setup</button>' +
               '<button type="button" class="btn btn-secondary btn-sm" data-action="open-req-modal">+ New Requisition</button>' +
               '<button type="button" class="btn btn-primary btn-sm" data-action="open-cand-modal">+ Add Candidate</button>' +

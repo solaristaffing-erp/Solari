@@ -4856,6 +4856,53 @@
           refreshOpenCandidateDetailsModal(confCandId);
         });
       }
+    } else if (action === 'cand-generate-ai-interview') {
+      var aiCandId = target.dataset.candId;
+      var aiLvlSel = document.getElementById('cand-ai-level');
+      var aiMoveChk = document.getElementById('cand-ai-move-screening');
+      var aiLevel = aiLvlSel ? aiLvlSel.value : 'agent';
+      var aiMove = Boolean(aiMoveChk && aiMoveChk.checked);
+      if (aiCandId && Solari.Store.createAiInterviewSession) {
+        target.disabled = true;
+        Solari.Store.createAiInterviewSession(aiCandId, {
+          level: aiLevel,
+          moveAppliedToScreening: aiMove
+        }).then(function (aiRes) {
+          target.disabled = false;
+          if (aiRes && aiRes.ok) {
+            Solari.UI.showToast('AI Interview link generated (' + aiLevel.toUpperCase() + ')' + (aiMove ? ' · moved to Screening.' : '.'));
+          } else {
+            Solari.UI.showToast((aiRes && aiRes.error) || 'Failed to generate AI Interview link.');
+          }
+          refreshOpenCandidateDetailsModal(aiCandId);
+        });
+      }
+    } else if (action === 'cand-copy-ai-interview-link') {
+      var cpCand = (Solari.Store.getState().candidates || []).find(function (c) { return c && c.id === target.dataset.candId; });
+      var cpUrl = (cpCand && cpCand.aiInterview && cpCand.aiInterview.inviteUrl) || ((document.getElementById('cand-ai-invite-url') || {}).value) || '';
+      if (cpUrl) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(cpUrl);
+          Solari.UI.showToast('Copied AI Interview link to clipboard!');
+        } else {
+          global.prompt('Copy AI Interview Link:', cpUrl);
+        }
+      }
+    } else if (action === 'cand-email-ai-interview-invite') {
+      var emCandId = target.dataset.candId;
+      if (emCandId && Solari.Store.sendAiInterviewInviteEmail) {
+        target.disabled = true;
+        Solari.UI.showToast('Sending AI Interview invitation email...');
+        Solari.Store.sendAiInterviewInviteEmail(emCandId).then(function (eRes) {
+          target.disabled = false;
+          if (eRes && eRes.emailSent) {
+            Solari.UI.showToast('AI Interview invitation sent via ' + (eRes.provider === 'cloudflare_email_service' ? 'Cloudflare Email' : (eRes.provider || 'mailer')) + '!');
+          } else {
+            Solari.UI.showToast('Invite email failed: ' + ((eRes && eRes.error) || 'Unable to send.'));
+          }
+          refreshOpenCandidateDetailsModal(emCandId);
+        });
+      }
     } else if (action === 'send-contract-google') {
       var gcCand = (Solari.Store.getState().candidates || []).find(function (c) { return c.id === target.dataset.candId; });
       if (gcCand && gcCand.contract) {
