@@ -1994,6 +1994,9 @@
   }
 
   function openInterviewStageAiPromptModal(candId, opts) {
+    var esc = function (v) {
+      return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    };
     var options = opts || {};
     var state = Solari.Store.getState();
     var cand = (state.candidates || []).find(function (c) { return c && c.id === candId; });
