@@ -2667,8 +2667,11 @@
     var fiEmpMap = {};
     (state.employees || []).forEach(function (e) {
       if (!e || !e.id) return;
-      var assigned = Array.isArray(e.assignedProjects) ? e.assignedProjects : (Array.isArray(e.projectIds) ? e.projectIds : []);
-      var hasFi = assigned.indexOf('ipermit-final-inspection') !== -1 || String(e.defaultProjectId || '') === 'ipermit-final-inspection';
+      var assigned = []
+        .concat(Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : [])
+        .concat(Array.isArray(e.assignedProjects) ? e.assignedProjects : [])
+        .concat(Array.isArray(e.projectIds) ? e.projectIds : []);
+      var hasFi = (!e.status || e.status === 'Active') && (assigned.indexOf('ipermit-final-inspection') !== -1 || String(e.defaultProjectId || '') === 'ipermit-final-inspection');
       if (matchTerms.length) {
         var nm = String(e.name || '').toLowerCase();
         if (matchTerms.some(function (t) { return nm.indexOf(t) !== -1; })) fiEmpMap[e.id] = e;
