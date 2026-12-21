@@ -6317,6 +6317,54 @@
       Solari.UI.renderAll();
     } else if (action === 'rep-inspect-tx' && Solari.Views.Reporting) {
       openQaInspectorModal(target.dataset.txId);
+    } else if (action === 'rep-open-delete-modal' && Solari.Views.Reporting) {
+      openReportingDeleteModal();
+    } else if (action === 'rep-delete-row' && Solari.Views.Reporting) {
+      var delTxId = target.dataset.txId;
+      if (!Solari.Store.isSupervisorOrUp || !Solari.Store.isSupervisorOrUp()) {
+        Solari.UI.showToast('Only Supervisors and above can delete reporting records.');
+        return;
+      }
+      var delTx = Solari.Views.Reporting.getTransactionById(Solari.Store.getState(), delTxId);
+      if (!delTx) {
+        Solari.UI.showToast('Reporting record not found.');
+        return;
+      }
+      if (!global.confirm('Permanently delete reporting record "' + (delTx.refNumber || delTx.id) + '" (' + (delTx.workflowName || delTx.workflowId) + ' · ' + (delTx.agentName || 'Agent') + ')?')) {
+        return;
+      }
+      var delRes = Solari.Store.deleteReportingRecords([delTx]);
+      if (delRes && delRes.ok) {
+        if (Solari.Views.Reporting.toggleSelectTx) Solari.Views.Reporting.toggleSelectTx(delTx.id, false);
+        Solari.UI.showToast('Deleted reporting record "' + (delTx.refNumber || delTx.id) + '".');
+        if (target.closest && target.closest('.modal-card')) {
+          Solari.UI.closeModal();
+        }
+        Solari.UI.renderAll();
+      } else {
+        Solari.UI.showToast((delRes && delRes.error) || 'Failed to delete reporting record.');
+      }
+    } else if (action === 'rep-delete-selected' && Solari.Views.Reporting) {
+      if (!Solari.Store.isSupervisorOrUp || !Solari.Store.isSupervisorOrUp()) {
+        Solari.UI.showToast('Only Supervisors and above can delete reporting records.');
+        return;
+      }
+      var selTxList = Solari.Views.Reporting.getSelectedTransactions ? Solari.Views.Reporting.getSelectedTransactions(Solari.Store.getState()) : [];
+      if (!selTxList.length) {
+        Solari.UI.showToast('No reporting records selected.');
+        return;
+      }
+      if (!global.confirm('Permanently delete ' + selTxList.length + ' selected reporting record(s) from cloud storage?')) {
+        return;
+      }
+      var selDelRes = Solari.Store.deleteReportingRecords(selTxList);
+      if (selDelRes && selDelRes.ok) {
+        if (Solari.Views.Reporting.clearSelectedTx) Solari.Views.Reporting.clearSelectedTx();
+        Solari.UI.showToast('Deleted ' + selDelRes.deletedCount + ' selected reporting record(s).');
+        Solari.UI.renderAll();
+      } else {
+        Solari.UI.showToast((selDelRes && selDelRes.error) || 'Failed to delete selected records.');
+      }
     } else if (action === 'rep-open-eod-modal' && Solari.Views.Reporting) {
       openEodEmailModal(null, target.dataset.wfId || 'ipermit-invoice');
     } else if (action === 'rep-send-eod-now' && Solari.Views.Reporting) {
@@ -8031,6 +8079,23 @@
         Solari.UI.renderAll();
       } else if (t.id === 'rep-log-status' && Solari.Views.Reporting) {
         Solari.Views.Reporting.setFilter('logStatus', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-select-all-tx' && Solari.Views.Reporting) {
+        var pageBoxes = document.querySelectorAll('.rep-select-tx-cb');
+        var idsOnPage = [];
+        for (var pbIdx = 0; pbIdx < pageBoxes.length; pbIdx++) {
+          if (pageBoxes[pbIdx].dataset && pageBoxes[pbIdx].dataset.txId) {
+            idsOnPage.push(pageBoxes[pbIdx].dataset.txId);
+          }
+        }
+        if (Solari.Views.Reporting.setSelectTxIds) {
+          Solari.Views.Reporting.setSelectTxIds(idsOnPage, Boolean(t.checked));
+        }
+        Solari.UI.renderAll();
+      } else if (t.classList && t.classList.contains('rep-select-tx-cb') && Solari.Views.Reporting) {
+        if (Solari.Views.Reporting.toggleSelectTx && t.dataset && t.dataset.txId) {
+          Solari.Views.Reporting.toggleSelectTx(t.dataset.txId, Boolean(t.checked));
+        }
         Solari.UI.renderAll();
       } else if (t.id === 'rep-biz-sort' && Solari.Views.Reporting) {
         Solari.Views.Reporting.setFilter('bizSort', t.value);
@@ -9827,6 +9892,98 @@
     });
   }
 
+  function openReportingDeleteModal() {
+    if (!Solari.Views.Reporting || !Solari.Store) return;
+    if (!Solari.Store.isSupervisorOrUp || !Solari.Store.isSupervisorOrUp()) {
+      Solari.UI.showToast('Only Supervisors and above can delete reporting data.');
+      return;
+    }
+    var state = Solari.Store.getState();
+    var uiSt = Solari.Views.Reporting.getUiState ? Solari.Views.Reporting.getUiState() : {};
+    var activeWf = uiSt.selectedWfId || 'All';
+    var wfLabel = Solari.Views.Reporting.getWorkflowMetaLabel ? Solari.Views.Reporting.getWorkflowMetaLabel(activeWf) : activeWf;
+    var filteredRows = Solari.Views.Reporting.getFilteredTransactions ? Solari.Views.Reporting.getFilteredTransactions(state) : [];
+    var allUnified = Solari.Views.Reporting.getUnifiedTransactions ? Solari.Views.Reporting.getUnifiedTransactions(state) : [];
+    var wfAllRows = activeWf === 'All'
+      ? allUnified
+      : allUnified.filter(function (tx) { return tx && tx.workflowId === activeWf; });
+    var countBySrc = function (arr) {
+      var c = { invoicing: 0, workflow: 0, fiOutbound: 0 };
+      (arr || []).forEach(function (tx) {
+        if (!tx) return;
+        if (tx.sourceType === 'invoicing') c.invoicing++;
+        else if (tx.sourceType === 'fi-outbound') c.fiOutbound++;
+        else c.workflow++;
+      });
+      return c;
+    };
+    var fBreak = countBySrc(filteredRows);
+    var wBreak = countBySrc(wfAllRows);
+    var escDel = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+
+    Solari.UI.openModal(
+      'Delete Reporting Data · ' + escDel(wfLabel),
+      '<form id="form-rep-delete-data" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div style="padding:10px 12px; border-radius:8px; background:#fef2f2; border:1px solid #fecaca; color:#991b1b; font-size:12.5px;">' +
+          '<strong>Permanent Cloud Deletion:</strong> Deleted reporting records are removed from the ERP and synced to Cloudflare D1/KV so they will not reappear on reload.' +
+        '</div>' +
+        '<div style="display:flex; flex-direction:column; gap:8px;">' +
+          '<label style="display:flex; align-items:flex-start; gap:8px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; cursor:pointer;">' +
+            '<input type="radio" name="rep-del-scope" value="filtered" checked style="margin-top:3px;" />' +
+            '<div style="font-size:12.5px;">' +
+              '<div><strong>Delete Currently Filtered Records (' + filteredRows.length + ')</strong></div>' +
+              '<div style="font-size:11.5px; color:var(--text-muted);">Matches your active Workflow, Date Range, Agent, and Status filters (Invoicing: ' + fBreak.invoicing + ' &middot; Workflow Logs: ' + fBreak.workflow + ' &middot; FI Outbound Activity: ' + fBreak.fiOutbound + ').</div>' +
+            '</div>' +
+          '</label>' +
+          '<label style="display:flex; align-items:flex-start; gap:8px; padding:10px 12px; border:1px solid #fecaca; background:rgba(254,242,242,0.4); border-radius:8px; cursor:pointer;">' +
+            '<input type="radio" name="rep-del-scope" value="workflow" style="margin-top:3px;" />' +
+            '<div style="font-size:12.5px;">' +
+              '<div style="color:#b91c1c;"><strong>Clear ALL "' + escDel(wfLabel) + '" Reporting Data (' + wfAllRows.length + ')</strong></div>' +
+              '<div style="font-size:11.5px; color:var(--text-muted);">Clears every historical record for ' + escDel(wfLabel) + ' regardless of date or agent filter (Invoicing: ' + wBreak.invoicing + ' &middot; Workflow Logs: ' + wBreak.workflow + ' &middot; FI Outbound Activity: ' + wBreak.fiOutbound + ').</div>' +
+            '</div>' +
+          '</label>' +
+        '</div>' +
+        '<div class="form-group" id="rep-del-confirm-wrap">' +
+          '<label class="form-label" for="rep-del-confirm-input">Type <code>DELETE</code> to confirm permanent removal</label>' +
+          '<input id="rep-del-confirm-input" class="input" type="text" placeholder="DELETE" autocomplete="off" required />' +
+        '</div>' +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-secondary" id="rep-del-cancel">Cancel</button>' +
+          '<button type="submit" class="btn btn-danger" id="rep-del-submit">&#128465; Permanently Delete Data</button>' +
+        '</div>' +
+      '</form>'
+    );
+    var cancelBtn = document.getElementById('rep-del-cancel');
+    if (cancelBtn) cancelBtn.addEventListener('click', Solari.UI.closeModal);
+    var formEl = document.getElementById('form-rep-delete-data');
+    if (formEl) {
+      formEl.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var confirmInput = document.getElementById('rep-del-confirm-input');
+        if (!confirmInput || String(confirmInput.value || '').trim().toUpperCase() !== 'DELETE') {
+          Solari.UI.showToast('Please type DELETE to confirm permanent removal.');
+          return;
+        }
+        var scopeRadio = formEl.querySelector('input[name="rep-del-scope"]:checked');
+        var scopeVal = scopeRadio ? scopeRadio.value : 'filtered';
+        var res;
+        if (scopeVal === 'workflow') {
+          res = Solari.Store.clearWorkflowReportingData(activeWf);
+        } else {
+          res = filteredRows.length ? Solari.Store.deleteReportingRecords(filteredRows) : { ok: true, deletedCount: 0 };
+        }
+        if (res && res.ok) {
+          if (Solari.Views.Reporting.clearSelectedTx) Solari.Views.Reporting.clearSelectedTx();
+          Solari.UI.closeModal();
+          Solari.UI.showToast(res.deletedCount > 0 ? ('Deleted ' + res.deletedCount + ' reporting record(s) from ' + wfLabel + '.') : 'No matching reporting records to delete.');
+          Solari.UI.renderAll();
+        } else {
+          Solari.UI.showToast((res && res.error) || 'Failed to delete reporting data.');
+        }
+      });
+    }
+  }
+
   function openReportingDrilldownModal(spec) {
     if (!Solari.Views.Reporting || !Solari.Views.Reporting.getPivotDrilldownRows) return;
     var state = Solari.Store.getState();
@@ -9836,6 +9993,7 @@
     var tz = state.selectedTimezone || 'America/Los_Angeles';
     var escD = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
     var rows = res.rows || [];
+    var canDelDrill = Boolean(Solari.Store && Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp());
     var rowsHtml = rows.slice(0, 150).map(function (tx) {
       var dtStr = tx.completedAt ? (Solari.Time.getDateKeyInZone(tx.completedAt, tz) + ' ' + Solari.Time.formatTimeInZone(tx.completedAt, tz, false)) : (tx.dateUs || '—');
       return '<tr>' +
@@ -9847,7 +10005,7 @@
         (clientSafe ? '' : '<td>' + escD(tx.agentName) + '</td>') +
         '<td class="tabular">' + (tx.handlingSec ? (tx.handlingSec + 's') : '—') + (tx.isOutlier ? ' <span class="rep-outlier-pill">!</span>' : '') + '</td>' +
         '<td class="tabular" style="font-size:11px; color:var(--text-muted); white-space:nowrap;">' + escD(dtStr) + '</td>' +
-        '<td><button type="button" class="rep-inspect-btn" data-action="rep-inspect-tx" data-tx-id="' + escD(tx.id) + '">Inspect</button></td>' +
+        '<td style="white-space:nowrap;"><button type="button" class="rep-inspect-btn" data-action="rep-inspect-tx" data-tx-id="' + escD(tx.id) + '">Inspect</button>' + (canDelDrill ? ' <button type="button" class="rep-delete-btn" data-action="rep-delete-row" data-tx-id="' + escD(tx.id) + '" title="Delete this record">&#128465;</button>' : '') + '</td>' +
       '</tr>';
     }).join('');
     Solari.UI.openModal(
@@ -9912,13 +10070,32 @@
             '<div class="form-group"><label class="form-label" for="qa-ins-review-note">Review Note</label><input id="qa-ins-review-note" class="input" type="text" value="' + escM(tx.reviewNote || '') + '" placeholder="Important review note for EOD report..." /></div>'
           : '') +
         '<div class="form-group"><label class="form-label" for="qa-ins-notes">QA / Production Notes</label><textarea id="qa-ins-notes" class="input" rows="3">' + escM(tx.notes) + '</textarea></div>' +
-        '<div class="modal-actions">' +
-          '<button type="button" class="btn btn-secondary" id="qa-ins-cancel">Close</button>' +
-          '<button type="submit" class="btn btn-primary">Save QA Review</button>' +
+        '<div class="modal-actions" style="justify-content:space-between; width:100%;">' +
+          ((Solari.Store && Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp())
+            ? '<button type="button" class="btn btn-danger-outline" id="qa-ins-delete">&#128465; Delete Record</button>'
+            : '<span></span>') +
+          '<div style="display:flex; gap:8px;">' +
+            '<button type="button" class="btn btn-secondary" id="qa-ins-cancel">Close</button>' +
+            '<button type="submit" class="btn btn-primary">Save QA Review</button>' +
+          '</div>' +
         '</div>' +
       '</form>'
     );
     document.getElementById('qa-ins-cancel').addEventListener('click', Solari.UI.closeModal);
+    var qaDelBtn = document.getElementById('qa-ins-delete');
+    if (qaDelBtn) {
+      qaDelBtn.addEventListener('click', function () {
+        if (!global.confirm('Permanently delete reporting record "' + (tx.refNumber || tx.id) + '" (' + (tx.workflowName || tx.workflowId) + ')?')) return;
+        var resDel = Solari.Store.deleteReportingRecords([tx]);
+        if (resDel && resDel.ok) {
+          Solari.UI.closeModal();
+          Solari.UI.showToast('Deleted reporting record "' + (tx.refNumber || tx.id) + '".');
+          Solari.UI.renderAll();
+        } else {
+          Solari.UI.showToast((resDel && resDel.error) || 'Failed to delete record.');
+        }
+      });
+    }
     document.getElementById('form-qa-inspect').addEventListener('submit', function (e) {
       e.preventDefault();
       var nextSt = document.getElementById('qa-ins-status').value;

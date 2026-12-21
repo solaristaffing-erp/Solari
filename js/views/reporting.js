@@ -31,7 +31,8 @@
     logStatus: 'All',
     logSearch: '',
     logQuickTag: 'All',
-    logPage: 1
+    logPage: 1,
+    selectedTxIds: {}
   };
 
   function getReportingWorkflowsHelper() {
@@ -1408,9 +1409,21 @@
       }).join('') +
       '<button type="button" class="rep-preset-btn' + (repUi.logQuickTag === '__OUTLIER__' ? ' active' : '') + '" data-action="rep-log-tag" data-tag="__OUTLIER__" style="' + (repUi.logQuickTag === '__OUTLIER__' ? '' : 'border-color:#f59e0b; color:#92400e;') + '">&#9888; Outliers (' + outlierCount + ')</button>';
 
+    var canDelete = Boolean(getReportingScope(state).canViewAll);
+    var selectedMap = repUi.selectedTxIds || {};
+    var filteredIdSet = {};
+    filtered.forEach(function (tx) { if (tx && tx.id) filteredIdSet[tx.id] = true; });
+    var selectedCount = Object.keys(selectedMap).filter(function (id) { return selectedMap[id] && filteredIdSet[id]; }).length;
+    var allPageSelected = canDelete && pageRows.length > 0 && pageRows.every(function (tx) { return Boolean(selectedMap[tx.id]); });
+
     var rowsHtml = pageRows.map(function (tx) {
+      var isChecked = Boolean(selectedMap[tx.id]);
       return '<tr' + (tx.isOutlier ? ' style="background:rgba(245, 158, 11, 0.06);"' : '') + '>' +
-        '<td><button type="button" class="rep-inspect-btn" data-action="rep-inspect-tx" data-tx-id="' + esc(tx.id) + '">Inspect</button></td>' +
+        (canDelete ? '<td style="width:32px; text-align:center;"><input type="checkbox" class="rep-select-tx-cb" data-tx-id="' + esc(tx.id) + '"' + (isChecked ? ' checked' : '') + ' aria-label="Select record" /></td>' : '') +
+        '<td style="white-space:nowrap;">' +
+          '<button type="button" class="rep-inspect-btn" data-action="rep-inspect-tx" data-tx-id="' + esc(tx.id) + '">Inspect</button>' +
+          (canDelete ? ' <button type="button" class="rep-delete-btn" data-action="rep-delete-row" data-tx-id="' + esc(tx.id) + '" title="Delete this record">&#128465;</button>' : '') +
+        '</td>' +
         '<td class="tabular" style="white-space:nowrap; font-size:11.5px;">' + esc(formatStamp(tx.completedAt, tz)) + '</td>' +
         '<td class="tabular"><strong>' + esc(tx.refNumber) + '</strong></td>' +
         '<td><span class="status-pill ' + fiStatusPillClass(tx.coreStatus) + '">' + esc(tx.coreStatus) + '</span></td>' +
@@ -1430,6 +1443,8 @@
         '<div><h2 class="card-title">Final Inspection Responses Ledger &amp; QA Inspector</h2>' +
         '<div style="font-size:11.5px; color:var(--text-muted);">Job #, Core Status, Disposition, Scheduling Channel, Inspection Type, Job Source, Target Date &amp; Handle Time</div></div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+          (canDelete && selectedCount > 0 ? '<button type="button" class="btn btn-danger btn-xs" data-action="rep-delete-selected">&#128465; Delete Selected (' + selectedCount + ')</button>' : '') +
+          (canDelete ? '<button type="button" class="btn btn-danger-outline btn-xs" data-action="rep-open-delete-modal">&#128465; Delete Data</button>' : '') +
           '<select id="rep-log-status" class="select" style="width:auto; padding:5px 8px; font-size:12px;"><option value="All">All Core Statuses (' + rows.length + ')</option>' +
             ['Scheduled', 'Follow-Up', 'Unresolved', 'Future Dated'].map(function (st) { return '<option value="' + esc(st) + '"' + (repUi.logStatus === st ? ' selected' : '') + '>' + esc(st) + ' (' + (stCounts[st] || 0) + ')</option>'; }).join('') +
           '</select>' +
@@ -1448,8 +1463,8 @@
         '</div>' +
       '</div>' +
       '<div class="table-wrap"><table>' +
-        '<thead><tr><th>QA</th><th>Completed</th><th>Job #</th><th>Core Status</th><th>Disposition</th><th>Channel</th><th>Inspection Type</th><th>Job Source</th><th>Target Date</th>' + (clientSafe ? '' : '<th>Agent</th>') + '<th>AHT (s)</th><th>Notes</th></tr></thead>' +
-        '<tbody>' + (rowsHtml || '<tr><td colspan="' + (clientSafe ? 11 : 12) + '" class="empty-state">No Final Inspection records match filter.</td></tr>') + '</tbody>' +
+        '<thead><tr>' + (canDelete ? '<th style="width:32px; text-align:center;"><input type="checkbox" id="rep-select-all-tx"' + (allPageSelected ? ' checked' : '') + ' title="Select all visible rows on this page" /></th>' : '') + '<th>QA</th><th>Completed</th><th>Job #</th><th>Core Status</th><th>Disposition</th><th>Channel</th><th>Inspection Type</th><th>Job Source</th><th>Target Date</th>' + (clientSafe ? '' : '<th>Agent</th>') + '<th>AHT (s)</th><th>Notes</th></tr></thead>' +
+        '<tbody>' + (rowsHtml || '<tr><td colspan="' + ((clientSafe ? 11 : 12) + (canDelete ? 1 : 0)) + '" class="empty-state">No Final Inspection records match filter.</td></tr>') + '</tbody>' +
       '</table></div>' +
     '</div>';
   }
@@ -2003,10 +2018,22 @@
         return '<button type="button" class="rep-preset-btn' + (act ? ' active' : '') + '" data-action="rep-log-tag" data-tag="' + esc(tag) + '">' + esc(tag) + ' (' + cnt + ')</button>';
       }).join('');
 
+    var canDelete = Boolean(getReportingScope(state).canViewAll);
+    var selectedMap = repUi.selectedTxIds || {};
+    var filteredIdSet = {};
+    filtered.forEach(function (tx) { if (tx && tx.id) filteredIdSet[tx.id] = true; });
+    var selectedCount = Object.keys(selectedMap).filter(function (id) { return selectedMap[id] && filteredIdSet[id]; }).length;
+    var allPageSelected = canDelete && pageRows.length > 0 && pageRows.every(function (tx) { return Boolean(selectedMap[tx.id]); });
+
     var rowsHtml = pageRows.map(function (tx) {
       var stCls = isTxCompletedOrScheduled(tx) ? 'status-in' : (tx.status.indexOf('Fees') !== -1 || tx.status === 'On Hold' || tx.coreStatus === 'Unresolved' ? 'status-late' : 'status-break');
+      var isChecked = Boolean(selectedMap[tx.id]);
       return '<tr' + (tx.needsReview || tx.isOutlier ? ' style="background:rgba(245, 158, 11, 0.06);"' : '') + '>' +
-        '<td><button type="button" class="rep-inspect-btn" data-action="rep-inspect-tx" data-tx-id="' + esc(tx.id) + '">Inspect</button></td>' +
+        (canDelete ? '<td style="width:32px; text-align:center;"><input type="checkbox" class="rep-select-tx-cb" data-tx-id="' + esc(tx.id) + '"' + (isChecked ? ' checked' : '') + ' aria-label="Select record" /></td>' : '') +
+        '<td style="white-space:nowrap;">' +
+          '<button type="button" class="rep-inspect-btn" data-action="rep-inspect-tx" data-tx-id="' + esc(tx.id) + '">Inspect</button>' +
+          (canDelete ? ' <button type="button" class="rep-delete-btn" data-action="rep-delete-row" data-tx-id="' + esc(tx.id) + '" title="Delete this record">&#128465;</button>' : '') +
+        '</td>' +
         '<td class="tabular" style="font-size:11px; color:var(--text-muted); max-width:110px; overflow:hidden; text-overflow:ellipsis;">' + esc(tx.instanceId) + '</td>' +
         '<td class="tabular" style="white-space:nowrap; font-size:11.5px;">' + esc(formatStamp(tx.startedAt, tz)) + '</td>' +
         '<td class="tabular" style="white-space:nowrap; font-size:11.5px;">' + esc(formatStamp(tx.completedAt, tz)) + '</td>' +
@@ -2026,6 +2053,8 @@
         '<div><h2 class="card-title">Transaction Responses Ledger &amp; QA Review Inspector</h2>' +
         '<div style="font-size:11.5px; color:var(--text-muted);">Full agent inputs (Job ID, QB Invoice #, Company, Status, Notes, Timestamps). Click Inspect on any row to open the QA Inspector card.</div></div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+          (canDelete && selectedCount > 0 ? '<button type="button" class="btn btn-danger btn-xs" data-action="rep-delete-selected">&#128465; Delete Selected (' + selectedCount + ')</button>' : '') +
+          (canDelete ? '<button type="button" class="btn btn-danger-outline btn-xs" data-action="rep-open-delete-modal">&#128465; Delete Data</button>' : '') +
           '<select id="rep-log-status" class="select" style="width:auto; padding:5px 8px; font-size:12px;"><option value="All">All Statuses (' + rows.length + ')</option>' +
             Object.keys(stCounts).sort().map(function (st) { return '<option value="' + esc(st) + '"' + (repUi.logStatus === st ? ' selected' : '') + '>' + esc(st) + ' (' + stCounts[st] + ')</option>'; }).join('') +
           '</select>' +
@@ -2044,8 +2073,8 @@
         '</div>' +
       '</div>' +
       '<div class="table-wrap"><table>' +
-        '<thead><tr><th>QA Review</th><th>Id</th><th>Start Time</th><th>Completion Time</th><th>AHT (s)</th>' + (clientSafe ? '' : '<th>Agent Name</th><th>Agent Email</th>') + '<th>Workflow</th><th>Tracker Date</th><th>Job ID / Ref #</th><th>Status / Review</th><th>QB Invoice #</th><th>Company / Account</th></tr></thead>' +
-        '<tbody>' + (rowsHtml || '<tr><td colspan="' + (clientSafe ? 11 : 13) + '" class="empty-state">No records match filter.</td></tr>') + '</tbody>' +
+        '<thead><tr>' + (canDelete ? '<th style="width:32px; text-align:center;"><input type="checkbox" id="rep-select-all-tx"' + (allPageSelected ? ' checked' : '') + ' title="Select all visible rows on this page" /></th>' : '') + '<th>QA Review</th><th>Id</th><th>Start Time</th><th>Completion Time</th><th>AHT (s)</th>' + (clientSafe ? '' : '<th>Agent Name</th><th>Agent Email</th>') + '<th>Workflow</th><th>Tracker Date</th><th>Job ID / Ref #</th><th>Status / Review</th><th>QB Invoice #</th><th>Company / Account</th></tr></thead>' +
+        '<tbody>' + (rowsHtml || '<tr><td colspan="' + ((clientSafe ? 11 : 13) + (canDelete ? 1 : 0)) + '" class="empty-state">No records match filter.</td></tr>') + '</tbody>' +
       '</table></div>' +
     '</div>';
   }
@@ -2184,6 +2213,7 @@
           '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-export-csv">📄 CSV</button>' +
           '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-print-pdf">🖨️ Print / PDF</button>' +
           '<button type="button" class="rep-export-xlsx" data-action="rep-export-xlsx">&darr; Export Workbook (.xlsx)</button>' +
+          (scope.canViewAll ? '<button type="button" class="btn btn-danger-outline btn-xs" data-action="rep-open-delete-modal">&#128465; Delete Data</button>' : '') +
         '</div>' +
       '</div>' +
 
@@ -3544,6 +3574,34 @@
       repUi.logSearch = '';
       repUi.logQuickTag = 'All';
       repUi.logPage = 1;
+      repUi.selectedTxIds = {};
+    },
+    toggleSelectTx: function (txId, checked) {
+      if (!txId) return;
+      repUi.selectedTxIds = repUi.selectedTxIds || {};
+      if (checked) repUi.selectedTxIds[txId] = true;
+      else delete repUi.selectedTxIds[txId];
+    },
+    setSelectTxIds: function (ids, checked) {
+      repUi.selectedTxIds = repUi.selectedTxIds || {};
+      (ids || []).forEach(function (id) {
+        if (!id) return;
+        if (checked) repUi.selectedTxIds[id] = true;
+        else delete repUi.selectedTxIds[id];
+      });
+    },
+    clearSelectedTx: function () { repUi.selectedTxIds = {}; },
+    getSelectedTransactions: function (state) {
+      var sel = repUi.selectedTxIds || {};
+      return getFilteredTransactions(state).filter(function (tx) { return tx && sel[tx.id]; });
+    },
+    getFilteredTransactions: getFilteredTransactions,
+    getUnifiedTransactions: getUnifiedTransactions,
+    getWorkflowMetaLabel: function (wfId) {
+      var w = wfId || repUi.selectedWfId || 'All';
+      if (w === 'All') return 'All Workflows';
+      var proj = (Solari.Store && Solari.Store.getProjectById) ? Solari.Store.getProjectById(w) : null;
+      return (proj && proj.name) || w;
     },
     getUiState: function () { return Object.assign({}, repUi); },
     getPivotDrilldownRows: getPivotDrilldownRows,
