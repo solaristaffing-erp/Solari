@@ -5169,6 +5169,231 @@ body.chat-popout-mode .chat-layout {
 .rep-kpi-card.accent-cyan { border-left-color: #0284c7; }
 .rep-kpi-card.accent-amber { border-left-color: #d97706; }
 .rep-kpi-card.accent-purple { border-left-color: #7c3aed; }
+.rep-kpi-card.accent-rose { border-left-color: #dc2626; }
+.rep-kpi-card.accent-slate { border-left-color: #334155; }
+
+.rep-wf-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin-bottom: 12px;
+}
+
+.rep-wf-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle, #f8fafc);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.rep-wf-pill:hover {
+  border-color: #0369a1;
+  color: #0369a1;
+}
+
+.rep-wf-pill.active {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #ffffff;
+}
+
+.rep-wf-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  background: rgba(15, 23, 42, 0.08);
+  color: var(--text);
+}
+
+.rep-wf-pill.active .rep-wf-count {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+.rep-gov-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.rep-granularity-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rep-kpi-7 {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 1320px) {
+  .rep-kpi-7 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+@media (max-width: 780px) {
+  .rep-kpi-7 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.rep-aging-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 720px) {
+  .rep-aging-grid { grid-template-columns: 1fr; }
+}
+
+.rep-aging-card {
+  border-radius: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rep-aging-card.is-ok {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+}
+
+.rep-aging-card.is-warn {
+  background: #fffbeb;
+  border-color: #fcd34d;
+}
+
+.rep-aging-card.is-breach {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.rep-aging-lbl {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #334155;
+}
+
+.rep-aging-num {
+  font-size: 26px !important;
+  font-weight: 800 !important;
+  align-self: flex-start;
+  padding: 0 4px !important;
+}
+
+.rep-aging-sub {
+  font-size: 11px;
+  color: #475569;
+}
+
+.rep-pivot-drill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: rgba(37, 99, 235, 0.08);
+  color: #1d4ed8;
+  font-weight: 700;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rep-pivot-drill-btn:hover {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.rep-outlier-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #f59e0b;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.eod-recip-manager {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--surface-subtle, #f8fafc);
+  border: 1px solid var(--border);
+}
+
+.eod-recip-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 28px;
+  align-items: center;
+}
+
+.eod-recip-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 10px;
+  border-radius: 999px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.eod-recip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(30, 58, 138, 0.12);
+  color: #1e3a8a;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+
+.eod-recip-remove:hover {
+  background: #dc2626;
+  color: #ffffff;
+}
 
 .rep-kpi-title {
   font-size: 10.5px;
