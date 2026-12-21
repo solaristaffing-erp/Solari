@@ -484,7 +484,7 @@
     if (contractBridgeUrlNorm && rawFiHookNorm === contractBridgeUrlNorm) {
       rawFiHookNorm = '';
     }
-    var defaultFiRecips = ['jp@solaristaffing.com'];
+    var defaultFiRecips = ['jp@solaristaffing.com', 'jmansueto@solaristaffing.com'];
     var rawFiRecips = Array.isArray(rawFiEod.recipients) && rawFiEod.recipients.length
       ? rawFiEod.recipients.map(function (e) { return String(e || '').trim().toLowerCase(); }).filter(function (e) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e); })
       : defaultFiRecips.slice();
@@ -5757,7 +5757,7 @@
         workflowId: 'ipermit-final-inspection',
         enabled: true,
         senderEmail: 'jp@solaristaffing.com',
-        recipients: ['jp@solaristaffing.com'],
+        recipients: ['jp@solaristaffing.com', 'jmansueto@solaristaffing.com'],
         recipientsVersion: 3,
         recipientsCustomized: true,
         tzVersion: 2,
@@ -5809,7 +5809,7 @@
     }
     if (!nextRecips.length) {
       nextRecips = isFi
-        ? ['jp@solaristaffing.com']
+        ? ['jp@solaristaffing.com', 'jmansueto@solaristaffing.com']
         : ['jp@solaristaffing.com', 'jgallego@ipermitusa.com', 'jjacoby@ipermitusa.com', 'kjacoby@ipermitusa.com'];
     }
     var contractHook = String((s.integrations && s.integrations.googleContractWebhookUrl) || '').trim();

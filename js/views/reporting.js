@@ -2651,7 +2651,7 @@
     var subjectDateKey = o.dateKey ? dateKey : pacificDateKey;
     var recipients = Array.isArray(o.recipients) && o.recipients.length
       ? o.recipients.slice()
-      : (Array.isArray(cfg.recipients) && cfg.recipients.length ? cfg.recipients.slice() : ['jp@solaristaffing.com']);
+      : (Array.isArray(cfg.recipients) && cfg.recipients.length ? cfg.recipients.slice() : ['jp@solaristaffing.com', 'jmansueto@solaristaffing.com']);
     var matchRaw = String(o.agentMatch !== undefined ? o.agentMatch : (cfg.agentMatch || '')).trim();
     var matchTerms = matchRaw ? matchRaw.split(/[,;]+/).map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean) : [];
 
@@ -2667,8 +2667,11 @@
     var fiEmpMap = {};
     (state.employees || []).forEach(function (e) {
       if (!e || !e.id) return;
-      var assigned = Array.isArray(e.assignedProjects) ? e.assignedProjects : (Array.isArray(e.projectIds) ? e.projectIds : []);
-      var hasFi = assigned.indexOf('ipermit-final-inspection') !== -1 || String(e.defaultProjectId || '') === 'ipermit-final-inspection';
+      var assigned = []
+        .concat(Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : [])
+        .concat(Array.isArray(e.assignedProjects) ? e.assignedProjects : [])
+        .concat(Array.isArray(e.projectIds) ? e.projectIds : []);
+      var hasFi = (!e.status || e.status === 'Active') && (assigned.indexOf('ipermit-final-inspection') !== -1 || String(e.defaultProjectId || '') === 'ipermit-final-inspection');
       if (matchTerms.length) {
         var nm = String(e.name || '').toLowerCase();
         if (matchTerms.some(function (t) { return nm.indexOf(t) !== -1; })) fiEmpMap[e.id] = e;
