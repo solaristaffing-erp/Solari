@@ -1993,6 +1993,81 @@
     bindCandidateDetailsModalEvents();
   }
 
+  function openInterviewStageAiPromptModal(candId, opts) {
+    var options = opts || {};
+    var state = Solari.Store.getState();
+    var cand = (state.candidates || []).find(function (c) { return c && c.id === candId; });
+    if (!cand) return;
+    var req = (state.requisitions || []).find(function (r) { return r && r.id === cand.reqId; }) || null;
+    var ai = cand.aiInterview || null;
+    var defaultLvl = (ai && ai.level) ? ai.level : (Solari.Store.inferAiInterviewLevel ? Solari.Store.inferAiInterviewLevel(cand, req) : 'agent');
+    var expMs = ai ? (ai.expiresAt ? Date.parse(ai.expiresAt) : ((Date.parse(ai.invitedAt || '') || 0) + 24 * 60 * 60 * 1000)) : 0;
+    var isExpired = Boolean(ai && (ai.status === 'expired' || ((ai.status === 'invited' || ai.status === 'in_progress') && expMs && Date.now() > expMs)));
+    var hasFreshLink = Boolean(ai && ai.inviteUrl && !isExpired);
+    var lvlOpts = [
+      ['agent', 'Agent (7 Qs · ~10–11m)'],
+      ['supervisor', 'Supervisor / TL (7 Qs · ~12–13m)'],
+      ['manager', 'Manager / Ops Mgr (7 Qs · ~13–14m)']
+    ].map(function (pair) {
+      return '<option value="' + pair[0] + '"' + (defaultLvl === pair[0] ? ' selected' : '') + '>' + esc(pair[1]) + '</option>';
+    }).join('');
+    var expLabel = expMs ? new Date(expMs).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+
+    var body = '' +
+      '<div style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div style="padding:11px 13px; border-radius:9px; background:#fffbeb; border:1px solid #fde68a; border-left:4px solid #d97706; font-size:12.5px; color:#78350f; line-height:1.5;">' +
+          '<strong>🔔 Recruiter Notification:</strong> ' +
+          (options.triggeredByMove
+            ? ('<strong>' + esc(cand.name) + '</strong> was just moved to the <strong>Interview</strong> stage. Send their AI Interview link now so they can complete their initial screening.')
+            : ('<strong>' + esc(cand.name) + '</strong> is in the <strong>Interview</strong> stage' + (isExpired ? ' and their previous AI Interview link has expired.' : ' and needs an AI Interview link.'))) +
+        '</div>' +
+
+        '<div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; padding:10px 12px; border-radius:8px; background:var(--surface-subtle, #f8fafc); border:1px solid var(--border); font-size:12px;">' +
+          '<div><span class="muted">Applicant:</span> <strong>' + esc(cand.name) + '</strong></div>' +
+          '<div><span class="muted">Role:</span> <strong>' + esc((req && req.title) || cand.roleApplied || 'General Pool') + '</strong></div>' +
+          '<div><span class="muted">Email:</span> <strong>' + esc(cand.email || 'No email on file') + '</strong></div>' +
+          '<div><span class="muted">Client:</span> <strong>' + esc((req && req.client) || cand.client || 'Solari Staffing') + '</strong></div>' +
+        '</div>' +
+
+        '<div style="padding:9px 12px; border-radius:8px; background:#fef2f2; border:1px solid #fecaca; font-size:12px; color:#991b1b; line-height:1.5;">' +
+          '<strong>Interview Link Policy:</strong> Interviewee gets <strong>1 attempt only</strong> and must complete it within <strong>24 hours</strong>. After 24 hours (or once an attempt is used), the link expires and prompts them to contact <strong>jp@solaristaffing.com</strong> for consideration.' +
+        '</div>' +
+
+        '<div class="form-group" style="margin:0;">' +
+          '<label class="form-label" for="prompt-ai-level">Interview Track / Level</label>' +
+          '<select id="prompt-ai-level" class="select">' + lvlOpts + '</select>' +
+        '</div>' +
+
+        (hasFreshLink
+          ? '<div style="padding:10px 12px; border-radius:8px; background:#ecfdf5; border:1px solid #a7f3d0; display:flex; flex-direction:column; gap:7px;">' +
+              '<div style="font-size:12.5px; font-weight:700; color:#065f46;">' +
+                (options.justSent || ai.emailSent ? '✅ AI Interview Link Generated &amp; Emailed!' : '✅ AI Interview Link Ready (Expires ' + esc(expLabel || 'in 24 hours') + ')') +
+              '</div>' +
+              '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+                '<input type="text" class="input tabular" id="cand-ai-invite-url" readonly value="' + esc(ai.inviteUrl) + '" style="flex:1 1 260px; font-size:11.5px; padding:5px 8px; background:#fff;" />' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="cand-copy-ai-interview-link" data-cand-id="' + esc(cand.id) + '">📋 Copy Link</button>' +
+                (cand.email && !ai.emailSent
+                  ? '<button type="button" class="btn btn-emerald btn-xs" data-action="cand-email-ai-interview-invite" data-cand-id="' + esc(cand.id) + '">✉️ Email Now</button>'
+                  : '') +
+              '</div>' +
+              '<div style="font-size:11px; color:#047857;">Valid for <strong>1 attempt only</strong> · Expires: <strong>' + esc(expLabel || '24 hours from creation') + '</strong></div>' +
+            '</div>'
+          : '') +
+
+        '<div class="modal-actions" style="justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:4px;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="close-modal">' + (hasFreshLink ? 'Done' : 'Remind Me Later') + '</button>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-action="prompt-send-ai-interview" data-send-mode="generate_only" data-cand-id="' + esc(cand.id) + '">' + (hasFreshLink ? '↻ Regenerate Link' : '🔗 Generate Link Only') + '</button>' +
+            (cand.email
+              ? '<button type="button" class="btn btn-primary btn-sm" data-action="prompt-send-ai-interview" data-send-mode="generate_and_email" data-cand-id="' + esc(cand.id) + '">' + (hasFreshLink ? '✉️ Regenerate &amp; Email Link' : '🎥 Generate &amp; Email AI Link') + '</button>'
+              : '<span style="font-size:11.5px; color:var(--text-muted); align-self:center;">Add applicant email to auto-send</span>') +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    Solari.UI.openModal('🔔 Send AI Interview Link · ' + cand.name, body);
+  }
+
   function openReqDetailsModal(reqId) {
     var state = Solari.Store.getState();
     var req = (state.requisitions || []).find(function (r) { return r && r.id === reqId; });
@@ -4854,6 +4929,42 @@
             Solari.UI.showToast('Confirmation email failed: ' + ((cRes && cRes.error) || 'Unable to deliver.'));
           }
           refreshOpenCandidateDetailsModal(confCandId);
+        });
+      }
+    } else if (action === 'open-interview-ai-prompt') {
+      openInterviewStageAiPromptModal(target.dataset.candId);
+    } else if (action === 'prompt-send-ai-interview') {
+      var pCandId = target.dataset.candId;
+      var pMode = target.dataset.sendMode || 'generate_and_email';
+      var pLvlSel = document.getElementById('prompt-ai-level');
+      var pLevel = pLvlSel ? pLvlSel.value : 'agent';
+      if (pCandId && Solari.Store.createAiInterviewSession) {
+        target.disabled = true;
+        var origTxt = target.textContent;
+        target.textContent = pMode === 'generate_and_email' ? '⏳ Generating & Sending…' : '⏳ Generating Link…';
+        Solari.Store.createAiInterviewSession(pCandId, {
+          level: pLevel,
+          moveAppliedToScreening: false
+        }).then(function (aiRes) {
+          if (!aiRes || !aiRes.ok) {
+            target.disabled = false;
+            target.textContent = origTxt;
+            Solari.UI.showToast((aiRes && aiRes.error) || 'Failed to generate AI Interview link.');
+            return;
+          }
+          if (pMode === 'generate_and_email' && Solari.Store.sendAiInterviewInviteEmail) {
+            return Solari.Store.sendAiInterviewInviteEmail(pCandId).then(function (eRes) {
+              if (eRes && eRes.emailSent) {
+                Solari.UI.showToast('AI Interview link generated (1 try · 24h expiry) and emailed to applicant!');
+              } else {
+                Solari.UI.showToast('Link generated, but email failed: ' + ((eRes && eRes.error) || 'Copy link manually.'));
+              }
+              openInterviewStageAiPromptModal(pCandId, { justSent: Boolean(eRes && eRes.emailSent) });
+            });
+          } else {
+            Solari.UI.showToast('AI Interview link generated (1 try · 24h expiry).');
+            openInterviewStageAiPromptModal(pCandId, { justSent: false });
+          }
         });
       }
     } else if (action === 'cand-generate-ai-interview') {
@@ -8291,8 +8402,17 @@
             refreshOpenCandidateDetailsModal(t.dataset.candId);
           }
         } else if (t.value === 'Interview') {
-          Solari.UI.showToast('Moved to Interview (Exam attachment is optional).');
-          refreshOpenCandidateDetailsModal(t.dataset.candId);
+          var mvCand = (Solari.Store.getState().candidates || []).find(function (c) { return c && c.id === t.dataset.candId; });
+          var mvAi = mvCand && mvCand.aiInterview ? mvCand.aiInterview : null;
+          var mvExpMs = mvAi ? (mvAi.expiresAt ? Date.parse(mvAi.expiresAt) : ((Date.parse(mvAi.invitedAt || '') || 0) + 24 * 60 * 60 * 1000)) : 0;
+          var mvNeedsAiLink = Boolean(mvCand && (!mvAi || !mvAi.inviteUrl || mvAi.status === 'expired' || ((mvAi.status === 'invited' || mvAi.status === 'in_progress') && mvExpMs && Date.now() > mvExpMs)));
+          if (mvNeedsAiLink) {
+            Solari.UI.showToast('🔔 Moved ' + (mvCand.name || 'applicant') + ' to Interview — action needed: send AI Interview link (1 try · 24h expiry).');
+            openInterviewStageAiPromptModal(t.dataset.candId, { triggeredByMove: true });
+          } else {
+            Solari.UI.showToast('Moved to Interview (Exam attachment is optional).');
+            refreshOpenCandidateDetailsModal(t.dataset.candId);
+          }
         } else if (t.value === 'Hired') {
           var detailModalBeforeHired = document.querySelector('#modal-backdrop [data-ats-detail-modal-cand-id]');
           if (detailModalBeforeHired) Solari.UI.closeModal();

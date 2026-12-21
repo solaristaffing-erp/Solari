@@ -1101,11 +1101,26 @@
       (canManage ? (function () {
         var ai = c.aiInterview || null;
         var defaultLvl = (ai && ai.level) ? ai.level : (Solari.Store.inferAiInterviewLevel ? Solari.Store.inferAiInterviewLevel(c, req) : 'agent');
-        var aiSt = (ai && ai.status) ? String(ai.status) : 'not_sent';
+        var expMs = ai ? (ai.expiresAt ? Date.parse(ai.expiresAt) : ((Date.parse(ai.invitedAt || '') || 0) + 24 * 60 * 60 * 1000)) : 0;
+        var isAiExpired = Boolean(ai && (ai.status === 'expired' || ((ai.status === 'invited' || ai.status === 'in_progress') && expMs && Date.now() > expMs)));
+        var aiSt = (ai && ai.status) ? (isAiExpired ? 'expired' : String(ai.status)) : 'not_sent';
         var aiStLabel = aiSt === 'scored' && ai.overallScore != null
           ? ('Scored · ' + Number(ai.overallScore).toFixed(1) + '/5')
-          : (aiSt === 'completed' ? 'Completed' : (aiSt === 'in_progress' ? 'In Progress' : (aiSt === 'invited' ? 'Invited' : (aiSt === 'expired' ? 'Expired' : 'Not Sent'))));
-        var aiStCls = aiSt === 'scored' ? 'status-in' : (aiSt === 'completed' || aiSt === 'invited' ? 'status-billable' : (aiSt === 'in_progress' ? 'status-break' : 'status-out'));
+          : (aiSt === 'completed' ? 'Completed' : (aiSt === 'in_progress' ? 'In Progress (1/1 Try)' : (aiSt === 'invited' ? 'Invited (24h · 1 Try)' : (aiSt === 'expired' ? 'Expired' : 'Not Sent'))));
+        var aiStCls = aiSt === 'scored' ? 'status-in' : (aiSt === 'completed' || aiSt === 'invited' ? 'status-billable' : (aiSt === 'in_progress' ? 'status-break' : (aiSt === 'expired' ? 'status-late' : 'status-out')));
+        var expRemainingTxt = '';
+        if (ai && expMs && aiSt === 'invited') {
+          var remMin = Math.max(0, Math.round((expMs - Date.now()) / 60000));
+          var remH = Math.floor(remMin / 60);
+          var remM = remMin % 60;
+          expRemainingTxt = remH > 0 ? ('Expires in ' + remH + 'h ' + remM + 'm') : ('Expires in ' + remM + 'm');
+        }
+        var interviewActionBanner = (c.stage === 'Interview' && (!ai || !ai.inviteUrl || aiSt === 'expired'))
+          ? '<div style="margin-bottom:8px; padding:8px 10px; border-radius:7px; background:#fffbeb; border:1px solid #fde68a; border-left:3px solid #d97706; font-size:11.5px; color:#78350f;">' +
+              '<strong>🔔 Recruiter Action Needed:</strong> Applicant is in <strong>Interview</strong> stage — ' +
+              (aiSt === 'expired' ? 'their previous AI Interview link expired. Regenerate &amp; send a fresh 24h (1-try) link.' : 'generate and email their AI Interview link (1 attempt · expires in 24 hours).') +
+            '</div>'
+          : '';
         var lvlOpts = [
           ['agent', 'Agent (7 Qs · ~10–11m)'],
           ['supervisor', 'Supervisor / TL (7 Qs · ~12–13m)'],
@@ -1136,13 +1151,14 @@
         return '<div class="ats-ai-interview-box" style="margin-top:12px; padding:11px 13px; border:1px solid var(--border-strong, var(--border)); border-radius:9px; background:var(--surface-subtle);">' +
           '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">' +
             '<div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">' +
-              '<strong style="font-size:12.5px;">🎥 AI Initial Interview (Post-Resume Review)</strong>' +
+              '<strong style="font-size:12.5px;">🎥 AI Initial Interview (1 Try · 24h Expiry)</strong>' +
               '<span class="status-pill ' + aiStCls + '" style="font-size:10.5px; padding:1px 7px;">AI Screen: ' + esc(aiStLabel) + '</span>' +
               recBadge +
               (ai && ai.emailSent ? '<span class="status-pill status-in" style="font-size:10px; padding:1px 6px;">✉️ Invite Emailed</span>' : '') +
             '</div>' +
             '<a href="' + esc(studioSessionHref) + '" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs" style="font-weight:600;">' + ((aiSt === 'scored' || aiSt === 'completed') ? '⭐ Open Scorecard in Studio ↗' : 'Open Review in Studio ↗') + '</a>' +
           '</div>' +
+          interviewActionBanner +
           aiScoreSummaryHtml +
           '<div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;">' +
             '<div class="form-group" style="margin:0; flex:1 1 210px;">' +
@@ -1171,11 +1187,14 @@
                 '<div style="font-size:11px; color:var(--text-muted); display:flex; gap:10px; flex-wrap:wrap;">' +
                   '<span>Track: <strong>' + esc(String(ai.level || 'agent').toUpperCase()) + '</strong></span>' +
                   '<span>Session: <code>' + esc(ai.sessionId || '—') + '</code></span>' +
+                  '<span>Policy: <strong>1 Try · 24h Expiry</strong></span>' +
+                  (expRemainingTxt ? '<span style="color:#b45309; font-weight:600;">⏱ ' + esc(expRemainingTxt) + '</span>' : '') +
+                  (aiSt === 'expired' ? '<span style="color:var(--rose); font-weight:700;">⛔ Link Expired (applicant prompted to contact jp@solaristaffing.com)</span>' : '') +
                   (ai.invitedAt ? '<span>Created: ' + esc(Solari.Time.formatDateInZone(Date.parse(ai.invitedAt) || Date.now(), tz)) + '</span>' : '') +
                   (ai.emailError ? '<span style="color:var(--rose);">Email error: ' + esc(ai.emailError) + '</span>' : '') +
                 '</div>' +
               '</div>'
-            : '<div style="font-size:11.5px; color:var(--text-muted); margin-top:6px;">Select the role level after reviewing the applicant\'s resume, then generate a tokenized link to send their AI-hosted initial screening interview.</div>') +
+            : '<div style="font-size:11.5px; color:var(--text-muted); margin-top:6px;">Generate a tokenized AI interview link (<strong>1 attempt only</strong>, expires in <strong>24 hours</strong>; expired links prompt the interviewee to contact <strong>jp@solaristaffing.com</strong> for consideration).</div>') +
         '</div>';
       })() : '') +
       '<div class="modal-actions" style="margin-top:14px; flex-wrap:wrap; justify-content:space-between;">' +
@@ -1474,14 +1493,27 @@
       var roleLabel = req ? req.title : 'General Pool';
 
       var aiInt = c.aiInterview || null;
+      var aiExpMs = aiInt ? (aiInt.expiresAt ? Date.parse(aiInt.expiresAt) : ((Date.parse(aiInt.invitedAt || '') || 0) + 24 * 60 * 60 * 1000)) : 0;
+      var aiIsExpired = Boolean(aiInt && (aiInt.status === 'expired' || ((aiInt.status === 'invited' || aiInt.status === 'in_progress') && aiExpMs && Date.now() > aiExpMs)));
+      var aiEffStatus = aiInt ? (aiIsExpired ? 'expired' : (aiInt.status || 'not_sent')) : 'not_sent';
+      var aiNeedsInviteInInterview = canManage && c.stage === 'Interview' && (!aiInt || !aiInt.inviteUrl || aiEffStatus === 'expired');
       var aiPillHtml = '';
-      if (aiInt && aiInt.status && aiInt.status !== 'not_sent') {
+      if (aiNeedsInviteInInterview) {
+        aiPillHtml = '<button type="button" class="status-pill status-break" data-action="open-interview-ai-prompt" data-cand-id="' + esc(c.id) + '" style="padding:1px 6px; font-size:9.5px; border:1px solid #f59e0b; cursor:pointer; font-weight:700;" title="Click to generate &amp; send 24h single-attempt AI Interview link">' +
+          (aiEffStatus === 'expired' ? '🔔 AI Link Expired · Resend' : '🔔 Send AI Interview Link') +
+        '</button>';
+      } else if (aiInt && aiEffStatus !== 'not_sent') {
+        var aiRemShort = '';
+        if (aiEffStatus === 'invited' && aiExpMs && aiExpMs > Date.now()) {
+          var hrsLeft = Math.max(1, Math.ceil((aiExpMs - Date.now()) / 3600000));
+          aiRemShort = ' · ' + hrsLeft + 'h left';
+        }
         var aiCardTxt = (aiInt.overallScore != null)
           ? ('🎥 AI Screen: ' + Number(aiInt.overallScore).toFixed(1) + '/5')
-          : ('🎥 AI Screen: ' + (aiInt.status === 'in_progress' ? 'In Progress' : (aiInt.status === 'completed' ? 'Completed' : (aiInt.status === 'expired' ? 'Expired' : 'Invited'))));
+          : ('🎥 AI Screen: ' + (aiEffStatus === 'in_progress' ? 'In Progress' : (aiEffStatus === 'completed' ? 'Completed' : (aiEffStatus === 'expired' ? 'Expired' : ('Invited' + aiRemShort)))));
         var aiCardCls = aiInt.overallScore != null
           ? (Number(aiInt.overallScore) >= 3.5 ? 'status-in' : (Number(aiInt.overallScore) >= 2.8 ? 'status-break' : 'status-late'))
-          : (aiInt.status === 'in_progress' ? 'status-break' : (aiInt.status === 'expired' ? 'status-out' : 'status-billable'));
+          : (aiEffStatus === 'in_progress' ? 'status-break' : (aiEffStatus === 'expired' ? 'status-late' : 'status-billable'));
         aiPillHtml = '<span class="status-pill ' + aiCardCls + '" style="padding:1px 5px; font-size:9.5px;">' + esc(aiCardTxt) + '</span>';
       }
 
@@ -1596,6 +1628,40 @@
       '</div>';
     }
 
+    var pendingInterviewAiCands = canManage ? activeCands.filter(function (c) {
+      if (!c || c.stage !== 'Interview') return false;
+      var ai = c.aiInterview || null;
+      if (!ai || !ai.inviteUrl) return true;
+      var expMs = ai.expiresAt ? Date.parse(ai.expiresAt) : ((Date.parse(ai.invitedAt || '') || 0) + 24 * 60 * 60 * 1000);
+      var expired = ai.status === 'expired' || ((ai.status === 'invited' || ai.status === 'in_progress') && expMs && Date.now() > expMs);
+      return expired;
+    }) : [];
+
+    var pendingInterviewBannerHtml = pendingInterviewAiCands.length
+      ? '<div class="card" style="margin-bottom:14px; padding:12px 15px; border-left:4px solid #d97706; background:#fffbeb; border-color:#fde68a;">' +
+          '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">' +
+            '<div>' +
+              '<div style="font-size:13px; font-weight:800; color:#92400e;">🔔 Recruiter Action Needed: Send AI Interview Link (' + pendingInterviewAiCands.length + ')</div>' +
+              '<div style="font-size:11.5px; color:#78350f; margin-top:2px;">Applicants moved to <strong>Interview</strong> need an AI Interview link (<strong>1 attempt only · expires in 24 hours</strong>; expired links prompt applicants to contact <strong>jp@solaristaffing.com</strong>).</div>' +
+            '</div>' +
+          '</div>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:9px;">' +
+            pendingInterviewAiCands.map(function (pc) {
+              var pReq = reqs.find(function (r) { return r && r.id === pc.reqId; });
+              var pAi = pc.aiInterview || null;
+              var isExp = Boolean(pAi && pAi.inviteUrl);
+              return '<div style="display:inline-flex; align-items:center; gap:8px; padding:6px 10px; border-radius:8px; background:#ffffff; border:1px solid #fcd34d; font-size:12px;">' +
+                '<div>' +
+                  '<strong>' + esc(pc.name) + '</strong>' +
+                  '<span class="muted" style="font-size:11px;"> · ' + esc((pReq && pReq.title) || 'General Pool') + (isExp ? ' · Link Expired' : '') + '</span>' +
+                '</div>' +
+                '<button type="button" class="btn btn-primary btn-xs" data-action="open-interview-ai-prompt" data-cand-id="' + esc(pc.id) + '">' + (isExp ? '↻ Resend AI Link' : '🎥 Send AI Link') + '</button>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+        '</div>'
+      : '';
+
     return '' +
       '<div class="page-header">' +
         '<div>' +
@@ -1611,6 +1677,8 @@
             '</div>'
           : '') +
       '</div>' +
+
+      pendingInterviewBannerHtml +
 
       '<div class="card" style="margin-bottom:14px; padding:12px 14px;">' +
         '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">' +

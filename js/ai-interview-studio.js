@@ -779,6 +779,8 @@
         inviteUrl: s.invite_url || s.inviteUrl || '',
         status: s.status || 'invited',
         createdAt: s.created_at || s.invitedAt || '',
+        expiresAt: s.expires_at || s.expiresAt || '',
+        attemptCount: Number(s.attempt_count != null ? s.attempt_count : (s.attemptCount || 0)),
         completedAt: s.completed_at || s.completedAt || null,
         overallScore: s.overall_score != null ? s.overall_score : (s.overallScore != null ? s.overallScore : null),
         recommendation: s.ai_recommendation || s.recommendation || null,
@@ -819,6 +821,8 @@
         inviteUrl: ai.inviteUrl || '',
         status: ai.status || 'invited',
         createdAt: ai.invitedAt || '',
+        expiresAt: ai.expiresAt || '',
+        attemptCount: Number(ai.attemptCount || 0),
         completedAt: ai.completedAt || null,
         overallScore: ai.overallScore != null ? ai.overallScore : null,
         recommendation: ai.recommendation || null,
@@ -1053,6 +1057,15 @@
     var rowsHtml = filtered.map(function (s) {
       var isHi = studioState.highlightSessionId && studioState.highlightSessionId === s.id;
       var lvlLbl = s.level === 'manager' ? 'Manager' : (s.level === 'supervisor' ? 'Supervisor' : 'Agent');
+      var expMs = s.expiresAt ? Date.parse(s.expiresAt) : ((Date.parse(s.createdAt || '') || 0) + 24 * 60 * 60 * 1000);
+      var effStatus = (s.status === 'invited' || s.status === 'in_progress') && expMs && Date.now() > expMs ? 'expired' : s.status;
+      var expBadge = '';
+      if (effStatus === 'expired') {
+        expBadge = '<div style="font-size:10.5px; color:#b91c1c; margin-top:3px;">⛔ Expired (1 try · 24h)</div>';
+      } else if (effStatus === 'invited' && expMs) {
+        var remHrs = Math.max(1, Math.ceil((expMs - Date.now()) / 3600000));
+        expBadge = '<div style="font-size:10.5px; color:#b45309; margin-top:3px;">⏱ ' + remHrs + 'h left · 1 try</div>';
+      }
       return '<tr class="' + (isHi ? 'studio-session-highlight' : '') + '">' +
         '<td>' +
           '<strong>' + esc(s.candidateName) + '</strong>' +
@@ -1060,7 +1073,8 @@
           '<div style="font-size:11px; color:var(--text-secondary);">' + esc(s.roleApplied) + ' · ' + esc(s.client) + '</div>' +
         '</td>' +
         '<td><span class="status-pill status-out" style="font-size:10.5px;">' + esc(lvlLbl) + '</span></td>' +
-        '<td>' + formatStatusPill(s.status, s.overallScore) +
+        '<td>' + formatStatusPill(effStatus, s.overallScore) +
+          expBadge +
           (s.emailSent ? '<div style="font-size:10.5px; color:var(--emerald); margin-top:3px;">✉️ Invite Emailed</div>' : '') +
         '</td>' +
         '<td class="tabular" style="font-size:11.5px;">' + esc(formatShortDate(s.createdAt)) + '<div class="muted"><code>' + esc(s.id) + '</code></div></td>' +
@@ -1560,6 +1574,9 @@
             '<option value="supervisor"' + (initLvl === 'supervisor' ? ' selected' : '') + '>Supervisor / TL (7 Qs · ~12–13m)</option>' +
             '<option value="manager"' + (initLvl === 'manager' ? ' selected' : '') + '>Manager / Ops Mgr (7 Qs · ~13–14m)</option>' +
           '</select>' +
+        '</div>' +
+        '<div style="padding:8px 10px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; font-size:11.5px; color:#78350f;">' +
+          '<strong>Policy:</strong> Interviewee gets <strong>1 attempt only</strong> and must complete within <strong>24 hours</strong>. Expired links prompt them to contact <strong>jp@solaristaffing.com</strong> for consideration.' +
         '</div>' +
         '<label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">' +
           '<input type="checkbox" id="studio-inv-move-screening" checked />' +

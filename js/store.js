@@ -9866,6 +9866,7 @@
     var origin = getAiInterviewOrigin();
     var inviteUrl = origin + '/interview.html?token=' + encodeURIComponent(inviteToken);
     var nowIso = new Date(nowMs()).toISOString();
+    var expiresIso = new Date(nowMs() + 24 * 60 * 60 * 1000).toISOString();
     var actor = getActiveEmployee();
     var roleApplied = (req && req.title) || c.roleApplied || 'General Pool';
     var clientName = (req && req.client) || c.client || 'Solari Staffing';
@@ -9878,6 +9879,9 @@
       inviteUrl: inviteUrl,
       status: 'invited',
       invitedAt: nowIso,
+      expiresAt: expiresIso,
+      maxAttempts: 1,
+      attemptCount: 0,
       invitedBy: (actor && actor.name) || 'Recruiter',
       completedAt: null,
       overallScore: null,
@@ -9934,7 +9938,10 @@
             templateId: res.session.template_id || ('tpl_' + level + '_v1'),
             inviteUrl: res.session.invite_url || inviteUrl,
             status: res.session.status || 'invited',
-            invitedAt: res.session.created_at || nowIso
+            invitedAt: res.session.created_at || nowIso,
+            expiresAt: res.session.expires_at || expiresIso,
+            maxAttempts: Number(res.session.max_attempts || 1),
+            attemptCount: Number(res.session.attempt_count || 0)
           });
           return { ok: true, aiInterview: c.aiInterview, session: res.session, source: 'cloud' };
         }

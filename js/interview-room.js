@@ -8,6 +8,9 @@
     isDemo: false,
     demoLevel: 'agent',
     token: '',
+    attemptToken: '',
+    errorCode: '',
+    contactEmail: 'jp@solaristaffing.com',
     errorTitle: '',
     errorMessage: '',
     session: null,
@@ -274,11 +277,21 @@
   }
 
   function renderErrorScreen() {
+    var contact = room.contactEmail || 'jp@solaristaffing.com';
+    var isExpiredOrUsed = room.errorCode === 'EXPIRED' || room.errorCode === 'ATTEMPT_USED' || Boolean(room.token);
+    var mailHref = 'mailto:' + encodeURIComponent(contact) + '?subject=' + encodeURIComponent('AI Interview Link Consideration — Solari Staffing');
     return '<div class="room-center-card">' +
       '<div class="room-status-icon is-warn">!</div>' +
-      '<h2 style="margin:10px 0 6px; font-size:20px;">' + esc(room.errorTitle || 'Interview Link Unavailable') + '</h2>' +
-      '<p class="muted" style="margin:0 0 18px; font-size:13.5px; line-height:1.55;">' + esc(room.errorMessage || 'This invitation link may be invalid or expired.') + '</p>' +
-      '<a href="interview.html?demo=agent" class="btn btn-secondary btn-sm">Try Demo Preview Mode</a>' +
+      '<h2 style="margin:10px 0 6px; font-size:20px;">' + esc(room.errorTitle || 'Interview Link Expired') + '</h2>' +
+      '<p class="muted" style="margin:0 0 14px; font-size:13.5px; line-height:1.55;">' + esc(room.errorMessage || ('This interview invitation link is valid for 1 attempt within 24 hours and has expired. Please contact ' + contact + ' for consideration.')) + '</p>' +
+      '<div style="padding:12px 14px; border-radius:10px; background:#fffbeb; border:1px solid #fde68a; color:#78350f; font-size:13px; line-height:1.55; margin-bottom:16px;">' +
+        '<strong>Need Reconsideration?</strong><br/>' +
+        'Interview links allow <strong>1 attempt only</strong> and expire after <strong>24 hours</strong>. Please email <a href="' + mailHref + '" style="color:#991b1b; font-weight:800;">' + esc(contact) + '</a> for consideration.' +
+      '</div>' +
+      '<div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">' +
+        '<a href="' + mailHref + '" class="btn btn-primary btn-sm">✉️ Contact ' + esc(contact) + '</a>' +
+        (!isExpiredOrUsed ? '<a href="interview.html?demo=agent" class="btn btn-secondary btn-sm">Try Demo Preview Mode</a>' : '') +
+      '</div>' +
     '</div>';
   }
 
@@ -303,11 +316,20 @@
 
   function renderLobbyScreen() {
     var s = room.session || {};
-    var resumeIdx = Math.max(0, Number(room.currentIndex) || 0);
+    var contact = s.contactEmail || room.contactEmail || 'jp@solaristaffing.com';
     var canStart = Boolean(room.camReady && room.micReady && room.consentChecked);
-    var startLabel = resumeIdx > 0
-      ? ('▶ Resume Interview at Question ' + (resumeIdx + 1) + ' of ' + room.questions.length)
-      : '▶ Start Initial Interview';
+    var startLabel = '▶ Start Initial Interview (Uses 1 of 1 Attempt)';
+    var expText = '';
+    if (s.expiresAt) {
+      var expMs = Date.parse(s.expiresAt);
+      if (expMs) {
+        var remMin = Math.max(0, Math.round((expMs - Date.now()) / 60000));
+        var remH = Math.floor(remMin / 60);
+        var remM = remMin % 60;
+        var expFormatted = new Date(expMs).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        expText = expFormatted + ' (' + (remH > 0 ? (remH + 'h ' + remM + 'm left') : (remM + 'm left')) + ')';
+      }
+    }
 
     return '<div class="room-lobby-grid">' +
       '<div class="room-card">' +
@@ -317,13 +339,16 @@
           'Thank you for applying for <strong>' + esc(s.roleApplied || 'Open Role') + '</strong>' + (s.client ? (' with <strong>' + esc(s.client) + '</strong>') : '') + '. ' +
           'Our AI interviewer will guide you through <strong>' + room.questions.length + ' short questions</strong> (' + esc(s.estimatedMinutes || '10–14 mins') + ').' +
         '</p>' +
-        (resumeIdx > 0
-          ? '<div class="room-resume-banner"><strong>Welcome back!</strong> Your first ' + resumeIdx + ' answer(s) are safely saved. Click below to resume right at <strong>Question ' + (resumeIdx + 1) + '</strong>.</div>'
-          : '') +
+        '<div style="padding:10px 12px; border-radius:9px; background:#fffbeb; border:1px solid #fde68a; border-left:4px solid #d97706; margin-bottom:14px; font-size:12.5px; color:#78350f; line-height:1.5;">' +
+          '<strong>⚠️ Important Rules — 1 Attempt Only · 24-Hour Expiry:</strong><br/>' +
+          '• You have <strong>only 1 try</strong>. Once you click Start, do not close or refresh this tab.<br/>' +
+          '• This link expires in 24 hours' + (expText ? (' (<strong>' + esc(expText) + '</strong>)') : '') + '.<br/>' +
+          '• If the link expires, please contact <a href="mailto:' + esc(contact) + '" style="color:#991b1b; font-weight:700;">' + esc(contact) + '</a> for consideration.' +
+        '</div>' +
         '<div class="room-steps-list">' +
           '<div class="room-step-item"><span class="room-step-num">1</span><div><strong>Listen to the question</strong><div class="muted">The avatar reads each question aloud and displays the prompt on screen.</div></div></div>' +
           '<div class="room-step-item"><span class="room-step-num">2</span><div><strong>Short prep timer</strong><div class="muted">You get 15–25 seconds to gather your thoughts (or click <em>Start Answering Now</em>).</div></div></div>' +
-          '<div class="room-step-item"><span class="room-step-num">3</span><div><strong>Record &amp; auto-upload</strong><div class="muted">Speak naturally while the countdown runs. Each answer uploads immediately so progress is never lost.</div></div></div>' +
+          '<div class="room-step-item"><span class="room-step-num">3</span><div><strong>Record &amp; submit in one sitting</strong><div class="muted">Speak naturally while the countdown runs. Keep this browser tab open until all questions finish uploading.</div></div></div>' +
         '</div>' +
         '<label class="room-consent-box">' +
           '<input type="checkbox" id="room-consent-cb"' + (room.consentChecked ? ' checked' : '') + ' />' +
@@ -783,8 +808,11 @@
     fd.append('questionIndex', String(room.currentIndex));
     fd.append('durationSeconds', String(room.lastDurationSec || 1));
 
+    var reqHeaders = {};
+    if (room.attemptToken) reqHeaders['X-Interview-Attempt'] = room.attemptToken;
     fetch(getApiBase() + '/api/interviews/public/' + encodeURIComponent(room.token) + '/responses', {
       method: 'POST',
+      headers: reqHeaders,
       body: fd
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (data) {
@@ -942,10 +970,31 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ acceptedAt: new Date().toISOString() })
-    }).then(function () {
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        return { ok: r.ok, status: r.status, data: data };
+      });
+    }).then(function (res) {
+      if (!res.ok || !res.data || res.data.ok === false) {
+        stopMediaTracks();
+        room.mode = 'error';
+        room.errorCode = (res.data && res.data.code) || (res.status === 410 ? 'EXPIRED' : 'ERROR');
+        room.contactEmail = (res.data && res.data.contactEmail) || 'jp@solaristaffing.com';
+        room.errorTitle = room.errorCode === 'ATTEMPT_USED' ? 'Interview Attempt Already Used' : 'Interview Link Expired';
+        room.errorMessage = (res.data && res.data.error) || 'This interview link has expired (1 attempt within 24 hours). Please contact jp@solaristaffing.com for consideration.';
+        renderRoom();
+        return;
+      }
+      if (res.data && res.data.attemptToken) {
+        room.attemptToken = res.data.attemptToken;
+      }
       proceed();
     }).catch(function () {
-      proceed();
+      if (startBtn) {
+        startBtn.disabled = false;
+        startBtn.textContent = '▶ Start Initial Interview (Uses 1 of 1 Attempt)';
+      }
+      showToast('Could not connect to interview server. Please check your connection and try again.');
     });
   }
 
@@ -1061,8 +1110,12 @@
       .then(function (res) {
         if (!res.ok || !res.data || !res.data.ok) {
           room.mode = 'error';
-          room.errorTitle = res.status === 410 ? 'Interview Link Expired' : 'Interview Link Not Found';
-          room.errorMessage = (res.data && res.data.error) || 'This interview invitation is invalid or has expired. Please contact your Solari Staffing recruiter.';
+          room.errorCode = (res.data && res.data.code) || (res.status === 410 ? 'EXPIRED' : 'NOT_FOUND');
+          room.contactEmail = (res.data && res.data.contactEmail) || 'jp@solaristaffing.com';
+          room.errorTitle = room.errorCode === 'ATTEMPT_USED'
+            ? 'Interview Attempt Already Used'
+            : (res.status === 410 ? 'Interview Link Expired' : 'Interview Link Unavailable');
+          room.errorMessage = (res.data && res.data.error) || 'This interview link is valid for 1 attempt within 24 hours and has expired. Please contact jp@solaristaffing.com for consideration.';
           renderRoom();
           return;
         }
