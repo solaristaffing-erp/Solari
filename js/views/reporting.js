@@ -2865,16 +2865,30 @@
       '====================================================================',
       'Recipients: ' + recipients.join(', '),
       '',
-      '1. FINAL INSPECTION SUMMARY (' + dateKey + ')',
-      '   - Total Touched:      ' + dayItems.length,
-      '   - Scheduled:          ' + schedRows.length + ' (' + conversionPct + '% Conversion Rate)',
-      '   - Follow-Up:          ' + fuRows.length,
-      '   - Unresolved:         ' + unresRows.length,
-      '   - Future Dated:       ' + futureRows.length,
-      '   - Items / Hour:       ' + (dayAvgPerHr ? (dayAvgPerHr + ' / hr') : '0 / hr') + ' (AHT: ' + (dayAhtStats.avgSec ? dayAhtStats.avgSec + 's' : 'N/A') + ', Median: ' + (dayAhtStats.medianSec ? dayAhtStats.medianSec + 's' : 'N/A') + ')',
-      '',
-      '2. PER-AGENT DAILY BREAKDOWN BY DISPOSITION (' + dateKey + ')'
+      '1. TEAM SHIFT COVERAGE (' + dateKey + ')'
     ];
+    if (attendanceRows.length) {
+      attendanceRows.forEach(function (a) {
+        plainLines.push('   • ' + a.name + ': In ' + a.clockIn + ' -> Out ' + a.clockOut + ' (' + a.netWorked + ' net)');
+      });
+    } else {
+      plainLines.push('   • No Final Inspection shifts recorded for ' + dateKey + '.');
+    }
+    plainLines.push('');
+    plainLines.push('2. FINAL INSPECTION SUMMARY (' + dateKey + ')');
+    plainLines.push('   - Total Touched:      ' + dayItems.length);
+    plainLines.push('   - Scheduled:          ' + schedRows.length + ' (' + conversionPct + '% Conversion Rate)');
+    plainLines.push('   - Follow-Up:          ' + fuRows.length);
+    plainLines.push('   - Unresolved:         ' + unresRows.length);
+    plainLines.push('   - Future Dated:       ' + futureRows.length);
+    plainLines.push('   - Items / Hour:       ' + (dayAvgPerHr ? (dayAvgPerHr + ' / hr') : '0 / hr') + ' (AHT: ' + (dayAhtStats.avgSec ? dayAhtStats.avgSec + 's' : 'N/A') + ', Median: ' + (dayAhtStats.medianSec ? dayAhtStats.medianSec + 's' : 'N/A') + ')');
+    plainLines.push('');
+    plainLines.push('3. OPEN SLA AGING BUCKETS (FOLLOW-UP & UNRESOLVED)');
+    plainLines.push('   - 0-24h (On Track):   ' + agingCounts['0-24h']);
+    plainLines.push('   - 24-48h (SLA Watch): ' + agingCounts['24-48h']);
+    plainLines.push('   - 48h+ (SLA Breach):  ' + agingCounts['48h+']);
+    plainLines.push('');
+    plainLines.push('4. PER-AGENT DAILY BREAKDOWN BY DISPOSITION (' + dateKey + ')');
     if (dailyAgentBreakdown.length) {
       dailyAgentBreakdown.forEach(function (ag) {
         plainLines.push('   • ' + ag.agentName + ': ' + ag.total + ' touched | ' + ag.scheduled + ' Scheduled (' + ag.conversionPct + '%) | ' + ag.followUp + ' Follow-Up | ' + ag.unresolved + ' Unresolved | ' + ag.futureDated + ' Future | ' + (ag.avgPerHr ? (ag.avgPerHr + '/hr') : '—') + ' (AHT: ' + (ag.avgAhtSec ? (ag.avgAhtSec + 's') : '—') + ')');
@@ -2886,7 +2900,7 @@
       plainLines.push('   • No Final Inspection touches logged for ' + dateKey + '.');
     }
     plainLines.push('');
-    plainLines.push('3. PER-AGENT WEEK-TO-DATE BREAKDOWN (' + wkStartKey + ' – ' + weekRangeEnd + ')');
+    plainLines.push('5. PER-AGENT WEEK-TO-DATE BREAKDOWN (' + wkStartKey + ' – ' + weekRangeEnd + ')');
     if (wtdAgentBreakdown.length) {
       wtdAgentBreakdown.forEach(function (ag) {
         plainLines.push('   • ' + ag.agentName + ' (' + ag.activeDays + 'd): ' + ag.total + ' touched | ' + ag.scheduled + ' Scheduled (' + ag.conversionPct + '%) | ' + ag.followUp + ' Follow-Up | ' + ag.unresolved + ' Unresolved | ' + ag.futureDated + ' Future | ' + (ag.avgPerHr ? (ag.avgPerHr + '/hr') : '—') + ' (AHT: ' + (ag.avgAhtSec ? (ag.avgAhtSec + 's') : '—') + ')');
@@ -2896,20 +2910,6 @@
       });
     } else {
       plainLines.push('   • No Final Inspection touches logged week-to-date.');
-    }
-    plainLines.push('');
-    plainLines.push('4. OPEN SLA AGING BUCKETS (FOLLOW-UP & UNRESOLVED)');
-    plainLines.push('   - 0-24h (On Track):   ' + agingCounts['0-24h']);
-    plainLines.push('   - 24-48h (SLA Watch): ' + agingCounts['24-48h']);
-    plainLines.push('   - 48h+ (SLA Breach):  ' + agingCounts['48h+']);
-    plainLines.push('');
-    plainLines.push('5. TEAM SHIFT COVERAGE (' + dateKey + ')');
-    if (attendanceRows.length) {
-      attendanceRows.forEach(function (a) {
-        plainLines.push('   • ' + a.name + ': In ' + a.clockIn + ' -> Out ' + a.clockOut + ' (' + a.netWorked + ' net)');
-      });
-    } else {
-      plainLines.push('   • No Final Inspection shifts recorded for ' + dateKey + '.');
     }
     plainLines.push('');
     plainLines.push('6. RUNNING WEEKLY SUMMARY (Week of ' + wkStartKey + ' – ' + wkEndKey + ')');
@@ -3065,6 +3065,11 @@
         '</div>' +
 
         '<div style="padding:20px 24px;background:#ffffff;">' +
+          '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #2563eb;border-radius:8px;padding:10px 14px;margin-bottom:14px;">' +
+            '<div style="font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#1e3a8a;margin-bottom:6px;">Attendance &amp; Shift Coverage &mdash; Final Inspection Team</div>' +
+            '<table style="width:100%;border-collapse:collapse;font-size:12.5px;">' + attHtmlRows + '</table>' +
+          '</div>' +
+
           '<table style="width:100%;border-collapse:separate;border-spacing:8px 0;margin:0 -8px 14px;"><tr>' +
             '<td style="width:25%;background:#ecfdf5;border:1px solid #a7f3d0;border-top:3px solid #059669;border-radius:8px;padding:11px 12px;">' +
               '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#065f46;">SCHEDULED</div>' +
@@ -3088,6 +3093,16 @@
             '</td>' +
           '</tr></table>' +
 
+          '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #0284c7;border-radius:8px;padding:10px 14px;margin-bottom:16px;">' +
+            '<div style="font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#0369a1;margin-bottom:6px;">Open Follow-Up &amp; Unresolved SLA Aging Buckets</div>' +
+            '<div style="font-size:12.5px;">' +
+              '<span style="display:inline-block;margin-right:14px;"><strong style="color:#047857;">0&ndash;24h (On Track):</strong> ' + agingCounts['0-24h'] + '</span>' +
+              '<span style="display:inline-block;margin-right:14px;"><strong style="color:#b45309;">24&ndash;48h (SLA Watch):</strong> ' + agingCounts['24-48h'] + '</span>' +
+              '<span style="display:inline-block;"><strong style="color:#b91c1c;">48h+ (SLA Breach):</strong> ' + agingCounts['48h+'] + '</span>' +
+            '</div>' +
+            (chHtmlChips ? '<div style="margin-top:8px;">' + chHtmlChips + '</div>' : '') +
+          '</div>' +
+
           '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#1e3a8a;margin-bottom:8px;">Per-Agent Daily Breakdown by Disposition (' + esc(dateKey) + ')</div>' +
           '<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;margin-bottom:16px;">' +
             '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Agent</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Touched</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Scheduled</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Follow-Up</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Unres.</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Future</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Rate (AHT)</th></tr></thead>' +
@@ -3099,21 +3114,6 @@
             '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Agent</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Days</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Touched</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Scheduled</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Follow-Up</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Unres.</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Future</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Rate (AHT)</th></tr></thead>' +
             '<tbody>' + wtdAgentHtmlRows + '</tbody>' +
           '</table>' +
-
-          '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #0284c7;border-radius:8px;padding:10px 14px;margin-bottom:14px;">' +
-            '<div style="font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#0369a1;margin-bottom:6px;">Open Follow-Up &amp; Unresolved SLA Aging Buckets</div>' +
-            '<div style="font-size:12.5px;">' +
-              '<span style="display:inline-block;margin-right:14px;"><strong style="color:#047857;">0&ndash;24h (On Track):</strong> ' + agingCounts['0-24h'] + '</span>' +
-              '<span style="display:inline-block;margin-right:14px;"><strong style="color:#b45309;">24&ndash;48h (SLA Watch):</strong> ' + agingCounts['24-48h'] + '</span>' +
-              '<span style="display:inline-block;"><strong style="color:#b91c1c;">48h+ (SLA Breach):</strong> ' + agingCounts['48h+'] + '</span>' +
-            '</div>' +
-            (chHtmlChips ? '<div style="margin-top:8px;">' + chHtmlChips + '</div>' : '') +
-          '</div>' +
-
-          '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #2563eb;border-radius:8px;padding:10px 14px;margin-bottom:14px;">' +
-            '<div style="font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#1e3a8a;margin-bottom:6px;">Attendance &amp; Shift Coverage &mdash; Final Inspection Team</div>' +
-            '<table style="width:100%;border-collapse:collapse;font-size:12.5px;">' + attHtmlRows + '</table>' +
-          '</div>' +
 
           (priorityAgingRows.length
             ? '<div style="background:#fffbeb;border:1px solid #fcd34d;border-left:4px solid #f59e0b;border-radius:8px;padding:11px 14px;margin-bottom:16px;">' +
