@@ -9746,6 +9746,58 @@
     });
   }
 
+  function runSyncIntegrityAudit() {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/monitor/sync-integrity', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to run Sync & Bug Monitor audit.' };
+    });
+  }
+
+  function clearSyncIntegrityMonitor(scope) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/monitor/sync-integrity/clear', 'POST', { scope: scope || 'bugs' }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to clear Sync & Bug Monitor logs.' };
+    });
+  }
+
+  var clientBugRateMap = {};
+  function reportClientBug(payload) {
+    try {
+      if (!isCloudSyncEnabled() || !cloudUserSynced) return Promise.resolve({ skipped: true });
+      var p = payload || {};
+      var msg = String(p.message || '').trim().slice(0, 400);
+      if (!msg) return Promise.resolve({ skipped: true });
+      var sig = String(p.kind || 'js_error') + '::' + msg.slice(0, 120);
+      var nowT = Date.now();
+      if (clientBugRateMap[sig] && (nowT - clientBugRateMap[sig]) < 60000) {
+        return Promise.resolve({ throttled: true });
+      }
+      clientBugRateMap[sig] = nowT;
+      var activeEmp = getActiveEmployee();
+      var body = {
+        kind: String(p.kind || 'js_error').slice(0, 40),
+        message: msg,
+        stack: String(p.stack || '').slice(0, 800),
+        source: String(p.source || '').slice(0, 220),
+        view: String(p.view || (global.location && global.location.hash) || '').slice(0, 80),
+        url: String((global.location && global.location.href) || '').slice(0, 220),
+        actorName: (activeEmp && activeEmp.name) || '',
+        actorRole: (activeEmp && activeEmp.role) || '',
+        appEnv: String(global.SOLARI_ENV || 'prod'),
+        at: nowT
+      };
+      return cloudFetchJson('/api/monitor/client-bug', 'POST', body).catch(function () {
+        return { ok: false };
+      });
+    } catch (_e) {
+      return Promise.resolve({ ok: false });
+    }
+  }
+
   function runTimeclockMonitorRepair(payload) {
     if (!isCloudSyncEnabled()) {
       return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
@@ -10211,6 +10263,9 @@
     runTimeclockMonitorAudit: runTimeclockMonitorAudit,
     runTimeclockMonitorRepair: runTimeclockMonitorRepair,
     toggleTimeclockMonitorAutoHeal: toggleTimeclockMonitorAutoHeal,
+    runSyncIntegrityAudit: runSyncIntegrityAudit,
+    clearSyncIntegrityMonitor: clearSyncIntegrityMonitor,
+    reportClientBug: reportClientBug,
     fetchLiveAirtableFiCodebook: fetchLiveAirtableFiCodebook,
     fetchLiveAirtableBases: fetchLiveAirtableBases,
     fetchLiveAirtableTables: fetchLiveAirtableTables,
