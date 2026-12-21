@@ -45,7 +45,8 @@
       selectedAvatarId: '',
       uploadingAvatar: false,
       cropDriving: true,
-      drivingMultiplier: 1.0,
+      calmEyes: true,
+      drivingMultiplier: 0.8,
       scale: 2.3,
       autoUploadR2: true,
       showSetupHelp: false,
@@ -370,8 +371,9 @@
       fd.append('driving_url', opts.drivingUrl);
     }
     fd.append('crop_driving', opts.cropDriving ? 'true' : 'false');
-    fd.append('driving_multiplier', String(opts.drivingMultiplier != null ? opts.drivingMultiplier : 1.0));
+    fd.append('driving_multiplier', String(opts.drivingMultiplier != null ? opts.drivingMultiplier : 0.8));
     fd.append('scale', String(opts.scale != null ? opts.scale : 2.3));
+    fd.append('eye_motion_scale', String(opts.eyeMotionScale != null ? opts.eyeMotionScale : 0.25));
     fd.append('keep_audio', opts.keepAudio === false ? 'false' : 'true');
     fd.append('normalize_lip', opts.normalizeLip ? 'true' : 'false');
 
@@ -469,8 +471,9 @@
           filename: item.filename,
           drivingUrl: item.drivingUrl,
           cropDriving: studioState.lp.cropDriving,
-          drivingMultiplier: studioState.lp.drivingMultiplier,
+          drivingMultiplier: item.sharedKey === 'listening_loop' ? 0.55 : studioState.lp.drivingMultiplier,
           scale: studioState.lp.scale,
+          eyeMotionScale: studioState.lp.calmEyes ? (item.sharedKey === 'listening_loop' ? 0.15 : 0.25) : 1.0,
           keepAudio: item.keepAudio,
           autoUpload: true
         });
@@ -503,7 +506,9 @@
     var isUploaded = Boolean(job && lp.uploadedJobIds[job.id]);
     var isUploadingToR2 = Boolean(job && lp.uploadingJobId === job.id);
     var hasExistingR2 = Boolean(slot.existingUrl && slot.existingUrl.indexOf('/api/interviews/assets/') !== -1);
-    var defaultKeepAudio = slot.sharedKey !== 'listening_loop';
+    var isListeningSlot = slot.sharedKey === 'listening_loop';
+    var defaultKeepAudio = !isListeningSlot;
+    var defaultMult = isListeningSlot ? 0.55 : lp.drivingMultiplier;
 
     if (!lp.online) {
       bEl.innerHTML = '' +
@@ -603,10 +608,11 @@
         '</div>' +
 
         '<div class="lp-opts-grid">' +
+          '<label class="lp-check-item"><input type="checkbox" id="lp-opt-calm-eyes"' + (lp.calmEyes ? ' checked' : '') + ' /> <span>👁️ Calm Eyes (prevent eye-roll)</span></label>' +
           '<label class="lp-check-item"><input type="checkbox" id="lp-opt-crop-driving"' + (lp.cropDriving ? ' checked' : '') + ' /> <span>Auto-crop driving video</span></label>' +
           '<label class="lp-check-item"><input type="checkbox" id="lp-opt-keep-audio"' + (defaultKeepAudio ? ' checked' : '') + ' /> <span>Preserve driving audio</span></label>' +
           '<label class="lp-check-item"><input type="checkbox" id="lp-opt-auto-upload"' + (lp.autoUploadR2 ? ' checked' : '') + ' /> <span>Auto-upload to QA R2 &amp; Save</span></label>' +
-          '<label style="display:flex; align-items:center; gap:6px; font-size:12px;"><span>Motion strength:</span><input type="number" id="lp-opt-mult" class="input tabular" min="0.4" max="1.6" step="0.05" value="' + esc(lp.drivingMultiplier) + '" style="width:68px; padding:3px 6px; font-size:12px;" /></label>' +
+          '<label style="display:flex; align-items:center; gap:6px; font-size:12px;"><span>Motion strength:</span><input type="number" id="lp-opt-mult" class="input tabular" min="0.3" max="1.6" step="0.05" value="' + esc(defaultMult) + '" style="width:68px; padding:3px 6px; font-size:12px;" /></label>' +
           '<label style="display:flex; align-items:center; gap:6px; font-size:12px;"><span>Crop scale:</span><input type="number" id="lp-opt-scale" class="input tabular" min="1.8" max="3.0" step="0.05" value="' + esc(lp.scale) + '" style="width:68px; padding:3px 6px; font-size:12px;" /></label>' +
         '</div>' +
 
@@ -1942,14 +1948,16 @@
           showToast('Please choose a local driving .mp4 video (or select the attached QA clip).');
           return;
         }
+        var calmEyes = Boolean((document.getElementById('lp-opt-calm-eyes') || {}).checked);
         var cropDrv = Boolean((document.getElementById('lp-opt-crop-driving') || {}).checked);
         var keepAud = Boolean((document.getElementById('lp-opt-keep-audio') || {}).checked);
         var autoUp = Boolean((document.getElementById('lp-opt-auto-upload') || {}).checked);
-        var multVal = Number((document.getElementById('lp-opt-mult') || {}).value) || 1.0;
+        var multVal = Number((document.getElementById('lp-opt-mult') || {}).value) || 0.8;
         var scaleVal = Number((document.getElementById('lp-opt-scale') || {}).value) || 2.3;
+        studioState.lp.calmEyes = calmEyes;
         studioState.lp.cropDriving = cropDrv;
         studioState.lp.autoUploadR2 = autoUp;
-        studioState.lp.drivingMultiplier = multVal;
+        if (slot.sharedKey !== 'listening_loop') studioState.lp.drivingMultiplier = multVal;
         studioState.lp.scale = scaleVal;
 
         lpSubmitJob({
@@ -1964,6 +1972,7 @@
           cropDriving: cropDrv,
           drivingMultiplier: multVal,
           scale: scaleVal,
+          eyeMotionScale: calmEyes ? (slot.sharedKey === 'listening_loop' ? 0.15 : 0.25) : 1.0,
           keepAudio: keepAud,
           autoUpload: autoUp
         });
