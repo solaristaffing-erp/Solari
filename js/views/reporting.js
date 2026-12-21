@@ -2809,6 +2809,55 @@
     var weekAvgPerHr = computeAvgInvoicesPerHour(weekAllRows, tz);
     var weekConvPct = weekTotals.total ? Math.round((weekTotals.scheduled / weekTotals.total) * 100) : 0;
 
+    // Helper to build per-agent breakdown with exact disposition counts
+    function buildFiAgentBreakdown(list) {
+      var byAgent = {};
+      (list || []).forEach(function (tx) {
+        var ag = tx.agentName || 'Specialist';
+        if (!byAgent[ag]) {
+          byAgent[ag] = { agentName: ag, rows: [], daysSet: {}, dispMap: {} };
+        }
+        byAgent[ag].rows.push(tx);
+        var dkVal = (tx.completedAt && tx.isoCompletedDate) ? tx.isoCompletedDate : (tx.isoTrackerDate || '');
+        if (dkVal) byAgent[ag].daysSet[dkVal] = true;
+        var dispName = tx.disposition || tx.coreStatus || 'Follow-Up';
+        if (!byAgent[ag].dispMap[dispName]) {
+          byAgent[ag].dispMap[dispName] = { disposition: dispName, coreStatus: tx.coreStatus || 'Follow-Up', count: 0 };
+        }
+        byAgent[ag].dispMap[dispName].count++;
+      });
+      return Object.keys(byAgent).map(function (k) {
+        var rec = byAgent[k];
+        var rList = rec.rows;
+        var sc = rList.filter(function (r) { return r.coreStatus === 'Scheduled'; }).length;
+        var fu = rList.filter(function (r) { return r.coreStatus === 'Follow-Up'; }).length;
+        var un = rList.filter(function (r) { return r.coreStatus === 'Unresolved'; }).length;
+        var fd = rList.filter(function (r) { return r.coreStatus === 'Future Dated'; }).length;
+        var st = computeAhtStats(rList, true);
+        var dispList = Object.keys(rec.dispMap).map(function (dk) { return rec.dispMap[dk]; }).sort(function (a, b) {
+          return b.count - a.count || a.disposition.localeCompare(b.disposition);
+        });
+        return {
+          agentName: rec.agentName,
+          activeDays: Object.keys(rec.daysSet).length,
+          total: rList.length,
+          scheduled: sc,
+          conversionPct: rList.length ? Math.round((sc / rList.length) * 100) : 0,
+          followUp: fu,
+          unresolved: un,
+          futureDated: fd,
+          avgPerHr: computeAvgInvoicesPerHour(rList, tz),
+          avgAhtSec: st.avgSec,
+          dispositions: dispList
+        };
+      }).sort(function (a, b) {
+        return b.total - a.total || a.agentName.localeCompare(b.agentName);
+      });
+    }
+
+    var dailyAgentBreakdown = buildFiAgentBreakdown(dayItems);
+    var wtdAgentBreakdown = buildFiAgentBreakdown(weekAllRows);
+
     var subject = 'iPermit Final Inspection - End of Day Report - ' + subjectDateKey;
 
     var plainLines = [
@@ -2824,13 +2873,37 @@
       '   - Future Dated:       ' + futureRows.length,
       '   - Items / Hour:       ' + (dayAvgPerHr ? (dayAvgPerHr + ' / hr') : '0 / hr') + ' (AHT: ' + (dayAhtStats.avgSec ? dayAhtStats.avgSec + 's' : 'N/A') + ', Median: ' + (dayAhtStats.medianSec ? dayAhtStats.medianSec + 's' : 'N/A') + ')',
       '',
-      '2. OPEN SLA AGING BUCKETS (FOLLOW-UP & UNRESOLVED)',
-      '   - 0-24h (On Track):   ' + agingCounts['0-24h'],
-      '   - 24-48h (SLA Watch): ' + agingCounts['24-48h'],
-      '   - 48h+ (SLA Breach):  ' + agingCounts['48h+'],
-      '',
-      '3. TEAM SHIFT COVERAGE (' + dateKey + ')'
+      '2. PER-AGENT DAILY BREAKDOWN BY DISPOSITION (' + dateKey + ')'
     ];
+    if (dailyAgentBreakdown.length) {
+      dailyAgentBreakdown.forEach(function (ag) {
+        plainLines.push('   • ' + ag.agentName + ': ' + ag.total + ' touched | ' + ag.scheduled + ' Scheduled (' + ag.conversionPct + '%) | ' + ag.followUp + ' Follow-Up | ' + ag.unresolved + ' Unresolved | ' + ag.futureDated + ' Future | ' + (ag.avgPerHr ? (ag.avgPerHr + '/hr') : '—') + ' (AHT: ' + (ag.avgAhtSec ? (ag.avgAhtSec + 's') : '—') + ')');
+        ag.dispositions.forEach(function (d) {
+          plainLines.push('       - [' + d.coreStatus + '] ' + d.disposition + ': ' + d.count);
+        });
+      });
+    } else {
+      plainLines.push('   • No Final Inspection touches logged for ' + dateKey + '.');
+    }
+    plainLines.push('');
+    plainLines.push('3. PER-AGENT WEEK-TO-DATE BREAKDOWN (' + wkStartKey + ' – ' + weekRangeEnd + ')');
+    if (wtdAgentBreakdown.length) {
+      wtdAgentBreakdown.forEach(function (ag) {
+        plainLines.push('   • ' + ag.agentName + ' (' + ag.activeDays + 'd): ' + ag.total + ' touched | ' + ag.scheduled + ' Scheduled (' + ag.conversionPct + '%) | ' + ag.followUp + ' Follow-Up | ' + ag.unresolved + ' Unresolved | ' + ag.futureDated + ' Future | ' + (ag.avgPerHr ? (ag.avgPerHr + '/hr') : '—') + ' (AHT: ' + (ag.avgAhtSec ? (ag.avgAhtSec + 's') : '—') + ')');
+        if (ag.dispositions.length) {
+          plainLines.push('       Dispositions: ' + ag.dispositions.map(function (d) { return d.disposition + ' (' + d.count + ')'; }).join(' · '));
+        }
+      });
+    } else {
+      plainLines.push('   • No Final Inspection touches logged week-to-date.');
+    }
+    plainLines.push('');
+    plainLines.push('4. OPEN SLA AGING BUCKETS (FOLLOW-UP & UNRESOLVED)');
+    plainLines.push('   - 0-24h (On Track):   ' + agingCounts['0-24h']);
+    plainLines.push('   - 24-48h (SLA Watch): ' + agingCounts['24-48h']);
+    plainLines.push('   - 48h+ (SLA Breach):  ' + agingCounts['48h+']);
+    plainLines.push('');
+    plainLines.push('5. TEAM SHIFT COVERAGE (' + dateKey + ')');
     if (attendanceRows.length) {
       attendanceRows.forEach(function (a) {
         plainLines.push('   • ' + a.name + ': In ' + a.clockIn + ' -> Out ' + a.clockOut + ' (' + a.netWorked + ' net)');
@@ -2839,7 +2912,7 @@
       plainLines.push('   • No Final Inspection shifts recorded for ' + dateKey + '.');
     }
     plainLines.push('');
-    plainLines.push('4. RUNNING WEEKLY SUMMARY (Week of ' + wkStartKey + ' – ' + wkEndKey + ')');
+    plainLines.push('6. RUNNING WEEKLY SUMMARY (Week of ' + wkStartKey + ' – ' + wkEndKey + ')');
     weeklyDailyRows.forEach(function (wd) {
       plainLines.push(
         '   • ' + wd.dayLabel + ' ' + wd.dateKey + ' | Touched: ' + wd.total + ' | Scheduled: ' + wd.scheduled + ' (' + wd.conversionPct + '%) | Follow-Up: ' + wd.followUp + ' | Unresolved: ' + wd.unresolved + ' | Future: ' + wd.futureDated + ' | ' + (wd.avgPerHr ? (wd.avgPerHr + '/hr') : '—')
@@ -2850,11 +2923,82 @@
     );
     if (priorityAgingRows.length) {
       plainLines.push('');
-      plainLines.push('5. PRIORITY ATTENTION: UNRESOLVED / 48H+ AGING JOBS (' + priorityAgingRows.length + ')');
+      plainLines.push('7. PRIORITY ATTENTION: UNRESOLVED / 48H+ AGING JOBS (' + priorityAgingRows.length + ')');
       priorityAgingRows.slice(0, 30).forEach(function (r) {
         plainLines.push('   • Job #' + r.refNumber + ' | ' + r.coreStatus + ' (' + r.agingBucket + ') | ' + r.disposition + (r.notes ? (' — ' + r.notes) : ''));
       });
     }
+
+    function dispBadgeStyle(coreStatus) {
+      if (coreStatus === 'Scheduled') return 'background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;';
+      if (coreStatus === 'Unresolved') return 'background:#fef2f2;border:1px solid #fecaca;color:#991b1b;';
+      if (coreStatus === 'Future Dated') return 'background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;';
+      return 'background:#fffbeb;border:1px solid #fde68a;color:#92400e;';
+    }
+
+    var dailyAgentHtmlRows = dailyAgentBreakdown.length
+      ? dailyAgentBreakdown.map(function (ag) {
+          var dispPills = ag.dispositions.map(function (d) {
+            return '<span style="display:inline-block;margin:2px 5px 2px 0;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:600;' + dispBadgeStyle(d.coreStatus) + '">' + esc(d.disposition) + ': <strong>' + d.count + '</strong></span>';
+          }).join('');
+          return '<tr style="background:#ffffff;">' +
+              '<td style="padding:8px 10px 4px;font-weight:800;color:#0f172a;white-space:nowrap;">' + esc(ag.agentName) + '</td>' +
+              '<td style="padding:8px 10px 4px;font-weight:700;color:#0f172a;">' + ag.total + '</td>' +
+              '<td style="padding:8px 10px 4px;font-weight:700;color:#047857;">' + ag.scheduled + ' <span style="font-size:10.5px;color:#64748b;">(' + ag.conversionPct + '%)</span></td>' +
+              '<td style="padding:8px 10px 4px;font-weight:700;color:#b45309;">' + ag.followUp + '</td>' +
+              '<td style="padding:8px 10px 4px;font-weight:700;color:#b91c1c;">' + ag.unresolved + '</td>' +
+              '<td style="padding:8px 10px 4px;font-weight:700;color:#0369a1;">' + ag.futureDated + '</td>' +
+              '<td style="padding:8px 10px 4px;white-space:nowrap;"><strong style="color:#1e3a8a;">' + (ag.avgPerHr ? (ag.avgPerHr + '/hr') : '—') + '</strong> <span style="font-size:10.5px;color:#64748b;">(' + (ag.avgAhtSec ? (ag.avgAhtSec + 's') : '—') + ')</span></td>' +
+            '</tr>' +
+            '<tr style="background:#f8fafc;">' +
+              '<td colspan="7" style="padding:4px 10px 8px 18px;border-bottom:1px solid #e2e8f0;font-size:11px;color:#475569;">' +
+                '<strong style="color:#334155;margin-right:4px;">Dispositions:</strong>' + (dispPills || '—') +
+              '</td>' +
+            '</tr>';
+        }).join('') +
+        '<tr style="background:#eef2ff;font-weight:800;color:#1e3a8a;border-top:2px solid #c7d2fe;">' +
+          '<td style="padding:8px 10px;">Daily Team Total (' + dailyAgentBreakdown.length + ' agent' + (dailyAgentBreakdown.length > 1 ? 's' : '') + ')</td>' +
+          '<td style="padding:8px 10px;">' + dayItems.length + '</td>' +
+          '<td style="padding:8px 10px;">' + schedRows.length + ' (' + conversionPct + '%)</td>' +
+          '<td style="padding:8px 10px;">' + fuRows.length + '</td>' +
+          '<td style="padding:8px 10px;">' + unresRows.length + '</td>' +
+          '<td style="padding:8px 10px;">' + futureRows.length + '</td>' +
+          '<td style="padding:8px 10px;white-space:nowrap;">' + (dayAvgPerHr ? (dayAvgPerHr + '/hr') : '—') + ' (' + (dayAhtStats.avgSec ? (dayAhtStats.avgSec + 's') : '—') + ')</td>' +
+        '</tr>'
+      : '<tr><td colspan="7" style="padding:10px;color:#64748b;text-align:center;">No Final Inspection touches logged for ' + esc(dateKey) + '.</td></tr>';
+
+    var wtdAgentHtmlRows = wtdAgentBreakdown.length
+      ? wtdAgentBreakdown.map(function (ag) {
+          var dispPills = ag.dispositions.map(function (d) {
+            return '<span style="display:inline-block;margin:2px 5px 2px 0;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:600;' + dispBadgeStyle(d.coreStatus) + '">' + esc(d.disposition) + ': <strong>' + d.count + '</strong></span>';
+          }).join('');
+          return '<tr style="background:#ffffff;">' +
+              '<td style="padding:8px 10px 4px;font-weight:800;color:#0f172a;white-space:nowrap;">' + esc(ag.agentName) + '</td>' +
+              '<td style="padding:8px 10px 4px;color:#475569;font-weight:700;">' + ag.activeDays + 'd</td>' +
+              '<td style="padding:8px 10px 4px;font-weight:700;color:#0f172a;">' + ag.total + '</td>' +
+              '<td style="padding:8px 10px 4px;font-weight:700;color:#047857;">' + ag.scheduled + ' <span style="font-size:10.5px;color:#64748b;">(' + ag.conversionPct + '%)</span></td>' +
+              '<td style="padding:8px 10px 4px;font-weight:700;color:#b45309;">' + ag.followUp + '</td>' +
+              '<td style="padding:8px 10px 4px;font-weight:700;color:#b91c1c;">' + ag.unresolved + '</td>' +
+              '<td style="padding:8px 10px 4px;font-weight:700;color:#0369a1;">' + ag.futureDated + '</td>' +
+              '<td style="padding:8px 10px 4px;white-space:nowrap;"><strong style="color:#1e3a8a;">' + (ag.avgPerHr ? (ag.avgPerHr + '/hr') : '—') + '</strong> <span style="font-size:10.5px;color:#64748b;">(' + (ag.avgAhtSec ? (ag.avgAhtSec + 's') : '—') + ')</span></td>' +
+            '</tr>' +
+            '<tr style="background:#f8fafc;">' +
+              '<td colspan="8" style="padding:4px 10px 8px 18px;border-bottom:1px solid #e2e8f0;font-size:11px;color:#475569;">' +
+                '<strong style="color:#334155;margin-right:4px;">WTD Dispositions:</strong>' + (dispPills || '—') +
+              '</td>' +
+            '</tr>';
+        }).join('') +
+        '<tr style="background:#eef2ff;font-weight:800;color:#1e3a8a;border-top:2px solid #c7d2fe;">' +
+          '<td style="padding:8px 10px;">WTD Team Total (' + wtdAgentBreakdown.length + ' agent' + (wtdAgentBreakdown.length > 1 ? 's' : '') + ')</td>' +
+          '<td style="padding:8px 10px;">—</td>' +
+          '<td style="padding:8px 10px;">' + weekTotals.total + '</td>' +
+          '<td style="padding:8px 10px;">' + weekTotals.scheduled + ' (' + weekConvPct + '%)</td>' +
+          '<td style="padding:8px 10px;">' + weekTotals.followUp + '</td>' +
+          '<td style="padding:8px 10px;">' + weekTotals.unresolved + '</td>' +
+          '<td style="padding:8px 10px;">' + weekTotals.futureDated + '</td>' +
+          '<td style="padding:8px 10px;white-space:nowrap;">' + (weekAvgPerHr ? (weekAvgPerHr + '/hr') : '—') + ' (' + (weekAhtStats.avgSec ? (weekAhtStats.avgSec + 's') : '—') + ')</td>' +
+        '</tr>'
+      : '<tr><td colspan="8" style="padding:10px;color:#64748b;text-align:center;">No Final Inspection touches logged week-to-date.</td></tr>';
 
     var attHtmlRows = attendanceRows.length
       ? attendanceRows.map(function (a) {
@@ -2944,6 +3088,18 @@
             '</td>' +
           '</tr></table>' +
 
+          '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#1e3a8a;margin-bottom:8px;">Per-Agent Daily Breakdown by Disposition (' + esc(dateKey) + ')</div>' +
+          '<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;margin-bottom:16px;">' +
+            '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Agent</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Touched</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Scheduled</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Follow-Up</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Unres.</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Future</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Rate (AHT)</th></tr></thead>' +
+            '<tbody>' + dailyAgentHtmlRows + '</tbody>' +
+          '</table>' +
+
+          '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#1e3a8a;margin-bottom:8px;">Per-Agent Week-to-Date Breakdown (' + esc(wkStartKey) + ' &ndash; ' + esc(weekRangeEnd) + ')</div>' +
+          '<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;margin-bottom:16px;">' +
+            '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Agent</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Days</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Touched</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Scheduled</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Follow-Up</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Unres.</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Future</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Rate (AHT)</th></tr></thead>' +
+            '<tbody>' + wtdAgentHtmlRows + '</tbody>' +
+          '</table>' +
+
           '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #0284c7;border-radius:8px;padding:10px 14px;margin-bottom:14px;">' +
             '<div style="font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#0369a1;margin-bottom:6px;">Open Follow-Up &amp; Unresolved SLA Aging Buckets</div>' +
             '<div style="font-size:12.5px;">' +
@@ -3000,10 +3156,12 @@
       dayMedianHt: dayAhtStats.medianSec,
       dayAvgPerHr: dayAvgPerHr,
       weekAvgPerHr: weekAvgPerHr,
+      dailyAgentBreakdown: dailyAgentBreakdown,
+      wtdAgentBreakdown: wtdAgentBreakdown,
       attendanceRows: attendanceRows,
       weeklyDailyRows: weeklyDailyRows,
       priorityAgingRows: priorityAgingRows,
-      reportFormatVersion: 1,
+      reportFormatVersion: 2,
       subject: subject,
       plainText: plainLines.join('\n'),
       htmlBody: htmlBody
