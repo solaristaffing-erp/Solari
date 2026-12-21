@@ -1907,6 +1907,48 @@
         if (idx === sh.segments.length - 1 && sh.clockOutMs) seg.endMs = sh.clockOutMs;
       });
     }
+    // Always clamp breaks & segments strictly within [clockInMs, clockOutMs] when edited so inverted/overflowing entries cannot occur
+    if (sh.clockInMs) {
+      var clampEnd = sh.clockOutMs || null;
+      if (Array.isArray(sh.breaks)) {
+        sh.breaks = sh.breaks.filter(Boolean).map(function (b) {
+          var bs = Math.max(sh.clockInMs, Number(b.startMs) || sh.clockInMs);
+          var be = b.endMs != null ? Number(b.endMs) : null;
+          if (clampEnd) {
+            if (bs > clampEnd) bs = clampEnd;
+            if (be == null || be > clampEnd) be = clampEnd;
+          }
+          if (be != null && be < bs) be = bs;
+          return Object.assign({}, b, { startMs: bs, endMs: be });
+        }).filter(function (b) {
+          return !clampEnd || (b.endMs != null && b.endMs > b.startMs);
+        });
+      }
+      if (Array.isArray(sh.segments) && sh.segments.length) {
+        var cleanSegs = [];
+        for (var si = 0; si < sh.segments.length; si++) {
+          var sg = sh.segments[si];
+          if (!sg) continue;
+          var sStart = si === 0 ? sh.clockInMs : Math.max(sh.clockInMs, Number(sg.startMs) || sh.clockInMs);
+          var sEnd = sg.endMs != null ? Number(sg.endMs) : clampEnd;
+          if (clampEnd) {
+            if (sStart >= clampEnd) continue;
+            if (sEnd == null || sEnd > clampEnd) sEnd = clampEnd;
+            if (sEnd <= sStart) continue;
+          }
+          if (cleanSegs.length && cleanSegs[cleanSegs.length - 1].endMs && sStart < cleanSegs[cleanSegs.length - 1].endMs) {
+            sStart = cleanSegs[cleanSegs.length - 1].endMs;
+            if (clampEnd && sEnd <= sStart) continue;
+          }
+          cleanSegs.push(Object.assign({}, sg, { startMs: sStart, endMs: sEnd }));
+        }
+        if (cleanSegs.length) {
+          cleanSegs[0].startMs = sh.clockInMs;
+          if (clampEnd) cleanSegs[cleanSegs.length - 1].endMs = clampEnd;
+          sh.segments = cleanSegs;
+        }
+      }
+    }
     var actor = getActiveEmployee();
     s.auditTrail = s.auditTrail || [];
     s.auditTrail.unshift({
@@ -9346,6 +9388,38 @@
     });
   }
 
+  function runTimeclockMonitorAudit() {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/monitor/timeclock-audit', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to run Payroll & Timeclock Monitor audit.' };
+    });
+  }
+
+  function runTimeclockMonitorRepair(payload) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/monitor/timeclock-repair', 'POST', payload || { mode: 'auto_safe' }).then(function (res) {
+      if (res && res.ok && !((payload || {}).dryRun) && Number(res.fixedCount || 0) > 0 && typeof fetchCloudState === 'function') {
+        fetchCloudState({ full: true });
+      }
+      return res;
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to run Payroll & Timeclock repair.' };
+    });
+  }
+
+  function toggleTimeclockMonitorAutoHeal(enabled) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/monitor/timeclock-repair', 'POST', { action: 'toggle_auto_heal', enabled: Boolean(enabled) }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to toggle Timeclock Auto-Heal Watchdog.' };
+    });
+  }
+
   function fetchLiveAirtableFiCodebook(forceRefresh) {
     if (!isCloudSyncEnabled()) {
       return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
@@ -9780,6 +9854,9 @@
     setVpnRoutingMode: setVpnRoutingMode,
     bulkToggleVpnPeers: bulkToggleVpnPeers,
     testResidentialProxy: testResidentialProxy,
+    runTimeclockMonitorAudit: runTimeclockMonitorAudit,
+    runTimeclockMonitorRepair: runTimeclockMonitorRepair,
+    toggleTimeclockMonitorAutoHeal: toggleTimeclockMonitorAutoHeal,
     fetchLiveAirtableFiCodebook: fetchLiveAirtableFiCodebook,
     fetchLiveAirtableBases: fetchLiveAirtableBases,
     fetchLiveAirtableTables: fetchLiveAirtableTables,

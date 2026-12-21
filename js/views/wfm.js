@@ -902,6 +902,9 @@
           '</p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+          (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp()
+            ? '<button type="button" class="btn btn-primary btn-sm" data-action="open-timeclock-monitor" title="Run Payroll & Timeclock Monitor Agent to inspect and fix timeclock system errors">⏱ Timeclock Monitor</button>'
+            : '') +
           (canApprove ? '<button type="button" class="btn btn-emerald btn-sm" data-view-jump="approval-timesheets">Approval Center →</button>' : '') +
           (Solari.Store.hasPermission('view_billables') ? '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="client-billables">Linked Billables →</button>' : '') +
           '<button type="button" class="btn btn-secondary btn-sm" data-action="open-payroll-dispute-modal">+ Submit Dispute</button>' +

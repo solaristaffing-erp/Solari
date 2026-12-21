@@ -21,7 +21,14 @@
     proxyTest: null,
     testingProxy: false,
     manualFixPendingIds: {},
-    lastFetchedAt: 0
+    lastFetchedAt: 0,
+    tcMonitor: null,
+    tcMonitorLoading: false,
+    tcMonitorRepairing: false,
+    tcMonitorFilter: 'all',
+    tcMonitorSearch: '',
+    tcMonitorError: '',
+    tcMonitorLastRun: null
   };
 
   function isSentinelBotNotification(n) {
@@ -464,6 +471,15 @@
         }).join('')
       : '<span style="font-size:11px; color:var(--text-muted);">Live samples record every 30s or on Refresh</span>';
 
+    var tcMonLive = (sysCtlUi.tcMonitor && sysCtlUi.tcMonitor.audit) || (st && st.timeclockMonitor) || null;
+    var tcTileObj = tcMonLive
+      ? {
+          ok: tcMonLive.status === 'healthy',
+          latencyMs: null,
+          customStat: tcMonLive.healthScore + '% · ' + ((tcMonLive.stats && tcMonLive.stats.totalFindings) || 0) + ' issues'
+        }
+      : { ok: null, latencyMs: null, customStat: 'Click Monitor' };
+
     return '' +
       '<div class="card health-meter-card" id="sysctl-health-meter" style="margin-bottom:16px;">' +
         '<div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:10px;">' +
@@ -494,6 +510,16 @@
           subTile('US Residential Proxy', c.proxy, (c.proxy && c.proxy.mode) ? c.proxy.mode : 'SOCKS5') +
           subTile('VPS Watchdog', c.vpsCtl, '30s probe') +
           subTile('Team Chat', c.chat, 'Rocket.Chat') +
+          '<div class="health-sub-tile" style="cursor:pointer;" data-action="sysctl-tab" data-tab="timeclock-monitor" title="Open Payroll & Timeclock Monitor">' +
+            '<div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">' +
+              '<span style="font-size:11.5px; font-weight:600; color:var(--text-primary);">Payroll &amp; Timeclock</span>' +
+              '<span class="health-dot ' + (tcTileObj.ok === true ? 'is-up' : (tcTileObj.ok === false ? 'is-down' : 'is-idle')) + '"></span>' +
+            '</div>' +
+            '<div style="font-size:11px; color:var(--text-muted); display:flex; justify-content:space-between; margin-top:3px;">' +
+              '<span>' + esc(tcTileObj.customStat) + '</span>' +
+              '<span class="tabular">Watchdog →</span>' +
+            '</div>' +
+          '</div>' +
         '</div>' +
       '</div>';
   }
@@ -556,7 +582,9 @@
 
     var lastSyncLabel = sysCtlUi.lastFetchedAt ? new Date(sysCtlUi.lastFetchedAt).toLocaleTimeString() : 'Not fetched yet';
 
-    var activeTab = sysCtlUi.tab === 'bot-alerts' ? 'bot-alerts' : 'systems';
+    var activeTab = sysCtlUi.tab === 'bot-alerts'
+      ? 'bot-alerts'
+      : (sysCtlUi.tab === 'timeclock-monitor' ? 'timeclock-monitor' : 'systems');
 
     var systemsTabHtml = '' +
       '<div class="card" id="sysctl-killswitch-card" style="margin-bottom:16px; border:1px solid var(--border-strong);">' +
@@ -868,11 +896,15 @@
         '</div>' +
       '</div>';
 
+      var tcAuditBadgeData = (sysCtlUi.tcMonitor && sysCtlUi.tcMonitor.audit) || (st && st.timeclockMonitor) || null;
+      var tcIssueCount = tcAuditBadgeData && tcAuditBadgeData.stats ? Number(tcAuditBadgeData.stats.totalFindings || 0) : null;
+      var timeclockMonitorTabHtml = renderTimeclockMonitorPanel(state, { inModal: false });
+
     return '' +
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">Command Center</h1>' +
-          '<p class="page-subtitle">Personal executive infrastructure control box — live connectivity health meter, Bot Alerts monitor, Auto-Failover Watchdog &amp; Emergency VPN Killswitch.</p>' +
+          '<p class="page-subtitle">Personal executive infrastructure control box — live connectivity health meter, Bot Alerts monitor, Payroll &amp; Timeclock Monitor Agent, Auto-Failover Watchdog &amp; Emergency VPN Killswitch.</p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
           '<span style="font-size:12px; color:var(--text-muted);">Updated: ' + esc(lastSyncLabel) + '</span>' +
@@ -889,9 +921,230 @@
       '<div class="am-tabs" style="margin-bottom:14px;">' +
         '<button type="button" class="am-tab' + (activeTab === 'systems' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="systems">🎛 Infrastructure &amp; Killswitch</button>' +
         '<button type="button" class="am-tab' + (activeTab === 'bot-alerts' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="bot-alerts">🤖 Bot Alerts (' + (activeUnreadCount > 0 ? (activeUnreadCount + ' unread · ') : '') + activeAlertsAll.length + ' active)</button>' +
+        '<button type="button" class="am-tab' + (activeTab === 'timeclock-monitor' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="timeclock-monitor">⏱ Payroll &amp; Timeclock Monitor' + (tcIssueCount !== null ? (' (' + (tcIssueCount > 0 ? (tcIssueCount + ' issues') : '100% clean') + ')') : '') + '</button>' +
       '</div>' +
 
-      (activeTab === 'bot-alerts' ? botAlertsTabHtml : systemsTabHtml);
+      (activeTab === 'bot-alerts' ? botAlertsTabHtml : (activeTab === 'timeclock-monitor' ? timeclockMonitorTabHtml : systemsTabHtml));
+  }
+
+  function renderTimeclockMonitorPanel(state, opts) {
+    var tz = (state && state.selectedTimezone) || 'America/Los_Angeles';
+    var mon = sysCtlUi.tcMonitor || null;
+    var audit = mon && mon.audit ? mon.audit : null;
+    var stats = (audit && audit.stats) || {
+      employeesScanned: 0, shiftsScanned: 0, totalFindings: 0,
+      safeAutoFixCount: 0, oneClickFixCount: 0, advisoryCount: 0,
+      criticalCount: 0, highCount: 0, mediumCount: 0, lowCount: 0,
+      estimatedExcessHoursImpacted: 0, categoryCounts: {}
+    };
+    var autoHealOn = mon ? (mon.autoHealEnabled !== false) : true;
+    var runs = (mon && Array.isArray(mon.runs)) ? mon.runs : [];
+    var latestRun = sysCtlUi.tcMonitorLastRun || runs[0] || null;
+    var findings = (audit && Array.isArray(audit.findings)) ? audit.findings : [];
+
+    var curFilter = sysCtlUi.tcMonitorFilter || 'all';
+    var searchQ = String(sysCtlUi.tcMonitorSearch || '').trim().toLowerCase();
+
+    var filteredFindings = findings.filter(function (f) {
+      if (!f) return false;
+      if (curFilter === 'safe' && !f.autoSafe) return false;
+      else if (curFilter === 'duplicates' && f.category !== 'exact_duplicate_shift' && f.category !== 'zero_or_inverted_shift') return false;
+      else if (curFilter === 'windows' && f.category !== 'overflowing_break' && f.category !== 'corrupt_segment' && f.category !== 'billable_flag_mismatch') return false;
+      else if (curFilter === 'runaway' && f.category !== 'runaway_closed_shift' && f.category !== 'stale_open_shift') return false;
+      else if (curFilter === 'overlaps' && f.category !== 'partial_overlap_shift') return false;
+      else if (curFilter === 'payroll' && f.category !== 'approved_ot_anomaly' && f.category !== 'missing_payroll_profile') return false;
+      if (searchQ) {
+        var hay = (String(f.employeeName || '') + ' ' + String(f.dateKey || '') + ' ' + String(f.shiftId || '') + ' ' + String(f.title || '') + ' ' + String(f.detail || '') + ' ' + String(f.category || '')).toLowerCase();
+        if (hay.indexOf(searchQ) === -1) return false;
+      }
+      return true;
+    });
+
+    var score = audit ? Number(audit.healthScore) : 100;
+    var scoreStatus = audit ? (audit.status || 'healthy') : 'healthy';
+    var fillCls = scoreStatus === 'healthy' ? 'is-healthy' : (scoreStatus === 'degraded' ? 'is-degraded' : 'is-critical');
+    var pillCls = scoreStatus === 'healthy' ? 'status-in' : (scoreStatus === 'degraded' ? 'status-break' : 'status-late');
+    var statusLabel = !audit
+      ? (sysCtlUi.tcMonitorLoading ? 'Scanning Timeclocks…' : 'Ready to Audit')
+      : (scoreStatus === 'healthy' ? '✅ Timeclocks & Payroll Accurate' : (scoreStatus === 'degraded' ? '⚠ Minor Anomalies Detected' : '🔴 Action Required — Hours Affected'));
+
+    var catLabelMap = {
+      exact_duplicate_shift: 'Duplicate Shift',
+      zero_or_inverted_shift: 'Invalid Shift',
+      overflowing_break: 'Break Overflow',
+      corrupt_segment: 'Corrupt Segment',
+      billable_flag_mismatch: 'Billable Flag',
+      runaway_closed_shift: 'Runaway (>14h)',
+      partial_overlap_shift: 'Shift Overlap',
+      stale_open_shift: 'Stale Open Shift',
+      approved_ot_anomaly: 'OT Audit',
+      missing_payroll_profile: 'Payroll Profile'
+    };
+
+    var findingsHtml = filteredFindings.map(function (f) {
+      var sevCls = f.severity === 'critical' ? 'sev-critical' : (f.severity === 'high' ? 'sev-warn' : 'sev-ok');
+      var sevPill = f.severity === 'critical' ? 'status-late' : (f.severity === 'high' ? 'status-break' : (f.severity === 'medium' ? 'status-billable' : 'status-out'));
+      var catLbl = catLabelMap[f.category] || f.category;
+      var fixTierBadge = f.autoSafe
+        ? '<span class="status-pill status-in" style="font-size:10px; padding:1px 7px;">🤖 Safe Auto-Fix</span>'
+        : (f.oneClickFix
+          ? '<span class="status-pill status-break" style="font-size:10px; padding:1px 7px;">⚡ 1-Click Repair</span>'
+          : '<span class="status-pill status-out" style="font-size:10px; padding:1px 7px;">ℹ Advisory</span>');
+      var hrsImpactHtml = (Number(f.hoursDelta || 0) !== 0)
+        ? '<span class="status-pill status-late tabular" style="font-size:10.5px; padding:1px 7px;">' + esc(Number(f.beforeHours || 0).toFixed(2)) + 'h → ' + esc(Number(f.afterHours || 0).toFixed(2)) + 'h (' + (f.hoursDelta > 0 ? '+' : '') + esc(Number(f.hoursDelta || 0).toFixed(2)) + 'h)</span>'
+        : '';
+
+      return '<div class="bot-alert-item ' + sevCls + '">' +
+        '<div style="flex:1; min-width:0;">' +
+          '<div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">' +
+            '<span class="status-pill ' + sevPill + '" style="font-size:10px; padding:1px 7px; text-transform:uppercase;">' + esc(f.severity) + '</span>' +
+            '<span class="status-pill status-out" style="font-size:10px; padding:1px 7px;">' + esc(catLbl) + '</span>' +
+            fixTierBadge +
+            '<strong>' + esc(f.title) + '</strong>' +
+            '<span class="muted" style="font-size:11.5px;">· ' + esc(f.employeeName) + (f.dateKey ? (' · ' + esc(f.dateKey)) : '') + '</span>' +
+            hrsImpactHtml +
+          '</div>' +
+          '<div style="font-size:12.5px; color:var(--text-secondary); margin-top:4px; line-height:1.45;">' + esc(f.detail) + '</div>' +
+          '<div style="font-size:11.5px; color:var(--text-muted); margin-top:4px; line-height:1.4;">' +
+            '<strong>Recommended Fix:</strong> ' + esc(f.recommendedFix) +
+            (f.shiftId ? ' · Shift <code>' + esc(f.shiftId) + '</code>' : '') +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex; align-items:flex-start; gap:6px; flex-shrink:0; flex-wrap:wrap; justify-content:flex-end;">' +
+          ((f.autoSafe || f.oneClickFix)
+            ? '<button type="button" class="btn ' + (f.autoSafe ? 'btn-emerald' : 'btn-primary') + ' btn-xs" data-action="sysctl-tcmon-fix-one" data-finding-id="' + esc(f.id) + '"' + (sysCtlUi.tcMonitorRepairing ? ' disabled' : '') + '>🛠 Fix Now</button>'
+            : '') +
+          (f.employeeId
+            ? '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-tcmon-jump-ts" data-emp-id="' + esc(f.employeeId) + '">📅 Timesheets</button>'
+            : '') +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    // Build inline dark diagnostic console (matches Command Center's Antigravity Console)
+    var consoleLogsHtml = '';
+    if (latestRun && Array.isArray(latestRun.logs) && latestRun.logs.length) {
+      consoleLogsHtml = latestRun.logs.map(function (entry) {
+        if (!entry) return '';
+        var stLow = String(entry.status || 'info').toLowerCase();
+        var icon = stLow === 'ok' ? '✓' : (stLow === 'warn' ? '⚠' : (stLow === 'error' ? '✖' : '•'));
+        var clr = stLow === 'ok' ? '#34d399' : (stLow === 'warn' ? '#fbbf24' : (stLow === 'error' ? '#fb7185' : '#94a3b8'));
+        var tShort = entry.at ? Solari.Time.formatTimeInZone(entry.at, tz, true) : '';
+        return '<div style="display:flex; gap:8px; align-items:flex-start; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:11.5px; line-height:1.45; padding:2px 0;">' +
+          '<span style="color:' + clr + '; font-weight:700; width:14px; flex-shrink:0;">' + icon + '</span>' +
+          (tShort ? '<span style="color:#64748b; flex-shrink:0;">[' + esc(tShort) + ']</span>' : '') +
+          (entry.phase ? '<span style="color:#93c5fd; font-weight:600; flex-shrink:0;">' + esc(entry.phase) + ':</span>' : '') +
+          '<span style="color:#e2e8f0; word-break:break-word;">' + esc(entry.message || '') + '</span>' +
+        '</div>';
+      }).join('');
+    } else {
+      consoleLogsHtml = '<div style="font-family:monospace; font-size:11.5px; color:#94a3b8;">' +
+        (sysCtlUi.tcMonitorLoading ? 'Running full live timeclock & payroll integrity audit…' : 'Monitor Agent standing by. Click "Run Full Audit" or "Auto-Fix Safe Errors" to stream live repair telemetry.') +
+      '</div>';
+    }
+
+    var historyRowsHtml = runs.slice(0, 8).map(function (r) {
+      var ts = r.at ? Solari.Time.formatTimeInZone(r.at, tz, true) : '—';
+      var dk = r.at ? Solari.Time.getDateKeyInZone(r.at, tz) : '';
+      return '<tr>' +
+        '<td class="tabular">' + esc(dk + ' ' + ts) + '</td>' +
+        '<td><span class="status-pill ' + (r.trigger === 'cron' ? 'status-billable' : 'status-out') + '" style="font-size:10px;">' + esc(r.trigger === 'cron' ? '⏰ Hourly Cron' : '👤 Manual') + '</span></td>' +
+        '<td><code>' + esc(r.mode || 'auto_safe') + '</code></td>' +
+        '<td class="tabular"><strong>' + esc(r.fixedCount || 0) + '</strong> fixed (' + esc(Number(r.hoursCorrected || 0).toFixed(2)) + 'h)</td>' +
+        '<td class="tabular">' + esc(r.scoreBefore) + '% → <strong>' + esc(r.scoreAfter) + '%</strong></td>' +
+        '<td style="font-size:12px; color:var(--text-secondary);">' + esc(r.summary || '—') + '</td>' +
+      '</tr>';
+    }).join('');
+
+    var dupCount = (stats.categoryCounts.exact_duplicate_shift || 0) + (stats.categoryCounts.zero_or_inverted_shift || 0);
+    var winCount = (stats.categoryCounts.overflowing_break || 0) + (stats.categoryCounts.corrupt_segment || 0) + (stats.categoryCounts.billable_flag_mismatch || 0);
+    var runCount = (stats.categoryCounts.runaway_closed_shift || 0) + (stats.categoryCounts.stale_open_shift || 0);
+    var ovlCount = (stats.categoryCounts.partial_overlap_shift || 0);
+    var payCount = (stats.categoryCounts.approved_ot_anomaly || 0) + (stats.categoryCounts.missing_payroll_profile || 0);
+
+    return '' +
+      '<div class="card" id="sysctl-tcmon-panel" style="margin-bottom:14px; border:1px solid var(--border-strong);">' +
+        '<div class="card-header" style="flex-wrap:wrap; gap:10px;">' +
+          '<div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">' +
+            '<div class="health-score-badge tabular ' + fillCls + '">' + (audit ? (score + '%') : '—') + '</div>' +
+            '<div>' +
+              '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                '<h2 class="card-title" style="margin:0;">⏱ Payroll &amp; Timeclock Monitor Agent</h2>' +
+                '<span class="status-pill ' + pillCls + '">' + esc(statusLabel) + '</span>' +
+              '</div>' +
+              '<p style="font-size:12px; color:var(--text-muted); margin:3px 0 0;">Continuously reviews timeclocks &amp; payroll records for duplicates, break/segment overflows, runaway shifts (&gt;14h), overlaps, and OT anomalies — auto-healing structural errors with full audit logging.</p>' +
+            '</div>' +
+          '</div>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+            '<button type="button" class="btn btn-xs ' + (autoHealOn ? 'btn-emerald' : 'btn-secondary') + '" data-action="sysctl-tcmon-toggle-auto"' + (sysCtlUi.tcMonitorRepairing ? ' disabled' : '') + ' title="Hourly Cloudflare Worker watchdog automatically fixes safe structural errors (duplicates, overflowing breaks, corrupt segments)">' +
+              'Hourly Auto-Heal Watchdog: ' + (autoHealOn ? 'ON' : 'OFF') +
+            '</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-tcmon-audit"' + (sysCtlUi.tcMonitorLoading ? ' disabled' : '') + '>' +
+              (sysCtlUi.tcMonitorLoading ? '⏳ Scanning…' : '🔍 Run Full Audit') +
+            '</button>' +
+            '<button type="button" class="btn btn-emerald btn-xs" data-action="sysctl-tcmon-repair-safe"' + ((sysCtlUi.tcMonitorRepairing || !stats.safeAutoFixCount) ? ' disabled' : '') + '>' +
+              (sysCtlUi.tcMonitorRepairing ? '⚡ Repairing…' : ('🛠 Auto-Fix Safe Errors (' + stats.safeAutoFixCount + ')')) +
+            '</button>' +
+            '<button type="button" class="btn btn-primary btn-xs" data-action="sysctl-tcmon-repair-all"' + ((sysCtlUi.tcMonitorRepairing || !stats.oneClickFixCount) ? ' disabled' : '') + ' title="Repair all safe structural errors PLUS cap runaway missed clock-out shifts (&gt;14h) and trim overlaps to scheduled hours">' +
+              '⚡ Fix All Detected (' + stats.oneClickFixCount + ')' +
+            '</button>' +
+          '</div>' +
+        '</div>' +
+
+        (sysCtlUi.tcMonitorError
+          ? '<div style="margin-bottom:10px; padding:8px 12px; border-radius:6px; background:rgba(244,63,94,0.1); border:1px solid rgba(244,63,94,0.3); color:var(--rose); font-size:12.5px;"><strong>Monitor Error:</strong> ' + esc(sysCtlUi.tcMonitorError) + '</div>'
+          : '') +
+
+        '<div class="grid-4" style="gap:10px; margin-bottom:14px;">' +
+          '<div class="card kpi-card" style="margin:0; padding:10px 12px;"><div class="kpi-label">Shifts Audited</div><div class="kpi-value tabular" style="font-size:20px;">' + esc(stats.shiftsScanned) + '</div><div class="kpi-meta">' + esc(stats.employeesScanned) + ' employees</div></div>' +
+          '<div class="card kpi-card" style="margin:0; padding:10px 12px;"><div class="kpi-label">Safe Auto-Fixable</div><div class="kpi-value tabular" style="font-size:20px; color:' + (stats.safeAutoFixCount > 0 ? 'var(--amber)' : 'var(--emerald)') + ';">' + esc(stats.safeAutoFixCount) + '</div><div class="kpi-meta">Duplicates, breaks, segments</div></div>' +
+          '<div class="card kpi-card" style="margin:0; padding:10px 12px;"><div class="kpi-label">Runaway / Overlaps</div><div class="kpi-value tabular" style="font-size:20px; color:' + ((runCount + ovlCount) > 0 ? 'var(--rose)' : 'var(--emerald)') + ';">' + esc(runCount + ovlCount) + '</div><div class="kpi-meta">&gt;14h shifts &amp; partial overlaps</div></div>' +
+          '<div class="card kpi-card" style="margin:0; padding:10px 12px;"><div class="kpi-label">Est. Excess Hours</div><div class="kpi-value tabular" style="font-size:20px; color:' + (stats.estimatedExcessHoursImpacted > 0 ? 'var(--rose)' : 'var(--emerald)') + ';">' + esc(Number(stats.estimatedExcessHoursImpacted || 0).toFixed(2)) + 'h</div><div class="kpi-meta">Over-counted hours at risk</div></div>' +
+        '</div>' +
+
+        '<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px;">' +
+          '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+            '<button type="button" class="am-tab' + (curFilter === 'all' ? ' active' : '') + '" data-action="sysctl-tcmon-filter" data-filter="all">All (' + findings.length + ')</button>' +
+            '<button type="button" class="am-tab' + (curFilter === 'safe' ? ' active' : '') + '" data-action="sysctl-tcmon-filter" data-filter="safe">🤖 Safe Auto-Fix (' + stats.safeAutoFixCount + ')</button>' +
+            '<button type="button" class="am-tab' + (curFilter === 'duplicates' ? ' active' : '') + '" data-action="sysctl-tcmon-filter" data-filter="duplicates">Duplicates (' + dupCount + ')</button>' +
+            '<button type="button" class="am-tab' + (curFilter === 'windows' ? ' active' : '') + '" data-action="sysctl-tcmon-filter" data-filter="windows">Breaks &amp; Segments (' + winCount + ')</button>' +
+            '<button type="button" class="am-tab' + (curFilter === 'runaway' ? ' active' : '') + '" data-action="sysctl-tcmon-filter" data-filter="runaway">Runaway &gt;14h (' + runCount + ')</button>' +
+            '<button type="button" class="am-tab' + (curFilter === 'overlaps' ? ' active' : '') + '" data-action="sysctl-tcmon-filter" data-filter="overlaps">Overlaps (' + ovlCount + ')</button>' +
+            '<button type="button" class="am-tab' + (curFilter === 'payroll' ? ' active' : '') + '" data-action="sysctl-tcmon-filter" data-filter="payroll">Payroll (' + payCount + ')</button>' +
+          '</div>' +
+          '<input type="search" id="sysctl-tcmon-search" class="input" style="width:230px; padding:6px 10px;" placeholder="Search employee, date, shift…" value="' + esc(sysCtlUi.tcMonitorSearch || '') + '" />' +
+        '</div>' +
+
+        '<div style="display:flex; flex-direction:column; gap:10px; max-height:460px; overflow-y:auto;">' +
+          (findingsHtml || '<div class="empty-state">' + (sysCtlUi.tcMonitorLoading ? '⏳ Auditing live production timeclocks…' : '✅ All clear — zero timeclock or payroll anomalies match this filter.') + '</div>') +
+        '</div>' +
+      '</div>' +
+
+      '<div class="ag-diag-console" style="margin-bottom:14px; border-radius:8px; background:#0f172a; border:1px solid rgba(148,163,184,0.22); overflow:hidden;">' +
+        '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:8px 12px; background:rgba(30,41,59,0.9); border-bottom:1px solid rgba(148,163,184,0.15);">' +
+          '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+            '<span style="font-size:12px; font-weight:700; color:#f8fafc;">🤖 Timeclock &amp; Payroll Monitor Agent Console</span>' +
+            (latestRun ? '<span style="font-size:10px; padding:1px 7px; border-radius:999px; background:rgba(16,185,129,0.2); color:#6ee7b7; font-weight:600;">' + esc(latestRun.mode || 'audit') + ' · ' + esc(latestRun.trigger || 'manual') + '</span>' : '') +
+          '</div>' +
+          '<span style="font-size:11px; color:#94a3b8;">' + (latestRun && latestRun.at ? ('Last Run: ' + esc(Solari.Time.getDateKeyInZone(latestRun.at, tz) + ' ' + Solari.Time.formatTimeInZone(latestRun.at, tz, true))) : 'No repair runs yet') + '</span>' +
+        '</div>' +
+        '<div style="padding:10px 12px; max-height:240px; overflow-y:auto;">' +
+          consoleLogsHtml +
+          (latestRun && latestRun.summary
+            ? '<div style="margin-top:8px; padding-top:8px; border-top:1px dashed rgba(148,163,184,0.2); font-size:12px; color:#f1f5f9;"><strong>Summary:</strong> ' + esc(latestRun.summary) + '</div>'
+            : '') +
+        '</div>' +
+      '</div>' +
+
+      (runs.length
+        ? '<div class="card">' +
+            '<div class="card-header"><h3 class="card-title">📋 Recent Monitor Agent Repair History (' + runs.length + ')</h3></div>' +
+            '<div class="table-wrap"><table>' +
+              '<thead><tr><th>Timestamp (' + esc(tz) + ')</th><th>Trigger</th><th>Mode</th><th>Repairs</th><th>Integrity Score</th><th>Summary</th></tr></thead>' +
+              '<tbody>' + historyRowsHtml + '</tbody>' +
+            '</table></div>' +
+          '</div>'
+        : '');
   }
 
   Solari.Views = Solari.Views || {};
@@ -899,6 +1152,7 @@
     renderAccessManagement: renderAccessManagement,
     renderNotifications: renderNotifications,
     renderSystemControlBox: renderSystemControlBox,
+    renderTimeclockMonitorPanel: renderTimeclockMonitorPanel,
     setSystemControlState: function (patch) { sysCtlUi = Object.assign({}, sysCtlUi, patch || {}); },
     getSystemControlState: function () { return sysCtlUi; },
     getSentinelAlertById: function (state, id) {

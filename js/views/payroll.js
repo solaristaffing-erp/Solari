@@ -1190,6 +1190,9 @@
           '<p class="page-subtitle">Cut-off <strong>Payroll Run</strong> (all Clients including Solari, Approved vs. Non-Approved hours) &amp; official <strong>Solari Staffing Payslip Generator</strong> · TZ: <strong>' + esc(tz) + '</strong></p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+          (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp()
+            ? '<button type="button" class="btn btn-primary btn-sm" data-action="open-timeclock-monitor" title="Run Payroll & Timeclock Monitor Agent to inspect and auto-correct timeclock system errors">⏱ Timeclock Monitor</button>'
+            : '') +
           '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="approval-timesheets">← Timecards</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="emp-directory">Employee Directory</button>' +
         '</div>' +

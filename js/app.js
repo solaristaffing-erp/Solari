@@ -5170,15 +5170,115 @@
       }
       Solari.UI.setView('system-control');
       refreshSystemControlBox();
+    } else if (action === 'open-timeclock-monitor') {
+      if (!(Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp())) {
+        return Solari.UI.showToast('Payroll & Timeclock Monitor requires Manager or above access.');
+      }
+      if (Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner()) {
+        if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+          Solari.Views.Admin.setSystemControlState({ tab: 'timeclock-monitor' });
+        }
+        Solari.UI.setView('system-control');
+        refreshSystemControlBox(true);
+        refreshTimeclockMonitor();
+      } else {
+        openTimeclockMonitorModal();
+        refreshTimeclockMonitor(true);
+      }
+    } else if (action && action.indexOf('sysctl-tcmon-') === 0) {
+      if (!(Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp())) {
+        return Solari.UI.showToast('Payroll & Timeclock Monitor requires Manager or above access.');
+      }
+      if (action === 'sysctl-tcmon-audit') {
+        refreshTimeclockMonitor(Boolean(document.getElementById('tcmon-modal-body')));
+      } else if (action === 'sysctl-tcmon-filter') {
+        if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+          Solari.Views.Admin.setSystemControlState({ tcMonitorFilter: target.dataset.filter || 'all' });
+        }
+        renderTimeclockMonitorEverywhere();
+      } else if (action === 'sysctl-tcmon-toggle-auto') {
+        var curSysTc = (Solari.Views.Admin && Solari.Views.Admin.getSystemControlState) ? Solari.Views.Admin.getSystemControlState() : {};
+        var curOn = !(curSysTc.tcMonitor && curSysTc.tcMonitor.autoHealEnabled === false);
+        if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+          Solari.Views.Admin.setSystemControlState({ tcMonitorRepairing: true });
+        }
+        renderTimeclockMonitorEverywhere();
+        Solari.Store.toggleTimeclockMonitorAutoHeal(!curOn).then(function (res) {
+          if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+            var nextMon = Object.assign({}, (curSysTc.tcMonitor || {}), { autoHealEnabled: res && res.ok ? Boolean(res.autoHealEnabled) : curOn });
+            Solari.Views.Admin.setSystemControlState({ tcMonitorRepairing: false, tcMonitor: nextMon });
+          }
+          Solari.UI.showToast(res && res.ok ? ('Hourly Timeclock Auto-Heal Watchdog turned ' + (res.autoHealEnabled ? 'ON.' : 'OFF.')) : ((res && res.error) || 'Failed to toggle Auto-Heal Watchdog.'));
+          renderTimeclockMonitorEverywhere();
+        });
+      } else if (action === 'sysctl-tcmon-repair-safe' || action === 'sysctl-tcmon-repair-all' || action === 'sysctl-tcmon-fix-one') {
+        var repairMode = action === 'sysctl-tcmon-fix-one' ? 'single' : (action === 'sysctl-tcmon-repair-all' ? 'auto_all' : 'auto_safe');
+        var findingId = target.dataset.findingId || '';
+        if (repairMode === 'auto_all') {
+          if (!global.confirm('Run full repair on ALL detected fixable timeclock errors (including capping runaway >14h missed clock-out shifts and trimming overlaps to scheduled windows)? All edits are logged in the Audit Trail.')) return;
+        }
+        if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+          Solari.Views.Admin.setSystemControlState({ tcMonitorRepairing: true, tcMonitorError: '' });
+        }
+        renderTimeclockMonitorEverywhere();
+        Solari.Store.runTimeclockMonitorRepair({
+          mode: repairMode,
+          findingIds: findingId ? [findingId] : []
+        }).then(function (res) {
+          if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+            if (res && res.ok) {
+              var prevMon = (Solari.Views.Admin.getSystemControlState().tcMonitor || {});
+              var nextRuns = Array.isArray(res.runs) ? res.runs : ((res.run ? [res.run] : []).concat(prevMon.runs || []).slice(0, 40));
+              Solari.Views.Admin.setSystemControlState({
+                tcMonitorRepairing: false,
+                tcMonitorError: '',
+                tcMonitorLastRun: res.run || null,
+                tcMonitor: Object.assign({}, prevMon, {
+                  audit: res.audit || prevMon.audit,
+                  runs: nextRuns,
+                  autoHealEnabled: res.autoHealEnabled !== undefined ? res.autoHealEnabled : prevMon.autoHealEnabled
+                })
+              });
+            } else {
+              Solari.Views.Admin.setSystemControlState({
+                tcMonitorRepairing: false,
+                tcMonitorError: (res && res.error) || 'Repair failed.'
+              });
+            }
+          }
+          if (res && res.ok) {
+            Solari.UI.showToast((res.run && res.run.summary) || ('Fixed ' + (res.fixedCount || 0) + ' timeclock error(s).'));
+          } else {
+            Solari.UI.showToast((res && res.error) || 'Failed to repair timeclocks.');
+          }
+          renderTimeclockMonitorEverywhere();
+        });
+      } else if (action === 'sysctl-tcmon-jump-ts') {
+        var jmpEmpId = target.dataset.empId || '';
+        if (Solari.UI && Solari.UI.closeModal) Solari.UI.closeModal();
+        if (Solari.Views.WFM && Solari.Views.WFM.setFilter && jmpEmpId) {
+          Solari.Views.WFM.setFilter('employeeId', jmpEmpId);
+        }
+        Solari.UI.setView('wfm-timesheets');
+      }
     } else if (action && action.indexOf('sysctl-') === 0) {
       if (!(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())) {
         return Solari.UI.showToast('Command Center is restricted to Executive / Admin access.');
       }
       if (action === 'sysctl-tab') {
+        var nextSysTab = target.dataset.tab === 'bot-alerts'
+          ? 'bot-alerts'
+          : (target.dataset.tab === 'timeclock-monitor' ? 'timeclock-monitor' : 'systems');
         if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
-          Solari.Views.Admin.setSystemControlState({ tab: target.dataset.tab === 'bot-alerts' ? 'bot-alerts' : 'systems' });
+          Solari.Views.Admin.setSystemControlState({ tab: nextSysTab });
         }
         Solari.UI.renderAll();
+        if (nextSysTab === 'timeclock-monitor') {
+          var curStMon = Solari.Views.Admin && Solari.Views.Admin.getSystemControlState ? Solari.Views.Admin.getSystemControlState() : {};
+          if (!curStMon.tcMonitor && !curStMon.tcMonitorLoading) {
+            refreshTimeclockMonitor();
+          }
+        }
       } else if (action === 'sysctl-alert-filter') {
         if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
           Solari.Views.Admin.setSystemControlState({ alertFilter: target.dataset.filter || 'all' });
@@ -5209,6 +5309,9 @@
         Solari.UI.showToast(fwdRes && fwdRes.ok ? ('Rocket.Chat #systemlogs mirror turned ' + (nextFwd ? 'ON.' : 'OFF (Command Center only).')) : ((fwdRes && fwdRes.error) || 'Failed to update alert routing.'));
       } else if (action === 'sysctl-refresh') {
         refreshSystemControlBox();
+        if (Solari.Views.Admin && Solari.Views.Admin.getSystemControlState && Solari.Views.Admin.getSystemControlState().tab === 'timeclock-monitor') {
+          refreshTimeclockMonitor();
+        }
       } else if (action === 'sysctl-mode-residential') {
         target.disabled = true;
         Solari.Store.setVpnRoutingMode({ mode: 'residential', autoFailover: true }).then(function (res) {
@@ -6949,6 +7052,47 @@
     });
   }
 
+  function renderTimeclockMonitorEverywhere() {
+    var modalBody = document.getElementById('tcmon-modal-body');
+    if (modalBody && Solari.Views.Admin && Solari.Views.Admin.renderTimeclockMonitorPanel) {
+      modalBody.innerHTML = Solari.Views.Admin.renderTimeclockMonitorPanel(Solari.Store.getState(), { inModal: true });
+    }
+    Solari.UI.renderAll();
+  }
+
+  function openTimeclockMonitorModal() {
+    if (!(Solari.Views.Admin && Solari.Views.Admin.renderTimeclockMonitorPanel)) return;
+    var bodyHtml = '<div id="tcmon-modal-body" style="max-height:76vh; overflow-y:auto;">' +
+      Solari.Views.Admin.renderTimeclockMonitorPanel(Solari.Store.getState(), { inModal: true }) +
+    '</div>';
+    Solari.UI.openModal('⏱ Payroll & Timeclock Monitor Agent', bodyHtml, '');
+  }
+
+  function refreshTimeclockMonitor(inModal) {
+    if (!(Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp())) return;
+    if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+      Solari.Views.Admin.setSystemControlState({ tcMonitorLoading: true, tcMonitorError: '' });
+    }
+    renderTimeclockMonitorEverywhere();
+    Solari.Store.runTimeclockMonitorAudit().then(function (res) {
+      if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+        if (res && res.ok) {
+          Solari.Views.Admin.setSystemControlState({
+            tcMonitorLoading: false,
+            tcMonitorError: '',
+            tcMonitor: res
+          });
+        } else {
+          Solari.Views.Admin.setSystemControlState({
+            tcMonitorLoading: false,
+            tcMonitorError: (res && res.error) || 'Unable to run Payroll & Timeclock audit.'
+          });
+        }
+      }
+      renderTimeclockMonitorEverywhere();
+    });
+  }
+
   function refreshSystemControlBox(silent) {
     if (!(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())) return;
     if (!silent && Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
@@ -8174,6 +8318,13 @@
             Solari.Views.Admin.setSystemControlState({ alertSearch: v || '' });
           }
           Solari.UI.renderAll();
+        });
+      } else if (t.id === 'sysctl-tcmon-search') {
+        preserveInputFocus('sysctl-tcmon-search', function (v) {
+          if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+            Solari.Views.Admin.setSystemControlState({ tcMonitorSearch: v || '' });
+          }
+          renderTimeclockMonitorEverywhere();
         });
       } else if (t.id === 'client-profile-search') {
         preserveInputFocus('client-profile-search', function (v) {
