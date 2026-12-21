@@ -1188,3 +1188,206 @@ body.room-body {
   border: 1px solid #fde68a;
   color: #92400e;
 }
+
+/* ==================== LivePortrait Local GPU Engine Integration ==================== */
+
+.lp-engine-card {
+  border-left: 4px solid #991b1b;
+  background: linear-gradient(180deg, #ffffff 0%, #fffafa 100%);
+}
+
+.lp-master-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-subtle, #f8fafc);
+  border: 1px solid var(--border, #e2e8f0);
+  flex-wrap: wrap;
+}
+
+.lp-avatar-thumb-wrap {
+  width: 72px;
+  height: 72px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 2px solid #cbd5e1;
+  background: #0f172a;
+  flex-shrink: 0;
+}
+
+.lp-avatar-thumb-wrap.is-sm {
+  width: 54px;
+  height: 54px;
+}
+
+.lp-avatar-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.lp-avatar-thumb.is-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #94a3b8;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.lp-slot-btn {
+  border-color: #fecaca;
+  color: #991b1b;
+  background: #fef2f2;
+}
+
+.lp-slot-btn:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+}
+
+.lp-active-banner {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+}
+
+.lp-progress-box {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+}
+
+.lp-progress-box.is-err {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #991b1b;
+}
+
+.lp-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.12);
+  overflow: hidden;
+}
+
+.lp-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #991b1b 0%, #dc2626 100%);
+  transition: width 0.35s ease;
+}
+
+.lp-log-tail {
+  margin: 8px 0 0;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-size: 10.5px;
+  line-height: 1.4;
+  max-height: 88px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.lp-modal-avatar-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-subtle, #f8fafc);
+  border: 1px solid var(--border, #e2e8f0);
+  flex-wrap: wrap;
+}
+
+.lp-driving-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-subtle, #f8fafc);
+  border: 1px solid var(--border, #e2e8f0);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lp-radio-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.lp-opts-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px dashed var(--border, #cbd5e1);
+}
+
+.lp-check-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.lp-result-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+}
+
+.lp-modal-video {
+  width: 100%;
+  max-height: 260px;
+  border-radius: 8px;
+  background: #0f172a;
+  display: block;
+}
+
+.lp-offline-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #78350f;
+}
+
+.lp-cmd-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: #0f172a;
+  color: #f8fafc;
+  font-size: 11px;
+  overflow-x: auto;
+}
+
+.lp-cmd-row code {
+  flex: 1 1 auto;
+  color: #f8fafc;
+  background: transparent;
+  padding: 0;
+  white-space: nowrap;
+}

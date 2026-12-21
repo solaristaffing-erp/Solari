@@ -3,6 +3,9 @@
 
   var Solari = (global.Solari = global.Solari || {});
   var LOCAL_TPL_KEY = 'solari_ai_interview_templates_v1_' + (global.SOLARI_ENV || 'qa');
+  var LP_BRIDGE_URL_KEY = 'solari_liveportrait_bridge_url_v1';
+  var LP_AVATAR_ID_KEY = 'solari_liveportrait_avatar_id_v1';
+  var DEFAULT_LP_BRIDGE_URL = 'http://127.0.0.1:8895';
 
   var studioState = {
     tab: 'banks', // 'banks' | 'sessions' | 'reviews'
@@ -29,7 +32,33 @@
     openAccordions: {},
     highlightSessionId: '',
     accessDenied: false,
-    ready: false
+    ready: false,
+    lp: {
+      bridgeUrl: DEFAULT_LP_BRIDGE_URL,
+      online: false,
+      checking: false,
+      gpu: '',
+      cuda: false,
+      vramTotalMb: null,
+      vramFreeMb: null,
+      avatars: [],
+      selectedAvatarId: '',
+      uploadingAvatar: false,
+      cropDriving: true,
+      drivingMultiplier: 1.0,
+      scale: 2.3,
+      autoUploadR2: true,
+      showSetupHelp: false,
+      jobsById: {},
+      slotJobId: {},
+      autoUploadMetaByJob: {},
+      uploadedJobIds: {},
+      uploadingJobId: '',
+      modalSlot: null,
+      modalJobId: '',
+      modalShowConcat: false,
+      pollTimer: 0
+    }
   };
 
   function esc(str) {
@@ -78,6 +107,599 @@
   function closeStudioModal() {
     var bd = document.getElementById('studio-modal-backdrop');
     if (bd) bd.hidden = true;
+    studioState.lp.modalSlot = null;
+  }
+
+  /* ==================== LivePortrait Local GPU Bridge Integration ==================== */
+
+  function lpGetBridgeBase() {
+    var raw = String((studioState.lp && studioState.lp.bridgeUrl) || DEFAULT_LP_BRIDGE_URL).trim();
+    return raw.replace(/\/+$/, '') || DEFAULT_LP_BRIDGE_URL;
+  }
+
+  function lpLoadSavedPrefs() {
+    try {
+      if (global.localStorage) {
+        var savedUrl = global.localStorage.getItem(LP_BRIDGE_URL_KEY);
+        if (savedUrl && /^https?:\/\//i.test(savedUrl)) studioState.lp.bridgeUrl = savedUrl.replace(/\/+$/, '');
+        var savedAid = global.localStorage.getItem(LP_AVATAR_ID_KEY);
+        if (savedAid) studioState.lp.selectedAvatarId = savedAid;
+      }
+    } catch (e) {}
+  }
+
+  function lpSavePrefs() {
+    try {
+      if (global.localStorage) {
+        global.localStorage.setItem(LP_BRIDGE_URL_KEY, lpGetBridgeBase());
+        if (studioState.lp.selectedAvatarId) {
+          global.localStorage.setItem(LP_AVATAR_ID_KEY, studioState.lp.selectedAvatarId);
+        }
+      }
+    } catch (e) {}
+  }
+
+  function lpGetSelectedAvatar() {
+    var list = studioState.lp.avatars || [];
+    if (!list.length) return null;
+    var found = list.find(function (a) { return a && a.id === studioState.lp.selectedAvatarId; });
+    if (found) return found;
+    studioState.lp.selectedAvatarId = list[0].id;
+    return list[0];
+  }
+
+  function lpFetchJson(path, opts) {
+    var url = lpGetBridgeBase() + path;
+    return fetch(url, opts || {}).then(function (res) {
+      return res.json().catch(function () { return { ok: false, detail: 'Invalid JSON response' }; }).then(function (data) {
+        if (!res.ok) {
+          return { ok: false, error: (data && (data.detail || data.error)) || ('HTTP ' + res.status) };
+        }
+        return data;
+      });
+    }).catch(function (err) {
+      return { ok: false, offline: true, error: (err && err.message) || 'Bridge unreachable' };
+    });
+  }
+
+  function lpCheckHealth(silent) {
+    studioState.lp.checking = true;
+    if (!silent && studioState.ready) renderStudio();
+    return lpFetchJson('/health').then(function (res) {
+      studioState.lp.checking = false;
+      if (res && res.ok) {
+        studioState.lp.online = true;
+        studioState.lp.gpu = res.gpu || 'Local GPU';
+        studioState.lp.cuda = Boolean(res.cuda);
+        studioState.lp.vramTotalMb = res.vramTotalMb != null ? res.vramTotalMb : null;
+        studioState.lp.vramFreeMb = res.vramFreeMb != null ? res.vramFreeMb : null;
+        studioState.lp.avatars = Array.isArray(res.avatars) ? res.avatars : [];
+        if (studioState.lp.avatars.length && !studioState.lp.avatars.some(function (a) { return a.id === studioState.lp.selectedAvatarId; })) {
+          studioState.lp.selectedAvatarId = studioState.lp.avatars[0].id;
+          lpSavePrefs();
+        }
+        var hasActive = false;
+        (res.recentJobs || []).forEach(function (j) {
+          if (!j || !j.id) return;
+          studioState.lp.jobsById[j.id] = j;
+          if (j.slotKey && !studioState.lp.slotJobId[j.slotKey]) {
+            studioState.lp.slotJobId[j.slotKey] = j.id;
+          }
+          if (j.status === 'queued' || j.status === 'running') hasActive = true;
+        });
+        if (hasActive) lpStartPolling();
+        if (!silent) showToast('Connected to LivePortrait Engine (' + studioState.lp.gpu + ')');
+      } else {
+        studioState.lp.online = false;
+        if (!silent) showToast('LivePortrait Bridge offline at ' + lpGetBridgeBase());
+      }
+      if (studioState.ready) {
+        renderStudio();
+        if (studioState.lp.modalSlot) renderLpModalContent();
+      }
+      return studioState.lp.online;
+    });
+  }
+
+  function lpUploadMasterAvatar(file) {
+    if (!file) return;
+    if (!studioState.lp.online) {
+      showToast('Start the local LivePortrait Bridge first to upload an avatar image.');
+      return;
+    }
+    var fd = new FormData();
+    fd.append('file', file, file.name || 'avatar.png');
+    studioState.lp.uploadingAvatar = true;
+    renderStudio();
+    if (studioState.lp.modalSlot) renderLpModalContent();
+    lpFetchJson('/api/avatars/upload', { method: 'POST', body: fd }).then(function (res) {
+      studioState.lp.uploadingAvatar = false;
+      if (res && res.ok && res.avatar) {
+        studioState.lp.avatars = Array.isArray(res.avatars) ? res.avatars : studioState.lp.avatars;
+        studioState.lp.selectedAvatarId = res.avatar.id;
+        lpSavePrefs();
+        showToast('Loaded Master Avatar: ' + res.avatar.name + (res.avatar.width ? (' (' + res.avatar.width + '×' + res.avatar.height + ')') : ''));
+      } else {
+        showToast('Avatar upload failed: ' + ((res && res.error) || 'Unknown error'));
+      }
+      renderStudio();
+      if (studioState.lp.modalSlot) renderLpModalContent();
+    });
+  }
+
+  function lpStartPolling() {
+    if (studioState.lp.pollTimer) return;
+    studioState.lp.pollTimer = global.setInterval(function () {
+      lpPollJobsOnce();
+    }, 2200);
+  }
+
+  function lpStopPolling() {
+    if (studioState.lp.pollTimer) {
+      global.clearInterval(studioState.lp.pollTimer);
+      studioState.lp.pollTimer = 0;
+    }
+  }
+
+  function lpUploadJobToSlot(jobId, slotMeta) {
+    var job = studioState.lp.jobsById[jobId];
+    if (!job || job.status !== 'completed' || !job.outputUrl) return Promise.resolve(false);
+    var meta = slotMeta || studioState.lp.autoUploadMetaByJob[jobId];
+    if (!meta) return Promise.resolve(false);
+    if (studioState.lp.uploadingJobId === jobId) return Promise.resolve(false);
+
+    studioState.lp.uploadingJobId = jobId;
+    renderStudio();
+    if (studioState.lp.modalSlot) renderLpModalContent();
+
+    var mp4Url = lpGetBridgeBase() + job.outputUrl;
+    var fname = meta.filename || job.targetFilename || 'avatar_clip.mp4';
+    return fetch(mp4Url).then(function (r) {
+      if (!r.ok) throw new Error('Could not download rendered MP4 from local bridge (HTTP ' + r.status + ')');
+      return r.blob();
+    }).then(function (blob) {
+      var fileObj;
+      try {
+        fileObj = new File([blob], fname, { type: 'video/mp4' });
+      } catch (e) {
+        fileObj = blob;
+        fileObj.name = fname;
+      }
+      var tpl = (studioState.templates || []).find(function (t) { return t && t.level === meta.level; }) || getActiveTemplate();
+      if (Solari.Store && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled() && Solari.Store.uploadAiInterviewAsset) {
+        return Solari.Store.uploadAiInterviewAsset(fileObj, {
+          slotKey: meta.slotKey,
+          level: meta.kind === 'shared' ? 'shared' : (tpl ? tpl.level : meta.level),
+          filename: fname
+        }).then(function (res) {
+          if (!res || !res.ok || !res.url) {
+            throw new Error((res && res.error) || 'R2 upload failed');
+          }
+          if (meta.kind === 'shared') setSharedClipUrlAllTracks(meta.sharedKey, res.url);
+          else if (tpl && tpl.questions && tpl.questions[meta.qIdx]) tpl.questions[meta.qIdx].avatarVideoUrl = res.url;
+          studioState.previewSlots[meta.slotKey] = true;
+          saveLocalTemplates(studioState.templates);
+          studioState.lp.uploadedJobIds[jobId] = res.url;
+
+          if (Solari.Store.saveAiInterviewTemplate) {
+            var targets = meta.kind === 'shared' ? (studioState.templates || []) : (tpl ? [tpl] : []);
+            return Promise.all(targets.map(function (tItem) {
+              tItem.updatedAt = new Date().toISOString();
+              return Solari.Store.saveAiInterviewTemplate(tItem.id, tItem);
+            })).then(function () {
+              showToast('Uploaded & saved LivePortrait clip (' + fname + ') to QA R2 + Cloud!');
+              return true;
+            });
+          }
+          showToast('Uploaded LivePortrait clip (' + fname + ') to QA R2!');
+          return true;
+        });
+      } else {
+        var objUrl = URL.createObjectURL(blob);
+        if (meta.kind === 'shared') setSharedClipUrlAllTracks(meta.sharedKey, objUrl);
+        else if (tpl && tpl.questions && tpl.questions[meta.qIdx]) tpl.questions[meta.qIdx].avatarVideoUrl = objUrl;
+        studioState.previewSlots[meta.slotKey] = true;
+        studioState.lp.uploadedJobIds[jobId] = objUrl;
+        showToast('Attached local preview for ' + fname + ' (sign in on QA hosted domain to persist to R2).');
+        return true;
+      }
+    }).catch(function (err) {
+      showToast('Upload to slot failed: ' + ((err && err.message) || err));
+      return false;
+    }).finally(function () {
+      studioState.lp.uploadingJobId = '';
+      renderStudio();
+      if (studioState.lp.modalSlot) renderLpModalContent();
+    });
+  }
+
+  function lpPollJobsOnce() {
+    if (!studioState.lp.online) {
+      lpStopPolling();
+      return;
+    }
+    lpFetchJson('/api/jobs').then(function (res) {
+      if (!res || !res.ok) return;
+      var anyActive = false;
+      var justCompleted = [];
+      (res.jobs || []).forEach(function (j) {
+        if (!j || !j.id) return;
+        var prev = studioState.lp.jobsById[j.id];
+        studioState.lp.jobsById[j.id] = j;
+        if (j.slotKey) studioState.lp.slotJobId[j.slotKey] = j.id;
+        if (j.status === 'queued' || j.status === 'running') {
+          anyActive = true;
+        } else if (j.status === 'completed' && (!prev || prev.status !== 'completed')) {
+          justCompleted.push(j);
+        } else if (j.status === 'failed' && (!prev || prev.status !== 'failed')) {
+          showToast('LivePortrait job failed for ' + (j.targetFilename || j.id) + ': ' + (j.error || 'Unknown error'));
+        }
+      });
+      if (!anyActive) lpStopPolling();
+      renderStudio();
+      if (studioState.lp.modalSlot) renderLpModalContent();
+
+      justCompleted.forEach(function (j) {
+        var meta = studioState.lp.autoUploadMetaByJob[j.id];
+        if (meta && meta.autoUpload && !studioState.lp.uploadedJobIds[j.id]) {
+          lpUploadJobToSlot(j.id, meta);
+        } else {
+          showToast('LivePortrait finished rendering ' + (j.targetFilename || j.id) + '!');
+        }
+      });
+    });
+  }
+
+  function lpSubmitJob(opts) {
+    var av = lpGetSelectedAvatar();
+    if (!av && !opts.avatarFile) {
+      showToast('Select or upload a Master Avatar image first.');
+      return Promise.resolve(null);
+    }
+    var fd = new FormData();
+    fd.append('slot_key', opts.slotKey || '');
+    fd.append('target_filename', opts.filename || 'avatar_clip.mp4');
+    if (opts.avatarFile) {
+      fd.append('avatar_file', opts.avatarFile, opts.avatarFile.name || 'avatar.png');
+    } else if (av) {
+      fd.append('avatar_id', av.id);
+    }
+    if (opts.drivingFile) {
+      fd.append('driving_file', opts.drivingFile, opts.drivingFile.name || 'driving.mp4');
+    } else if (opts.drivingUrl) {
+      fd.append('driving_url', opts.drivingUrl);
+    }
+    fd.append('crop_driving', opts.cropDriving ? 'true' : 'false');
+    fd.append('driving_multiplier', String(opts.drivingMultiplier != null ? opts.drivingMultiplier : 1.0));
+    fd.append('scale', String(opts.scale != null ? opts.scale : 2.3));
+    fd.append('keep_audio', opts.keepAudio === false ? 'false' : 'true');
+    fd.append('normalize_lip', opts.normalizeLip ? 'true' : 'false');
+
+    return lpFetchJson('/api/jobs/generate', { method: 'POST', body: fd }).then(function (res) {
+      if (!res || !res.ok || !res.job) {
+        showToast('Could not start LivePortrait job: ' + ((res && res.error) || 'Bridge error'));
+        return null;
+      }
+      var job = res.job;
+      studioState.lp.jobsById[job.id] = job;
+      if (opts.slotKey) studioState.lp.slotJobId[opts.slotKey] = job.id;
+      studioState.lp.autoUploadMetaByJob[job.id] = {
+        kind: opts.kind,
+        sharedKey: opts.sharedKey || '',
+        qIdx: opts.qIdx,
+        level: opts.level,
+        slotKey: opts.slotKey,
+        filename: opts.filename,
+        autoUpload: Boolean(opts.autoUpload)
+      };
+      if (studioState.lp.modalSlot && studioState.lp.modalSlot.slotKey === opts.slotKey) {
+        studioState.lp.modalJobId = job.id;
+        studioState.lp.modalShowConcat = false;
+      }
+      lpStartPolling();
+      renderStudio();
+      if (studioState.lp.modalSlot) renderLpModalContent();
+      return job;
+    });
+  }
+
+  function lpQueueBatchSwapForActiveTrack() {
+    if (!studioState.lp.online) {
+      showToast('Start the local LivePortrait GPU Bridge first.');
+      return;
+    }
+    var av = lpGetSelectedAvatar();
+    if (!av) {
+      showToast('Upload or select a Master Avatar image first.');
+      return;
+    }
+    syncDraftInputsToActiveTemplate();
+    var tpl = getActiveTemplate();
+    if (!tpl) return;
+
+    var sharedDefs = (Solari.AiInterviewSeeds && Solari.AiInterviewSeeds.SHARED_CLIPS) || [];
+    var items = [];
+    sharedDefs.forEach(function (sc) {
+      var u = getSharedClipUrl(tpl, sc.key);
+      if (u && u.indexOf('/api/interviews/assets/') !== -1) {
+        items.push({
+          kind: 'shared',
+          sharedKey: sc.key,
+          qIdx: -1,
+          level: 'shared',
+          slotKey: 'shared_' + sc.key,
+          filename: sc.filename,
+          drivingUrl: u,
+          keepAudio: sc.key !== 'listening_loop'
+        });
+      }
+    });
+    (tpl.questions || []).forEach(function (q, idx) {
+      if (q && q.avatarVideoUrl && q.avatarVideoUrl.indexOf('/api/interviews/assets/') !== -1) {
+        items.push({
+          kind: 'question',
+          sharedKey: '',
+          qIdx: idx,
+          level: tpl.level,
+          slotKey: tpl.level + '_' + q.id,
+          filename: q.filename || (q.id + '.mp4'),
+          drivingUrl: q.avatarVideoUrl,
+          keepAudio: true
+        });
+      }
+    });
+
+    if (!items.length) {
+      showToast('No uploaded QA R2 clips found on this track yet. Use 🎭 LivePortrait on individual clips to generate from local MP4s.');
+      return;
+    }
+    if (!global.confirm('Queue LivePortrait avatar swap on ' + items.length + ' existing clip(s) using "' + av.name + '"?\n\nClips will render one-by-one on your local RTX GPU and automatically upload to QA R2 + save to QA Cloud.')) {
+      return;
+    }
+
+    showToast('Queuing ' + items.length + ' LivePortrait avatar swap job(s) on your RTX GPU…');
+    items.reduce(function (p, item) {
+      return p.then(function () {
+        return lpSubmitJob({
+          kind: item.kind,
+          sharedKey: item.sharedKey,
+          qIdx: item.qIdx,
+          level: item.level,
+          slotKey: item.slotKey,
+          filename: item.filename,
+          drivingUrl: item.drivingUrl,
+          cropDriving: studioState.lp.cropDriving,
+          drivingMultiplier: studioState.lp.drivingMultiplier,
+          scale: studioState.lp.scale,
+          keepAudio: item.keepAudio,
+          autoUpload: true
+        });
+      });
+    }, Promise.resolve());
+  }
+
+  function openLpSlotModal(slotMeta) {
+    syncDraftInputsToActiveTemplate();
+    studioState.lp.modalSlot = slotMeta;
+    studioState.lp.modalJobId = studioState.lp.slotJobId[slotMeta.slotKey] || '';
+    studioState.lp.modalShowConcat = false;
+    openStudioModal('🎭 LivePortrait Avatar Swap — ' + (slotMeta.label || slotMeta.filename), '');
+    renderLpModalContent();
+    if (!studioState.lp.online && !studioState.lp.checking) {
+      lpCheckHealth(true);
+    }
+  }
+
+  function renderLpModalContent() {
+    var bEl = document.getElementById('studio-modal-body');
+    var slot = studioState.lp.modalSlot;
+    if (!bEl || !slot) return;
+
+    var lp = studioState.lp;
+    var av = lpGetSelectedAvatar();
+    var job = lp.modalJobId ? lp.jobsById[lp.modalJobId] : null;
+    var isRunning = Boolean(job && (job.status === 'queued' || job.status === 'running'));
+    var isDone = Boolean(job && job.status === 'completed' && job.outputUrl);
+    var isUploaded = Boolean(job && lp.uploadedJobIds[job.id]);
+    var isUploadingToR2 = Boolean(job && lp.uploadingJobId === job.id);
+    var hasExistingR2 = Boolean(slot.existingUrl && slot.existingUrl.indexOf('/api/interviews/assets/') !== -1);
+    var defaultKeepAudio = slot.sharedKey !== 'listening_loop';
+
+    if (!lp.online) {
+      bEl.innerHTML = '' +
+        '<div class="lp-offline-box">' +
+          '<div style="font-weight:800; font-size:14px; margin-bottom:6px;">Local LivePortrait GPU Engine Not Connected</div>' +
+          '<p style="margin:0 0 10px; font-size:12.5px; line-height:1.5;">Run the local GPU bridge on your workstation so QA Studio can render avatar clips directly on your RTX GPU:</p>' +
+          '<div class="lp-cmd-row">' +
+            '<code>powershell -ExecutionPolicy Bypass -File "D:\\Projects\\ai-tools\\LivePortrait\\start_bridge.ps1"</code>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="lp-copy-cmd">📋 Copy</button>' +
+          '</div>' +
+          '<div style="display:flex; gap:8px; margin-top:12px; align-items:center; flex-wrap:wrap;">' +
+            '<button type="button" class="btn btn-primary btn-sm" data-action="lp-check-health">' + (lp.checking ? '⏳ Checking…' : '↻ Re-check Connection') + '</button>' +
+            '<span class="muted" style="font-size:11.5px;">Endpoint: <code>' + esc(lpGetBridgeBase()) + '</code></span>' +
+          '</div>' +
+        '</div>';
+      return;
+    }
+
+    var avatarOptionsHtml = (lp.avatars || []).map(function (a) {
+      var dim = (a.width && a.height) ? (' (' + a.width + '×' + a.height + ')') : '';
+      return '<option value="' + esc(a.id) + '"' + (av && av.id === a.id ? ' selected' : '') + '>' + esc(a.name + dim) + '</option>';
+    }).join('');
+
+    var videoPreviewHtml = '';
+    if (isDone) {
+      var previewSrc = lpGetBridgeBase() + (lp.modalShowConcat && job.concatUrl ? job.concatUrl : job.outputUrl);
+      videoPreviewHtml = '' +
+        '<div class="lp-result-box">' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">' +
+            '<div>' +
+              '<strong style="font-size:13px; color:#065f46;">✓ Rendered Successfully</strong>' +
+              '<div class="muted" style="font-size:11.5px;">' +
+                esc((job.width || '?') + '×' + (job.height || '?')) + ' · ' + esc(job.durationSec || '?') + 's · ' +
+                esc(Math.max(0.01, (Number(job.sizeBytes || 0) / (1024 * 1024))).toFixed(2)) + ' MB · ' +
+                (job.hasAudio ? '🔊 Audio preserved' : '🔇 Silent clip') +
+              '</div>' +
+            '</div>' +
+            '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+              (job.concatUrl ? '<button type="button" class="btn btn-ghost btn-xs" data-action="lp-toggle-concat">' + (lp.modalShowConcat ? 'Show Avatar Only' : 'Show Side-by-Side') + '</button>' : '') +
+              '<button type="button" class="btn btn-emerald btn-xs" data-action="lp-upload-job" data-job-id="' + esc(job.id) + '"' + (isUploadingToR2 ? ' disabled' : '') + '>' +
+                (isUploadingToR2 ? '⏳ Uploading to QA R2…' : (isUploaded ? '✓ Saved to QA R2 (Re-upload)' : '☁️ Upload to QA R2 & Save Slot')) +
+              '</button>' +
+            '</div>' +
+          '</div>' +
+          '<video class="lp-modal-video" controls preload="metadata" src="' + esc(previewSrc) + '"></video>' +
+        '</div>';
+    }
+
+    var progressHtml = '';
+    if (job && (isRunning || job.status === 'failed' || job.status === 'cancelled')) {
+      var lastLogs = Array.isArray(job.logs) ? job.logs.slice(-4).join('\n') : '';
+      progressHtml = '' +
+        '<div class="lp-progress-box' + (job.status === 'failed' ? ' is-err' : '') + '">' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">' +
+            '<strong style="font-size:12.5px;">' + esc(job.phase || job.status) + '</strong>' +
+            '<div style="display:flex; align-items:center; gap:8px;">' +
+              '<span class="tabular" style="font-size:12px; font-weight:700;">' + esc(job.progressPct || 0) + '%</span>' +
+              (isRunning ? '<button type="button" class="btn btn-ghost btn-xs" data-action="lp-cancel-job" data-job-id="' + esc(job.id) + '">Cancel</button>' : '') +
+            '</div>' +
+          '</div>' +
+          '<div class="lp-progress-track"><div class="lp-progress-fill" style="width:' + esc(job.progressPct || 0) + '%;"></div></div>' +
+          (job.error ? '<div style="color:#b91c1c; font-size:12px; margin-top:6px;">' + esc(job.error) + '</div>' : '') +
+          (lastLogs ? '<pre class="lp-log-tail">' + esc(lastLogs) + '</pre>' : '') +
+        '</div>';
+    }
+
+    bEl.innerHTML = '' +
+      '<form id="form-lp-generate" style="display:flex; flex-direction:column; gap:12px;">' +
+        (slot.script ? '<div class="studio-script-box"><strong>Script for <code>' + esc(slot.filename) + '</code>:</strong> ' + esc(slot.script) + '</div>' : '') +
+        '<div class="lp-modal-avatar-row">' +
+          '<div class="lp-avatar-thumb-wrap">' +
+            (av ? '<img src="' + esc(lpGetBridgeBase() + av.imageUrl) + '" alt="Avatar" class="lp-avatar-thumb" />' : '<div class="lp-avatar-thumb is-empty">No Image</div>') +
+          '</div>' +
+          '<div style="flex:1 1 220px; display:flex; flex-direction:column; gap:6px;">' +
+            '<label class="form-label" style="margin:0;">1. Target Static Avatar Image</label>' +
+            '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+              '<select id="lp-modal-avatar-select" class="select" style="flex:1 1 180px; font-size:12px; padding:5px 8px;">' + (avatarOptionsHtml || '<option value="">No avatar uploaded yet</option>') + '</select>' +
+              '<label class="btn btn-secondary btn-xs" style="cursor:pointer; margin:0;">' +
+                (lp.uploadingAvatar ? '⏳ Uploading…' : '⬆ New Avatar') +
+                '<input type="file" accept="image/png,image/jpeg,image/webp" class="lp-avatar-file-input" hidden' + (lp.uploadingAvatar ? ' disabled' : '') + ' />' +
+              '</label>' +
+            '</div>' +
+            '<span class="muted" style="font-size:11px;">Tip: Use a clear frontal headshot (512×512+ recommended for crisp HD output).</span>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="lp-driving-box">' +
+          '<label class="form-label" style="margin:0 0 6px;">2. Driving Talking-Head Video (.mp4)</label>' +
+          (hasExistingR2
+            ? '<label class="lp-radio-row"><input type="radio" name="lp_driving_mode" value="existing" checked /> <span>Use currently attached QA clip (<code>' + esc(slot.filename) + '</code> from R2) as driving video</span></label>'
+            : '') +
+          '<label class="lp-radio-row">' +
+            '<input type="radio" name="lp_driving_mode" value="file"' + (!hasExistingR2 ? ' checked' : '') + ' /> ' +
+            '<span>Upload a local driving <code>.mp4</code> file:</span>' +
+          '</label>' +
+          '<input type="file" id="lp-modal-driving-file" accept="video/mp4,video/quicktime,video/webm" class="input" style="font-size:12px; padding:5px 8px; margin-top:4px;" />' +
+        '</div>' +
+
+        '<div class="lp-opts-grid">' +
+          '<label class="lp-check-item"><input type="checkbox" id="lp-opt-crop-driving"' + (lp.cropDriving ? ' checked' : '') + ' /> <span>Auto-crop driving video</span></label>' +
+          '<label class="lp-check-item"><input type="checkbox" id="lp-opt-keep-audio"' + (defaultKeepAudio ? ' checked' : '') + ' /> <span>Preserve driving audio</span></label>' +
+          '<label class="lp-check-item"><input type="checkbox" id="lp-opt-auto-upload"' + (lp.autoUploadR2 ? ' checked' : '') + ' /> <span>Auto-upload to QA R2 &amp; Save</span></label>' +
+          '<label style="display:flex; align-items:center; gap:6px; font-size:12px;"><span>Motion strength:</span><input type="number" id="lp-opt-mult" class="input tabular" min="0.4" max="1.6" step="0.05" value="' + esc(lp.drivingMultiplier) + '" style="width:68px; padding:3px 6px; font-size:12px;" /></label>' +
+          '<label style="display:flex; align-items:center; gap:6px; font-size:12px;"><span>Crop scale:</span><input type="number" id="lp-opt-scale" class="input tabular" min="1.8" max="3.0" step="0.05" value="' + esc(lp.scale) + '" style="width:68px; padding:3px 6px; font-size:12px;" /></label>' +
+        '</div>' +
+
+        progressHtml +
+        videoPreviewHtml +
+
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-top:2px;">' +
+          '<span class="muted" style="font-size:11.5px;">🟢 ' + esc(lp.gpu || 'Local RTX GPU') + ' · talking-head defaults active</span>' +
+          '<div style="display:flex; gap:8px;">' +
+            '<button type="button" class="btn btn-secondary btn-sm" id="btn-studio-inv-cancel">Close</button>' +
+            '<button type="submit" class="btn btn-primary btn-sm"' + (isRunning ? ' disabled' : '') + '>' +
+              (isRunning ? '⏳ Rendering on GPU…' : '🚀 Generate Avatar Clip') +
+            '</button>' +
+          '</div>' +
+        '</div>' +
+      '</form>';
+  }
+
+  function renderLivePortraitEngineCard(tpl) {
+    var lp = studioState.lp;
+    var av = lpGetSelectedAvatar();
+    var allJobs = Object.keys(lp.jobsById || {}).map(function (k) { return lp.jobsById[k]; }).filter(Boolean);
+    var runningJob = allJobs.find(function (j) { return j.status === 'running'; }) || null;
+    var queuedCount = allJobs.filter(function (j) { return j.status === 'queued'; }).length;
+
+    var avatarOptions = (lp.avatars || []).map(function (a) {
+      var dim = (a.width && a.height) ? (' (' + a.width + '×' + a.height + ')') : '';
+      return '<option value="' + esc(a.id) + '"' + (av && av.id === a.id ? ' selected' : '') + '>' + esc(a.name + dim) + '</option>';
+    }).join('');
+
+    var activeJobBanner = '';
+    if (runningJob || queuedCount > 0) {
+      var pct = runningJob ? (runningJob.progressPct || 0) : 0;
+      var lbl = runningJob ? ('Rendering ' + (runningJob.targetFilename || runningJob.id) + ': ' + (runningJob.phase || 'Running')) : (queuedCount + ' job(s) queued…');
+      activeJobBanner = '' +
+        '<div class="lp-active-banner">' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:5px; flex-wrap:wrap;">' +
+            '<span style="font-size:12px; font-weight:700;">⚡ ' + esc(lbl) + (queuedCount > 0 ? (' · +' + queuedCount + ' queued') : '') + '</span>' +
+            '<span class="tabular" style="font-size:12px; font-weight:800;">' + esc(pct) + '%</span>' +
+          '</div>' +
+          '<div class="lp-progress-track"><div class="lp-progress-fill" style="width:' + esc(pct) + '%;"></div></div>' +
+        '</div>';
+    }
+
+    return '' +
+      '<div class="card lp-engine-card">' +
+        '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">' +
+          '<div>' +
+            '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+              '<h2 class="card-title" style="margin:0;">🎭 LivePortrait Avatar Engine (Local RTX GPU)</h2>' +
+              (lp.online
+                ? '<span class="status-pill status-in" style="font-size:10.5px;">🟢 Connected · ' + esc(lp.gpu || 'CUDA GPU') + (lp.vramTotalMb ? (' · ' + Math.round(lp.vramTotalMb / 1024) + ' GB VRAM') : '') + '</span>'
+                : '<span class="status-pill status-out" style="font-size:10.5px;">⚪ Local Engine Offline</span>') +
+            '</div>' +
+            '<p style="font-size:12px; color:var(--text-muted); margin:3px 0 0;">Swap any static avatar headshot onto talking-head MP4 clips locally at <strong>$0/min</strong>, preserve original audio, and auto-upload straight into QA R2.</p>' +
+          '</div>' +
+          '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="lp-check-health">' + (lp.checking ? '⏳ Checking…' : '↻ Check GPU Bridge') + '</button>' +
+            (lp.online
+              ? '<button type="button" class="btn btn-primary btn-xs" data-action="lp-batch-swap"' + ((runningJob || queuedCount > 0) ? ' disabled' : '') + '>⚡ Swap Avatar on All Track Clips</button>'
+              : '<button type="button" class="btn btn-ghost btn-xs" data-action="lp-toggle-help">' + (lp.showSetupHelp ? 'Hide Setup' : 'How to Start Bridge') + '</button>') +
+          '</div>' +
+        '</div>' +
+
+        (lp.online
+          ? '<div class="lp-master-bar">' +
+              '<div class="lp-avatar-thumb-wrap is-sm">' +
+                (av ? '<img src="' + esc(lpGetBridgeBase() + av.imageUrl) + '" alt="Master Avatar" class="lp-avatar-thumb" />' : '<div class="lp-avatar-thumb is-empty">None</div>') +
+              '</div>' +
+              '<div style="flex:1 1 220px; min-width:0;">' +
+                '<div style="font-size:11px; font-weight:800; text-transform:uppercase; color:var(--text-muted); margin-bottom:4px;">Master Interviewer Avatar Image</div>' +
+                '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+                  '<select id="lp-master-avatar-select" class="select" style="width:auto; min-width:210px; max-width:320px; font-size:12px; padding:4px 8px;">' + (avatarOptions || '<option value="">Upload a headshot image…</option>') + '</select>' +
+                  '<label class="btn btn-secondary btn-xs" style="cursor:pointer; margin:0;">' +
+                    (lp.uploadingAvatar ? '⏳ Uploading…' : '⬆ Upload Avatar Image') +
+                    '<input type="file" accept="image/png,image/jpeg,image/webp" class="lp-avatar-file-input" hidden' + (lp.uploadingAvatar ? ' disabled' : '') + ' />' +
+                  '</label>' +
+                  '<span class="muted" style="font-size:11.5px;">Click <strong>🎭 LivePortrait</strong> on any clip below to generate or swap individually.</span>' +
+                '</div>' +
+              '</div>' +
+            '</div>'
+          : (lp.showSetupHelp
+              ? '<div class="lp-offline-box" style="margin-top:10px;">' +
+                  '<div style="font-size:12px; margin-bottom:6px;">Start the local LivePortrait GPU Bridge in PowerShell, then click <strong>↻ Check GPU Bridge</strong>:</div>' +
+                  '<div class="lp-cmd-row">' +
+                    '<code>powershell -ExecutionPolicy Bypass -File "D:\\Projects\\ai-tools\\LivePortrait\\start_bridge.ps1"</code>' +
+                    '<button type="button" class="btn btn-secondary btn-xs" data-action="lp-copy-cmd">📋 Copy</button>' +
+                  '</div>' +
+                '</div>'
+              : '')) +
+
+        activeJobBanner +
+      '</div>';
   }
 
   function loadLocalTemplates() {
@@ -274,6 +896,9 @@
       var slotKey = 'shared_' + sc.key;
       var isUploading = studioState.uploadingSlot === slotKey;
       var isPreview = Boolean(studioState.previewSlots[slotKey]);
+      var lpJobId = studioState.lp.slotJobId[slotKey];
+      var lpJob = lpJobId ? studioState.lp.jobsById[lpJobId] : null;
+      var lpBusy = Boolean(lpJob && (lpJob.status === 'queued' || lpJob.status === 'running'));
       return '<div class="studio-clip-card ' + (curUrl ? 'is-ready' : 'is-missing') + '">' +
         '<div class="studio-clip-head">' +
           '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
@@ -281,11 +906,16 @@
             '<code style="font-size:11px;">' + esc(sc.filename) + '</code>' +
             '<span class="status-pill status-out" style="font-size:10px;">' + esc(sc.targetLength) + '</span>' +
           '</div>' +
-          '<span class="status-pill ' + (curUrl ? 'status-in' : 'status-break') + '" style="font-size:10px;">' + (curUrl ? '✓ Attached' : 'Pending MP4') + '</span>' +
+          '<span class="status-pill ' + (lpBusy ? 'status-billable' : (curUrl ? 'status-in' : 'status-break')) + '" style="font-size:10px;">' +
+            (lpBusy ? ('⚡ GPU ' + (lpJob.progressPct || 0) + '%') : (curUrl ? '✓ Attached' : 'Pending MP4')) +
+          '</span>' +
         '</div>' +
         '<div class="studio-script-box">' + esc(sc.spokenScript) + '</div>' +
         '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
           '<input type="url" class="input studio-shared-url-input" data-shared-key="' + esc(sc.key) + '" value="' + esc(curUrl) + '" placeholder="Paste MP4 URL or upload ' + esc(sc.filename) + '..." style="flex:1 1 200px; font-size:11.5px; padding:5px 8px;" />' +
+          '<button type="button" class="btn btn-secondary btn-xs lp-slot-btn" data-action="lp-open-slot" data-slot-kind="shared" data-shared-key="' + esc(sc.key) + '" data-filename="' + esc(sc.filename) + '">' +
+            (lpBusy ? ('⏳ ' + (lpJob.progressPct || 0) + '%') : '🎭 LivePortrait') +
+          '</button>' +
           '<label class="btn btn-secondary btn-xs" style="cursor:pointer; margin:0;">' +
             (isUploading ? '⏳ Uploading…' : '⬆ Upload MP4') +
             '<input type="file" accept="video/mp4,video/webm,video/*" class="studio-clip-file-input" data-slot-kind="shared" data-shared-key="' + esc(sc.key) + '" data-filename="' + esc(sc.filename) + '" hidden' + (isUploading ? ' disabled' : '') + ' />' +
@@ -300,13 +930,18 @@
       var slotKey = tpl.level + '_' + q.id;
       var isUploading = studioState.uploadingSlot === slotKey;
       var isPreview = Boolean(studioState.previewSlots[slotKey]);
+      var lpJobId = studioState.lp.slotJobId[slotKey];
+      var lpJob = lpJobId ? studioState.lp.jobsById[lpJobId] : null;
+      var lpBusy = Boolean(lpJob && (lpJob.status === 'queued' || lpJob.status === 'running'));
       return '<div class="studio-q-card ' + (q.avatarVideoUrl ? 'is-ready' : '') + '">' +
         '<div class="studio-q-head">' +
           '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
             '<span class="studio-q-num">' + (idx + 1) + '</span>' +
             '<input type="text" class="input studio-q-topic" data-q-idx="' + idx + '" value="' + esc(q.topic) + '" style="font-weight:700; font-size:13px; width:260px; padding:4px 8px;" aria-label="Question Topic" />' +
             '<code style="font-size:11px;">' + esc(q.filename || (q.id + '.mp4')) + '</code>' +
-            '<span class="status-pill ' + (q.avatarVideoUrl ? 'status-in' : 'status-out') + '" style="font-size:10px;">' + (q.avatarVideoUrl ? '✓ MP4 Ready' : 'No MP4 Yet') + '</span>' +
+            '<span class="status-pill ' + (lpBusy ? 'status-billable' : (q.avatarVideoUrl ? 'status-in' : 'status-out')) + '" style="font-size:10px;">' +
+              (lpBusy ? ('⚡ GPU ' + (lpJob.progressPct || 0) + '%') : (q.avatarVideoUrl ? '✓ MP4 Ready' : 'No MP4 Yet')) +
+            '</span>' +
           '</div>' +
           '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
             '<label style="display:inline-flex; align-items:center; gap:4px; font-size:11.5px; color:var(--text-secondary);">Prep (s): <input type="number" min="5" max="120" class="input tabular studio-q-prep" data-q-idx="' + idx + '" value="' + esc(q.prepSeconds) + '" style="width:62px; padding:3px 6px; font-size:12px;" /></label>' +
@@ -316,6 +951,9 @@
         '<textarea class="textarea studio-q-text" data-q-idx="' + idx + '" rows="2" style="font-size:12.5px;" placeholder="Spoken avatar question script...">' + esc(q.questionText) + '</textarea>' +
         '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
           '<input type="url" class="input studio-q-url" data-q-idx="' + idx + '" value="' + esc(q.avatarVideoUrl || '') + '" placeholder="Paste avatar MP4 URL or upload ' + esc(q.filename || (q.id + '.mp4')) + '..." style="flex:1 1 240px; font-size:11.5px; padding:5px 8px;" />' +
+          '<button type="button" class="btn btn-secondary btn-xs lp-slot-btn" data-action="lp-open-slot" data-slot-kind="question" data-q-idx="' + idx + '" data-filename="' + esc(q.filename || (q.id + '.mp4')) + '">' +
+            (lpBusy ? ('⏳ ' + (lpJob.progressPct || 0) + '%') : '🎭 LivePortrait') +
+          '</button>' +
           '<label class="btn btn-secondary btn-xs" style="cursor:pointer; margin:0;">' +
             (isUploading ? '⏳ Uploading…' : '⬆ Upload MP4') +
             '<input type="file" accept="video/mp4,video/webm,video/*" class="studio-clip-file-input" data-slot-kind="question" data-q-idx="' + idx + '" data-filename="' + esc(q.filename || (q.id + '.mp4')) + '" hidden' + (isUploading ? ' disabled' : '') + ' />' +
@@ -358,6 +996,8 @@
           '<span style="font-size:11.5px; color:var(--text-muted);">Recommended: <strong>720p MP4 (H.264 + AAC)</strong> · Keep clips under <strong>5–10 MB</strong> for fast candidate playback.</span>' +
         '</div>' +
       '</div>' +
+
+      renderLivePortraitEngineCard(tpl) +
 
       '<div class="card">' +
         '<div class="card-header">' +
@@ -1087,6 +1727,63 @@
           } else {
             refreshCloudStudioData();
           }
+        } else if (act === 'lp-check-health') {
+          lpCheckHealth(false);
+        } else if (act === 'lp-toggle-help') {
+          studioState.lp.showSetupHelp = !studioState.lp.showSetupHelp;
+          renderStudio();
+        } else if (act === 'lp-copy-cmd') {
+          copyText('powershell -ExecutionPolicy Bypass -File "D:\\Projects\\ai-tools\\LivePortrait\\start_bridge.ps1"', 'LivePortrait Bridge command');
+        } else if (act === 'lp-batch-swap') {
+          lpQueueBatchSwapForActiveTrack();
+        } else if (act === 'lp-open-slot') {
+          var sKind = btn.getAttribute('data-slot-kind') || 'shared';
+          var sKey = btn.getAttribute('data-shared-key') || '';
+          var sFname = btn.getAttribute('data-filename') || 'clip.mp4';
+          var curTpl = getActiveTemplate();
+          if (sKind === 'shared') {
+            var sDefs = (Solari.AiInterviewSeeds && Solari.AiInterviewSeeds.SHARED_CLIPS) || [];
+            var sDef = sDefs.find(function (x) { return x && x.key === sKey; }) || {};
+            openLpSlotModal({
+              kind: 'shared',
+              sharedKey: sKey,
+              qIdx: -1,
+              level: 'shared',
+              slotKey: 'shared_' + sKey,
+              filename: sFname,
+              label: sDef.label || sFname,
+              script: sDef.spokenScript || '',
+              existingUrl: getSharedClipUrl(curTpl, sKey)
+            });
+          } else {
+            var sqIdx = Number(btn.getAttribute('data-q-idx'));
+            var sq = (curTpl && curTpl.questions && curTpl.questions[sqIdx]) || {};
+            openLpSlotModal({
+              kind: 'question',
+              sharedKey: '',
+              qIdx: sqIdx,
+              level: curTpl ? curTpl.level : 'agent',
+              slotKey: (curTpl ? curTpl.level : 'agent') + '_' + (sq.id || sqIdx),
+              filename: sFname,
+              label: 'Q' + (sqIdx + 1) + ': ' + (sq.topic || sFname),
+              script: sq.questionText || '',
+              existingUrl: sq.avatarVideoUrl || ''
+            });
+          }
+        } else if (act === 'lp-toggle-concat') {
+          studioState.lp.modalShowConcat = !studioState.lp.modalShowConcat;
+          renderLpModalContent();
+        } else if (act === 'lp-upload-job') {
+          var uJid = btn.getAttribute('data-job-id') || '';
+          if (uJid) lpUploadJobToSlot(uJid, studioState.lp.modalSlot);
+        } else if (act === 'lp-cancel-job') {
+          var cJid = btn.getAttribute('data-job-id') || '';
+          if (cJid) {
+            lpFetchJson('/api/jobs/' + encodeURIComponent(cJid) + '/cancel', { method: 'POST' }).then(function () {
+              showToast('Cancelled LivePortrait render job.');
+              lpPollJobsOnce();
+            });
+          }
         }
         return;
       }
@@ -1139,6 +1836,19 @@
         var lvlEl = document.getElementById('studio-inv-level');
         if (lvlEl && cand && Solari.Store.inferAiInterviewLevel) {
           lvlEl.value = Solari.Store.inferAiInterviewLevel(cand, req);
+        }
+      } else if (t.id === 'lp-master-avatar-select' || t.id === 'lp-modal-avatar-select') {
+        studioState.lp.selectedAvatarId = t.value || '';
+        lpSavePrefs();
+        renderStudio();
+        if (studioState.lp.modalSlot) renderLpModalContent();
+      } else if (t.classList && t.classList.contains('lp-avatar-file-input')) {
+        var avFile = t.files && t.files[0];
+        if (avFile) lpUploadMasterAvatar(avFile);
+      } else if (t.id === 'lp-modal-driving-file') {
+        if (t.files && t.files[0]) {
+          var fileRadio = document.querySelector('input[name="lp_driving_mode"][value="file"]');
+          if (fileRadio) fileRadio.checked = true;
         }
       } else if (t.classList && t.classList.contains('studio-clip-file-input')) {
         var file = t.files && t.files[0];
@@ -1203,6 +1913,45 @@
 
     document.addEventListener('submit', function (ev) {
       var form = ev.target;
+      if (form && form.id === 'form-lp-generate') {
+        ev.preventDefault();
+        var slot = studioState.lp.modalSlot;
+        if (!slot) return;
+        var modeEl = form.querySelector('input[name="lp_driving_mode"]:checked');
+        var drvMode = modeEl ? modeEl.value : 'file';
+        var drvInput = document.getElementById('lp-modal-driving-file');
+        var drvFile = drvInput && drvInput.files && drvInput.files[0] ? drvInput.files[0] : null;
+        if (drvMode === 'file' && !drvFile) {
+          showToast('Please choose a local driving .mp4 video (or select the attached QA clip).');
+          return;
+        }
+        var cropDrv = Boolean((document.getElementById('lp-opt-crop-driving') || {}).checked);
+        var keepAud = Boolean((document.getElementById('lp-opt-keep-audio') || {}).checked);
+        var autoUp = Boolean((document.getElementById('lp-opt-auto-upload') || {}).checked);
+        var multVal = Number((document.getElementById('lp-opt-mult') || {}).value) || 1.0;
+        var scaleVal = Number((document.getElementById('lp-opt-scale') || {}).value) || 2.3;
+        studioState.lp.cropDriving = cropDrv;
+        studioState.lp.autoUploadR2 = autoUp;
+        studioState.lp.drivingMultiplier = multVal;
+        studioState.lp.scale = scaleVal;
+
+        lpSubmitJob({
+          kind: slot.kind,
+          sharedKey: slot.sharedKey,
+          qIdx: slot.qIdx,
+          level: slot.level,
+          slotKey: slot.slotKey,
+          filename: slot.filename,
+          drivingFile: drvMode === 'file' ? drvFile : null,
+          drivingUrl: drvMode === 'existing' ? slot.existingUrl : '',
+          cropDriving: cropDrv,
+          drivingMultiplier: multVal,
+          scale: scaleVal,
+          keepAudio: keepAud,
+          autoUpload: autoUp
+        });
+        return;
+      }
       if (form && form.id === 'form-studio-new-invite') {
         ev.preventDefault();
         var candId = (document.getElementById('studio-inv-cand') || {}).value || '';
@@ -1228,6 +1977,7 @@
   }
 
   function init() {
+    lpLoadSavedPrefs();
     studioState.templates = loadLocalTemplates();
     try {
       var params = new URLSearchParams(global.location.search || '');
@@ -1259,6 +2009,7 @@
     authProm.then(function () {
       studioState.ready = true;
       renderStudio();
+      lpCheckHealth(true);
       // Poll briefly after Clerk sign-in completes cloud state sync
       global.setTimeout(function () {
         refreshCloudStudioData();
