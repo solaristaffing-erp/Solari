@@ -25,6 +25,7 @@
   var pendingDeletedShiftIds = [];
   var pendingDeletedScheduleIds = [];
   var pendingDeletedInvoicingIds = [];
+  var pendingDeletedWorkspaceLogIds = [];
   var pendingDeletedCandidateIds = [];
   var pendingDeletedRequisitionIds = [];
   var seenNotificationIds = {};
@@ -248,7 +249,7 @@
       'schedules', 'scheduleSwaps', 'announcements', 'clientTools', 'compensationRequests',
       'auditTrail', 'requisitions', 'candidates', 'contracts', 'workspaceLogs', 'simAttempts', 'chatChannels', 'chatMessages', 'slackImportHistory',
       'crmStages', 'crmDeals', 'workorders', 'customWorkflows', 'customClients', 'customSops', 'trainingResources',
-      'deletedWorkflowIds', 'deletedShiftIds', 'deletedScheduleIds', 'deletedAnnouncementIds', 'deletedInvoicingIds',
+      'deletedWorkflowIds', 'deletedShiftIds', 'deletedScheduleIds', 'deletedAnnouncementIds', 'deletedInvoicingIds', 'deletedWorkspaceLogIds',
       'deletedCandidateIds', 'deletedRequisitionIds',
       'customHolidays', 'deletedHolidayIds', 'executiveActivityLogs', 'invoicingTracker', 'fiOutboundQueue', 'eodEmailLogs',
       'timeclockModifications', 'payrollDisputes', 'payrollRuns', 'payslips', 'notifications'
@@ -366,6 +367,11 @@
       var delInvMap = {};
       parsed.deletedInvoicingIds.forEach(function (id) { delInvMap[id] = true; });
       parsed.invoicingTracker = parsed.invoicingTracker.filter(function (r) { return r && !delInvMap[r.id]; });
+    }
+    if (parsed.deletedWorkspaceLogIds.length && Array.isArray(parsed.workspaceLogs)) {
+      var delWsMap = {};
+      parsed.deletedWorkspaceLogIds.forEach(function (id) { delWsMap[id] = true; });
+      parsed.workspaceLogs = parsed.workspaceLogs.filter(function (l) { return l && !delWsMap[l.id]; });
     }
     (parsed.invoicingTracker || []).forEach(function (r) {
       if (!r) return;
@@ -701,6 +707,7 @@
     pendingDeletedShiftIds = [];
     pendingDeletedScheduleIds = [];
     pendingDeletedInvoicingIds = [];
+    pendingDeletedWorkspaceLogIds = [];
     pendingDeletedCandidateIds = [];
     pendingDeletedRequisitionIds = [];
     cloudPushNeedsRetry = false;
@@ -5595,9 +5602,164 @@
 
   function deleteWorkspaceLog(logId) {
     var s = getState();
-    s.workspaceLogs = (s.workspaceLogs || []).filter(function (l) { return l.id !== logId; });
+    if (!logId) return { ok: false, error: 'Missing log ID.' };
+    var beforeLen = (s.workspaceLogs || []).length;
+    s.workspaceLogs = (s.workspaceLogs || []).filter(function (l) { return l && l.id !== logId; });
+    s.deletedWorkspaceLogIds = s.deletedWorkspaceLogIds || [];
+    if (s.deletedWorkspaceLogIds.indexOf(logId) === -1) {
+      s.deletedWorkspaceLogIds.push(logId);
+      if (s.deletedWorkspaceLogIds.length > 1000) s.deletedWorkspaceLogIds = s.deletedWorkspaceLogIds.slice(-1000);
+    }
+    if (pendingDeletedWorkspaceLogIds.indexOf(logId) === -1) {
+      pendingDeletedWorkspaceLogIds.push(logId);
+    }
     delete dirtyWorkspaceLogIds[logId];
+    emitAction('deleteWorkspaceLog', logId);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, deleted: beforeLen - s.workspaceLogs.length };
+  }
+
+  function deleteReportingRecords(records) {
+    if (!isSupervisorOrUp()) {
+      return { ok: false, error: 'Only Supervisors and above can delete reporting data.' };
+    }
+    var list = Array.isArray(records) ? records : (records ? [records] : []);
+    if (!list.length) return { ok: false, error: 'No records selected to delete.' };
+    var s = getState();
+    var ts = nowMs();
+    var invDelIds = {};
+    var wsDelIds = {};
+    var obResetIds = {};
+    var obJobNums = {};
+    list.forEach(function (rec) {
+      if (!rec) return;
+      var src = String(rec.sourceType || '').toLowerCase();
+      var rid = String(rec.id || '').trim();
+      var instId = String(rec.instanceId || '').trim();
+      if (src === 'invoicing') {
+        if (rid) invDelIds[rid] = true;
+      } else if (src === 'fi-outbound') {
+        var rawObId = instId || rid.replace(/^fiq-/, '');
+        if (rawObId) obResetIds[rawObId] = true;
+        if (rec.refNumber && rec.refNumber !== '—') obJobNums[String(rec.refNumber).trim()] = true;
+      } else {
+        if (rid) wsDelIds[rid] = true;
+      }
+    });
+
+    var deletedInv = 0;
+    var deletedWs = 0;
+    var resetOb = 0;
+
+    if (Object.keys(invDelIds).length) {
+      s.deletedInvoicingIds = s.deletedInvoicingIds || [];
+      s.invoicingTracker = (s.invoicingTracker || []).filter(function (r) {
+        if (r && invDelIds[r.id]) {
+          deletedInv++;
+          if (s.deletedInvoicingIds.indexOf(r.id) === -1) s.deletedInvoicingIds.push(r.id);
+          if (pendingDeletedInvoicingIds.indexOf(r.id) === -1) pendingDeletedInvoicingIds.push(r.id);
+          delete dirtyInvoicingIds[r.id];
+          return false;
+        }
+        return true;
+      });
+      if (s.deletedInvoicingIds.length > 1000) s.deletedInvoicingIds = s.deletedInvoicingIds.slice(-1000);
+      if (s.invoicingTracker.length === 0) s.invoicingSeedCleared = true;
+    }
+
+    if (Object.keys(wsDelIds).length) {
+      s.deletedWorkspaceLogIds = s.deletedWorkspaceLogIds || [];
+      var removedFiJobNums = {};
+      s.workspaceLogs = (s.workspaceLogs || []).filter(function (l) {
+        if (l && wsDelIds[l.id]) {
+          deletedWs++;
+          if (l.workflowId === 'ipermit-final-inspection' && l.caseNumber) {
+            removedFiJobNums[String(l.caseNumber).trim()] = true;
+          }
+          if (s.deletedWorkspaceLogIds.indexOf(l.id) === -1) s.deletedWorkspaceLogIds.push(l.id);
+          if (pendingDeletedWorkspaceLogIds.indexOf(l.id) === -1) pendingDeletedWorkspaceLogIds.push(l.id);
+          delete dirtyWorkspaceLogIds[l.id];
+          return false;
+        }
+        return true;
+      });
+      if (s.deletedWorkspaceLogIds.length > 1000) s.deletedWorkspaceLogIds = s.deletedWorkspaceLogIds.slice(-1000);
+      // Also reset matching fiOutboundQueue items if their matching FI workspaceLog was deleted so they don't resurface
+      Object.keys(removedFiJobNums).forEach(function (jn) { obJobNums[jn] = true; });
+    }
+
+    if (Object.keys(obResetIds).length || Object.keys(obJobNums).length) {
+      (s.fiOutboundQueue || []).forEach(function (q) {
+        if (!q) return;
+        var hasAct = Number(q.completedAt) > 0 || Number(q.numberOfCalls) > 0 || (q.lastDisposition && q.lastDisposition !== 'New');
+        if (!hasAct) return;
+        var matched = (q.id && obResetIds[q.id]) || (q.jobNumber && obJobNums[String(q.jobNumber).trim()]);
+        if (matched) {
+          q.completedAt = 0;
+          q.numberOfCalls = 0;
+          q.lastDisposition = '';
+          q.queueStatus = 'New';
+          q.completedBy = '';
+          q.completedById = '';
+          q.completedByName = '';
+          q.handlingSec = 0;
+          q.callNote = '';
+          q.claimedById = '';
+          q.claimedByName = '';
+          q.claimedAt = 0;
+          q.updatedAt = ts;
+          if (q.id) dirtyFiOutboundIds[q.id] = ts;
+          resetOb++;
+        }
+      });
+    }
+
+    var totalDeleted = deletedInv + deletedWs + resetOb;
+    if (totalDeleted > 0) {
+      emitAction('deleteReportingRecords', 'Deleted ' + totalDeleted + ' reporting record(s) (inv:' + deletedInv + ', ws:' + deletedWs + ', fiOb:' + resetOb + ')');
+      notifyListeners();
+      if (isCloudSyncEnabled()) pushStateToCloud();
+    }
+    return {
+      ok: true,
+      deletedCount: totalDeleted,
+      breakdown: { invoicing: deletedInv, workflowLogs: deletedWs, fiOutbound: resetOb }
+    };
+  }
+
+  function clearWorkflowReportingData(workflowId) {
+    if (!isSupervisorOrUp()) {
+      return { ok: false, error: 'Only Supervisors and above can clear reporting data.' };
+    }
+    var wf = String(workflowId || 'All').trim();
+    var s = getState();
+    var targets = [];
+    if (wf === 'All' || wf === 'ipermit-invoice') {
+      (s.invoicingTracker || []).forEach(function (r) {
+        if (r && r.id) targets.push({ id: r.id, sourceType: 'invoicing', workflowId: 'ipermit-invoice', refNumber: r.jobId || '' });
+      });
+    }
+    (s.workspaceLogs || []).forEach(function (l) {
+      if (!l || !l.id) return;
+      var lWf = l.workflowId || 'ipermit-permit-application';
+      if (wf === 'All' || lWf === wf) {
+        targets.push({ id: l.id, sourceType: 'workflow', workflowId: lWf, refNumber: l.caseNumber || '' });
+      }
+    });
+    if (wf === 'All' || wf === 'ipermit-final-inspection') {
+      (s.fiOutboundQueue || []).forEach(function (q) {
+        if (!q) return;
+        var hasAct = Number(q.completedAt) > 0 || Number(q.numberOfCalls) > 0 || (q.lastDisposition && q.lastDisposition !== 'New');
+        if (hasAct) {
+          targets.push({ id: 'fiq-' + (q.id || q.jobNumber), instanceId: q.id || '', sourceType: 'fi-outbound', workflowId: 'ipermit-final-inspection', refNumber: q.jobNumber || '' });
+        }
+      });
+    }
+    if (!targets.length) {
+      return { ok: true, deletedCount: 0, breakdown: { invoicing: 0, workflowLogs: 0, fiOutbound: 0 } };
+    }
+    return deleteReportingRecords(targets);
   }
 
   function addInvoicingRecord(payload) {
@@ -7769,6 +7931,7 @@
       deletedCandidateIds: s.deletedCandidateIds || [],
       contracts: s.contracts || [],
       workspaceLogs: s.workspaceLogs || [],
+      deletedWorkspaceLogIds: s.deletedWorkspaceLogIds || [],
       invoicingTracker: s.invoicingTracker || [],
       deletedInvoicingIds: s.deletedInvoicingIds || [],
       eodEmailLogs: (s.eodEmailLogs || []).slice(0, 50),
@@ -8383,6 +8546,11 @@
         normalized.fiOutboundQueue.unshift(lOb);
       }
     });
+    if (pendingDeletedWorkspaceLogIds.length) {
+      normalized.workspaceLogs = (normalized.workspaceLogs || []).filter(function (w) {
+        return w && pendingDeletedWorkspaceLogIds.indexOf(w.id) === -1;
+      });
+    }
     var localWsById = {};
     (current.workspaceLogs || []).forEach(function (w) {
       if (w && w.id) localWsById[w.id] = w;
@@ -8628,6 +8796,7 @@
       pendingDeletedShiftIds.length > 0 ||
       pendingDeletedScheduleIds.length > 0 ||
       pendingDeletedInvoicingIds.length > 0 ||
+      pendingDeletedWorkspaceLogIds.length > 0 ||
       pendingDeletedCandidateIds.length > 0 ||
       pendingDeletedRequisitionIds.length > 0
     );
@@ -8923,6 +9092,7 @@
     var trimmed = stripHeavyBlobData(currentState);
     trimmed.isDelta = true;
     if (!Object.keys(invMap).length && !pendingDeletedInvoicingIds.length) delete trimmed.invoicingTracker;
+    if (!Object.keys(wsMap).length && !pendingDeletedWorkspaceLogIds.length) delete trimmed.workspaceLogs;
     if (!Object.keys(obMap).length) delete trimmed.fiOutboundQueue;
     if (!Object.keys(candMap).length && !pendingDeletedCandidateIds.length) delete trimmed.candidates;
     if (!Object.keys(reqMap).length && !pendingDeletedRequisitionIds.length) delete trimmed.requisitions;
@@ -8951,6 +9121,7 @@
     var deletedShiftCopy = pendingDeletedShiftIds.slice();
     var deletedScheduleCopy = pendingDeletedScheduleIds.slice();
     var deletedInvCopy = pendingDeletedInvoicingIds.slice();
+    var deletedWsCopy = pendingDeletedWorkspaceLogIds.slice();
     var deletedCandCopy = pendingDeletedCandidateIds.slice();
     var deletedReqCopy = pendingDeletedRequisitionIds.slice();
     var dirtyStampSnapshot = Object.assign({}, dirtyShiftIds);
@@ -8976,6 +9147,7 @@
       deletedCopy.length ||
       deletedScheduleCopy.length ||
       deletedInvCopy.length ||
+      deletedWsCopy.length ||
       deletedCandCopy.length ||
       deletedReqCopy.length
     );
@@ -9043,6 +9215,7 @@
         deletedShiftIds: tcSyncSucceeded ? [] : deletedShiftCopy,
         deletedScheduleIds: deletedScheduleCopy,
         deletedInvoicingIds: deletedInvCopy,
+        deletedWorkspaceLogIds: deletedWsCopy,
         deletedCandidateIds: deletedCandCopy,
         deletedRequisitionIds: deletedReqCopy,
         dirtyShiftIds: tcSyncSucceeded ? [] : dirtyShiftKeys,
@@ -9122,6 +9295,11 @@
       if (deletedInvCopy.length) {
         pendingDeletedInvoicingIds = pendingDeletedInvoicingIds.filter(function (id) {
           return deletedInvCopy.indexOf(id) === -1;
+        });
+      }
+      if (deletedWsCopy.length) {
+        pendingDeletedWorkspaceLogIds = pendingDeletedWorkspaceLogIds.filter(function (id) {
+          return deletedWsCopy.indexOf(id) === -1;
         });
       }
       if (deletedCandCopy.length) {
@@ -10276,6 +10454,8 @@
     sendPayslipFinalApprovalEmail: sendPayslipFinalApprovalEmail,
     finalizePayslipApproval: finalizePayslipApproval,
     deleteInvoicingRecord: deleteInvoicingRecord,
+    deleteReportingRecords: deleteReportingRecords,
+    clearWorkflowReportingData: clearWorkflowReportingData,
     importInvoicingCsvRows: importInvoicingCsvRows,
     isCaliforniaAssignedCityRow: isCaliforniaAssignedCityRow,
     getFiOutboundQueue: getFiOutboundQueue,
