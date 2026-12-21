@@ -328,6 +328,7 @@
         '<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px;">' +
           '<div class="studio-track-pills">' + trackButtonsHtml + '</div>' +
           '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+            '<a href="interview.html?demo=' + esc(tpl.level) + '" target="_blank" rel="noopener noreferrer" class="btn btn-emerald btn-xs">▶ Test Room (' + esc(tpl.level.toUpperCase()) + ' Demo) ↗</a>' +
             '<button type="button" class="btn btn-secondary btn-xs" data-action="studio-reset-track">↻ Reset Track Defaults</button>' +
             '<button type="button" class="btn btn-primary btn-sm" data-action="studio-save-track"' + (studioState.savingTrack ? ' disabled' : '') + '>' +
               (studioState.savingTrack ? '⏳ Saving…' : '💾 Save Track &amp; Shared Clips') +
@@ -415,6 +416,7 @@
         '</td>' +
         '<td style="text-align:right; white-space:nowrap;">' +
           '<div style="display:flex; gap:5px; justify-content:flex-end; flex-wrap:wrap;">' +
+            (s.inviteUrl ? '<a href="' + esc(s.inviteUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">🎥 Open Room ↗</a>' : '') +
             '<button type="button" class="btn btn-secondary btn-xs" data-action="studio-copy-link" data-url="' + esc(s.inviteUrl) + '">📋 Copy Link</button>' +
             (s.candidateId && s.candidateEmail
               ? '<button type="button" class="btn btn-emerald btn-xs" data-action="studio-email-invite" data-cand-id="' + esc(s.candidateId) + '">' + (s.emailSent ? '✉️ Resend' : '✉️ Email') + '</button>'
@@ -474,9 +476,9 @@
         '<span class="status-pill status-billable">Pass 3 Ready</span>' +
       '</div>' +
       '<div class="studio-pass3-card">' +
-        '<div style="font-size:14px; font-weight:800; margin-bottom:6px;">🎬 Pass 1 Active · Ready for Pass 2 (Public Interview Room) &amp; Pass 3 (Gemini Scoring)</div>' +
+        '<div style="font-size:14px; font-weight:800; margin-bottom:6px;">🎬 Pass 2 Active · Public Interview Room Live (Ready for Pass 3 Gemini Scoring)</div>' +
         '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 12px; line-height:1.5;">' +
-          'Once candidates submit recorded answers via <code>interview.html</code> (Pass 2), completed interviews will appear here sorted by Gemini overall score (1.0–5.0) with:' +
+          'Candidates can now complete full webcam &amp; microphone interviews via <code>interview.html</code> with per-question private R2 recording storage. Completed interviews (' + completed.length + ' ready) will get automated Gemini 2.5 Flash scoring &amp; playback in Pass 3:' +
         '</p>' +
         '<div class="grid-2" style="gap:10px; font-size:12px;">' +
           '<div class="studio-rubric-tile"><strong>📹 Signed-URL Video Playback</strong><div class="muted" style="margin-top:3px;">Stream private per-question applicant recordings securely with 30–60 day R2 lifecycle retention.</div></div>' +
@@ -822,11 +824,29 @@
               else if (tpl && tpl.questions[qIdx]) tpl.questions[qIdx].avatarVideoUrl = res.url;
               studioState.previewSlots[slotKey] = true;
               saveLocalTemplates(studioState.templates);
-              showToast('Uploaded ' + fname + ' to R2 storage! Click "Save Track & Shared Clips" to publish.');
+              renderStudio();
+              // Immediately auto-persist updated template(s) to QA Cloud KV so uploaded MP4s survive page reloads
+              if (Solari.Store && Solari.Store.saveAiInterviewTemplate) {
+                var targets = kind === 'shared' ? (studioState.templates || []) : (tpl ? [tpl] : []);
+                Promise.all(targets.map(function (tItem) {
+                  tItem.updatedAt = new Date().toISOString();
+                  return Solari.Store.saveAiInterviewTemplate(tItem.id, tItem);
+                })).then(function (saveResults) {
+                  var okSave = saveResults.some(function (r) { return r && r.ok; });
+                  showToast(okSave
+                    ? ('Uploaded & saved ' + fname + ' to R2 + Cloud!')
+                    : ('Uploaded ' + fname + ' to R2! Click "Save Track & Shared Clips" to finish syncing.'));
+                  renderStudio();
+                }).catch(function () {
+                  showToast('Uploaded ' + fname + ' to R2! Click "Save Track & Shared Clips" to sync.');
+                });
+              } else {
+                showToast('Uploaded ' + fname + ' to R2 storage!');
+              }
             } else {
               showToast('Upload failed: ' + ((res && res.error) || 'Unable to upload MP4.'));
+              renderStudio();
             }
-            renderStudio();
           });
         } else {
           // Local preview mode via object URL
