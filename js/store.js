@@ -9790,6 +9790,79 @@
     });
   }
 
+  function getAiInterviewSessionDetail(sessionId) {
+    var sid = String(sessionId || '').trim();
+    if (!sid) return Promise.resolve({ ok: false, error: 'Missing sessionId.' });
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/interviews/sessions/' + encodeURIComponent(sid), 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load interview session details.' };
+    });
+  }
+
+  function scoreAiInterviewSession(sessionId) {
+    var sid = String(sessionId || '').trim();
+    if (!sid) return Promise.resolve({ ok: false, error: 'Missing sessionId.' });
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/interviews/sessions/' + encodeURIComponent(sid) + '/score', 'POST', {}).then(function (res) {
+      if (res && res.ok && res.session) {
+        var s = getState();
+        var candId = res.session.candidate_id || res.session.candidateId;
+        var cand = (s.candidates || []).find(function (c) { return c && (c.id === candId || (c.aiInterview && c.aiInterview.sessionId === sid)); });
+        if (cand) {
+          cand.aiInterview = Object.assign({}, cand.aiInterview || { sessionId: sid }, {
+            status: res.session.status || 'scored',
+            overallScore: res.session.overall_score != null ? res.session.overall_score : null,
+            recommendation: res.session.ai_recommendation || null,
+            summary: res.session.ai_summary || '',
+            salaryExtracted: res.session.salary_extracted || '',
+            startDateExtracted: res.session.start_date_extracted || '',
+            tabSwitchCount: Number(res.session.tab_switch_count || 0)
+          });
+          notifyListeners();
+        }
+      }
+      return res;
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to run Gemini scoring.' };
+    });
+  }
+
+  function saveAiInterviewDecision(sessionId, payload) {
+    var sid = String(sessionId || '').trim();
+    if (!sid) return Promise.resolve({ ok: false, error: 'Missing sessionId.' });
+    var p = payload || {};
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/interviews/sessions/' + encodeURIComponent(sid) + '/decision', 'POST', {
+      decision: p.decision || '',
+      notes: p.notes !== undefined ? String(p.notes) : '',
+      updateErpStage: p.updateErpStage !== false
+    }).then(function (res) {
+      if (res && res.ok && res.session) {
+        var s = getState();
+        var candId = res.session.candidate_id || res.session.candidateId;
+        var cand = (s.candidates || []).find(function (c) { return c && (c.id === candId || (c.aiInterview && c.aiInterview.sessionId === sid)); });
+        if (cand) {
+          if (res.candidateStage) cand.stage = res.candidateStage;
+          if (res.candidateNotes !== undefined) cand.recruitmentNotes = res.candidateNotes;
+          cand.aiInterview = Object.assign({}, cand.aiInterview || { sessionId: sid }, {
+            recruiterDecision: res.session.recruiter_decision || '',
+            recruiterNotes: res.session.recruiter_notes || ''
+          });
+          notifyListeners();
+        }
+      }
+      return res;
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to save recruiter decision.' };
+    });
+  }
+
   function uploadAiInterviewAsset(file, meta) {
     if (!file) return Promise.resolve({ ok: false, error: 'No video file selected.' });
     if (!isCloudSyncEnabled()) {
@@ -10267,6 +10340,9 @@
     getAiInterviewTemplates: getAiInterviewTemplates,
     saveAiInterviewTemplate: saveAiInterviewTemplate,
     getAiInterviewSessions: getAiInterviewSessions,
+    getAiInterviewSessionDetail: getAiInterviewSessionDetail,
+    scoreAiInterviewSession: scoreAiInterviewSession,
+    saveAiInterviewDecision: saveAiInterviewDecision,
     uploadAiInterviewAsset: uploadAiInterviewAsset,
     fetchLiveAirtableFiCodebook: fetchLiveAirtableFiCodebook,
     fetchLiveAirtableBases: fetchLiveAirtableBases,

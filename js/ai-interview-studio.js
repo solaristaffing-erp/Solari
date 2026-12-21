@@ -17,6 +17,16 @@
     sessionSearch: '',
     sessionLevelFilter: 'all',
     sessionStatusFilter: 'all',
+    reviewSearch: '',
+    reviewLevelFilter: 'all',
+    reviewStatusFilter: 'all',
+    reviewRecFilter: 'all',
+    selectedReviewId: '',
+    reviewDetailById: {},
+    loadingReviewId: '',
+    scoringSessionId: '',
+    savingDecisionId: '',
+    openAccordions: {},
     highlightSessionId: '',
     accessDenied: false,
     ready: false
@@ -154,6 +164,9 @@
         salaryExtracted: s.salary_extracted || s.salaryExtracted || '',
         startDateExtracted: s.start_date_extracted || s.startDateExtracted || '',
         tabSwitchCount: Number(s.tab_switch_count || s.tabSwitchCount || 0),
+        recruiterDecision: s.recruiter_decision || s.recruiterDecision || '',
+        recruiterNotes: s.recruiter_notes || s.recruiterNotes || '',
+        responsesCount: Array.isArray(s.responses) ? s.responses.length : Number(s.responsesCount || 0),
         emailSent: Boolean(s.email_sent || s.emailSent),
         source: 'cloud'
       };
@@ -416,6 +429,9 @@
         '</td>' +
         '<td style="text-align:right; white-space:nowrap;">' +
           '<div style="display:flex; gap:5px; justify-content:flex-end; flex-wrap:wrap;">' +
+            ((s.status === 'completed' || s.status === 'scored' || s.responsesCount > 0)
+              ? '<button type="button" class="btn btn-primary btn-xs" data-action="studio-open-review" data-session-id="' + esc(s.id) + '">⭐ Review</button>'
+              : '') +
             (s.inviteUrl ? '<a href="' + esc(s.inviteUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">🎥 Open Room ↗</a>' : '') +
             '<button type="button" class="btn btn-secondary btn-xs" data-action="studio-copy-link" data-url="' + esc(s.inviteUrl) + '">📋 Copy Link</button>' +
             (s.candidateId && s.candidateEmail
@@ -463,29 +479,282 @@
     '</div>';
   }
 
-  function renderReviewsTab() {
-    var completed = getMergedSessions().filter(function (s) {
-      return s.status === 'completed' || s.status === 'scored';
+  function formatRecPill(rec) {
+    var k = String(rec || '').toLowerCase();
+    if (!k) return '<span class="status-pill status-out" style="font-size:10.5px;">Pending Score</span>';
+    if (k === 'strong_pass') return '<span class="status-pill status-in" style="font-size:10.5px;">★ Strong Pass</span>';
+    if (k === 'pass') return '<span class="status-pill status-billable" style="font-size:10.5px;">✓ Pass</span>';
+    if (k === 'review') return '<span class="status-pill status-break" style="font-size:10.5px;">? Review</span>';
+    return '<span class="status-pill status-late" style="font-size:10.5px;">✕ Reject</span>';
+  }
+
+  function loadReviewDetail(sessionId, force) {
+    var sid = String(sessionId || '').trim();
+    if (!sid) return;
+    studioState.selectedReviewId = sid;
+    if (!force && studioState.reviewDetailById[sid]) {
+      renderStudio();
+      return;
+    }
+    if (!(Solari.Store && Solari.Store.getAiInterviewSessionDetail)) {
+      renderStudio();
+      return;
+    }
+    studioState.loadingReviewId = sid;
+    renderStudio();
+    Solari.Store.getAiInterviewSessionDetail(sid).then(function (res) {
+      studioState.loadingReviewId = '';
+      if (res && res.ok && res.session) {
+        studioState.reviewDetailById[sid] = res;
+        var resps = (res.session && Array.isArray(res.session.responses)) ? res.session.responses : [];
+        if (resps.length && !studioState.openAccordions[sid + ':0']) {
+          studioState.openAccordions[sid + ':0'] = true;
+        }
+      } else {
+        showToast((res && res.error) || 'Could not load session detail.');
+      }
+      renderStudio();
     });
-    return '<div class="card">' +
-      '<div class="card-header">' +
+  }
+
+  function renderReviewsTab() {
+    var allSessions = getMergedSessions();
+    var reviewPool = allSessions.filter(function (s) {
+      return s.status === 'scored' || s.status === 'completed' || s.status === 'in_progress' || s.responsesCount > 0;
+    });
+
+    var q = String(studioState.reviewSearch || '').trim().toLowerCase();
+    var lvl = studioState.reviewLevelFilter || 'all';
+    var stF = studioState.reviewStatusFilter || 'all';
+    var recF = studioState.reviewRecFilter || 'all';
+
+    var filtered = reviewPool.filter(function (s) {
+      if (lvl !== 'all' && String(s.level || '').toLowerCase() !== lvl) return false;
+      if (stF !== 'all' && String(s.status || '').toLowerCase() !== stF) return false;
+      if (recF !== 'all' && String(s.recommendation || '').toLowerCase() !== recF) return false;
+      if (q) {
+        var hay = [s.candidateName, s.candidateEmail, s.roleApplied, s.client, s.id, s.salaryExtracted, s.startDateExtracted].join(' ').toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    }).sort(function (a, b) {
+      var sa = a.overallScore != null ? Number(a.overallScore) : -1;
+      var sb = b.overallScore != null ? Number(b.overallScore) : -1;
+      if (sb !== sa) return sb - sa;
+      return (Date.parse(b.completedAt || b.createdAt || '') || 0) - (Date.parse(a.completedAt || a.createdAt || '') || 0);
+    });
+
+    if (!studioState.selectedReviewId && filtered.length) {
+      studioState.selectedReviewId = filtered[0].id;
+      if (!studioState.reviewDetailById[filtered[0].id] && studioState.loadingReviewId !== filtered[0].id) {
+        global.setTimeout(function () { loadReviewDetail(filtered[0].id, false); }, 20);
+      }
+    }
+
+    var listHtml = filtered.map(function (s) {
+      var active = studioState.selectedReviewId === s.id;
+      var scoreTxt = s.overallScore != null ? Number(s.overallScore).toFixed(1) : '—';
+      var scoreCls = s.overallScore != null ? (Number(s.overallScore) >= 4.3 ? 'is-strong' : (Number(s.overallScore) >= 3.5 ? 'is-pass' : (Number(s.overallScore) >= 2.8 ? 'is-review' : 'is-reject'))) : 'is-pending';
+      var lvlLbl = s.level === 'manager' ? 'Manager' : (s.level === 'supervisor' ? 'Supervisor' : 'Agent');
+      return '<button type="button" class="studio-rev-item' + (active ? ' active' : '') + '" data-action="studio-select-review" data-session-id="' + esc(s.id) + '">' +
+        '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">' +
+          '<div style="min-width:0; text-align:left;">' +
+            '<div style="font-weight:800; font-size:13px; color:var(--text);">' + esc(s.candidateName) + '</div>' +
+            '<div class="muted" style="font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + esc(s.roleApplied) + ' · ' + esc(lvlLbl) + '</div>' +
+          '</div>' +
+          '<div class="studio-score-badge ' + scoreCls + ' tabular">' + esc(scoreTxt) + '</div>' +
+        '</div>' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-top:7px; flex-wrap:wrap;">' +
+          formatRecPill(s.recommendation) +
+          (s.recruiterDecision ? '<span class="status-pill ' + (s.recruiterDecision === 'shortlisted' ? 'status-in' : 'status-late') + '" style="font-size:10px;">' + esc(s.recruiterDecision === 'shortlisted' ? 'Shortlisted' : 'Rejected') + '</span>' : formatStatusPill(s.status, s.overallScore)) +
+        '</div>' +
+      '</button>';
+    }).join('');
+
+    var selSummary = filtered.find(function (s) { return s.id === studioState.selectedReviewId; }) || reviewPool.find(function (s) { return s.id === studioState.selectedReviewId; }) || null;
+    var detailWrap = selSummary ? studioState.reviewDetailById[selSummary.id] : null;
+    var isLoadingDetail = Boolean(selSummary && studioState.loadingReviewId === selSummary.id);
+    var isScoring = Boolean(selSummary && studioState.scoringSessionId === selSummary.id);
+    var isSavingDec = Boolean(selSummary && studioState.savingDecisionId === selSummary.id);
+
+    var detailPanelHtml = '';
+    if (!selSummary) {
+      detailPanelHtml = '<div class="studio-rev-empty">' +
+        '<div style="font-size:28px; margin-bottom:8px;">⭐</div>' +
+        '<h3 style="margin:0 0 6px;">No Completed Interviews to Review Yet</h3>' +
+        '<p class="muted" style="max-width:440px; margin:0 auto; font-size:13px; line-height:1.55;">Once a candidate submits their AI-hosted screening via <code>interview.html</code>, their recorded answers are automatically transcribed and scored by <strong>Gemini 2.5 Flash</strong> and appear here ranked by overall score.</p>' +
+      '</div>';
+    } else if (isLoadingDetail && !detailWrap) {
+      detailPanelHtml = '<div class="studio-rev-empty"><div style="font-size:14px; font-weight:700;">Loading video recordings &amp; Gemini scorecard…</div></div>';
+    } else {
+      var dSess = (detailWrap && detailWrap.session) || selSummary;
+      var dTpl = (detailWrap && detailWrap.template) || null;
+      var dResps = (dSess && Array.isArray(dSess.responses)) ? dSess.responses : [];
+      var dQuestions = (dTpl && Array.isArray(dTpl.questions)) ? dTpl.questions : [];
+      var overallScore = dSess.overall_score != null ? Number(dSess.overall_score) : (selSummary.overallScore != null ? Number(selSummary.overallScore) : null);
+      var recVal = dSess.ai_recommendation || selSummary.recommendation || '';
+      var summaryTxt = dSess.ai_summary || selSummary.summary || '';
+      var salVal = dSess.salary_extracted || selSummary.salaryExtracted || '';
+      var startVal = dSess.start_date_extracted || selSummary.startDateExtracted || '';
+      var tabCnt = Number(dSess.tab_switch_count != null ? dSess.tab_switch_count : (selSummary.tabSwitchCount || 0));
+      var decVal = dSess.recruiter_decision || selSummary.recruiterDecision || '';
+      var recNotes = dSess.recruiter_notes != null ? dSess.recruiter_notes : (selSummary.recruiterNotes || '');
+      var scoreHeroCls = overallScore != null ? (overallScore >= 4.3 ? 'is-strong' : (overallScore >= 3.5 ? 'is-pass' : (overallScore >= 2.8 ? 'is-review' : 'is-reject'))) : 'is-pending';
+
+      var accordionHtml = dResps.length
+        ? dResps.map(function (r, idx) {
+            var qObj = dQuestions.find(function (q) { return q && (q.id === r.question_id || Number(q.sortOrder || q.sort_order) === Number(r.sort_order)); }) || null;
+            var qTopic = (qObj && qObj.topic) || ('Question ' + (r.sort_order || (idx + 1)));
+            var qText = (qObj && (qObj.questionText || qObj.question_text)) || '';
+            var accKey = selSummary.id + ':' + idx;
+            var isOpen = Boolean(studioState.openAccordions[accKey]);
+            var fb = (r.ai_feedback && typeof r.ai_feedback === 'object') ? r.ai_feedback : {};
+            var rubricScores = (fb.rubric_scores && typeof fb.rubric_scores === 'object') ? fb.rubric_scores : {};
+            var strengths = Array.isArray(fb.strengths) ? fb.strengths : [];
+            var concerns = Array.isArray(fb.concerns) ? fb.concerns : [];
+            var rubricChips = Object.keys(rubricScores).map(function (rk) {
+              return '<span class="status-pill status-billable tabular" style="font-size:10.5px;">' + esc(rk) + ': <strong>' + Number(rubricScores[rk]).toFixed(1) + '/5</strong></span>';
+            }).join('');
+
+            return '<div class="studio-acc-card' + (isOpen ? ' is-open' : '') + '">' +
+              '<button type="button" class="studio-acc-head" data-action="studio-toggle-acc" data-acc-key="' + esc(accKey) + '">' +
+                '<div style="display:flex; align-items:center; gap:9px; min-width:0;">' +
+                  '<span class="studio-q-num">' + esc(r.sort_order || (idx + 1)) + '</span>' +
+                  '<div style="text-align:left; min-width:0;">' +
+                    '<div style="font-weight:700; font-size:13px; color:var(--text);">' + esc(qTopic) + '</div>' +
+                    '<div class="muted" style="font-size:11px;">Duration: ' + esc(r.duration_seconds || 0) + 's' + (r.size_bytes ? (' · ' + Math.max(1, Math.round(r.size_bytes / 1024)) + ' KB') : '') + '</div>' +
+                  '</div>' +
+                '</div>' +
+                '<div style="display:flex; align-items:center; gap:8px;">' +
+                  (r.ai_score != null ? '<span class="status-pill ' + (Number(r.ai_score) >= 3.5 ? 'status-in' : (Number(r.ai_score) >= 2.8 ? 'status-break' : 'status-late')) + ' tabular">' + Number(r.ai_score).toFixed(1) + ' / 5</span>' : '<span class="status-pill status-out">Unscored</span>') +
+                  '<span style="font-size:12px; color:var(--text-muted);">' + (isOpen ? '▾' : '▸') + '</span>' +
+                '</div>' +
+              '</button>' +
+              (isOpen
+                ? '<div class="studio-acc-body">' +
+                    (qText ? '<div class="studio-script-box" style="margin-bottom:10px;"><strong>Question:</strong> ' + esc(qText) + '</div>' : '') +
+                    '<div class="studio-rev-q-grid">' +
+                      '<div>' +
+                        (r.playback_url
+                          ? '<video class="studio-rev-video" controls preload="metadata" src="' + esc(r.playback_url) + '"></video>'
+                          : '<div class="studio-script-box">Video recording unavailable for playback.</div>') +
+                      '</div>' +
+                      '<div style="display:flex; flex-direction:column; gap:8px;">' +
+                        (rubricChips ? '<div style="display:flex; gap:5px; flex-wrap:wrap;">' + rubricChips + '</div>' : '') +
+                        '<div class="studio-transcript-box">' +
+                          '<div style="font-size:10.5px; font-weight:800; text-transform:uppercase; color:var(--text-muted); margin-bottom:4px;">Verbatim Transcript</div>' +
+                          '<div style="font-size:12.5px; line-height:1.5; white-space:pre-line;">' + esc(r.transcript || 'Click "Re-run AI Score" to transcribe and evaluate this recording with Gemini 2.5 Flash.') + '</div>' +
+                        '</div>' +
+                        (strengths.length
+                          ? '<div class="studio-fb-box is-pro"><strong>Strengths</strong><ul>' + strengths.map(function (st) { return '<li>' + esc(st) + '</li>'; }).join('') + '</ul></div>'
+                          : '') +
+                        (concerns.length
+                          ? '<div class="studio-fb-box is-con"><strong>Concerns / Watchouts</strong><ul>' + concerns.map(function (cn) { return '<li>' + esc(cn) + '</li>'; }).join('') + '</ul></div>'
+                          : '') +
+                      '</div>' +
+                    '</div>' +
+                  '</div>'
+                : '') +
+            '</div>';
+          }).join('')
+        : '<div class="empty-state" style="padding:20px;">No recorded question blobs uploaded yet for this session.</div>';
+
+      detailPanelHtml = '' +
+        '<div class="studio-rev-hero">' +
+          '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">' +
+            '<div>' +
+              '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                '<h2 style="margin:0; font-size:20px;">' + esc(selSummary.candidateName) + '</h2>' +
+                formatRecPill(recVal) +
+                (decVal ? '<span class="status-pill ' + (decVal === 'shortlisted' ? 'status-in' : 'status-late') + '">Recruiter: ' + esc(decVal === 'shortlisted' ? 'Shortlisted' : 'Rejected') + '</span>' : '') +
+              '</div>' +
+              '<div class="muted" style="font-size:12.5px; margin-top:3px;">' +
+                esc(selSummary.roleApplied) + ' · ' + esc(selSummary.client) + ' · ' + esc(String(selSummary.level || 'agent').toUpperCase()) +
+                (selSummary.candidateEmail ? (' · ' + esc(selSummary.candidateEmail)) : '') +
+              '</div>' +
+            '</div>' +
+            '<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">' +
+              '<div class="studio-score-hero ' + scoreHeroCls + ' tabular">' +
+                '<div style="font-size:10px; font-weight:800; letter-spacing:0.06em; text-transform:uppercase;">OVERALL SCORE</div>' +
+                '<div style="font-size:24px; font-weight:900; line-height:1.1;">' + (overallScore != null ? (overallScore.toFixed(1) + '<span style="font-size:12px; opacity:0.75;"> / 5</span>') : '—') + '</div>' +
+              '</div>' +
+              '<button type="button" class="btn btn-primary btn-sm" data-action="studio-rerun-score" data-session-id="' + esc(selSummary.id) + '"' + (isScoring ? ' disabled' : '') + '>' +
+                (isScoring ? '⏳ Scoring with Gemini…' : '🧠 Re-run AI Score') +
+              '</button>' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="studio-q7-strip">' +
+            '<div class="studio-q7-tile"><span class="muted">💰 Salary Expectations (Q7)</span><strong>' + esc(salVal || 'Not yet extracted') + '</strong></div>' +
+            '<div class="studio-q7-tile"><span class="muted">📅 Earliest Start Date (Q7)</span><strong>' + esc(startVal || 'Not yet extracted') + '</strong></div>' +
+            '<div class="studio-q7-tile ' + (tabCnt > 0 ? 'is-flag' : '') + '"><span class="muted">🛡️ Tab-Switch Integrity</span><strong>' + (tabCnt > 0 ? ('⚠️ ' + tabCnt + ' Tab Switch(es) Detected') : '✓ Clean (0 switches)') + '</strong></div>' +
+          '</div>' +
+
+          (summaryTxt
+            ? '<div class="studio-ai-summary">' +
+                '<div style="font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.05em; color:#1e3a8a; margin-bottom:4px;">🧠 Gemini 2.5 Flash Executive Summary</div>' +
+                '<div style="font-size:12.5px; line-height:1.55; white-space:pre-line;">' + esc(summaryTxt) + '</div>' +
+              '</div>'
+            : '') +
+        '</div>' +
+
+        '<div class="studio-decision-bar">' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">' +
+            '<strong style="font-size:13px;">Recruiter Decision &amp; ERP Recruitment Hub Sync</strong>' +
+            '<span class="muted" style="font-size:11.5px;">Syncs stage &amp; notes straight back to HR Hub → Recruitment Hub</span>' +
+          '</div>' +
+          '<textarea id="studio-recruiter-notes" class="textarea" rows="2" placeholder="Add recruiter evaluation notes, interview highlights, or next steps to sync to Recruitment Hub..." style="font-size:12.5px; margin-bottom:10px;">' + esc(recNotes) + '</textarea>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+            '<button type="button" class="btn btn-emerald btn-sm" data-action="studio-decide" data-decision="shortlisted" data-session-id="' + esc(selSummary.id) + '"' + (isSavingDec ? ' disabled' : '') + '>✅ Shortlist (Move to Interview Stage)</button>' +
+            '<button type="button" class="btn btn-secondary btn-sm" style="color:#b91c1c; border-color:#fecaca; background:#fef2f2;" data-action="studio-decide" data-decision="rejected" data-session-id="' + esc(selSummary.id) + '"' + (isSavingDec ? ' disabled' : '') + '>✕ Reject (Update ERP Status)</button>' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-action="studio-decide" data-decision="notes_only" data-session-id="' + esc(selSummary.id) + '"' + (isSavingDec ? ' disabled' : '') + '>💾 Save Notes to ERP</button>' +
+          '</div>' +
+        '</div>' +
+
         '<div>' +
-          '<h2 class="card-title" style="margin:0;">⭐ Completed Reviews &amp; Gemini Scorecards (' + completed.length + ')</h2>' +
-          '<p style="font-size:12px; color:var(--text-muted); margin:2px 0 0;">Full video playback, per-question verbatim transcripts, Gemini 2.5 Flash weighted scoring, and ERP Shortlist/Reject actions activate in Pass 3.</p>' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">' +
+            '<h3 style="margin:0; font-size:14px;">📹 Recorded Video Responses &amp; Per-Question Scoring (' + dResps.length + ')</h3>' +
+            '<button type="button" class="btn btn-ghost btn-xs" data-action="studio-refresh-review" data-session-id="' + esc(selSummary.id) + '">↻ Refresh Playback Links</button>' +
+          '</div>' +
+          '<div class="studio-acc-list">' + accordionHtml + '</div>' +
+        '</div>';
+    }
+
+    return '<div class="card">' +
+      '<div class="card-header" style="flex-wrap:wrap; gap:10px;">' +
+        '<div>' +
+          '<h2 class="card-title" style="margin:0;">⭐ Recruiter Review &amp; Gemini 2.5 Flash Scorecards (' + filtered.length + ')</h2>' +
+          '<p style="font-size:12px; color:var(--text-muted); margin:2px 0 0;">Ranked highest to lowest overall score. Inspect signed-URL video playback, transcripts, Q7 salary/start date, and sync Shortlist/Reject decisions to Recruitment Hub.</p>' +
         '</div>' +
-        '<span class="status-pill status-billable">Pass 3 Ready</span>' +
+        '<button type="button" class="btn btn-secondary btn-xs" data-action="studio-refresh-all">↻ Refresh Reviews</button>' +
       '</div>' +
-      '<div class="studio-pass3-card">' +
-        '<div style="font-size:14px; font-weight:800; margin-bottom:6px;">🎬 Pass 2 Active · Public Interview Room Live (Ready for Pass 3 Gemini Scoring)</div>' +
-        '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 12px; line-height:1.5;">' +
-          'Candidates can now complete full webcam &amp; microphone interviews via <code>interview.html</code> with per-question private R2 recording storage. Completed interviews (' + completed.length + ' ready) will get automated Gemini 2.5 Flash scoring &amp; playback in Pass 3:' +
-        '</p>' +
-        '<div class="grid-2" style="gap:10px; font-size:12px;">' +
-          '<div class="studio-rubric-tile"><strong>📹 Signed-URL Video Playback</strong><div class="muted" style="margin-top:3px;">Stream private per-question applicant recordings securely with 30–60 day R2 lifecycle retention.</div></div>' +
-          '<div class="studio-rubric-tile"><strong>🧠 Gemini 2.5 Flash Rubric Scorecard</strong><div class="muted" style="margin-top:3px;">Weighted rubric breakdown, verbatim transcripts, strengths, concerns, and Strong Pass / Pass / Review / Reject badges.</div></div>' +
-          '<div class="studio-rubric-tile"><strong>💰 Auto-Extracted Salary &amp; Start Date</strong><div class="muted" style="margin-top:3px;">Highlights Q7 compensation expectations &amp; availability plus silent tab-switch integrity count.</div></div>' +
-          '<div class="studio-rubric-tile"><strong>🔄 1-Click ERP Recruitment Sync</strong><div class="muted" style="margin-top:3px;">Shortlist (move to Interview stage), Reject, and sync recruiter notes back into HR Hub → Recruitment Hub.</div></div>' +
-        '</div>' +
+
+      '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:14px;">' +
+        '<input type="search" id="studio-review-search" class="input" style="flex:1 1 200px; padding:6px 10px; font-size:12.5px;" placeholder="Search candidate, role, salary..." value="' + esc(studioState.reviewSearch) + '" />' +
+        '<select id="studio-review-level" class="select" style="width:auto; padding:6px 10px; font-size:12px;">' +
+          '<option value="all"' + (lvl === 'all' ? ' selected' : '') + '>All Levels</option>' +
+          '<option value="agent"' + (lvl === 'agent' ? ' selected' : '') + '>Agent</option>' +
+          '<option value="supervisor"' + (lvl === 'supervisor' ? ' selected' : '') + '>Supervisor</option>' +
+          '<option value="manager"' + (lvl === 'manager' ? ' selected' : '') + '>Manager</option>' +
+        '</select>' +
+        '<select id="studio-review-status" class="select" style="width:auto; padding:6px 10px; font-size:12px;">' +
+          '<option value="all"' + (stF === 'all' ? ' selected' : '') + '>All Statuses</option>' +
+          '<option value="scored"' + (stF === 'scored' ? ' selected' : '') + '>Scored</option>' +
+          '<option value="completed"' + (stF === 'completed' ? ' selected' : '') + '>Completed (Unscored)</option>' +
+          '<option value="in_progress"' + (stF === 'in_progress' ? ' selected' : '') + '>In Progress</option>' +
+        '</select>' +
+        '<select id="studio-review-rec" class="select" style="width:auto; padding:6px 10px; font-size:12px;">' +
+          '<option value="all"' + (recF === 'all' ? ' selected' : '') + '>All Recommendations</option>' +
+          '<option value="strong_pass"' + (recF === 'strong_pass' ? ' selected' : '') + '>Strong Pass (≥ 4.3)</option>' +
+          '<option value="pass"' + (recF === 'pass' ? ' selected' : '') + '>Pass (≥ 3.5)</option>' +
+          '<option value="review"' + (recF === 'review' ? ' selected' : '') + '>Review (≥ 2.8)</option>' +
+          '<option value="reject"' + (recF === 'reject' ? ' selected' : '') + '>Reject (&lt; 2.8)</option>' +
+        '</select>' +
+      '</div>' +
+
+      '<div class="studio-review-split">' +
+        '<div class="studio-rev-list">' + (listHtml || '<div class="empty-state" style="padding:20px;">No matching interviews.</div>') + '</div>' +
+        '<div class="studio-rev-detail">' + detailPanelHtml + '</div>' +
       '</div>' +
     '</div>';
   }
@@ -691,6 +960,9 @@
         studioState.cloudSessions = sRes.sessions;
       }
       renderStudio();
+      if (studioState.tab === 'reviews' && studioState.selectedReviewId && !studioState.reviewDetailById[studioState.selectedReviewId]) {
+        loadReviewDetail(studioState.selectedReviewId, false);
+      }
     }).catch(function () {
       studioState.loadingTemplates = false;
       studioState.loadingSessions = false;
@@ -751,6 +1023,61 @@
               }
             });
           }
+        } else if (act === 'studio-open-review') {
+          var rSid = btn.getAttribute('data-session-id') || '';
+          studioState.tab = 'reviews';
+          loadReviewDetail(rSid, true);
+        } else if (act === 'studio-select-review') {
+          loadReviewDetail(btn.getAttribute('data-session-id') || '', false);
+        } else if (act === 'studio-refresh-review') {
+          loadReviewDetail(btn.getAttribute('data-session-id') || '', true);
+        } else if (act === 'studio-toggle-acc') {
+          var ak = btn.getAttribute('data-acc-key') || '';
+          if (ak) studioState.openAccordions[ak] = !studioState.openAccordions[ak];
+          renderStudio();
+        } else if (act === 'studio-rerun-score') {
+          var scSid = btn.getAttribute('data-session-id') || '';
+          if (scSid && Solari.Store && Solari.Store.scoreAiInterviewSession) {
+            studioState.scoringSessionId = scSid;
+            renderStudio();
+            showToast('Evaluating recorded responses with Gemini 2.5 Flash…');
+            Solari.Store.scoreAiInterviewSession(scSid).then(function (res) {
+              studioState.scoringSessionId = '';
+              if (res && res.ok) {
+                showToast('Gemini scoring complete! Overall score: ' + (res.session && res.session.overall_score != null ? Number(res.session.overall_score).toFixed(1) + '/5' : 'Updated'));
+                refreshCloudStudioData().then(function () { loadReviewDetail(scSid, true); });
+              } else {
+                showToast('Scoring failed: ' + ((res && res.error) || 'Unable to score session.'));
+                renderStudio();
+              }
+            });
+          }
+        } else if (act === 'studio-decide') {
+          var dSid = btn.getAttribute('data-session-id') || '';
+          var dec = btn.getAttribute('data-decision') || '';
+          var notesEl = document.getElementById('studio-recruiter-notes');
+          var notesVal = notesEl ? notesEl.value : '';
+          if (dSid && Solari.Store && Solari.Store.saveAiInterviewDecision) {
+            studioState.savingDecisionId = dSid;
+            renderStudio();
+            Solari.Store.saveAiInterviewDecision(dSid, {
+              decision: dec === 'notes_only' ? '' : dec,
+              notes: notesVal,
+              updateErpStage: dec !== 'notes_only'
+            }).then(function (res) {
+              studioState.savingDecisionId = '';
+              if (res && res.ok) {
+                var lbl = dec === 'shortlisted'
+                  ? 'Shortlisted & moved candidate to Interview stage in Recruitment Hub!'
+                  : (dec === 'rejected' ? 'Marked Rejected & updated Recruitment Hub!' : 'Saved recruiter notes to Recruitment Hub!');
+                showToast(lbl);
+                refreshCloudStudioData().then(function () { loadReviewDetail(dSid, true); });
+              } else {
+                showToast('Save failed: ' + ((res && res.error) || 'Unable to update decision.'));
+                renderStudio();
+              }
+            });
+          }
         } else if (act === 'studio-open-new-invite') {
           openNewInviteModal();
         } else if (act === 'studio-refresh-all') {
@@ -779,6 +1106,11 @@
         renderStudio();
         var el = document.getElementById('studio-session-search');
         if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+      } else if (t.id === 'studio-review-search') {
+        studioState.reviewSearch = t.value || '';
+        renderStudio();
+        var elR = document.getElementById('studio-review-search');
+        if (elR) { elR.focus(); elR.setSelectionRange(elR.value.length, elR.value.length); }
       }
     });
 
@@ -790,6 +1122,15 @@
         renderStudio();
       } else if (t.id === 'studio-session-status') {
         studioState.sessionStatusFilter = t.value || 'all';
+        renderStudio();
+      } else if (t.id === 'studio-review-level') {
+        studioState.reviewLevelFilter = t.value || 'all';
+        renderStudio();
+      } else if (t.id === 'studio-review-status') {
+        studioState.reviewStatusFilter = t.value || 'all';
+        renderStudio();
+      } else if (t.id === 'studio-review-rec') {
+        studioState.reviewRecFilter = t.value || 'all';
         renderStudio();
       } else if (t.id === 'studio-inv-cand') {
         var st = Solari.Store.getState();
@@ -893,6 +1234,7 @@
       var sessParam = params.get('session') || '';
       if (sessParam) {
         studioState.highlightSessionId = sessParam;
+        studioState.selectedReviewId = sessParam;
         studioState.tab = 'sessions';
       }
       var tabParam = params.get('tab') || '';

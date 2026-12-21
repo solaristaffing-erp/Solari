@@ -1113,16 +1113,37 @@
         ].map(function (pair) {
           return '<option value="' + pair[0] + '"' + (defaultLvl === pair[0] ? ' selected' : '') + '>' + esc(pair[1]) + '</option>';
         }).join('');
-        var studioSessionHref = 'ai-interview-studio.html' + (ai && ai.sessionId ? ('?session=' + encodeURIComponent(ai.sessionId)) : '');
+        var studioSessionHref = 'ai-interview-studio.html' + (ai && ai.sessionId ? ('?' + ((aiSt === 'completed' || aiSt === 'scored') ? 'tab=reviews&' : '') + 'session=' + encodeURIComponent(ai.sessionId)) : '');
+        var recBadge = '';
+        if (ai && ai.recommendation) {
+          var rKey = String(ai.recommendation).toLowerCase();
+          var rLbl = rKey === 'strong_pass' ? 'Strong Pass' : (rKey === 'pass' ? 'Pass' : (rKey === 'review' ? 'Review' : 'Reject'));
+          var rCls = rKey === 'strong_pass' || rKey === 'pass' ? 'status-in' : (rKey === 'review' ? 'status-break' : 'status-late');
+          recBadge = '<span class="status-pill ' + rCls + '" style="font-size:10px; padding:1px 7px;">' + esc(rLbl) + '</span>';
+        }
+        var aiScoreSummaryHtml = (ai && (aiSt === 'scored' || aiSt === 'completed'))
+          ? '<div style="margin-top:8px; padding:9px 11px; border-radius:8px; background:var(--surface, #fff); border:1px solid var(--border); font-size:11.5px; display:flex; flex-direction:column; gap:5px;">' +
+              '<div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">' +
+                (ai.overallScore != null ? '<span><strong>Overall AI Score:</strong> <span class="tabular" style="font-size:13px; font-weight:800; color:#047857;">' + Number(ai.overallScore).toFixed(1) + ' / 5.0</span></span>' : '') +
+                recBadge +
+                (ai.salaryExtracted ? '<span>💰 <strong>Salary:</strong> ' + esc(ai.salaryExtracted) + '</span>' : '') +
+                (ai.startDateExtracted ? '<span>📅 <strong>Start:</strong> ' + esc(ai.startDateExtracted) + '</span>' : '') +
+                (Number(ai.tabSwitchCount || 0) > 0 ? '<span class="status-pill status-late" style="font-size:10px;">⚠️ ' + Number(ai.tabSwitchCount) + ' Tab Switch(es)</span>' : '') +
+              '</div>' +
+              (ai.summary ? '<div style="color:var(--text-secondary); white-space:pre-line; line-height:1.45;">' + esc(ai.summary) + '</div>' : '') +
+            '</div>'
+          : '';
         return '<div class="ats-ai-interview-box" style="margin-top:12px; padding:11px 13px; border:1px solid var(--border-strong, var(--border)); border-radius:9px; background:var(--surface-subtle);">' +
           '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">' +
             '<div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">' +
               '<strong style="font-size:12.5px;">🎥 AI Initial Interview (Post-Resume Review)</strong>' +
               '<span class="status-pill ' + aiStCls + '" style="font-size:10.5px; padding:1px 7px;">AI Screen: ' + esc(aiStLabel) + '</span>' +
+              recBadge +
               (ai && ai.emailSent ? '<span class="status-pill status-in" style="font-size:10px; padding:1px 6px;">✉️ Invite Emailed</span>' : '') +
             '</div>' +
-            '<a href="' + esc(studioSessionHref) + '" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs" style="font-weight:600;">Open Review in Studio ↗</a>' +
+            '<a href="' + esc(studioSessionHref) + '" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs" style="font-weight:600;">' + ((aiSt === 'scored' || aiSt === 'completed') ? '⭐ Open Scorecard in Studio ↗' : 'Open Review in Studio ↗') + '</a>' +
           '</div>' +
+          aiScoreSummaryHtml +
           '<div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;">' +
             '<div class="form-group" style="margin:0; flex:1 1 210px;">' +
               '<label class="form-label" for="cand-ai-level" style="font-size:11px;">Interview Track / Level</label>' +
