@@ -5345,6 +5345,56 @@ body.chat-popout-mode .chat-layout {
   font-weight: 800;
 }
 
+.eod-recip-manager {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--surface-subtle, #f8fafc);
+  border: 1px solid var(--border);
+}
+
+.eod-recip-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 28px;
+  align-items: center;
+}
+
+.eod-recip-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 10px;
+  border-radius: 999px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.eod-recip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(30, 58, 138, 0.12);
+  color: #1e3a8a;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+
+.eod-recip-remove:hover {
+  background: #dc2626;
+  color: #ffffff;
+}
+
 .rep-kpi-title {
   font-size: 10.5px;
   font-weight: 800;

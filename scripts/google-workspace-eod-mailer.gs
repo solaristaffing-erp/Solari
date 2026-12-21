@@ -42,16 +42,32 @@ function doPost(e) {
       });
     }
 
+    var emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
     var toList = Array.isArray(payload.recipients) && payload.recipients.length
       ? payload.recipients
-      : ['jp@solaristaffing.com', 'jgallego@ipermitusa.com'];
-    var cleanTo = toList
-      .map(function (r) { return String(r || '').trim(); })
-      .filter(function (r) { return r.indexOf('@') !== -1; });
-    if (!cleanTo.length) cleanTo = ['jp@solaristaffing.com', 'jgallego@ipermitusa.com'];
+      : (typeof payload.recipients === 'string' ? payload.recipients.split(/[,;\n\r]+/) : ['jp@solaristaffing.com']);
+    var seenTo = {};
+    var cleanTo = [];
+    toList.forEach(function (r) {
+      var em = String(r || '').trim().toLowerCase();
+      if (em && emailRe.test(em) && !seenTo[em]) {
+        seenTo[em] = true;
+        cleanTo.push(em);
+      }
+    });
+    if (!cleanTo.length) {
+      return jsonOut({
+        ok: false,
+        emailSent: false,
+        error: 'No valid recipient email addresses provided.'
+      });
+    }
 
     var dateKey = String(payload.dateKey || Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd'));
-    var subject = String(payload.subject || ('iPermit Invoice - End of Day Report - ' + dateKey));
+    var defaultTitle = payload.workflowId === 'ipermit-final-inspection'
+      ? 'iPermit Final Inspection - End of Day Report - '
+      : 'iPermit Invoice - End of Day Report - ';
+    var subject = String(payload.subject || (defaultTitle + dateKey));
     var plainText = String(payload.plainText || payload.text || subject);
     var htmlBody = String(payload.htmlBody || payload.html || '');
     var requestedSender = String(payload.senderEmail || SENDER_EMAIL).trim() || SENDER_EMAIL;
@@ -73,15 +89,34 @@ function doPost(e) {
       }
     } catch (_aliasErr) {}
 
-    GmailApp.sendEmail(cleanTo.join(','), subject, plainText, mailOpts);
+    var sentTo = [];
+    var failedTo = [];
+    try {
+      GmailApp.sendEmail(cleanTo.join(','), subject, plainText, mailOpts);
+      sentTo = cleanTo.slice();
+    } catch (batchErr) {
+      if (cleanTo.length > 1) {
+        cleanTo.forEach(function (addr) {
+          try {
+            GmailApp.sendEmail(addr, subject, plainText, mailOpts);
+            sentTo.push(addr);
+          } catch (oneErr) {
+            failedTo.push(addr + ' (' + String((oneErr && oneErr.message) || oneErr) + ')');
+          }
+        });
+      } else {
+        throw batchErr;
+      }
+    }
 
     return jsonOut({
-      ok: true,
-      emailSent: true,
+      ok: sentTo.length > 0,
+      emailSent: sentTo.length > 0,
       service: 'Solari Reporting EOD Mailer',
       provider: 'google_workspace_eod_mailer',
       senderEmail: mailOpts.from || Session.getActiveUser().getEmail() || requestedSender,
-      recipients: cleanTo,
+      recipients: sentTo,
+      failedRecipients: failedTo,
       dateKey: dateKey
     });
   } catch (err) {

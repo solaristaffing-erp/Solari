@@ -2155,7 +2155,20 @@
 
     var eodPreview = isInvoiceWorkflow ? buildEodReport(state) : null;
     var eodCfg = (state.integrations && state.integrations.eodReportConfig) || {};
-    var eodLastLog = (state.eodEmailLogs || [])[0] || null;
+    var eodLastLog = (state.eodEmailLogs || []).find(function (l) {
+      return l && (!l.workflowId || l.workflowId === 'ipermit-invoice');
+    }) || null;
+
+    var fiEodPreview = isFinalInspectionWorkflow ? buildFinalInspectionEodReport(state) : null;
+    var fiEodCfg = (state.integrations && state.integrations.fiEodReportConfig) || {};
+    var fiEodLastLog = (state.eodEmailLogs || []).find(function (l) {
+      return l && l.workflowId === 'ipermit-final-inspection';
+    }) || null;
+    var fiTriggerBadge = fiEodCfg.enabled === false
+      ? 'Auto-Send Paused'
+      : (fiEodCfg.sendOnClockOut !== false
+        ? ('Auto-Send Active (On ' + (fiEodCfg.agentMatch ? esc(fiEodCfg.agentMatch) : 'FI Team') + ' Clock-Out · ' + esc(fiEodCfg.timezone || DEFAULT_REPORT_TZ) + ')')
+        : ('Auto-Send Active (Weekdays ' + String(fiEodCfg.sendHour !== undefined ? fiEodCfg.sendHour : 17).padStart(2, '0') + ':00 · ' + esc(fiEodCfg.timezone || DEFAULT_REPORT_TZ) + ')'));
 
     return '' +
       '<div class="rep-header-bar">' +
@@ -2165,7 +2178,8 @@
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
           '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="agent-workspace">&larr; Operations Hub</button>' +
-          (isInvoiceWorkflow ? '<button type="button" class="btn btn-primary btn-xs" data-action="rep-open-eod-modal">&#128231; EOD Report &amp; Auto-Email</button>' : '') +
+          (isInvoiceWorkflow ? '<button type="button" class="btn btn-primary btn-xs" data-action="rep-open-eod-modal" data-wf-id="ipermit-invoice">&#128231; EOD Report &amp; Auto-Email</button>' : '') +
+          (isFinalInspectionWorkflow ? '<button type="button" class="btn btn-primary btn-xs" data-action="rep-open-eod-modal" data-wf-id="ipermit-final-inspection">&#128231; FI EOD Report &amp; Auto-Email</button>' : '') +
           '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-copy-digest">&#9993; Copy Client Digest</button>' +
           '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-export-csv">📄 CSV</button>' +
           '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-print-pdf">🖨️ Print / PDF</button>' +
@@ -2185,7 +2199,7 @@
                 (eodLastLog ? '<span style="font-size:11px; color:var(--text-muted);">Last dispatch: ' + esc(eodLastLog.dateKey) + (eodLastLog.emailSent ? ' ✓' : ' (Queued)') + ' &middot; ' + esc(eodLastLog.provider === 'cloudflare_email_service' ? 'Cloudflare Email' : (eodLastLog.provider === 'google_workspace_eod_mailer_failover' ? 'GAS Failover' : (eodLastLog.provider === 'google_workspace_eod_mailer' ? 'Google Workspace' : String(eodLastLog.provider || 'Worker')))) + '</span>' : '') +
               '</div>' +
               '<div style="font-size:12px; color:var(--text);">' +
-                '<strong>To:</strong> ' + esc(eodPreview.recipients.join(', ')) + ' &bull; ' +
+                '<strong>To (' + eodPreview.recipients.length + '):</strong> ' + esc(eodPreview.recipients.join(', ')) + ' &bull; ' +
                 '<strong>' + esc(eodPreview.agentName) + ' Timeclock:</strong> <span class="tabular">' + esc(eodPreview.clockSummaryText) + '</span> &bull; ' +
                 '<strong>Today:</strong> <span style="color:#059669; font-weight:700;">' + eodPreview.invoicedCount + ' Invoiced</span>, ' +
                 '<span style="color:#dc2626; font-weight:700;">' + eodPreview.onHoldCount + ' On Hold</span>' +
@@ -2194,8 +2208,34 @@
             '</div>' +
             '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
               '<a class="btn btn-secondary btn-xs" href="' + esc(eodPreview.seeTotalUrl || '/api/public/invoicing-daily') + '" target="_blank" rel="noopener noreferrer">&#128202; See Total ↗</a>' +
-              '<button type="button" class="btn btn-primary btn-xs" data-action="rep-send-eod-now">&#128231; Send EOD Email Now</button>' +
-              '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-open-eod-modal">&#9881; Preview &amp; Settings</button>' +
+              '<button type="button" class="btn btn-primary btn-xs" data-action="rep-send-eod-now" data-wf-id="ipermit-invoice">&#128231; Send EOD Email Now</button>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-open-eod-modal" data-wf-id="ipermit-invoice">&#9881; Recipients, Preview &amp; Settings</button>' +
+            '</div>' +
+          '</div>'
+        : '') +
+
+      (isFinalInspectionWorkflow && fiEodPreview
+        ? '<div class="rep-eod-banner">' +
+            '<div style="display:flex; flex-direction:column; gap:3px;">' +
+              '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                '<strong style="font-size:13px; color:#1e3a8a;">&#128231; Automated Final Inspection EOD Report (' + esc(fiEodPreview.dateKey) + ')</strong>' +
+                '<span class="status-pill ' + (fiEodCfg.enabled !== false ? 'status-in' : 'status-break') + '" style="font-size:10.5px;">' + fiTriggerBadge + '</span>' +
+                '<span class="status-pill status-billable" style="font-size:10px;">Cloudflare Email (Primary) &rarr; Google Apps Script (Failover)</span>' +
+                (fiEodLastLog ? '<span style="font-size:11px; color:var(--text-muted);">Last dispatch: ' + esc(fiEodLastLog.dateKey) + (fiEodLastLog.emailSent ? ' ✓' : ' (Queued)') + ' &middot; ' + esc(fiEodLastLog.provider === 'cloudflare_email_service' ? 'Cloudflare Email' : (fiEodLastLog.provider === 'google_workspace_eod_mailer_failover' ? 'GAS Failover' : (fiEodLastLog.provider === 'cloudflare_email_service+google_workspace_eod_mailer_failover' ? 'Cloudflare + GAS Failover' : String(fiEodLastLog.provider || 'Worker')))) + '</span>' : '') +
+              '</div>' +
+              '<div style="font-size:12px; color:var(--text);">' +
+                '<strong>To (' + fiEodPreview.recipients.length + '):</strong> ' + esc(fiEodPreview.recipients.join(', ')) + ' &bull; ' +
+                '<strong>Today:</strong> <span style="color:#312e81; font-weight:700;">' + fiEodPreview.totalToday + ' Touched</span>, ' +
+                '<span style="color:#059669; font-weight:700;">' + fiEodPreview.scheduledCount + ' Scheduled (' + fiEodPreview.conversionPct + '%)</span>, ' +
+                '<span style="color:#d97706; font-weight:700;">' + fiEodPreview.followUpCount + ' Follow-Up</span>, ' +
+                '<span style="color:#dc2626; font-weight:700;">' + fiEodPreview.unresolvedCount + ' Unresolved</span>, ' +
+                '<span style="color:#0284c7; font-weight:700;">' + fiEodPreview.futureDatedCount + ' Future Dated</span>' +
+                (fiEodPreview.agingBreachCount ? ' &bull; <span style="color:#dc2626; font-weight:700;">&#9888; ' + fiEodPreview.agingBreachCount + ' Aging 48h+</span>' : '') +
+              '</div>' +
+            '</div>' +
+            '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+              '<button type="button" class="btn btn-primary btn-xs" data-action="rep-send-eod-now" data-wf-id="ipermit-final-inspection">&#128231; Send FI EOD Now</button>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-open-eod-modal" data-wf-id="ipermit-final-inspection">&#9881; Recipients, Preview &amp; Settings</button>' +
             '</div>' +
           '</div>'
         : '') +
@@ -2600,6 +2640,376 @@
     };
   }
 
+  function buildFinalInspectionEodReport(state, opts) {
+    var cfg = (state && state.integrations && state.integrations.fiEodReportConfig) || {};
+    var o = opts || {};
+    var tz = o.timezone || cfg.timezone || DEFAULT_REPORT_TZ;
+    var nowMsVal = Solari.Time.now();
+    var dateKey = o.dateKey || Solari.Time.getDateKeyInZone(nowMsVal, tz);
+    var pacificDateKey = Solari.Time.getDateKeyInZone(nowMsVal, DEFAULT_REPORT_TZ);
+    if (tz === DEFAULT_REPORT_TZ && !o.dateKey) pacificDateKey = dateKey;
+    var subjectDateKey = o.dateKey ? dateKey : pacificDateKey;
+    var recipients = Array.isArray(o.recipients) && o.recipients.length
+      ? o.recipients.slice()
+      : (Array.isArray(cfg.recipients) && cfg.recipients.length ? cfg.recipients.slice() : ['jp@solaristaffing.com']);
+    var matchRaw = String(o.agentMatch !== undefined ? o.agentMatch : (cfg.agentMatch || '')).trim();
+    var matchTerms = matchRaw ? matchRaw.split(/[,;]+/).map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean) : [];
+
+    var allFiTx = getUnifiedTransactions(state, tz).filter(function (tx) {
+      return tx && tx.workflowId === 'ipermit-final-inspection';
+    });
+    var dayItems = allFiTx.filter(function (tx) {
+      var dk = (tx.completedAt && tx.isoCompletedDate) ? tx.isoCompletedDate : (tx.isoTrackerDate || '');
+      return dk === dateKey;
+    });
+
+    // Identify Final Inspection specialists for Attendance summary
+    var fiEmpMap = {};
+    (state.employees || []).forEach(function (e) {
+      if (!e || !e.id) return;
+      var assigned = Array.isArray(e.assignedProjects) ? e.assignedProjects : (Array.isArray(e.projectIds) ? e.projectIds : []);
+      var hasFi = assigned.indexOf('ipermit-final-inspection') !== -1 || String(e.defaultProjectId || '') === 'ipermit-final-inspection';
+      if (matchTerms.length) {
+        var nm = String(e.name || '').toLowerCase();
+        if (matchTerms.some(function (t) { return nm.indexOf(t) !== -1; })) fiEmpMap[e.id] = e;
+      } else if (hasFi) {
+        fiEmpMap[e.id] = e;
+      }
+    });
+    dayItems.forEach(function (tx) {
+      if (tx.employeeId && !fiEmpMap[tx.employeeId]) {
+        var found = (state.employees || []).find(function (e) { return e && e.id === tx.employeeId; });
+        if (found && (!matchTerms.length || matchTerms.some(function (t) { return String(found.name || '').toLowerCase().indexOf(t) !== -1; }))) {
+          fiEmpMap[found.id] = found;
+        }
+      }
+    });
+
+    var attendanceRows = Object.keys(fiEmpMap).map(function (empId) {
+      var emp = fiEmpMap[empId];
+      var dayShifts = (state.shifts || []).filter(function (sh) {
+        return sh && sh.employeeId === empId && sh.clockInMs && Solari.Time.getDateKeyInZone(sh.clockInMs, tz) === dateKey;
+      }).sort(function (a, b) { return (a.clockInMs || 0) - (b.clockInMs || 0); });
+      if (!dayShifts.length) {
+        return { name: emp.name || 'Specialist', clockIn: 'Not Clocked In', clockOut: '—', netWorked: '0h 00m', active: false };
+      }
+      var firstIn = Math.min.apply(null, dayShifts.map(function (s) { return s.clockInMs; }));
+      var anyOpen = dayShifts.some(function (s) { return !s.clockOutMs; });
+      var lastOut = anyOpen ? 'Active (Still Clocked In)' : Solari.Time.formatTimeInZone(Math.max.apply(null, dayShifts.map(function (s) { return s.clockOutMs || 0; })), tz, false);
+      var sum = Solari.Time.summarizeShifts(dayShifts, nowMsVal);
+      return {
+        name: emp.name || 'Specialist',
+        clockIn: Solari.Time.formatTimeInZone(firstIn, tz, false),
+        clockOut: lastOut,
+        netWorked: Solari.Time.formatDuration(sum.netWorkedMs, false),
+        active: true
+      };
+    }).sort(function (a, b) { return (b.active ? 1 : 0) - (a.active ? 1 : 0) || a.name.localeCompare(b.name); });
+
+    var schedRows = dayItems.filter(function (r) { return r.coreStatus === 'Scheduled'; });
+    var fuRows = dayItems.filter(function (r) { return r.coreStatus === 'Follow-Up'; });
+    var unresRows = dayItems.filter(function (r) { return r.coreStatus === 'Unresolved'; });
+    var futureRows = dayItems.filter(function (r) { return r.coreStatus === 'Future Dated'; });
+    var conversionPct = dayItems.length ? Math.round((schedRows.length / dayItems.length) * 100) : 0;
+    var dayAhtStats = computeAhtStats(dayItems, true);
+    var dayAvgPerHr = computeAvgInvoicesPerHour(dayItems, tz);
+
+    // Aging buckets across ALL open Follow-Up & Unresolved FI jobs
+    var agingCounts = { '0-24h': 0, '24-48h': 0, '48h+': 0 };
+    var priorityAgingRows = [];
+    allFiTx.forEach(function (tx) {
+      if (tx.followUpResolved) return;
+      if (tx.coreStatus !== 'Follow-Up' && tx.coreStatus !== 'Unresolved') return;
+      var bk = getFiAgingBucket(tx, nowMsVal);
+      agingCounts[bk] = (agingCounts[bk] || 0) + 1;
+      if (bk === '48h+' || tx.coreStatus === 'Unresolved') {
+        priorityAgingRows.push(Object.assign({}, tx, { agingBucket: bk }));
+      }
+    });
+
+    // Scheduling Channel Breakdown (Today)
+    var channelCounts = {};
+    dayItems.forEach(function (r) {
+      var ch = r.schedulingChannel || 'Portal Scheduling';
+      if (!channelCounts[ch]) channelCounts[ch] = { total: 0, scheduled: 0 };
+      channelCounts[ch].total++;
+      if (r.coreStatus === 'Scheduled') channelCounts[ch].scheduled++;
+    });
+
+    // Running Weekly Summary (Mon-Fri or through today)
+    var dkParts = String(dateKey || '').split('-').map(Number);
+    var wkStartKey = dateKey;
+    var wkEndKey = dateKey;
+    var allWeekDates = [dateKey];
+    var weekRangeEnd = dateKey;
+    if (dkParts.length === 3 && dkParts[0] && dkParts[1] && dkParts[2]) {
+      var refUtc = new Date(Date.UTC(dkParts[0], dkParts[1] - 1, dkParts[2], 12, 0, 0));
+      var dow = refUtc.getUTCDay();
+      var diffToMon = dow === 0 ? 6 : (dow - 1);
+      var monUtc = new Date(refUtc.getTime());
+      monUtc.setUTCDate(monUtc.getUTCDate() - diffToMon);
+      wkStartKey = monUtc.toISOString().slice(0, 10);
+      var friUtc = new Date(monUtc.getTime());
+      friUtc.setUTCDate(friUtc.getUTCDate() + 4);
+      wkEndKey = friUtc.toISOString().slice(0, 10);
+      weekRangeEnd = dateKey > wkEndKey ? dateKey : wkEndKey;
+      var curUtc = new Date(monUtc.getTime());
+      allWeekDates = [];
+      for (var dIdx = 0; dIdx < 7; dIdx++) {
+        var stepKey = curUtc.toISOString().slice(0, 10);
+        if (stepKey > weekRangeEnd) break;
+        allWeekDates.push(stepKey);
+        curUtc.setUTCDate(curUtc.getUTCDate() + 1);
+      }
+    }
+    var dayNamesShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    var weeklyDateMap = {};
+    allWeekDates.forEach(function (dk) { weeklyDateMap[dk] = { dateKey: dk, rows: [] }; });
+    allFiTx.forEach(function (tx) {
+      var txDk = (tx.completedAt && tx.isoCompletedDate) ? tx.isoCompletedDate : (tx.isoTrackerDate || '');
+      if (!txDk || txDk < wkStartKey || txDk > weekRangeEnd) return;
+      if (!weeklyDateMap[txDk]) weeklyDateMap[txDk] = { dateKey: txDk, rows: [] };
+      weeklyDateMap[txDk].rows.push(tx);
+    });
+    var weeklyDailyRows = Object.keys(weeklyDateMap).sort().map(function (dk) {
+      var list = weeklyDateMap[dk].rows;
+      var sc = list.filter(function (r) { return r.coreStatus === 'Scheduled'; }).length;
+      var fu = list.filter(function (r) { return r.coreStatus === 'Follow-Up'; }).length;
+      var un = list.filter(function (r) { return r.coreStatus === 'Unresolved'; }).length;
+      var fd = list.filter(function (r) { return r.coreStatus === 'Future Dated'; }).length;
+      var st = computeAhtStats(list, true);
+      var avgPerHr = computeAvgInvoicesPerHour(list, tz);
+      var dayIdx = new Date(dk + 'T12:00:00Z').getUTCDay();
+      return {
+        dateKey: dk,
+        dayLabel: dayNamesShort[dayIdx] || '',
+        total: list.length,
+        scheduled: sc,
+        conversionPct: list.length ? Math.round((sc / list.length) * 100) : 0,
+        followUp: fu,
+        unresolved: un,
+        futureDated: fd,
+        avgPerHr: avgPerHr,
+        avgAhtSec: st.avgSec
+      };
+    });
+    var weekTotals = weeklyDailyRows.reduce(function (acc, r) {
+      acc.total += r.total;
+      acc.scheduled += r.scheduled;
+      acc.followUp += r.followUp;
+      acc.unresolved += r.unresolved;
+      acc.futureDated += r.futureDated;
+      return acc;
+    }, { total: 0, scheduled: 0, followUp: 0, unresolved: 0, futureDated: 0 });
+    var weekAllRows = allFiTx.filter(function (tx) {
+      var txDk = (tx.completedAt && tx.isoCompletedDate) ? tx.isoCompletedDate : (tx.isoTrackerDate || '');
+      return txDk && txDk >= wkStartKey && txDk <= weekRangeEnd;
+    });
+    var weekAhtStats = computeAhtStats(weekAllRows, true);
+    var weekAvgPerHr = computeAvgInvoicesPerHour(weekAllRows, tz);
+    var weekConvPct = weekTotals.total ? Math.round((weekTotals.scheduled / weekTotals.total) * 100) : 0;
+
+    var subject = 'iPermit Final Inspection - End of Day Report - ' + subjectDateKey;
+
+    var plainLines = [
+      'iPermit Final Inspection — End of Day Report (' + subjectDateKey + ' · ' + tz + ')',
+      '====================================================================',
+      'Recipients: ' + recipients.join(', '),
+      '',
+      '1. FINAL INSPECTION SUMMARY (' + dateKey + ')',
+      '   - Total Touched:      ' + dayItems.length,
+      '   - Scheduled:          ' + schedRows.length + ' (' + conversionPct + '% Conversion Rate)',
+      '   - Follow-Up:          ' + fuRows.length,
+      '   - Unresolved:         ' + unresRows.length,
+      '   - Future Dated:       ' + futureRows.length,
+      '   - Items / Hour:       ' + (dayAvgPerHr ? (dayAvgPerHr + ' / hr') : '0 / hr') + ' (AHT: ' + (dayAhtStats.avgSec ? dayAhtStats.avgSec + 's' : 'N/A') + ', Median: ' + (dayAhtStats.medianSec ? dayAhtStats.medianSec + 's' : 'N/A') + ')',
+      '',
+      '2. OPEN SLA AGING BUCKETS (FOLLOW-UP & UNRESOLVED)',
+      '   - 0-24h (On Track):   ' + agingCounts['0-24h'],
+      '   - 24-48h (SLA Watch): ' + agingCounts['24-48h'],
+      '   - 48h+ (SLA Breach):  ' + agingCounts['48h+'],
+      '',
+      '3. TEAM SHIFT COVERAGE (' + dateKey + ')'
+    ];
+    if (attendanceRows.length) {
+      attendanceRows.forEach(function (a) {
+        plainLines.push('   • ' + a.name + ': In ' + a.clockIn + ' -> Out ' + a.clockOut + ' (' + a.netWorked + ' net)');
+      });
+    } else {
+      plainLines.push('   • No Final Inspection shifts recorded for ' + dateKey + '.');
+    }
+    plainLines.push('');
+    plainLines.push('4. RUNNING WEEKLY SUMMARY (Week of ' + wkStartKey + ' – ' + wkEndKey + ')');
+    weeklyDailyRows.forEach(function (wd) {
+      plainLines.push(
+        '   • ' + wd.dayLabel + ' ' + wd.dateKey + ' | Touched: ' + wd.total + ' | Scheduled: ' + wd.scheduled + ' (' + wd.conversionPct + '%) | Follow-Up: ' + wd.followUp + ' | Unresolved: ' + wd.unresolved + ' | Future: ' + wd.futureDated + ' | ' + (wd.avgPerHr ? (wd.avgPerHr + '/hr') : '—')
+      );
+    });
+    plainLines.push(
+      '   TOTAL: ' + weekTotals.total + ' touched | ' + weekTotals.scheduled + ' scheduled (' + weekConvPct + '%) | ' + weekTotals.followUp + ' follow-up | ' + weekTotals.unresolved + ' unresolved | ' + weekTotals.futureDated + ' future dated'
+    );
+    if (priorityAgingRows.length) {
+      plainLines.push('');
+      plainLines.push('5. PRIORITY ATTENTION: UNRESOLVED / 48H+ AGING JOBS (' + priorityAgingRows.length + ')');
+      priorityAgingRows.slice(0, 30).forEach(function (r) {
+        plainLines.push('   • Job #' + r.refNumber + ' | ' + r.coreStatus + ' (' + r.agingBucket + ') | ' + r.disposition + (r.notes ? (' — ' + r.notes) : ''));
+      });
+    }
+
+    var attHtmlRows = attendanceRows.length
+      ? attendanceRows.map(function (a) {
+          return '<tr>' +
+            '<td style="padding:4px 10px 4px 0;font-weight:700;color:#0f172a;">' + esc(a.name) + '</td>' +
+            '<td style="padding:4px 10px 4px 0;"><span style="color:#64748b;">In:</span> <strong>' + esc(a.clockIn) + '</strong></td>' +
+            '<td style="padding:4px 10px 4px 0;"><span style="color:#64748b;">Out:</span> <strong>' + esc(a.clockOut) + '</strong></td>' +
+            '<td style="padding:4px 0;"><span style="color:#64748b;">Net:</span> <strong style="color:#1e3a8a;">' + esc(a.netWorked) + '</strong></td>' +
+          '</tr>';
+        }).join('')
+      : '<tr><td style="padding:4px 0;color:#64748b;">No Final Inspection shifts recorded for ' + esc(dateKey) + '.</td></tr>';
+
+    var chHtmlChips = Object.keys(channelCounts).sort().map(function (ch) {
+      var c = channelCounts[ch];
+      var pct = c.total ? Math.round((c.scheduled / c.total) * 100) : 0;
+      return '<span style="display:inline-block;margin:2px 6px 2px 0;padding:4px 9px;border-radius:6px;background:#f1f5f9;border:1px solid #cbd5e1;font-size:11.5px;color:#0f172a;"><strong>' + esc(ch) + ':</strong> ' + c.total + ' (' + c.scheduled + ' sched · ' + pct + '%)</span>';
+    }).join('');
+
+    var weeklyHtmlRows = weeklyDailyRows.map(function (wd, idx) {
+      var rowBg = idx % 2 === 1 ? '#f8fafc' : '#ffffff';
+      return '<tr style="background:' + rowBg + ';">' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-family:Consolas,monospace;font-weight:700;color:#0f172a;white-space:nowrap;">' + esc((wd.dayLabel ? wd.dayLabel + ' ' : '') + wd.dateKey) + (wd.dateKey === dateKey ? ' <span style="font-size:10px;color:#1d4ed8;font-weight:700;">(Today)</span>' : '') + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#0f172a;">' + wd.total + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#047857;">' + wd.scheduled + ' <span style="font-size:10.5px;color:#64748b;">(' + wd.conversionPct + '%)</span></td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#b45309;">' + wd.followUp + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#b91c1c;">' + wd.unresolved + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#0369a1;">' + wd.futureDated + '</td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;white-space:nowrap;"><strong style="color:#1e3a8a;">' + (wd.avgPerHr ? (wd.avgPerHr + '/hr') : '—') + '</strong> <span style="font-size:10.5px;color:#64748b;">(' + (wd.avgAhtSec ? (wd.avgAhtSec + 's') : '—') + ')</span></td>' +
+      '</tr>';
+    }).join('');
+    var weeklyFooterHtml = '<tr style="background:#eef2ff;font-weight:800;color:#1e3a8a;border-top:2px solid #c7d2fe;">' +
+      '<td style="padding:8px 10px;">Weekly Total (' + esc(wkStartKey) + ' – ' + esc(wkEndKey) + ')</td>' +
+      '<td style="padding:8px 10px;">' + weekTotals.total + '</td>' +
+      '<td style="padding:8px 10px;">' + weekTotals.scheduled + ' (' + weekConvPct + '%)</td>' +
+      '<td style="padding:8px 10px;">' + weekTotals.followUp + '</td>' +
+      '<td style="padding:8px 10px;">' + weekTotals.unresolved + '</td>' +
+      '<td style="padding:8px 10px;">' + weekTotals.futureDated + '</td>' +
+      '<td style="padding:8px 10px;white-space:nowrap;">' + (weekAvgPerHr ? (weekAvgPerHr + '/hr') : '—') + ' (' + (weekAhtStats.avgSec ? (weekAhtStats.avgSec + 's') : '—') + ')</td>' +
+    '</tr>';
+
+    var prioHtmlRows = priorityAgingRows.slice(0, 25).map(function (r) {
+      return '<tr style="background:#fffdf5;">' +
+        '<td style="padding:7px 10px;border-bottom:1px solid #fde68a;font-family:Consolas,monospace;font-weight:700;color:#92400e;white-space:nowrap;">#' + esc(r.refNumber) + '</td>' +
+        '<td style="padding:7px 10px;border-bottom:1px solid #fde68a;font-weight:700;color:#b91c1c;white-space:nowrap;">' + esc(r.coreStatus) + ' · ' + esc(r.agingBucket) + '</td>' +
+        '<td style="padding:7px 10px;border-bottom:1px solid #fde68a;color:#1e293b;">' + esc(r.disposition) + '</td>' +
+        '<td style="padding:7px 10px;border-bottom:1px solid #fde68a;color:#475569;">' + esc(r.schedulingChannel || '—') + '</td>' +
+      '</tr>';
+    }).join('');
+
+    var htmlBody =
+      '<div style="font-family:\'Segoe UI\',Inter,Arial,sans-serif;color:#0f172a;max-width:780px;margin:0 auto;background:#ffffff;border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;box-shadow:0 4px 18px rgba(15,23,42,0.06);">' +
+        '<div style="background:linear-gradient(135deg,#0f172a 0%,#0369a1 100%);color:#ffffff;padding:20px 24px;">' +
+          '<table style="width:100%;border-collapse:collapse;"><tr>' +
+            '<td style="vertical-align:top;">' +
+              '<div style="font-size:10px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#bae6fd;margin-bottom:4px;">SOLARI STAFFING &bull; CLIENT OPERATIONS REPORT</div>' +
+              '<div style="font-size:20px;font-weight:800;letter-spacing:-0.01em;color:#ffffff;">iPermit Final Inspection &mdash; End of Day Summary</div>' +
+              '<div style="font-size:12.5px;color:#e0f2fe;margin-top:4px;">Prepared for <strong style="color:#ffffff;">iPermit Inspection &amp; Scheduling Operations</strong></div>' +
+            '</td>' +
+            '<td style="vertical-align:top;text-align:right;white-space:nowrap;">' +
+              '<div style="display:inline-block;padding:6px 12px;border-radius:8px;background:rgba(255,255,255,0.14);border:1px solid rgba(255,255,255,0.22);font-size:12px;font-weight:700;color:#ffffff;">' + esc(dateKey) + '</div>' +
+              '<div style="font-size:11px;color:#bae6fd;margin-top:4px;">Timezone: ' + esc(tz) + '</div>' +
+            '</td>' +
+          '</tr></table>' +
+        '</div>' +
+
+        '<div style="padding:20px 24px;background:#ffffff;">' +
+          '<table style="width:100%;border-collapse:separate;border-spacing:8px 0;margin:0 -8px 14px;"><tr>' +
+            '<td style="width:25%;background:#ecfdf5;border:1px solid #a7f3d0;border-top:3px solid #059669;border-radius:8px;padding:11px 12px;">' +
+              '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#065f46;">SCHEDULED</div>' +
+              '<div style="font-size:23px;font-weight:800;color:#047857;margin:3px 0 2px;">' + schedRows.length + '</div>' +
+              '<div style="font-size:11px;color:#065f46;">' + conversionPct + '% of ' + dayItems.length + ' touched</div>' +
+            '</td>' +
+            '<td style="width:25%;background:#fffbeb;border:1px solid #fde68a;border-top:3px solid #d97706;border-radius:8px;padding:11px 12px;">' +
+              '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#92400e;">FOLLOW-UP / FUTURE</div>' +
+              '<div style="font-size:23px;font-weight:800;color:#b45309;margin:3px 0 2px;">' + fuRows.length + ' <span style="font-size:13px;color:#0369a1;">/ ' + futureRows.length + '</span></div>' +
+              '<div style="font-size:11px;color:#92400e;">Follow-Up / Future Dated</div>' +
+            '</td>' +
+            '<td style="width:25%;background:#fef2f2;border:1px solid #fecaca;border-top:3px solid #dc2626;border-radius:8px;padding:11px 12px;">' +
+              '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#991b1b;">UNRESOLVED</div>' +
+              '<div style="font-size:23px;font-weight:800;color:#b91c1c;margin:3px 0 2px;">' + unresRows.length + '</div>' +
+              '<div style="font-size:11px;color:#991b1b;">48h+ Aging: ' + agingCounts['48h+'] + '</div>' +
+            '</td>' +
+            '<td style="width:25%;background:#f8fafc;border:1px solid #e2e8f0;border-top:3px solid #1e3a8a;border-radius:8px;padding:11px 12px;">' +
+              '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#1e3a8a;">ITEMS / HR</div>' +
+              '<div style="font-size:23px;font-weight:800;color:#0f172a;margin:3px 0 2px;">' + (dayAvgPerHr ? (dayAvgPerHr + ' <span style="font-size:12px;color:#475569;">/ hr</span>') : '0 <span style="font-size:12px;color:#475569;">/ hr</span>') + '</div>' +
+              '<div style="font-size:10.5px;color:#64748b;">AHT: ' + (dayAhtStats.avgSec ? (dayAhtStats.avgSec + 's') : '—') + ' &bull; Med: ' + (dayAhtStats.medianSec ? (dayAhtStats.medianSec + 's') : '—') + '</div>' +
+            '</td>' +
+          '</tr></table>' +
+
+          '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #0284c7;border-radius:8px;padding:10px 14px;margin-bottom:14px;">' +
+            '<div style="font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#0369a1;margin-bottom:6px;">Open Follow-Up &amp; Unresolved SLA Aging Buckets</div>' +
+            '<div style="font-size:12.5px;">' +
+              '<span style="display:inline-block;margin-right:14px;"><strong style="color:#047857;">0&ndash;24h (On Track):</strong> ' + agingCounts['0-24h'] + '</span>' +
+              '<span style="display:inline-block;margin-right:14px;"><strong style="color:#b45309;">24&ndash;48h (SLA Watch):</strong> ' + agingCounts['24-48h'] + '</span>' +
+              '<span style="display:inline-block;"><strong style="color:#b91c1c;">48h+ (SLA Breach):</strong> ' + agingCounts['48h+'] + '</span>' +
+            '</div>' +
+            (chHtmlChips ? '<div style="margin-top:8px;">' + chHtmlChips + '</div>' : '') +
+          '</div>' +
+
+          '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #2563eb;border-radius:8px;padding:10px 14px;margin-bottom:14px;">' +
+            '<div style="font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#1e3a8a;margin-bottom:6px;">Attendance &amp; Shift Coverage &mdash; Final Inspection Team</div>' +
+            '<table style="width:100%;border-collapse:collapse;font-size:12.5px;">' + attHtmlRows + '</table>' +
+          '</div>' +
+
+          (priorityAgingRows.length
+            ? '<div style="background:#fffbeb;border:1px solid #fcd34d;border-left:4px solid #f59e0b;border-radius:8px;padding:11px 14px;margin-bottom:16px;">' +
+                '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#92400e;margin-bottom:8px;">Priority Attention: Unresolved &amp; 48h+ Aging Jobs (' + priorityAgingRows.length + ')</div>' +
+                '<table style="width:100%;border-collapse:collapse;font-size:12px;background:#ffffff;border:1px solid #fde68a;border-radius:6px;overflow:hidden;">' +
+                  '<thead><tr style="background:#fef3c7;color:#78350f;"><th style="padding:7px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Job #</th><th style="padding:7px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Status / Age</th><th style="padding:7px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Disposition</th><th style="padding:7px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Channel</th></tr></thead>' +
+                  '<tbody>' + prioHtmlRows + '</tbody>' +
+                '</table>' +
+              '</div>'
+            : '') +
+
+          '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#1e3a8a;margin-bottom:8px;">Running Weekly Summary (Week of ' + esc(wkStartKey) + ' &ndash; ' + esc(wkEndKey) + ')</div>' +
+          '<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">' +
+            '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Date</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Touched</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Scheduled</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Follow-Up</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Unres.</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Future</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Rate (AHT)</th></tr></thead>' +
+            '<tbody>' + weeklyHtmlRows + weeklyFooterHtml + '</tbody>' +
+          '</table>' +
+        '</div>' +
+
+        '<div style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:12px 24px;font-size:11px;color:#64748b;text-align:center;">' +
+          'Prepared automatically by <strong>Solari Staffing ERP &bull; Final Inspection Operations Reporting</strong> &bull; Recipients: ' + esc(recipients.join(', ')) +
+        '</div>' +
+      '</div>';
+
+    return {
+      workflowId: 'ipermit-final-inspection',
+      dateKey: dateKey,
+      weekStartKey: wkStartKey,
+      weekEndKey: wkEndKey,
+      timezone: tz,
+      recipients: recipients,
+      totalToday: dayItems.length,
+      scheduledCount: schedRows.length,
+      conversionPct: conversionPct,
+      followUpCount: fuRows.length,
+      unresolvedCount: unresRows.length,
+      futureDatedCount: futureRows.length,
+      agingCounts: agingCounts,
+      agingBreachCount: agingCounts['48h+'],
+      dayAvgAht: dayAhtStats.avgSec,
+      dayMedianHt: dayAhtStats.medianSec,
+      dayAvgPerHr: dayAvgPerHr,
+      weekAvgPerHr: weekAvgPerHr,
+      attendanceRows: attendanceRows,
+      weeklyDailyRows: weeklyDailyRows,
+      priorityAgingRows: priorityAgingRows,
+      reportFormatVersion: 1,
+      subject: subject,
+      plainText: plainLines.join('\n'),
+      htmlBody: htmlBody
+    };
+  }
+
   function buildEmailDigest(state) {
     var rows = getFilteredTransactions(state);
     var client = repUi.selectedClient === 'All' ? 'All Clients' : repUi.selectedClient;
@@ -2980,6 +3390,7 @@
     buildCompanyBreakdown: buildCompanyBreakdown,
     getBusinessInvoiceSummary: getBusinessInvoiceSummary,
     buildEodReport: buildEodReport,
+    buildFinalInspectionEodReport: buildFinalInspectionEodReport,
     buildEmailDigest: buildEmailDigest,
     getExportDataset: getExportDataset,
     openPdfPrint: openClientReportPdfWindow,
