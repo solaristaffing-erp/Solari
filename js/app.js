@@ -6298,6 +6298,19 @@
     } else if (action === 'rep-select-wf' && Solari.Views.Reporting) {
       Solari.Views.Reporting.selectWorkflow(target.dataset.wfId);
       Solari.UI.renderAll();
+    } else if (action === 'rep-wf-pill' && Solari.Views.Reporting) {
+      Solari.Views.Reporting.selectWorkflow(target.dataset.wfId || 'All');
+      Solari.UI.renderAll();
+    } else if (action === 'rep-granularity' && Solari.Views.Reporting) {
+      Solari.Views.Reporting.setFilter('granularity', target.dataset.granularity || 'daily');
+      Solari.UI.renderAll();
+    } else if (action === 'rep-pivot-drilldown' && Solari.Views.Reporting && Solari.Views.Reporting.getPivotDrilldownRows) {
+      openReportingDrilldownModal({
+        type: target.dataset.drillType || '',
+        row: target.dataset.drillRow || '',
+        col: target.dataset.drillCol || '',
+        val: target.dataset.drillVal || ''
+      });
     } else if (action === 'rep-reset-filters' && Solari.Views.Reporting) {
       Solari.Views.Reporting.resetFilters();
       Solari.UI.renderAll();
@@ -8044,6 +8057,21 @@
       } else if (t.id === 'rep-hide-inactive-hrs' && Solari.Views.Reporting) {
         Solari.Views.Reporting.setFilter('hideInactiveHours', t.checked);
         Solari.UI.renderAll();
+      } else if (t.id === 'rep-exclude-outliers' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('excludeOutliers', t.checked);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-client-safe' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('clientSafeMode', t.checked);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-fi-status' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('fiStatusFilter', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-fi-channel' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('fiChannelFilter', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'rep-fi-source' && Solari.Views.Reporting) {
+        Solari.Views.Reporting.setFilter('fiSourceFilter', t.value);
+        Solari.UI.renderAll();
       } else if (t.id === 'rep-log-status' && Solari.Views.Reporting) {
         Solari.Views.Reporting.setFilter('logStatus', t.value);
         Solari.UI.renderAll();
@@ -9727,6 +9755,45 @@
     });
   }
 
+  function openReportingDrilldownModal(spec) {
+    if (!Solari.Views.Reporting || !Solari.Views.Reporting.getPivotDrilldownRows) return;
+    var state = Solari.Store.getState();
+    var res = Solari.Views.Reporting.getPivotDrilldownRows(state, spec || {});
+    var uiSt = Solari.Views.Reporting.getUiState ? Solari.Views.Reporting.getUiState() : {};
+    var clientSafe = Boolean(uiSt && uiSt.clientSafeMode);
+    var tz = state.selectedTimezone || 'America/Los_Angeles';
+    var escD = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    var rows = res.rows || [];
+    var rowsHtml = rows.slice(0, 150).map(function (tx) {
+      var dtStr = tx.completedAt ? (Solari.Time.getDateKeyInZone(tx.completedAt, tz) + ' ' + Solari.Time.formatTimeInZone(tx.completedAt, tz, false)) : (tx.dateUs || '—');
+      return '<tr>' +
+        '<td class="tabular"><strong>' + escD(tx.refNumber) + '</strong></td>' +
+        '<td><strong>' + escD(tx.coreStatus || tx.status) + '</strong></td>' +
+        '<td>' + escD(tx.disposition || tx.status) + '</td>' +
+        '<td>' + escD(tx.schedulingChannel || '—') + '</td>' +
+        '<td class="tabular">' + escD(tx.targetDate || '—') + '</td>' +
+        (clientSafe ? '' : '<td>' + escD(tx.agentName) + '</td>') +
+        '<td class="tabular">' + (tx.handlingSec ? (tx.handlingSec + 's') : '—') + (tx.isOutlier ? ' <span class="rep-outlier-pill">!</span>' : '') + '</td>' +
+        '<td class="tabular" style="font-size:11px; color:var(--text-muted); white-space:nowrap;">' + escD(dtStr) + '</td>' +
+        '<td><button type="button" class="rep-inspect-btn" data-action="rep-inspect-tx" data-tx-id="' + escD(tx.id) + '">Inspect</button></td>' +
+      '</tr>';
+    }).join('');
+    Solari.UI.openModal(
+      escD(res.title || 'Drill-Down Records') + ' (' + rows.length + ')',
+      '<div style="display:flex; flex-direction:column; gap:10px;">' +
+        (res.subtitle ? '<div style="font-size:12px; color:var(--text-muted);">' + escD(res.subtitle) + '</div>' : '') +
+        '<div class="table-wrap" style="max-height:440px; overflow:auto;"><table>' +
+          '<thead><tr><th>Job #</th><th>Core Status</th><th>Disposition</th><th>Channel</th><th>Target Date</th>' + (clientSafe ? '' : '<th>Agent</th>') + '<th>AHT</th><th>Completed</th><th>QA</th></tr></thead>' +
+          '<tbody>' + (rowsHtml || '<tr><td colspan="' + (clientSafe ? 8 : 9) + '" class="empty-state">No matching records.</td></tr>') + '</tbody>' +
+        '</table></div>' +
+        (rows.length > 150 ? '<div style="font-size:11px; color:var(--text-muted);">Showing first 150 of ' + rows.length + ' matching records.</div>' : '') +
+        '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="rep-drill-close">Close</button></div>' +
+      '</div>'
+    );
+    var closeBtn = document.getElementById('rep-drill-close');
+    if (closeBtn) closeBtn.addEventListener('click', Solari.UI.closeModal);
+  }
+
   function openQaInspectorModal(txId) {
     if (!Solari.Views.Reporting || !Solari.Views.Reporting.getTransactionById) return;
     var state = Solari.Store.getState();
@@ -9734,9 +9801,11 @@
     if (!tx) return Solari.UI.showToast('Transaction record not found.');
     var escM = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
     var tz = state.selectedTimezone || 'America/Los_Angeles';
+    var isFi = tx.workflowId === 'ipermit-final-inspection';
     var stOpts = tx.sourceType === 'invoicing'
       ? ['Invoiced', 'On Hold', 'Fees in Ext — Needs Review', 'Pending']
-      : ['Completed', 'Submitted', 'Exception / Hold', 'Escalated'];
+      : (isFi ? ['Scheduled', 'Follow-Up', 'Unresolved', 'Future Dated'] : ['Completed', 'Submitted', 'Exception / Hold', 'Escalated']);
+    if (stOpts.indexOf(tx.status) === -1 && tx.status) stOpts = [tx.status].concat(stOpts);
     Solari.UI.openModal(
       'QA Review Inspector · ' + escM(tx.refNumber),
       '<form id="form-qa-inspect" style="display:flex; flex-direction:column; gap:12px;">' +
@@ -9744,9 +9813,17 @@
           '<div><strong>Instance Id:</strong> <code class="tabular">' + escM(tx.instanceId) + '</code></div>' +
           '<div><strong>Client / Workflow:</strong> ' + escM(tx.clientName + ' · ' + tx.workflowName) + '</div>' +
           '<div><strong>Agent:</strong> ' + escM(tx.agentName + (tx.agentEmail ? ' (' + tx.agentEmail + ')' : '')) + '</div>' +
-          '<div><strong>Handle Time (AHT):</strong> <span class="tabular">' + escM(tx.handlingSec || 0) + 's</span></div>' +
+          '<div><strong>Handle Time (AHT):</strong> <span class="tabular">' + escM(tx.handlingSec || 0) + 's</span>' + (tx.isOutlier ? ' <span class="rep-outlier-pill">Outlier</span>' : '') + '</div>' +
           '<div><strong>Start Time:</strong> <span class="tabular">' + escM(Solari.Time.getDateKeyInZone(tx.startedAt, tz) + ' ' + Solari.Time.formatTimeInZone(tx.startedAt, tz, true)) + '</span></div>' +
           '<div><strong>Completion Time:</strong> <span class="tabular">' + escM(Solari.Time.getDateKeyInZone(tx.completedAt, tz) + ' ' + Solari.Time.formatTimeInZone(tx.completedAt, tz, true)) + '</span></div>' +
+          (isFi
+            ? '<div><strong>Core Status:</strong> ' + escM(tx.coreStatus || '—') + '</div>' +
+              '<div><strong>Disposition:</strong> ' + escM(tx.disposition || '—') + '</div>' +
+              '<div><strong>Scheduling Channel:</strong> ' + escM(tx.schedulingChannel || '—') + '</div>' +
+              '<div><strong>Inspection Type:</strong> ' + escM(tx.inspectionType || '—') + '</div>' +
+              '<div><strong>Job Source:</strong> ' + escM(tx.jobSource || '—') + '</div>' +
+              '<div><strong>Target / Sched Date:</strong> <span class="tabular">' + escM(tx.targetDate || '—') + '</span></div>'
+            : '') +
         '</div>' +
         '<div class="grid-2">' +
           '<div class="form-group"><label class="form-label">Company / Account</label><input class="input" type="text" value="' + escM(tx.company) + '" readonly /></div>' +
