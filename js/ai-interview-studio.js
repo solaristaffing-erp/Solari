@@ -44,6 +44,17 @@
       avatars: [],
       selectedAvatarId: '',
       uploadingAvatar: false,
+      sadtalkerReady: false,
+      voices: [
+        { id: 'en-US-AvaMultilingualNeural', label: 'Ava — Warm Female US Recruiter (Recommended)' },
+        { id: 'en-US-EmmaMultilingualNeural', label: 'Emma — Friendly Female US Recruiter' },
+        { id: 'en-US-JennyNeural', label: 'Jenny — Clear Corporate Female US' },
+        { id: 'en-US-AndrewMultilingualNeural', label: 'Andrew — Warm Male US Recruiter' },
+        { id: 'en-US-BrianMultilingualNeural', label: 'Brian — Professional Male US Recruiter' }
+      ],
+      selectedVoiceId: 'en-US-AvaMultilingualNeural',
+      expressionScale: 0.85,
+      modalEngineMode: 'tts', // 'tts' (AI Voice + SadTalker) | 'video' (LivePortrait driving MP4)
       cropDriving: true,
       calmEyes: true,
       drivingMultiplier: 0.8,
@@ -174,9 +185,12 @@
         studioState.lp.cuda = Boolean(res.cuda);
         studioState.lp.vramTotalMb = res.vramTotalMb != null ? res.vramTotalMb : null;
         studioState.lp.vramFreeMb = res.vramFreeMb != null ? res.vramFreeMb : null;
+        studioState.lp.sadtalkerReady = Boolean(res.sadtalkerReady);
+        if (Array.isArray(res.voices) && res.voices.length) studioState.lp.voices = res.voices;
         studioState.lp.avatars = Array.isArray(res.avatars) ? res.avatars : [];
         if (studioState.lp.avatars.length && !studioState.lp.avatars.some(function (a) { return a.id === studioState.lp.selectedAvatarId; })) {
-          studioState.lp.selectedAvatarId = studioState.lp.avatars[0].id;
+          var avaMatch = studioState.lp.avatars.find(function (a) { return a && String(a.name || '').toLowerCase().indexOf('solari_ai_recruiter_ava') !== -1; });
+          studioState.lp.selectedAvatarId = (avaMatch || studioState.lp.avatars[0]).id;
           lpSavePrefs();
         }
         var hasActive = false;
@@ -405,6 +419,129 @@
     });
   }
 
+  function lpSubmitTtsJob(opts) {
+    var av = lpGetSelectedAvatar();
+    if (!av && !opts.avatarFile) {
+      showToast('Select or upload a Master Avatar image first.');
+      return Promise.resolve(null);
+    }
+    var fd = new FormData();
+    fd.append('slot_key', opts.slotKey || '');
+    fd.append('target_filename', opts.filename || 'avatar_clip.mp4');
+    if (opts.avatarFile) {
+      fd.append('avatar_file', opts.avatarFile, opts.avatarFile.name || 'avatar.png');
+    } else if (av) {
+      fd.append('avatar_id', av.id);
+    }
+    fd.append('script_text', String(opts.scriptText || '').trim());
+    fd.append('voice_id', opts.voiceId || studioState.lp.selectedVoiceId || 'en-US-AvaMultilingualNeural');
+    fd.append('expression_scale', String(opts.expressionScale != null ? opts.expressionScale : 0.85));
+    fd.append('silent_loop', opts.silentLoop ? 'true' : 'false');
+    fd.append('loop_seconds', String(opts.loopSeconds || 8));
+
+    return lpFetchJson('/api/jobs/generate-tts', { method: 'POST', body: fd }).then(function (res) {
+      if (!res || !res.ok || !res.job) {
+        showToast('Could not start AI Voice + Avatar job: ' + ((res && res.error) || 'Bridge error'));
+        return null;
+      }
+      var job = res.job;
+      studioState.lp.jobsById[job.id] = job;
+      if (opts.slotKey) studioState.lp.slotJobId[opts.slotKey] = job.id;
+      studioState.lp.autoUploadMetaByJob[job.id] = {
+        kind: opts.kind,
+        sharedKey: opts.sharedKey || '',
+        qIdx: opts.qIdx,
+        level: opts.level,
+        slotKey: opts.slotKey,
+        filename: opts.filename,
+        autoUpload: Boolean(opts.autoUpload)
+      };
+      if (studioState.lp.modalSlot && studioState.lp.modalSlot.slotKey === opts.slotKey) {
+        studioState.lp.modalJobId = job.id;
+        studioState.lp.modalShowConcat = false;
+      }
+      lpStartPolling();
+      renderStudio();
+      if (studioState.lp.modalSlot) renderLpModalContent();
+      return job;
+    });
+  }
+
+  function lpQueueBatchTtsForActiveTrack() {
+    if (!studioState.lp.online) {
+      showToast('Start the local GPU Bridge first.');
+      return;
+    }
+    if (!studioState.lp.sadtalkerReady) {
+      showToast('Restart the local GPU Bridge to enable AI Voice + Lip-Sync (SadTalker).');
+      return;
+    }
+    var av = lpGetSelectedAvatar();
+    if (!av) {
+      showToast('Select or upload a Master Avatar image first.');
+      return;
+    }
+    syncDraftInputsToActiveTemplate();
+    var tpl = getActiveTemplate();
+    if (!tpl) return;
+
+    var sharedDefs = (Solari.AiInterviewSeeds && Solari.AiInterviewSeeds.SHARED_CLIPS) || [];
+    var items = [];
+    sharedDefs.forEach(function (sc) {
+      items.push({
+        kind: 'shared',
+        sharedKey: sc.key,
+        qIdx: -1,
+        level: 'shared',
+        slotKey: 'shared_' + sc.key,
+        filename: sc.filename,
+        scriptText: sc.spokenScript || '',
+        silentLoop: sc.key === 'listening_loop',
+        loopSeconds: 8
+      });
+    });
+    (tpl.questions || []).forEach(function (q, idx) {
+      if (q && q.questionText) {
+        items.push({
+          kind: 'question',
+          sharedKey: '',
+          qIdx: idx,
+          level: tpl.level,
+          slotKey: tpl.level + '_' + q.id,
+          filename: q.filename || (q.id + '.mp4'),
+          scriptText: q.questionText,
+          silentLoop: false
+        });
+      }
+    });
+
+    var voiceObj = (studioState.lp.voices || []).find(function (v) { return v.id === studioState.lp.selectedVoiceId; });
+    var voiceLabel = voiceObj ? voiceObj.label : studioState.lp.selectedVoiceId;
+    if (!global.confirm('Generate all ' + items.length + ' clips for "' + tpl.title + '" (6 Shared + ' + (tpl.questions || []).length + ' Questions) using:\n\n• Avatar: ' + av.name + '\n• Voice: ' + voiceLabel + '\n\nEach clip will render in 720p HD on your RTX GPU and auto-upload straight to QA R2 + Cloud KV!')) {
+      return;
+    }
+
+    showToast('Queued ' + items.length + ' AI Recruiter clips on your RTX GPU…');
+    items.reduce(function (p, item) {
+      return p.then(function () {
+        return lpSubmitTtsJob({
+          kind: item.kind,
+          sharedKey: item.sharedKey,
+          qIdx: item.qIdx,
+          level: item.level,
+          slotKey: item.slotKey,
+          filename: item.filename,
+          scriptText: item.scriptText,
+          voiceId: studioState.lp.selectedVoiceId,
+          expressionScale: studioState.lp.expressionScale,
+          silentLoop: item.silentLoop,
+          loopSeconds: item.loopSeconds || 8,
+          autoUpload: true
+        });
+      });
+    }, Promise.resolve());
+  }
+
   function lpQueueBatchSwapForActiveTrack() {
     if (!studioState.lp.online) {
       showToast('Start the local LivePortrait GPU Bridge first.');
@@ -486,7 +623,8 @@
     studioState.lp.modalSlot = slotMeta;
     studioState.lp.modalJobId = studioState.lp.slotJobId[slotMeta.slotKey] || '';
     studioState.lp.modalShowConcat = false;
-    openStudioModal('🎭 LivePortrait Avatar Swap — ' + (slotMeta.label || slotMeta.filename), '');
+    studioState.lp.modalEngineMode = studioState.lp.sadtalkerReady ? 'tts' : 'video';
+    openStudioModal('🎙️ AI Avatar Generator — ' + (slotMeta.label || slotMeta.filename), '');
     renderLpModalContent();
     if (!studioState.lp.online && !studioState.lp.checking) {
       lpCheckHealth(true);
@@ -531,6 +669,10 @@
       var dim = (a.width && a.height) ? (' (' + a.width + '×' + a.height + ')') : '';
       return '<option value="' + esc(a.id) + '"' + (av && av.id === a.id ? ' selected' : '') + '>' + esc(a.name + dim) + '</option>';
     }).join('');
+    var voiceOptionsHtml = (lp.voices || []).map(function (v) {
+      return '<option value="' + esc(v.id) + '"' + (lp.selectedVoiceId === v.id ? ' selected' : '') + '>' + esc(v.label) + '</option>';
+    }).join('');
+    var isTtsMode = lp.modalEngineMode !== 'video';
 
     var videoPreviewHtml = '';
     if (isDone) {
@@ -577,54 +719,74 @@
 
     bEl.innerHTML = '' +
       '<form id="form-lp-generate" style="display:flex; flex-direction:column; gap:12px;">' +
-        (slot.script ? '<div class="studio-script-box"><strong>Script for <code>' + esc(slot.filename) + '</code>:</strong> ' + esc(slot.script) + '</div>' : '') +
+        '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-xs ' + (isTtsMode ? 'btn-primary' : 'btn-secondary') + '" data-action="lp-modal-mode" data-mode="tts">🎙️ Generic AI Voice + Lip-Sync (Recommended · No Video Needed)</button>' +
+          '<button type="button" class="btn btn-xs ' + (!isTtsMode ? 'btn-primary' : 'btn-secondary') + '" data-action="lp-modal-mode" data-mode="video">🎬 Driving Video Swap (LivePortrait)</button>' +
+        '</div>' +
+
         '<div class="lp-modal-avatar-row">' +
           '<div class="lp-avatar-thumb-wrap">' +
             (av ? '<img src="' + esc(lpGetBridgeBase() + av.imageUrl) + '" alt="Avatar" class="lp-avatar-thumb" />' : '<div class="lp-avatar-thumb is-empty">No Image</div>') +
           '</div>' +
           '<div style="flex:1 1 220px; display:flex; flex-direction:column; gap:6px;">' +
-            '<label class="form-label" style="margin:0;">1. Target Static Avatar Image</label>' +
+            '<label class="form-label" style="margin:0;">1. AI Interviewer Portrait</label>' +
             '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
               '<select id="lp-modal-avatar-select" class="select" style="flex:1 1 180px; font-size:12px; padding:5px 8px;">' + (avatarOptionsHtml || '<option value="">No avatar uploaded yet</option>') + '</select>' +
               '<label class="btn btn-secondary btn-xs" style="cursor:pointer; margin:0;">' +
-                (lp.uploadingAvatar ? '⏳ Uploading…' : '⬆ New Avatar') +
+                (lp.uploadingAvatar ? '⏳ Uploading…' : '⬆ New Portrait') +
                 '<input type="file" accept="image/png,image/jpeg,image/webp" class="lp-avatar-file-input" hidden' + (lp.uploadingAvatar ? ' disabled' : '') + ' />' +
               '</label>' +
             '</div>' +
-            '<span class="muted" style="font-size:11px;">Tip: Use a clear frontal headshot (512×512+ recommended for crisp HD output).</span>' +
+            '<span class="muted" style="font-size:11px;">Using <code>solari_ai_recruiter_ava.png</code> (16:9 studio portrait, no glasses, clean lip-sync &amp; calm eyes).</span>' +
           '</div>' +
         '</div>' +
 
-        '<div class="lp-driving-box">' +
-          '<label class="form-label" style="margin:0 0 6px;">2. Driving Talking-Head Video (.mp4)</label>' +
-          (hasExistingR2
-            ? '<label class="lp-radio-row"><input type="radio" name="lp_driving_mode" value="existing" checked /> <span>Use currently attached QA clip (<code>' + esc(slot.filename) + '</code> from R2) as driving video</span></label>'
-            : '') +
-          '<label class="lp-radio-row">' +
-            '<input type="radio" name="lp_driving_mode" value="file"' + (!hasExistingR2 ? ' checked' : '') + ' /> ' +
-            '<span>Upload a local driving <code>.mp4</code> file:</span>' +
-          '</label>' +
-          '<input type="file" id="lp-modal-driving-file" accept="video/mp4,video/quicktime,video/webm" class="input" style="font-size:12px; padding:5px 8px; margin-top:4px;" />' +
-        '</div>' +
-
-        '<div class="lp-opts-grid">' +
-          '<label class="lp-check-item"><input type="checkbox" id="lp-opt-calm-eyes"' + (lp.calmEyes ? ' checked' : '') + ' /> <span>👁️ Calm Eyes (prevent eye-roll)</span></label>' +
-          '<label class="lp-check-item"><input type="checkbox" id="lp-opt-crop-driving"' + (lp.cropDriving ? ' checked' : '') + ' /> <span>Auto-crop driving video</span></label>' +
-          '<label class="lp-check-item"><input type="checkbox" id="lp-opt-keep-audio"' + (defaultKeepAudio ? ' checked' : '') + ' /> <span>Preserve driving audio</span></label>' +
-          '<label class="lp-check-item"><input type="checkbox" id="lp-opt-auto-upload"' + (lp.autoUploadR2 ? ' checked' : '') + ' /> <span>Auto-upload to QA R2 &amp; Save</span></label>' +
-          '<label style="display:flex; align-items:center; gap:6px; font-size:12px;"><span>Motion strength:</span><input type="number" id="lp-opt-mult" class="input tabular" min="0.3" max="1.6" step="0.05" value="' + esc(defaultMult) + '" style="width:68px; padding:3px 6px; font-size:12px;" /></label>' +
-          '<label style="display:flex; align-items:center; gap:6px; font-size:12px;"><span>Crop scale:</span><input type="number" id="lp-opt-scale" class="input tabular" min="1.8" max="3.0" step="0.05" value="' + esc(lp.scale) + '" style="width:68px; padding:3px 6px; font-size:12px;" /></label>' +
-        '</div>' +
+        (isTtsMode
+          ? '<div class="lp-driving-box">' +
+              '<label class="form-label" style="margin:0 0 4px;">2. Generic AI Recruiter Voice &amp; Script (' + esc(slot.filename) + ')</label>' +
+              (isListeningSlot
+                ? '<div style="padding:8px 10px; border-radius:7px; background:#eff6ff; border:1px solid #bfdbfe; font-size:12px; color:#1e3a8a;">' +
+                    '<strong>Silent Listening Loop:</strong> Generates an 8-second gentle, silent blinking loop in 720p HD with zero mouth movement and zero eye-bobbing.' +
+                  '</div>'
+                : '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:6px;">' +
+                    '<select id="lp-modal-voice-select" class="select" style="flex:1 1 260px; font-size:12px; padding:5px 8px;">' + voiceOptionsHtml + '</select>' +
+                  '</div>' +
+                  '<textarea id="lp-tts-script-input" class="textarea" rows="3" style="font-size:12.5px;" placeholder="Enter the exact words the AI recruiter will speak...">' + esc(slot.script || '') + '</textarea>') +
+            '</div>' +
+            '<div class="lp-opts-grid">' +
+              '<label class="lp-check-item"><input type="checkbox" id="lp-opt-auto-upload"' + (lp.autoUploadR2 ? ' checked' : '') + ' /> <span>Auto-upload 720p MP4 to QA R2 &amp; Save</span></label>' +
+              '<label style="display:flex; align-items:center; gap:6px; font-size:12px;"><span>Expression strength:</span><input type="number" id="lp-opt-exp-scale" class="input tabular" min="0.4" max="1.2" step="0.05" value="' + esc(isListeningSlot ? 0.5 : lp.expressionScale) + '" style="width:68px; padding:3px 6px; font-size:12px;" /></label>' +
+            '</div>'
+          : (slot.script ? '<div class="studio-script-box"><strong>Script for <code>' + esc(slot.filename) + '</code>:</strong> ' + esc(slot.script) + '</div>' : '') +
+            '<div class="lp-driving-box">' +
+              '<label class="form-label" style="margin:0 0 6px;">2. Driving Talking-Head Video (.mp4)</label>' +
+              (hasExistingR2
+                ? '<label class="lp-radio-row"><input type="radio" name="lp_driving_mode" value="existing" checked /> <span>Use currently attached QA clip (<code>' + esc(slot.filename) + '</code> from R2) as driving video</span></label>'
+                : '') +
+              '<label class="lp-radio-row">' +
+                '<input type="radio" name="lp_driving_mode" value="file"' + (!hasExistingR2 ? ' checked' : '') + ' /> ' +
+                '<span>Upload a local driving <code>.mp4</code> file:</span>' +
+              '</label>' +
+              '<input type="file" id="lp-modal-driving-file" accept="video/mp4,video/quicktime,video/webm" class="input" style="font-size:12px; padding:5px 8px; margin-top:4px;" />' +
+            '</div>' +
+            '<div class="lp-opts-grid">' +
+              '<label class="lp-check-item"><input type="checkbox" id="lp-opt-calm-eyes"' + (lp.calmEyes ? ' checked' : '') + ' /> <span>👁️ Calm Eyes (prevent eye-roll)</span></label>' +
+              '<label class="lp-check-item"><input type="checkbox" id="lp-opt-crop-driving"' + (lp.cropDriving ? ' checked' : '') + ' /> <span>Auto-crop driving video</span></label>' +
+              '<label class="lp-check-item"><input type="checkbox" id="lp-opt-keep-audio"' + (defaultKeepAudio ? ' checked' : '') + ' /> <span>Preserve driving audio</span></label>' +
+              '<label class="lp-check-item"><input type="checkbox" id="lp-opt-auto-upload"' + (lp.autoUploadR2 ? ' checked' : '') + ' /> <span>Auto-upload to QA R2 &amp; Save</span></label>' +
+              '<label style="display:flex; align-items:center; gap:6px; font-size:12px;"><span>Motion strength:</span><input type="number" id="lp-opt-mult" class="input tabular" min="0.3" max="1.6" step="0.05" value="' + esc(defaultMult) + '" style="width:68px; padding:3px 6px; font-size:12px;" /></label>' +
+              '<label style="display:flex; align-items:center; gap:6px; font-size:12px;"><span>Crop scale:</span><input type="number" id="lp-opt-scale" class="input tabular" min="1.8" max="3.0" step="0.05" value="' + esc(lp.scale) + '" style="width:68px; padding:3px 6px; font-size:12px;" /></label>' +
+            '</div>') +
 
         progressHtml +
         videoPreviewHtml +
 
         '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-top:2px;">' +
-          '<span class="muted" style="font-size:11.5px;">🟢 ' + esc(lp.gpu || 'Local RTX GPU') + ' · talking-head defaults active</span>' +
+          '<span class="muted" style="font-size:11.5px;">🟢 ' + esc(lp.gpu || 'Local RTX GPU') + (isTtsMode ? ' · 720p HD SadTalker + GFPGAN · $0/min' : ' · LivePortrait driving swap') + '</span>' +
           '<div style="display:flex; gap:8px;">' +
             '<button type="button" class="btn btn-secondary btn-sm" id="btn-studio-inv-cancel">Close</button>' +
             '<button type="submit" class="btn btn-primary btn-sm"' + (isRunning ? ' disabled' : '') + '>' +
-              (isRunning ? '⏳ Rendering on GPU…' : '🚀 Generate Avatar Clip') +
+              (isRunning ? '⏳ Rendering on GPU…' : (isTtsMode ? '✨ Generate AI Recruiter Clip' : '🚀 Generate Avatar Swap')) +
             '</button>' +
           '</div>' +
         '</div>' +
@@ -641,6 +803,9 @@
     var avatarOptions = (lp.avatars || []).map(function (a) {
       var dim = (a.width && a.height) ? (' (' + a.width + '×' + a.height + ')') : '';
       return '<option value="' + esc(a.id) + '"' + (av && av.id === a.id ? ' selected' : '') + '>' + esc(a.name + dim) + '</option>';
+    }).join('');
+    var voiceOptions = (lp.voices || []).map(function (v) {
+      return '<option value="' + esc(v.id) + '"' + (lp.selectedVoiceId === v.id ? ' selected' : '') + '>' + esc(v.label) + '</option>';
     }).join('');
 
     var activeJobBanner = '';
@@ -662,17 +827,17 @@
         '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">' +
           '<div>' +
             '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
-              '<h2 class="card-title" style="margin:0;">🎭 LivePortrait Avatar Engine (Local RTX GPU)</h2>' +
+              '<h2 class="card-title" style="margin:0;">🎙️ AI Recruiter Avatar Engine (Local RTX GPU · $0/min)</h2>' +
               (lp.online
-                ? '<span class="status-pill status-in" style="font-size:10.5px;">🟢 Connected · ' + esc(lp.gpu || 'CUDA GPU') + (lp.vramTotalMb ? (' · ' + Math.round(lp.vramTotalMb / 1024) + ' GB VRAM') : '') + '</span>'
+                ? '<span class="status-pill status-in" style="font-size:10.5px;">🟢 Connected · ' + esc(lp.gpu || 'CUDA GPU') + (lp.sadtalkerReady ? ' · Neural Voice + HD Lip-Sync Ready' : '') + '</span>'
                 : '<span class="status-pill status-out" style="font-size:10.5px;">⚪ Local Engine Offline</span>') +
             '</div>' +
-            '<p style="font-size:12px; color:var(--text-muted); margin:3px 0 0;">Swap any static avatar headshot onto talking-head MP4 clips locally at <strong>$0/min</strong>, preserve original audio, and auto-upload straight into QA R2.</p>' +
+            '<p style="font-size:12px; color:var(--text-muted); margin:3px 0 0;">Generate matched <strong>generic AI voice + 720p photorealistic lip-synced clips</strong> straight from your scripts (no driving video, zero eye-bobbing) and auto-upload straight into QA R2.</p>' +
           '</div>' +
           '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
             '<button type="button" class="btn btn-secondary btn-xs" data-action="lp-check-health">' + (lp.checking ? '⏳ Checking…' : '↻ Check GPU Bridge') + '</button>' +
             (lp.online
-              ? '<button type="button" class="btn btn-primary btn-xs" data-action="lp-batch-swap"' + ((runningJob || queuedCount > 0) ? ' disabled' : '') + '>⚡ Swap Avatar on All Track Clips</button>'
+              ? '<button type="button" class="btn btn-primary btn-xs" data-action="lp-batch-tts"' + ((runningJob || queuedCount > 0) ? ' disabled' : '') + '>✨ Generate All Track Clips (AI Voice)</button>'
               : '<button type="button" class="btn btn-ghost btn-xs" data-action="lp-toggle-help">' + (lp.showSetupHelp ? 'Hide Setup' : 'How to Start Bridge') + '</button>') +
           '</div>' +
         '</div>' +
@@ -682,15 +847,15 @@
               '<div class="lp-avatar-thumb-wrap is-sm">' +
                 (av ? '<img src="' + esc(lpGetBridgeBase() + av.imageUrl) + '" alt="Master Avatar" class="lp-avatar-thumb" />' : '<div class="lp-avatar-thumb is-empty">None</div>') +
               '</div>' +
-              '<div style="flex:1 1 220px; min-width:0;">' +
-                '<div style="font-size:11px; font-weight:800; text-transform:uppercase; color:var(--text-muted); margin-bottom:4px;">Master Interviewer Avatar Image</div>' +
+              '<div style="flex:1 1 260px; min-width:0;">' +
+                '<div style="font-size:11px; font-weight:800; text-transform:uppercase; color:var(--text-muted); margin-bottom:4px;">AI Recruiter Portrait &amp; Neural Voice</div>' +
                 '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
-                  '<select id="lp-master-avatar-select" class="select" style="width:auto; min-width:210px; max-width:320px; font-size:12px; padding:4px 8px;">' + (avatarOptions || '<option value="">Upload a headshot image…</option>') + '</select>' +
+                  '<select id="lp-master-avatar-select" class="select" style="width:auto; min-width:200px; max-width:280px; font-size:12px; padding:4px 8px;">' + (avatarOptions || '<option value="">Upload a portrait…</option>') + '</select>' +
+                  '<select id="lp-master-voice-select" class="select" style="width:auto; min-width:240px; max-width:340px; font-size:12px; padding:4px 8px;">' + voiceOptions + '</select>' +
                   '<label class="btn btn-secondary btn-xs" style="cursor:pointer; margin:0;">' +
-                    (lp.uploadingAvatar ? '⏳ Uploading…' : '⬆ Upload Avatar Image') +
+                    (lp.uploadingAvatar ? '⏳ Uploading…' : '⬆ Upload Portrait') +
                     '<input type="file" accept="image/png,image/jpeg,image/webp" class="lp-avatar-file-input" hidden' + (lp.uploadingAvatar ? ' disabled' : '') + ' />' +
                   '</label>' +
-                  '<span class="muted" style="font-size:11.5px;">Click <strong>🎭 LivePortrait</strong> on any clip below to generate or swap individually.</span>' +
                 '</div>' +
               '</div>' +
             '</div>'
@@ -1759,6 +1924,11 @@
           copyText('powershell -ExecutionPolicy Bypass -File "D:\\Projects\\ai-tools\\LivePortrait\\start_bridge.ps1"', 'LivePortrait Bridge command');
         } else if (act === 'lp-batch-swap') {
           lpQueueBatchSwapForActiveTrack();
+        } else if (act === 'lp-batch-tts') {
+          lpQueueBatchTtsForActiveTrack();
+        } else if (act === 'lp-modal-mode') {
+          studioState.lp.modalEngineMode = btn.getAttribute('data-mode') || 'tts';
+          renderLpModalContent();
         } else if (act === 'lp-open-slot') {
           var sKind = btn.getAttribute('data-slot-kind') || 'shared';
           var sKey = btn.getAttribute('data-shared-key') || '';
@@ -1865,6 +2035,10 @@
         lpSavePrefs();
         renderStudio();
         if (studioState.lp.modalSlot) renderLpModalContent();
+      } else if (t.id === 'lp-master-voice-select' || t.id === 'lp-modal-voice-select') {
+        studioState.lp.selectedVoiceId = t.value || 'en-US-AvaMultilingualNeural';
+        renderStudio();
+        if (studioState.lp.modalSlot) renderLpModalContent();
       } else if (t.classList && t.classList.contains('lp-avatar-file-input')) {
         var avFile = t.files && t.files[0];
         if (avFile) lpUploadMasterAvatar(avFile);
@@ -1940,6 +2114,39 @@
         ev.preventDefault();
         var slot = studioState.lp.modalSlot;
         if (!slot) return;
+        var autoUp = Boolean((document.getElementById('lp-opt-auto-upload') || {}).checked);
+        studioState.lp.autoUploadR2 = autoUp;
+
+        if (studioState.lp.modalEngineMode !== 'video') {
+          var isSil = slot.sharedKey === 'listening_loop';
+          var scriptEl = document.getElementById('lp-tts-script-input');
+          var scriptVal = scriptEl ? String(scriptEl.value || '').trim() : String(slot.script || '').trim();
+          if (!isSil && !scriptVal) {
+            showToast('Please enter the spoken script text for this clip.');
+            return;
+          }
+          var voiceEl = document.getElementById('lp-modal-voice-select');
+          var chosenVoice = (voiceEl && voiceEl.value) || studioState.lp.selectedVoiceId || 'en-US-AvaMultilingualNeural';
+          var expVal = Number((document.getElementById('lp-opt-exp-scale') || {}).value) || 0.85;
+          studioState.lp.selectedVoiceId = chosenVoice;
+          if (!isSil) studioState.lp.expressionScale = expVal;
+          lpSubmitTtsJob({
+            kind: slot.kind,
+            sharedKey: slot.sharedKey,
+            qIdx: slot.qIdx,
+            level: slot.level,
+            slotKey: slot.slotKey,
+            filename: slot.filename,
+            scriptText: scriptVal,
+            voiceId: chosenVoice,
+            expressionScale: expVal,
+            silentLoop: isSil,
+            loopSeconds: 8,
+            autoUpload: autoUp
+          });
+          return;
+        }
+
         var modeEl = form.querySelector('input[name="lp_driving_mode"]:checked');
         var drvMode = modeEl ? modeEl.value : 'file';
         var drvInput = document.getElementById('lp-modal-driving-file');
@@ -1951,12 +2158,10 @@
         var calmEyes = Boolean((document.getElementById('lp-opt-calm-eyes') || {}).checked);
         var cropDrv = Boolean((document.getElementById('lp-opt-crop-driving') || {}).checked);
         var keepAud = Boolean((document.getElementById('lp-opt-keep-audio') || {}).checked);
-        var autoUp = Boolean((document.getElementById('lp-opt-auto-upload') || {}).checked);
         var multVal = Number((document.getElementById('lp-opt-mult') || {}).value) || 0.8;
         var scaleVal = Number((document.getElementById('lp-opt-scale') || {}).value) || 2.3;
         studioState.lp.calmEyes = calmEyes;
         studioState.lp.cropDriving = cropDrv;
-        studioState.lp.autoUploadR2 = autoUp;
         if (slot.sharedKey !== 'listening_loop') studioState.lp.drivingMultiplier = multVal;
         studioState.lp.scale = scaleVal;
 
