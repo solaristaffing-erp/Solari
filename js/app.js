@@ -5969,6 +5969,21 @@
       } else {
         Solari.UI.showToast(delLife.error);
       }
+    } else if (action === 'ws-ops-filter') {
+      if (Solari.Views.Workspace && Solari.Views.Workspace.setOpsFilter) {
+        Solari.Views.Workspace.setOpsFilter(target.dataset.filter || 'all');
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'ws-ops-layout') {
+      if (Solari.Views.Workspace && Solari.Views.Workspace.setOpsLayout) {
+        Solari.Views.Workspace.setOpsLayout(target.dataset.layout || 'list');
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'ws-ops-reset-filters') {
+      if (Solari.Views.Workspace && Solari.Views.Workspace.resetOpsFilters) {
+        Solari.Views.Workspace.resetOpsFilters();
+        Solari.UI.renderAll();
+      }
     } else if (action === 'ws-select-wf') {
       Solari.Views.Workspace.startMission(target.dataset.wfId);
       Solari.UI.renderAll();
@@ -7827,9 +7842,55 @@
       Solari.UI.showToast('Timezone switched to ' + e.target.value);
     });
 
-    document.getElementById('btn-bell').addEventListener('click', function () {
-      Solari.UI.setView('notifications');
-    });
+    function closeTopbarPopovers(exceptId) {
+      var notifPop = document.getElementById('topbar-notif-popover');
+      var bellBtnEl = document.getElementById('btn-bell');
+      var profPop = document.getElementById('topbar-profile-popover');
+      var profBtnEl = document.getElementById('btn-profile-menu');
+      var tcMenuEl = document.getElementById('topbar-tc-menu');
+      var tcBtnEl = document.getElementById('topbar-tc-menu-btn');
+      if (notifPop && exceptId !== 'topbar-notif-popover') {
+        notifPop.hidden = true;
+        if (bellBtnEl) bellBtnEl.setAttribute('aria-expanded', 'false');
+      }
+      if (profPop && exceptId !== 'topbar-profile-popover') {
+        profPop.hidden = true;
+        if (profBtnEl) profBtnEl.setAttribute('aria-expanded', 'false');
+      }
+      if (tcMenuEl && exceptId !== 'topbar-tc-menu') {
+        tcMenuEl.hidden = true;
+        if (tcBtnEl) tcBtnEl.setAttribute('aria-expanded', 'false');
+      }
+    }
+
+    var bellBtnInit = document.getElementById('btn-bell');
+    if (bellBtnInit) {
+      bellBtnInit.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var pop = document.getElementById('topbar-notif-popover');
+        if (!pop) {
+          Solari.UI.setView('notifications');
+          return;
+        }
+        var willOpen = pop.hidden;
+        closeTopbarPopovers('topbar-notif-popover');
+        pop.hidden = !willOpen;
+        bellBtnInit.setAttribute('aria-expanded', String(willOpen));
+      });
+    }
+
+    var profBtnInit = document.getElementById('btn-profile-menu');
+    if (profBtnInit) {
+      profBtnInit.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var pop = document.getElementById('topbar-profile-popover');
+        if (!pop) return;
+        var willOpen = pop.hidden;
+        closeTopbarPopovers('topbar-profile-popover');
+        pop.hidden = !willOpen;
+        profBtnInit.setAttribute('aria-expanded', String(willOpen));
+      });
+    }
 
     document.getElementById('btn-mobile-menu').addEventListener('click', function () {
       document.getElementById('sidebar').classList.toggle('open');
@@ -7880,8 +7941,24 @@
         tcMenu.hidden = true;
         if (tcTrigger) tcTrigger.setAttribute('aria-expanded', 'false');
       }
+      var notifWrap = document.getElementById('topbar-notif-wrap');
+      var notifPopClk = document.getElementById('topbar-notif-popover');
+      var bellBtnClk = document.getElementById('btn-bell');
+      if (notifPopClk && !notifPopClk.hidden && (!notifWrap || !e.target.closest('#topbar-notif-wrap'))) {
+        notifPopClk.hidden = true;
+        if (bellBtnClk) bellBtnClk.setAttribute('aria-expanded', 'false');
+      }
+      var profWrap = document.getElementById('topbar-profile-wrap');
+      var profPopClk = document.getElementById('topbar-profile-popover');
+      var profBtnClk = document.getElementById('btn-profile-menu');
+      if (profPopClk && !profPopClk.hidden && (!profWrap || !e.target.closest('#topbar-profile-wrap'))) {
+        profPopClk.hidden = true;
+        if (profBtnClk) profBtnClk.setAttribute('aria-expanded', 'false');
+      }
       var jump = e.target.closest('[data-view-jump]');
       if (jump) {
+        if (notifPopClk) { notifPopClk.hidden = true; if (bellBtnClk) bellBtnClk.setAttribute('aria-expanded', 'false'); }
+        if (profPopClk) { profPopClk.hidden = true; if (profBtnClk) profBtnClk.setAttribute('aria-expanded', 'false'); }
         var destView = jump.dataset.viewJump;
         if (destView === 'client-reporting' && Solari.Views.Reporting) {
           var jumpWfId = jump.dataset.reportWfId || '';
@@ -9247,6 +9324,11 @@
             Solari.UI.renderAll();
           }
         });
+      } else if (t.id === 'ws-ops-search' && Solari.Views.Workspace && Solari.Views.Workspace.setOpsSearch) {
+        preserveInputFocus('ws-ops-search', function (v) {
+          Solari.Views.Workspace.setOpsSearch(v);
+          Solari.UI.renderAll();
+        });
       } else if (t.id === 'ws-inv-search') {
         preserveInputFocus('ws-inv-search', function (v) {
           Solari.Views.Workspace.setInvSearch(v);
@@ -9427,6 +9509,17 @@
           tcMenuEsc.hidden = true;
           var tcBtnEsc = document.getElementById('topbar-tc-menu-btn');
           if (tcBtnEsc) tcBtnEsc.setAttribute('aria-expanded', 'false');
+          return;
+        }
+        var notifPopEsc = document.getElementById('topbar-notif-popover');
+        var profPopEsc = document.getElementById('topbar-profile-popover');
+        if ((notifPopEsc && !notifPopEsc.hidden) || (profPopEsc && !profPopEsc.hidden)) {
+          if (notifPopEsc) notifPopEsc.hidden = true;
+          if (profPopEsc) profPopEsc.hidden = true;
+          var bellEsc = document.getElementById('btn-bell');
+          var profEsc = document.getElementById('btn-profile-menu');
+          if (bellEsc) bellEsc.setAttribute('aria-expanded', 'false');
+          if (profEsc) profEsc.setAttribute('aria-expanded', 'false');
           return;
         }
         var mb = document.getElementById('modal-backdrop');

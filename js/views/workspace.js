@@ -63,6 +63,9 @@
     fiDraftDisposition: 'Final Scheduled',
     fiDraftJobSource: 'Phone Call',
     fiDraftInspectionType: 'Electrical',
+    opsSearch: '',
+    opsFilter: 'all',
+    opsLayout: 'list',
     fiDraftSchedulingChannel: 'Portal Scheduling',
     fiDraftTemplateKey: 'phone-call',
     fiDraftSummaryNotes: '',
@@ -547,51 +550,183 @@
     }).length;
   }
 
+  var WORKFLOW_SUBTITLES = {
+    'ipermit-invoice': 'Billing verification, QuickBooks invoice entry & fee checks',
+    'ipermit-final-inspection': 'Final inspection scheduling, city compliance & CA outbound dialer',
+    'ipermit-permit-application': 'Municipal permit filing, CSLB checks & digital site plan prep',
+    'ipermit-auditing': 'Quality assurance review, compliance & audit verification',
+    'ipermit-mailing': 'CF1R packet compilation, homeowner emails & PaperCut mailouts'
+  };
+
   function renderQueueSelector(state, emp) {
     var workflows = getOperationalWorkflows();
     var tz = (emp && emp.timezone) || state.selectedTimezone || 'America/Los_Angeles';
     var fiObQueuedCount = (state.fiOutboundQueue || []).filter(function (j) {
       return j && Number(j.numberOfCalls || 0) === 0 && (String(j.queueStatus || 'Queued') === 'Queued' || j.queueStatus === 'In Progress');
     }).length;
-    var rowsHtml = workflows.map(function (wf) {
+
+    var enriched = workflows.map(function (wf) {
       var count = wf.id === 'ipermit-invoice'
         ? (state.invoicingTracker || []).length
         : (state.workspaceLogs || []).filter(function (l) {
             return l && l.workflowId === wf.id && (Solari.Store.isSupervisorOrUp() || l.employeeId === emp.id);
           }).length;
       var todayDone = getTodayCompletedCount(state, emp, wf.id, tz);
-      return '<div class="mc-queue-item">' +
-        '<div>' +
-          '<div class="mc-queue-item-title">' + esc(wf.client + ' - ' + wf.name) + '</div>' +
-          '<div class="mc-queue-item-sub">' + esc(wf.client) + ' &bull; 100% Allocated &bull; Side-by-Side Browser Recorder &bull; ' + count + ' logged (' + todayDone + ' today)' +
-            (wf.id === 'ipermit-final-inspection' ? (' &bull; <strong>' + fiObQueuedCount + ' CA Outbound (0 Calls)</strong>') : '') +
+      var outboundCount = wf.id === 'ipermit-final-inspection' ? fiObQueuedCount : 0;
+      var subtitle = WORKFLOW_SUBTITLES[wf.id] || (wf.description || 'Active client workflow queue');
+      return {
+        wf: wf,
+        client: String(wf.client || 'Solari').trim(),
+        name: String(wf.name || wf.id).trim(),
+        subtitle: subtitle,
+        count: count,
+        todayDone: todayDone,
+        outboundCount: outboundCount
+      };
+    });
+
+    // Global KPI summary across all allocated workflows
+    var uniqueClientsSet = {};
+    var totalLoggedAll = 0;
+    var totalTodayAll = 0;
+    enriched.forEach(function (item) {
+      uniqueClientsSet[item.client] = true;
+      totalLoggedAll += item.count;
+      totalTodayAll += item.todayDone;
+    });
+    var clientCount = Object.keys(uniqueClientsSet).length;
+    var withHistoryCount = enriched.filter(function (item) { return item.count > 0; }).length;
+    var withOutboundCount = enriched.filter(function (item) { return item.outboundCount > 0 || item.wf.id === 'ipermit-final-inspection'; }).length;
+
+    var q = String(wsUi.opsSearch || '').trim().toLowerCase();
+    var activeFilter = wsUi.opsFilter || 'all';
+    var activeLayout = wsUi.opsLayout === 'grid' ? 'grid' : 'list';
+
+    var filtered = enriched.filter(function (item) {
+      if (activeFilter === 'history' && item.count <= 0) return false;
+      if (activeFilter === 'outbound' && !(item.outboundCount > 0 || item.wf.id === 'ipermit-final-inspection')) return false;
+      if (q) {
+        var hay = (item.client + ' ' + item.name + ' ' + item.subtitle).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+
+    // Group filtered workflows by Client
+    var clientOrder = [];
+    var byClient = {};
+    filtered.forEach(function (item) {
+      if (!byClient[item.client]) {
+        byClient[item.client] = [];
+        clientOrder.push(item.client);
+      }
+      byClient[item.client].push(item);
+    });
+
+    var fmtComma = function (n) { return Number(n || 0).toLocaleString('en-US'); };
+
+    var clientGroupsHtml = clientOrder.map(function (cName) {
+      var items = byClient[cName];
+      var mono = cName.slice(0, 2).toUpperCase();
+      var rowsHtml = items.map(function (item) {
+        var isFi = item.wf.id === 'ipermit-final-inspection';
+        return '<div class="ops-wf-row">' +
+          '<div class="ops-wf-info">' +
+            '<div class="ops-wf-name">' + esc(item.name) + '</div>' +
+            '<div class="ops-wf-sub">' + esc(item.subtitle) + '</div>' +
           '</div>' +
+          '<div class="ops-wf-metrics tabular">' +
+            '<div class="ops-wf-metric">' +
+              '<span class="ops-wf-metric-val">' + esc(fmtComma(item.count)) + '</span>' +
+              '<span class="ops-wf-metric-lbl">Total logged</span>' +
+            '</div>' +
+            '<div class="ops-wf-metric">' +
+              '<span class="ops-wf-metric-val' + (item.todayDone > 0 ? ' is-active' : '') + '">' + esc(fmtComma(item.todayDone)) + '</span>' +
+              '<span class="ops-wf-metric-lbl">Today</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="ops-wf-actions">' +
+            (isFi
+              ? '<button type="button" class="btn btn-secondary btn-sm ops-secondary-btn" data-action="ws-mc-start-outbound">📞 Outbound CA (' + esc(fmtComma(item.outboundCount)) + ')</button>'
+              : '') +
+            '<button type="button" class="mc-start-btn" data-action="ws-mc-start" data-wf-id="' + esc(item.wf.id) + '">Start Recording &rarr;</button>' +
+          '</div>' +
+        '</div>';
+      }).join('');
+
+      return '<section class="ops-client-card" data-ops-client="' + esc(cName) + '">' +
+        '<div class="ops-client-head">' +
+          '<div class="ops-client-head-left">' +
+            '<span class="ops-client-mono" aria-hidden="true">' + esc(mono) + '</span>' +
+            '<h2 class="ops-client-name">' + esc(cName) + '</h2>' +
+            '<div class="ops-client-pills">' +
+              '<span class="ops-pill ops-pill-green">100% Allocated</span>' +
+              '<span class="ops-pill ops-pill-neutral">Side-by-Side Browser Recorder</span>' +
+            '</div>' +
+          '</div>' +
+          '<span class="ops-client-count tabular">' + items.length + ' workflow' + (items.length === 1 ? '' : 's') + '</span>' +
         '</div>' +
-        '<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">' +
-          (wf.id === 'ipermit-final-inspection'
-            ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-start-outbound">📞 Outbound CA (' + fiObQueuedCount + ')</button>'
-            : '') +
-          '<button type="button" class="mc-start-btn" data-action="ws-mc-start" data-wf-id="' + esc(wf.id) + '">Start Recording &rarr;</button>' +
-        '</div>' +
-      '</div>';
+        (activeLayout === 'list'
+          ? '<div class="ops-list-colhead" aria-hidden="true"><span>Workflow</span><span class="ops-colhead-metrics"><span>Total Logged</span><span>Today</span></span><span style="text-align:right;">Actions</span></div>'
+          : '') +
+        '<div class="ops-wf-container is-' + activeLayout + '">' + rowsHtml + '</div>' +
+      '</section>';
     }).join('');
 
     return '<div class="mc-queue-shell">' +
-      '<div class="mc-queue-card">' +
-        '<div class="mc-queue-top">' +
+      '<div class="ops-hub-wrap">' +
+        '<div class="ops-hub-header">' +
           '<div>' +
             '<h1 class="mc-queue-title">Operations Hub</h1>' +
-            '<p class="mc-queue-sub">Select an active campaign or client HITL workflow queue to begin working.</p>' +
+            '<p class="mc-queue-sub">Select an active client workflow queue to start a recording session.</p>' +
           '</div>' +
-          '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
-            '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting">📊 Client Reporting &rarr;</button>' +
+          '<div class="ops-hub-header-actions">' +
+            '<button type="button" class="btn btn-secondary btn-sm ops-secondary-btn" data-view-jump="client-reporting">📊 Client Reporting &rarr;</button>' +
           '</div>' +
         '</div>' +
-        '<div class="mc-queue-meta-bar">' +
-          '<span>ALLOCATED CLIENT WORKFLOWS (FLIGHT PATH + 3RD-PARTY BROWSER)</span>' +
-          '<span>' + workflows.length + ' ALLOCATED</span>' +
+
+        '<div class="ops-kpi-strip">' +
+          '<div class="ops-kpi-card">' +
+            '<div class="ops-kpi-lbl">Allocated Workflows</div>' +
+            '<div class="ops-kpi-val tabular">' + esc(fmtComma(workflows.length)) + '</div>' +
+            '<div class="ops-kpi-meta">across ' + clientCount + ' client' + (clientCount === 1 ? '' : 's') + '</div>' +
+          '</div>' +
+          '<div class="ops-kpi-card">' +
+            '<div class="ops-kpi-lbl">Total Logged</div>' +
+            '<div class="ops-kpi-val tabular">' + esc(fmtComma(totalLoggedAll)) + '</div>' +
+            '<div class="ops-kpi-meta">sessions</div>' +
+          '</div>' +
+          '<div class="ops-kpi-card">' +
+            '<div class="ops-kpi-lbl">Logged Today</div>' +
+            '<div class="ops-kpi-val tabular">' + esc(fmtComma(totalTodayAll)) + '</div>' +
+            '<div class="ops-kpi-meta">so far</div>' +
+          '</div>' +
+          '<div class="ops-kpi-card">' +
+            '<div class="ops-kpi-lbl">Outbound Queue</div>' +
+            '<div class="ops-kpi-val tabular">' + esc(fmtComma(fiObQueuedCount)) + '</div>' +
+            '<div class="ops-kpi-meta">CA calls pending</div>' +
+          '</div>' +
         '</div>' +
-        '<div class="mc-queue-list">' + rowsHtml + '</div>' +
+
+        '<div class="ops-toolbar">' +
+          '<div class="ops-search-wrap">' +
+            '<svg class="ops-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>' +
+            '<input id="ws-ops-search" class="input ops-search-input" type="search" placeholder="Filter workflows..." value="' + esc(wsUi.opsSearch || '') + '" autocomplete="off" />' +
+          '</div>' +
+          '<div class="ops-toolbar-right">' +
+            '<div class="ops-filter-pills" role="group" aria-label="Workflow filters">' +
+              '<button type="button" class="ops-filter-pill' + (activeFilter === 'all' ? ' active' : '') + '" data-action="ws-ops-filter" data-filter="all">All <span class="tabular">(' + workflows.length + ')</span></button>' +
+              '<button type="button" class="ops-filter-pill' + (activeFilter === 'history' ? ' active' : '') + '" data-action="ws-ops-filter" data-filter="history">With History <span class="tabular">(' + withHistoryCount + ')</span></button>' +
+              '<button type="button" class="ops-filter-pill' + (activeFilter === 'outbound' ? ' active' : '') + '" data-action="ws-ops-filter" data-filter="outbound">Has Outbound <span class="tabular">(' + withOutboundCount + ')</span></button>' +
+            '</div>' +
+            '<div class="ops-layout-toggle" role="group" aria-label="Layout view">' +
+              '<button type="button" class="ops-layout-btn' + (activeLayout === 'list' ? ' active' : '') + '" data-action="ws-ops-layout" data-layout="list" aria-pressed="' + (activeLayout === 'list' ? 'true' : 'false') + '">List</button>' +
+              '<button type="button" class="ops-layout-btn' + (activeLayout === 'grid' ? ' active' : '') + '" data-action="ws-ops-layout" data-layout="grid" aria-pressed="' + (activeLayout === 'grid' ? 'true' : 'false') + '">Grid</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+
+        (clientGroupsHtml || '<div class="ops-empty-card">No allocated workflows match "' + esc(wsUi.opsSearch || activeFilter) + '". <button type="button" class="btn btn-secondary btn-xs" style="margin-left:8px;" data-action="ws-ops-reset-filters">Reset Filters</button></div>') +
       '</div>' +
     '</div>';
   }
@@ -2667,6 +2802,11 @@
   Solari.Views = Solari.Views || {};
   Solari.Views.Workspace = {
     render: renderAgentWorkspace,
+    getMode: function () { return wsUi.mode || 'queue'; },
+    setOpsSearch: function (v) { wsUi.opsSearch = String(v || ''); },
+    setOpsFilter: function (v) { wsUi.opsFilter = v || 'all'; },
+    setOpsLayout: function (v) { wsUi.opsLayout = v === 'grid' ? 'grid' : 'list'; },
+    resetOpsFilters: function () { wsUi.opsSearch = ''; wsUi.opsFilter = 'all'; },
     startMission: startMission,
     exitMission: exitMission,
     selectWorkflow: function (wfId) { return startMission(wfId); },
