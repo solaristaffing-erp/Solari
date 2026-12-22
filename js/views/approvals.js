@@ -6,7 +6,7 @@
   var approvalFilter = {
     billableStatus: 'All',
     billableClient: 'All',
-    billableCutoff: 'All',
+    billableCutoff: '',
     billableEmployeeId: 'All',
     billableWorkflowId: 'All',
     collapsedClients: {},
@@ -158,7 +158,8 @@
 
     var cutoffOptions = Solari.Time.getPayrollCutoffOptions ? Solari.Time.getPayrollCutoffOptions(now, tz, 8) : [];
     if (!approvalFilter.billableCutoff) {
-      approvalFilter.billableCutoff = 'All';
+      var curCoDefault = Solari.Time.getCutoffPeriod ? Solari.Time.getCutoffPeriod(now, tz) : null;
+      approvalFilter.billableCutoff = curCoDefault ? (curCoDefault.startKey + '::' + curCoDefault.endKey) : 'All';
     }
 
     var filtered = billableShifts.filter(function (sh) {
@@ -178,7 +179,9 @@
       }
       if (approvalFilter.billableCutoff && approvalFilter.billableCutoff !== 'All') {
         var coParts = String(approvalFilter.billableCutoff).split('::');
-        var dkCo = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
+        var shEmpCo = getEmployee(state, sh.employeeId);
+        var shNativeTz = (shEmpCo && shEmpCo.timezone) ? shEmpCo.timezone : tz;
+        var dkCo = Solari.Time.getDateKeyInZone(sh.clockInMs, shNativeTz);
         if (coParts[0] && dkCo < coParts[0]) return false;
         if (coParts[1] && dkCo > coParts[1]) return false;
       }

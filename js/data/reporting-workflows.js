@@ -12,7 +12,7 @@
         statuses: ['Scheduled', 'Follow-Up', 'Unresolved', 'Future Dated'],
         dimensions: {
           schedulingChannel: ['Portal Scheduling', 'Phone Scheduling', 'Email', 'Voicemail'],
-          inspectionType: ['Mechanical Final', 'HERS Test', 'Plumbing', 'HVAC Replacement', 'Other'],
+          inspectionType: ['Electrical', 'Mechanical', 'Plumbing'],
           jobSource: ['iPermit Pro Queue', 'JotForm', 'Inbound Call', 'Voicemail / Text Line']
         },
         dispositionsByStatus: {
