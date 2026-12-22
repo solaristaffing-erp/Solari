@@ -523,6 +523,49 @@
       videoRoomPrefix: String(rawRc.videoRoomPrefix || 'SolariStaffing').replace(/[^a-zA-Z0-9_-]/g, '') || 'SolariStaffing',
       updatedAt: String(rawRc.updatedAt || '')
     };
+    var rawOffb = (parsed.integrations.offboardingConfig && typeof parsed.integrations.offboardingConfig === 'object')
+      ? parsed.integrations.offboardingConfig
+      : {};
+    var defaultIpermitOffb = {
+      clientName: 'iPermit',
+      enabled: true,
+      senderEmail: 'jp@solaristaffing.com',
+      recipients: ['jjacoby@ipermitusa.com', 'kjacoby@ipermitusa.com', 'jgallego@ipermitusa.com'],
+      ccEmails: ['jp@solaristaffing.com', 'jmansueto@solaristaffing.com', 'daryl@solaristaffing.com'],
+      webhookUrl: '',
+      accounts: [
+        'OneArxcis Portal',
+        'Microsoft (Outlook and Teams)',
+        'iPermit Pro',
+        'Zoho',
+        'Ring Central'
+      ]
+    };
+    var rawByClient = (rawOffb.byClient && typeof rawOffb.byClient === 'object') ? rawOffb.byClient : {};
+    var normalizedByClient = {};
+    Object.keys(rawByClient).forEach(function (ck) {
+      var entry = rawByClient[ck];
+      if (!entry || typeof entry !== 'object') return;
+      normalizedByClient[ck] = {
+        clientName: String(entry.clientName || ck),
+        enabled: entry.enabled !== false,
+        senderEmail: String(entry.senderEmail || 'jp@solaristaffing.com').trim() || 'jp@solaristaffing.com',
+        recipients: Array.isArray(entry.recipients) ? entry.recipients.map(function (e) { return String(e || '').trim().toLowerCase(); }).filter(function (e) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e); }) : [],
+        ccEmails: Array.isArray(entry.ccEmails) ? entry.ccEmails.map(function (e) { return String(e || '').trim().toLowerCase(); }).filter(function (e) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e); }) : [],
+        webhookUrl: String(entry.webhookUrl || '').trim(),
+        accounts: Array.isArray(entry.accounts) ? entry.accounts.map(function (a) { return String(a || '').trim(); }).filter(Boolean) : []
+      };
+    });
+    if (!normalizedByClient['iPermit']) {
+      normalizedByClient['iPermit'] = Object.assign({}, defaultIpermitOffb, {
+        recipients: defaultIpermitOffb.recipients.slice(),
+        ccEmails: defaultIpermitOffb.ccEmails.slice(),
+        accounts: defaultIpermitOffb.accounts.slice()
+      });
+    }
+    parsed.integrations.offboardingConfig = {
+      byClient: normalizedByClient
+    };
     var rawUs = (parsed.integrations.usPortalBrowser && typeof parsed.integrations.usPortalBrowser === 'object')
       ? parsed.integrations.usPortalBrowser
       : {};
@@ -3373,24 +3416,401 @@
     if (payload.hireDate !== undefined) emp.hireDate = payload.hireDate;
     if (payload.trainingStartDate !== undefined) emp.trainingStartDate = payload.trainingStartDate;
     if (payload.activeStartDate !== undefined) emp.activeStartDate = payload.activeStartDate;
+    if (payload.resignationDate !== undefined) emp.resignationDate = payload.resignationDate;
+    if (payload.resignationReason !== undefined) emp.resignationReason = payload.resignationReason;
     if (payload.suspensionStart !== undefined) emp.suspensionStart = payload.suspensionStart;
     if (payload.suspensionEnd !== undefined) emp.suspensionEnd = payload.suspensionEnd;
     if (payload.suspensionReason !== undefined) emp.suspensionReason = payload.suspensionReason;
     if (payload.terminationDate !== undefined) emp.terminationDate = payload.terminationDate;
     if (payload.terminationReason !== undefined) emp.terminationReason = payload.terminationReason;
+    if (emp.status === 'Terminated' || emp.status === 'Resigned') {
+      emp.erpAccessSuspended = true;
+    } else if (emp.status === 'Active' && !emp.offboarding?.confirmed) {
+      emp.erpAccessSuspended = false;
+    }
+    emp.updatedAt = nowMs();
 
     s.auditTrail = s.auditTrail || [];
     s.auditTrail.unshift({
       id: uid('aud'),
       employeeId: emp.id,
       action: 'Lifecycle Status -> ' + emp.status,
-      detail: emp.status === 'Suspended' ? (emp.suspensionReason || 'Suspended') : (emp.status === 'Terminated' ? (emp.terminationReason || 'Terminated') : ('Active Start: ' + emp.activeStartDate)),
+      detail: emp.status === 'Suspended'
+        ? (emp.suspensionReason || 'Suspended')
+        : (emp.status === 'Resigned'
+            ? (emp.resignationReason || ('Resignation Date: ' + (emp.resignationDate || 'Recorded')))
+            : (emp.status === 'Terminated' ? (emp.terminationReason || 'Terminated') : ('Active Start: ' + emp.activeStartDate))),
       actor: getActiveEmployee().name,
       at: nowMs()
     });
     emitAction('updateLifecycle', emp.name + ' -> ' + emp.status);
     notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
     return emp;
+  }
+
+  function getOffboardingConfig(clientName) {
+    var s = getState();
+    var cName = String(clientName || 'iPermit').trim() || 'iPermit';
+    var byClient = (s.integrations && s.integrations.offboardingConfig && s.integrations.offboardingConfig.byClient) || {};
+    var foundKey = Object.keys(byClient).find(function (k) { return k.toLowerCase() === cName.toLowerCase(); });
+    if (foundKey && byClient[foundKey]) {
+      return Object.assign({}, byClient[foundKey], {
+        recipients: (byClient[foundKey].recipients || []).slice(),
+        ccEmails: (byClient[foundKey].ccEmails || []).slice(),
+        accounts: (byClient[foundKey].accounts || []).slice()
+      });
+    }
+    return {
+      clientName: cName,
+      enabled: true,
+      senderEmail: 'jp@solaristaffing.com',
+      recipients: cName.toLowerCase() === 'ipermit' ? ['jjacoby@ipermitusa.com', 'kjacoby@ipermitusa.com', 'jgallego@ipermitusa.com'] : ['jp@solaristaffing.com'],
+      ccEmails: ['jp@solaristaffing.com', 'jmansueto@solaristaffing.com', 'daryl@solaristaffing.com'],
+      webhookUrl: '',
+      accounts: cName.toLowerCase() === 'ipermit'
+        ? ['OneArxcis Portal', 'Microsoft (Outlook and Teams)', 'iPermit Pro', 'Zoho', 'Ring Central']
+        : ['Microsoft (Outlook and Teams)', 'Client Portal / CRM', 'VPN / Remote Desktop']
+    };
+  }
+
+  function setOffboardingConfig(clientName, patch) {
+    var s = getState();
+    var cName = String(clientName || 'iPermit').trim() || 'iPermit';
+    s.integrations = s.integrations || {};
+    s.integrations.offboardingConfig = s.integrations.offboardingConfig || { byClient: {} };
+    s.integrations.offboardingConfig.byClient = s.integrations.offboardingConfig.byClient || {};
+    var prev = getOffboardingConfig(cName);
+    var p = patch || {};
+    var parseEmails = function (raw, fallback) {
+      if (raw === undefined) return fallback;
+      var parsed = normalizeEodRecipients(raw);
+      return parsed.valid;
+    };
+    var nextAccounts = prev.accounts;
+    if (p.accounts !== undefined) {
+      nextAccounts = Array.isArray(p.accounts)
+        ? p.accounts.map(function (a) { return String(a || '').trim(); }).filter(Boolean)
+        : String(p.accounts || '').split(/[\n,;]+/).map(function (a) { return a.trim(); }).filter(Boolean);
+    }
+    var nextCfg = {
+      clientName: cName,
+      enabled: p.enabled !== undefined ? Boolean(p.enabled) : prev.enabled,
+      senderEmail: p.senderEmail !== undefined ? (String(p.senderEmail || 'jp@solaristaffing.com').trim() || 'jp@solaristaffing.com') : prev.senderEmail,
+      recipients: parseEmails(p.recipients, prev.recipients),
+      ccEmails: parseEmails(p.ccEmails, prev.ccEmails),
+      webhookUrl: p.webhookUrl !== undefined ? String(p.webhookUrl || '').trim() : prev.webhookUrl,
+      accounts: nextAccounts
+    };
+    s.integrations.offboardingConfig.byClient[cName] = nextCfg;
+    emitAction('setOffboardingConfig', cName + ' (' + nextCfg.recipients.length + ' recipient(s))');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return nextCfg;
+  }
+
+  function buildOffboardingEmailPayload(emp, opts) {
+    var o = opts || {};
+    var clientName = String(o.clientName || (emp && emp.assignedClient && emp.assignedClient !== 'All' ? emp.assignedClient : 'iPermit')).trim() || 'iPermit';
+    var cfg = getOffboardingConfig(clientName);
+    var agentName = String((emp && emp.name) || o.agentName || 'Agent').trim();
+    var empCode = String((emp && emp.employeeId) || '').trim();
+    var userLine = empCode ? (agentName + ', ' + empCode) : agentName;
+    var agentEmail = String(o.clientEmail || (emp && (emp.clientEmail || emp.email)) || '').trim();
+    var wfLabel = String(o.workflowLabel || '').trim();
+    if (!wfLabel && emp) {
+      var wfs = Array.isArray(emp.assignedWorkflows) ? emp.assignedWorkflows : [];
+      var wfNames = wfs.map(function (id) {
+        var pr = getProjectById ? getProjectById(id) : null;
+        return (pr && pr.name) || id;
+      }).filter(Boolean);
+      wfLabel = wfNames.join(', ') || emp.role || 'Operations';
+    }
+    var nowPt = Solari.Time.getDateKeyInZone(nowMs(), 'America/Los_Angeles');
+    var ptParts = nowPt.split('-');
+    var defaultReported = ptParts.length === 3 ? (Number(ptParts[1]) + '/' + Number(ptParts[2]) + ' PST') : (nowPt + ' PST');
+    var reportedStr = String(o.reported || defaultReported).trim();
+    var effectiveDate = String(o.effectiveDate || (emp && (emp.resignationDate || emp.terminationDate)) || nowPt).trim();
+    var reason = String(o.reason || 'Resignation').trim();
+    var pronoun = String(o.pronoun || 'their').trim().toLowerCase();
+    if (['her', 'his', 'their'].indexOf(pronoun) === -1) pronoun = 'their';
+    var urgency = String(o.urgency || 'Immediate').trim();
+    var handover = String(o.handoverContact || (emp && emp.manager) || 'Johnle Mansueto (jmansueto@solaristaffing.com)').trim();
+    var extraNotes = String(o.extraNotes || '').trim();
+    var accounts = Array.isArray(o.accounts) && o.accounts.length ? o.accounts : (cfg.accounts || []);
+
+    var plainLines = [
+      'Hi ' + clientName + ' Team,',
+      '',
+      'Please see the offboarding and access suspension notice below:',
+      '',
+      'User: ' + userLine,
+      'Email: ' + (agentEmail || 'N/A'),
+      'Workflow: ' + (wfLabel || 'Operations'),
+      'Reported: ' + reportedStr,
+      'Effective / Last Working Day: ' + effectiveDate,
+      'Offboarding Reason: ' + reason,
+      'Access Suspension Priority: ' + urgency,
+      'Supervisor / Handover Contact: ' + handover,
+      '',
+      'Accounts and Logins:',
+      'Please suspend ' + pronoun + ' access to the following:'
+    ];
+    accounts.forEach(function (acc) {
+      plainLines.push('- ' + acc);
+    });
+    if (extraNotes) {
+      plainLines.push('');
+      plainLines.push('Additional Notes / Data Handover:');
+      plainLines.push(extraNotes);
+    }
+    plainLines.push('');
+    plainLines.push('Please reply once all accounts above have been suspended/disabled. Thank you.');
+    plainLines.push('');
+    plainLines.push('Best regards,');
+    plainLines.push('Solari Staffing HR & Operations');
+
+    var escH = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    var acctListHtml = accounts.map(function (a) {
+      return '<li style="margin:4px 0;color:#0f172a;font-weight:600;">' + escH(a) + '</li>';
+    }).join('');
+    var htmlBody =
+      '<div style="font-family:\'Segoe UI\',Inter,Arial,sans-serif;max-width:680px;margin:0 auto;background:#ffffff;border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;">' +
+        '<div style="background:linear-gradient(135deg,#7f1d1d 0%,#b91c1c 100%);color:#ffffff;padding:18px 22px;">' +
+          '<div style="font-size:10px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#fecaca;">SOLARI STAFFING &bull; OFFBOARDING &amp; ACCESS SUSPENSION</div>' +
+          '<div style="font-size:19px;font-weight:800;margin-top:4px;">Account Suspension Request &mdash; ' + escH(agentName) + '</div>' +
+        '</div>' +
+        '<div style="padding:20px 22px;color:#0f172a;font-size:13px;line-height:1.55;">' +
+          '<p style="margin:0 0 14px;">Hi <strong>' + escH(clientName) + ' Team</strong>, please suspend access for the following team member:</p>' +
+          '<table style="width:100%;border-collapse:collapse;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:16px;">' +
+            '<tr><td style="padding:7px 12px;font-weight:700;color:#475569;width:36%;border-bottom:1px solid #e2e8f0;">User</td><td style="padding:7px 12px;font-weight:800;border-bottom:1px solid #e2e8f0;">' + escH(userLine) + '</td></tr>' +
+            '<tr><td style="padding:7px 12px;font-weight:700;color:#475569;border-bottom:1px solid #e2e8f0;">Email</td><td style="padding:7px 12px;font-weight:700;color:#1d4ed8;border-bottom:1px solid #e2e8f0;">' + escH(agentEmail || 'N/A') + '</td></tr>' +
+            '<tr><td style="padding:7px 12px;font-weight:700;color:#475569;border-bottom:1px solid #e2e8f0;">Workflow</td><td style="padding:7px 12px;border-bottom:1px solid #e2e8f0;">' + escH(wfLabel || 'Operations') + '</td></tr>' +
+            '<tr><td style="padding:7px 12px;font-weight:700;color:#475569;border-bottom:1px solid #e2e8f0;">Reported</td><td style="padding:7px 12px;border-bottom:1px solid #e2e8f0;">' + escH(reportedStr) + '</td></tr>' +
+            '<tr><td style="padding:7px 12px;font-weight:700;color:#475569;border-bottom:1px solid #e2e8f0;">Effective Date</td><td style="padding:7px 12px;border-bottom:1px solid #e2e8f0;">' + escH(effectiveDate) + '</td></tr>' +
+            '<tr><td style="padding:7px 12px;font-weight:700;color:#475569;border-bottom:1px solid #e2e8f0;">Offboarding Reason</td><td style="padding:7px 12px;font-weight:700;color:#b91c1c;border-bottom:1px solid #e2e8f0;">' + escH(reason) + '</td></tr>' +
+            '<tr><td style="padding:7px 12px;font-weight:700;color:#475569;border-bottom:1px solid #e2e8f0;">Priority</td><td style="padding:7px 12px;border-bottom:1px solid #e2e8f0;">' + escH(urgency) + '</td></tr>' +
+            '<tr><td style="padding:7px 12px;font-weight:700;color:#475569;">Supervisor / Handover</td><td style="padding:7px 12px;">' + escH(handover) + '</td></tr>' +
+          '</table>' +
+          '<div style="background:#fef2f2;border:1px solid #fecaca;border-left:4px solid #dc2626;border-radius:8px;padding:12px 14px;margin-bottom:14px;">' +
+            '<div style="font-weight:800;color:#991b1b;margin-bottom:6px;">Accounts and Logins</div>' +
+            '<div style="margin-bottom:6px;color:#7f1d1d;">Please suspend ' + escH(pronoun) + ' access to the following:</div>' +
+            '<ul style="margin:0;padding-left:20px;">' + (acctListHtml || '<li>All client portals and accounts</li>') + '</ul>' +
+          '</div>' +
+          (extraNotes ? '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px 14px;margin-bottom:14px;"><strong>Additional Notes / Handover:</strong><br/>' + escH(extraNotes).replace(/\n/g, '<br/>') + '</div>' : '') +
+          '<p style="margin:0;color:#475569;font-size:12px;">Please reply to confirm once all listed accounts have been suspended/disabled. All Solari ERP &amp; internal accesses are being deactivated in parallel.</p>' +
+        '</div>' +
+      '</div>';
+
+    var recipients = Array.isArray(o.recipients) && o.recipients.length ? o.recipients : cfg.recipients;
+    var ccEmails = Array.isArray(o.ccEmails) ? o.ccEmails : cfg.ccEmails;
+    var subject = 'Offboarding & Access Suspension Request — ' + userLine + ' (' + wfLabel + ')';
+    return {
+      clientName: clientName,
+      senderEmail: cfg.senderEmail || 'jp@solaristaffing.com',
+      recipients: recipients,
+      ccEmails: ccEmails,
+      webhookUrl: cfg.webhookUrl || '',
+      subject: subject,
+      plainText: plainLines.join('\n'),
+      htmlBody: htmlBody,
+      meta: {
+        userLine: userLine,
+        clientEmail: agentEmail,
+        workflowLabel: wfLabel,
+        reported: reportedStr,
+        effectiveDate: effectiveDate,
+        reason: reason,
+        pronoun: pronoun,
+        urgency: urgency,
+        handoverContact: handover,
+        accounts: accounts,
+        extraNotes: extraNotes
+      }
+    };
+  }
+
+  function sendOffboardingEmail(empId, opts) {
+    var s = getState();
+    var emp = (s.employees || []).find(function (e) { return e && e.id === empId; });
+    if (!emp) return Promise.resolve({ ok: false, error: 'Employee not found.' });
+    var built = buildOffboardingEmailPayload(emp, opts);
+    var recips = normalizeEodRecipients(built.recipients).valid;
+    var ccs = normalizeEodRecipients(built.ccEmails).valid;
+    if (!recips.length) {
+      return Promise.resolve({ ok: false, error: 'Please configure at least 1 valid client recipient email first.' });
+    }
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, error: 'Cloud Worker email delivery requires live hosted login.' });
+    }
+    var invHook = String((s.integrations && s.integrations.eodReportConfig && s.integrations.eodReportConfig.eodEmailWebhookUrl) || '').trim();
+    var body = {
+      employeeId: emp.id,
+      clientName: built.clientName,
+      senderEmail: built.senderEmail,
+      recipients: recips,
+      ccEmails: ccs,
+      webhookUrl: built.webhookUrl || invHook,
+      subject: built.subject,
+      plainText: built.plainText,
+      htmlBody: built.htmlBody
+    };
+    return callBackendApi('/api/hr/send-offboarding-email', 'POST', body).then(function (res) {
+      if (res && res.ok) {
+        emp.offboarding = emp.offboarding || {};
+        emp.offboarding.emailLogs = emp.offboarding.emailLogs || [];
+        emp.offboarding.emailLogs.unshift({
+          id: uid('offb'),
+          sentAt: nowMs(),
+          sentBy: (getActiveEmployee() && getActiveEmployee().name) || 'HR',
+          recipients: res.recipients || recips,
+          ccEmails: ccs,
+          subject: built.subject,
+          provider: res.provider || 'worker',
+          accounts: built.meta.accounts
+        });
+        emp.offboarding.emailLogs = emp.offboarding.emailLogs.slice(0, 20);
+        emp.offboarding.lastEmailSentAt = nowMs();
+        if (built.meta.clientEmail) emp.clientEmail = built.meta.clientEmail;
+        emp.updatedAt = nowMs();
+        emitAction('sendOffboardingEmail', emp.name + ' -> ' + recips.join(', '));
+        notifyListeners();
+        if (isCloudSyncEnabled()) pushStateToCloud();
+      }
+      return res;
+    });
+  }
+
+  function confirmEmployeeOffboarding(empId, opts) {
+    var s = getState();
+    var emp = (s.employees || []).find(function (e) { return e && e.id === empId; });
+    if (!emp) return Promise.resolve({ ok: false, error: 'Employee not found.' });
+    var o = opts || {};
+    var now = nowMs();
+    var actor = (getActiveEmployee() && getActiveEmployee().name) || 'HR Admin';
+    var reason = String(o.reason || 'Resignation').trim();
+    var effDate = String(o.effectiveDate || Solari.Time.getDateKeyInZone(now, 'America/Los_Angeles')).trim();
+
+    if (o.clientEmail) emp.clientEmail = String(o.clientEmail).trim();
+
+    // Determine authoritative employment status from records + offboarding reason
+    var nextStatus = 'Inactive';
+    if (/resign/i.test(reason)) {
+      nextStatus = 'Resigned';
+      emp.resignationDate = emp.resignationDate || effDate;
+      if (o.resignationReason || !emp.resignationReason) emp.resignationReason = o.resignationReason || reason;
+    } else if (/terminat|awol|dismiss/i.test(reason)) {
+      nextStatus = 'Terminated';
+      emp.terminationDate = emp.terminationDate || effDate;
+      if (o.terminationReason || !emp.terminationReason) emp.terminationReason = o.terminationReason || reason;
+    } else if (emp.terminationDate) {
+      nextStatus = 'Terminated';
+    } else if (emp.resignationDate) {
+      nextStatus = 'Resigned';
+    }
+
+    // 1. Suspend ALL ERP access & set final employment status
+    emp.status = nextStatus;
+    emp.erpAccessSuspended = true;
+    emp.erpAccessSuspendedAt = now;
+    emp.erpAccessSuspendedBy = actor;
+
+    // 2. Archive user logs safely (preserve reporting/payroll integrity while marking user logs archived)
+    var archivedWsCount = 0;
+    (s.workspaceLogs || []).forEach(function (l) {
+      if (l && l.employeeId === emp.id) {
+        l.archivedUser = true;
+        l.archivedAt = l.archivedAt || now;
+        dirtyWorkspaceLogIds[l.id] = now;
+        archivedWsCount++;
+      }
+    });
+    var archivedShiftCount = (s.shifts || []).filter(function (sh) { return sh && sh.employeeId === emp.id; }).length;
+    var archivedAuditCount = (s.auditTrail || []).filter(function (a) { return a && a.employeeId === emp.id; }).length;
+
+    emp.logsArchived = true;
+    emp.logsArchivedAt = now;
+    emp.offboarding = Object.assign({}, emp.offboarding || {}, {
+      confirmed: true,
+      confirmedAt: now,
+      confirmedBy: actor,
+      reason: reason,
+      effectiveDate: effDate,
+      reported: String(o.reported || ''),
+      clientName: String(o.clientName || emp.assignedClient || 'iPermit'),
+      clientEmail: emp.clientEmail || emp.email || '',
+      workflowLabel: String(o.workflowLabel || ''),
+      clientAccountsSuspended: Array.isArray(o.accounts) ? o.accounts.slice() : [],
+      internalChecklistCompleted: Array.isArray(o.internalChecklist) ? o.internalChecklist.slice() : [],
+      archivedLogsSummary: {
+        archivedAt: now,
+        workspaceLogs: archivedWsCount,
+        shifts: archivedShiftCount,
+        auditEvents: archivedAuditCount
+      }
+    });
+    emp.updatedAt = now;
+
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: emp.id,
+      action: 'Offboarding Confirmed · ERP Access Suspended',
+      detail: emp.name + ' (' + (emp.employeeId || emp.id) + ') -> Status: ' + nextStatus + ' · Reason: ' + reason + ' · Archived logs (ws:' + archivedWsCount + ', shifts:' + archivedShiftCount + ', audit:' + archivedAuditCount + ')',
+      actor: actor,
+      at: now
+    });
+
+    emitAction('confirmOffboarding', emp.name + ' -> ' + nextStatus + ' (ERP Suspended + Logs Archived)');
+    notifyListeners();
+
+    // 3. Auto-revoke WireGuard VPN if active
+    var tasks = [];
+    if (emp.vpnClientId && typeof revokeEmployeeVpn === 'function' && isCloudSyncEnabled()) {
+      tasks.push(revokeEmployeeVpn(emp.id).catch(function () { return null; }));
+    }
+    // 4. Send client auto-email if requested
+    if (o.sendClientEmail) {
+      tasks.push(sendOffboardingEmail(emp.id, o).catch(function (err) { return { ok: false, error: err && err.message }; }));
+    }
+    if (isCloudSyncEnabled()) {
+      tasks.push(pushStateToCloud({ full: true }));
+    }
+    return Promise.all(tasks).then(function (results) {
+      var emailRes = o.sendClientEmail ? results[emp.vpnClientId ? 1 : 0] : null;
+      return {
+        ok: true,
+        employee: emp,
+        status: nextStatus,
+        archivedLogsSummary: emp.offboarding.archivedLogsSummary,
+        emailResult: emailRes
+      };
+    });
+  }
+
+  function reactivateOffboardedEmployee(empId) {
+    var s = getState();
+    var emp = (s.employees || []).find(function (e) { return e && e.id === empId; });
+    if (!emp) return { ok: false, error: 'Employee not found.' };
+    var now = nowMs();
+    emp.status = 'Active';
+    emp.erpAccessSuspended = false;
+    emp.logsArchived = false;
+    if (emp.offboarding) emp.offboarding.confirmed = false;
+    emp.updatedAt = now;
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: emp.id,
+      action: 'Offboarding Reverted · ERP Access Restored',
+      detail: emp.name + ' restored to Active status',
+      actor: (getActiveEmployee() && getActiveEmployee().name) || 'Admin',
+      at: now
+    });
+    emitAction('reactivateEmployee', emp.name);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud({ full: true });
+    return { ok: true, employee: emp };
   }
 
   function deleteScheduleShift(scheduleId) {
@@ -10402,6 +10822,12 @@
     updateEmployeeCompensation: updateEmployeeCompensation,
     addBillingCycleCredit: addBillingCycleCredit,
     updateEmployeeLifecycle: updateEmployeeLifecycle,
+    getOffboardingConfig: getOffboardingConfig,
+    setOffboardingConfig: setOffboardingConfig,
+    buildOffboardingEmailPayload: buildOffboardingEmailPayload,
+    sendOffboardingEmail: sendOffboardingEmail,
+    confirmEmployeeOffboarding: confirmEmployeeOffboarding,
+    reactivateOffboardedEmployee: reactivateOffboardedEmployee,
     ensurePreviousDayNotificationForEmployee: ensurePreviousDayNotificationForEmployee,
     dispatchAllAgentsPreviousDayNotifications: dispatchAllAgentsPreviousDayNotifications,
     markNotificationRead: markNotificationRead,

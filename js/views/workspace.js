@@ -1630,7 +1630,7 @@
 
       var mainRow = '<tr class="' + (isDue ? 'is-overdue-row' : '') + '">' +
         '<td class="tabular" style="white-space:nowrap;">' +
-          '<strong>#' + esc(l.jobNumber || l.caseNumber) + '</strong>' +
+          '<button type="button" class="btn-ghost tabular" data-action="ws-fi-inspect-job" data-log-id="' + esc(l.id) + '" style="padding:0; font-weight:800; color:var(--primary, #2563eb); text-decoration:underline; cursor:pointer;" title="Click to inspect full Final Inspection job details">#' + esc(l.jobNumber || l.caseNumber) + '</button>' +
           '<div class="muted" style="font-size:11px;">' + esc(l.lockedDate || Solari.Time.getDateKeyInZone(l.createdAt || Date.now(), 'America/Los_Angeles')) + ' PT</div>' +
           (l.contractorCode ? ('<div style="margin-top:3px;"><span class="status-pill status-billable" style="font-size:10px; padding:1px 6px;">' + esc(l.contractorCode) + '</span></div>') : '') +
         '</td>' +
@@ -2460,7 +2460,7 @@
             '<span style="font-size:12px;"><strong>' + totalLedgerCount + '</strong> records in ' + esc(currentProj.client + ' · ' + currentProj.name) + ' tracker (' + todayDone + ' today)</span>' +
             '<div style="display:flex; gap:6px;">' +
               '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-view-ledger">📋 View Tracker Ledger (' + totalLedgerCount + ')</button>' +
-              '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting">📊 Client Reporting →</button>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting" data-report-wf-id="' + esc(currentProj.id) + '" data-report-client="' + esc(currentProj.client || 'iPermit') + '">📊 Client Reporting →</button>' +
             '</div>' +
           '</div>' +
         '</div>';
@@ -2500,7 +2500,7 @@
               '<button type="button" class="btn-ghost btn-xs" style="padding:0 3px;" data-action="ws-aht-reset" title="Reset item timer">&#8635;</button>' +
             '</div>' +
             '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-new">+ New</button>' +
-            '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting" title="Open Client Reporting">📊 Reporting</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting" data-report-wf-id="' + esc(currentProj.id) + '" data-report-client="' + esc(currentProj.client || 'iPermit') + '" title="Open ' + esc(currentProj.name) + ' Reporting">📊 Reporting</button>' +
           '</div>' +
         '</div>' +
 
@@ -2594,7 +2594,7 @@
             ((isInv && wsUi.lastRecordedBanner)
               ? '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; padding:6px 9px; border-radius:7px; background:#ecfdf5; border:1px solid #a7f3d0; font-size:11.5px; color:#065f46;">' +
                   '<span>&#10003; Recorded <strong>Job #' + esc(wsUi.lastRecordedBanner.jobId) + '</strong> (' + esc(wsUi.lastRecordedBanner.status) + (wsUi.lastRecordedBanner.needsReview ? ' · &#128681; Flagged Review' : '') + ')</span>' +
-                  '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting">&#128202; View in Reporting &rarr;</button>' +
+                  '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting" data-report-wf-id="' + esc(currentProj.id) + '" data-report-client="' + esc(currentProj.client || 'iPermit') + '">&#128202; View in Reporting &rarr;</button>' +
                 '</div>'
               : '') +
             ((isFinalInsp && !isFiOutbound && wsUi.fiLastSavedBanner)

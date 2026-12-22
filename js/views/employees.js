@@ -42,7 +42,7 @@
   function statusPillClass(status) {
     if (status === 'Active' || status === 'Hired') return 'status-in';
     if (status === 'Suspended') return 'status-break';
-    if (status === 'Terminated' || status === 'Inactive') return 'status-late';
+    if (status === 'Terminated' || status === 'Resigned' || status === 'Inactive') return 'status-late';
     return 'status-out';
   }
 
@@ -412,8 +412,162 @@
             ? '<div style="margin-top:8px;"><button type="button" class="btn btn-secondary btn-xs" data-view-jump="access">Manage Global Role Permissions in User Management →</button></div>'
             : '') +
         '</div>';
+    } else if (tab === 'offboarding') {
+      var offClient = (emp.assignedClient && emp.assignedClient !== 'All') ? emp.assignedClient : 'iPermit';
+      var offCfg = Solari.Store.getOffboardingConfig ? Solari.Store.getOffboardingConfig(offClient) : {
+        clientName: offClient, senderEmail: 'jp@solaristaffing.com', recipients: [], ccEmails: [], webhookUrl: '',
+        accounts: ['OneArxcis Portal', 'Microsoft (Outlook and Teams)', 'iPermit Pro', 'Zoho', 'Ring Central']
+      };
+      var offRec = emp.offboarding || {};
+      var isOffConfirmed = Boolean(offRec.confirmed);
+      var empWfs = Array.isArray(emp.assignedWorkflows) ? emp.assignedWorkflows : [];
+      var wfNamesStr = empWfs.map(function (id) {
+        var pr = Solari.Store.getProjectById ? Solari.Store.getProjectById(id) : null;
+        return (pr && pr.name) || id;
+      }).filter(Boolean).join(', ') || emp.role || 'Operations';
+      var nowPtKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), 'America/Los_Angeles');
+      var ptPts = nowPtKey.split('-');
+      var defaultReportedPt = ptPts.length === 3 ? (Number(ptPts[1]) + '/' + Number(ptPts[2]) + ' PST') : (nowPtKey + ' PST');
+      var defReason = offRec.reason || (emp.resignationDate ? 'Resignation' : (emp.terminationDate ? 'Termination' : 'Resignation'));
+      var defEffDate = offRec.effectiveDate || emp.resignationDate || emp.terminationDate || nowPtKey;
+      var defClientEmail = emp.clientEmail || offRec.clientEmail || emp.email || '';
+      var acctList = (offCfg.accounts && offCfg.accounts.length)
+        ? offCfg.accounts
+        : ['OneArxcis Portal', 'Microsoft (Outlook and Teams)', 'iPermit Pro', 'Zoho', 'Ring Central'];
+      var previewBuilt = Solari.Store.buildOffboardingEmailPayload
+        ? Solari.Store.buildOffboardingEmailPayload(emp, {
+            clientName: offClient,
+            clientEmail: defClientEmail,
+            workflowLabel: wfNamesStr,
+            reported: offRec.reported || defaultReportedPt,
+            effectiveDate: defEffDate,
+            reason: defReason,
+            pronoun: 'their',
+            accounts: acctList
+          })
+        : { plainText: '' };
+      var offLogs = Array.isArray(offRec.emailLogs) ? offRec.emailLogs : [];
+
+      bodyHtml =
+        (isOffConfirmed
+          ? '<div class="card" style="margin-bottom:14px; border:1px solid #fecaca; border-left:4px solid #dc2626; background:#fef2f2;">' +
+              '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
+                '<div>' +
+                  '<strong style="color:#991b1b; font-size:13.5px;">🔒 Offboarding Confirmed · ALL ERP Access Suspended &amp; User Logs Archived</strong>' +
+                  '<div style="font-size:12px; color:#7f1d1d; margin-top:3px;">Status set to <strong>' + esc(emp.status) + '</strong> · Reason: <strong>' + esc(offRec.reason || 'Offboarded') + '</strong> · Confirmed by ' + esc(offRec.confirmedBy || 'HR') + (offRec.confirmedAt ? (' on ' + esc(Solari.Time.formatDateInZone(offRec.confirmedAt, tz))) : '') + '</div>' +
+                  (offRec.archivedLogsSummary ? '<div style="font-size:11.5px; color:#991b1b; margin-top:3px;">Archived Logs: ' + (offRec.archivedLogsSummary.workspaceLogs || 0) + ' workspace logs · ' + (offRec.archivedLogsSummary.shifts || 0) + ' shifts · ' + (offRec.archivedLogsSummary.auditEvents || 0) + ' audit events</div>' : '') +
+                '</div>' +
+                (canEditEmp ? '<button type="button" class="btn btn-secondary btn-xs" data-action="emp-offboard-reactivate" data-emp-id="' + esc(emp.id) + '">↩ Revert &amp; Restore Access</button>' : '') +
+              '</div>' +
+            '</div>'
+          : '') +
+
+        '<details class="card" id="emp-offb-cfg-details" style="margin-bottom:14px; border:1px solid var(--border-strong);">' +
+          '<summary style="cursor:pointer; font-weight:800; font-size:13px; color:#1e3a8a; display:flex; align-items:center; justify-content:space-between;">' +
+            '<span>⚙ Configure Client Offboarding Auto-Email Module (' + esc(offClient) + ' · ' + (offCfg.recipients || []).length + ' recipient(s))</span>' +
+            '<span class="status-pill status-billable" style="font-size:10.5px;">Cloudflare Email → GAS Failover</span>' +
+          '</summary>' +
+          '<form id="form-emp-offb-cfg" data-client="' + esc(offClient) + '" style="margin-top:12px; display:flex; flex-direction:column; gap:10px;">' +
+            '<div class="grid-2">' +
+              '<div class="form-group"><label class="form-label" for="offb-cfg-client">Client Profile</label><input id="offb-cfg-client" class="input" type="text" value="' + esc(offClient) + '" required /></div>' +
+              '<div class="form-group"><label class="form-label" for="offb-cfg-sender">Dedicated Sender Email</label><input id="offb-cfg-sender" class="input" type="email" value="' + esc(offCfg.senderEmail || 'jp@solaristaffing.com') + '" required /></div>' +
+            '</div>' +
+            '<div class="form-group"><label class="form-label" for="offb-cfg-to">Client Recipient Emails (To — comma separated)</label><input id="offb-cfg-to" class="input" type="text" value="' + esc((offCfg.recipients || []).join(', ')) + '" placeholder="client-it@company.com, ops@company.com" /></div>' +
+            '<div class="form-group"><label class="form-label" for="offb-cfg-cc">Internal CC Emails (comma separated)</label><input id="offb-cfg-cc" class="input" type="text" value="' + esc((offCfg.ccEmails || []).join(', ')) + '" placeholder="jp@solaristaffing.com, jmansueto@solaristaffing.com" /></div>' +
+            '<div class="form-group"><label class="form-label" for="offb-cfg-accounts">Default Client Accounts &amp; Logins Checklist (one per line)</label><textarea id="offb-cfg-accounts" class="input" rows="5">' + esc(acctList.join('\n')) + '</textarea></div>' +
+            '<div class="form-group"><label class="form-label" for="offb-cfg-webhook">Google Apps Script Failover URL (Optional — inherits Invoice EOD Mailer URL if blank)</label><input id="offb-cfg-webhook" class="input" type="url" value="' + esc(offCfg.webhookUrl || '') + '" placeholder="https://script.google.com/macros/s/.../exec" /></div>' +
+            (canEditEmp ? '<div style="display:flex; justify-content:flex-end;"><button type="submit" class="btn btn-primary btn-xs">💾 Save Client Auto-Email Config</button></div>' : '') +
+          '</form>' +
+        '</details>' +
+
+        '<form id="form-emp-offboarding" class="card" data-emp-id="' + esc(emp.id) + '" data-client="' + esc(offClient) + '">' +
+          '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
+            '<div>' +
+              '<h3 class="card-title">🚪 Employee Offboarding Checklist &amp; Client Notification</h3>' +
+              '<div style="font-size:11.5px; color:var(--text-muted);">Select client accounts to suspend, review the automatic email, and confirm offboarding to lock ERP access &amp; archive user logs.</div>' +
+            '</div>' +
+            '<span class="status-pill ' + (isOffConfirmed ? 'status-late' : 'status-break') + '">' + (isOffConfirmed ? 'Offboarded' : 'Ready to Trigger') + '</span>' +
+          '</div>' +
+
+          '<div class="grid-2">' +
+            '<div class="form-group"><label class="form-label">User</label><input class="input" type="text" value="' + esc(emp.name + (emp.employeeId ? ', ' + emp.employeeId : '')) + '" readonly /></div>' +
+            '<div class="form-group"><label class="form-label" for="offb-client-email">Agent Client / Work Email *</label><input id="offb-client-email" class="input" type="email" value="' + esc(defClientEmail) + '" placeholder="atabirao@ipermitusa.com" required /></div>' +
+            '<div class="form-group"><label class="form-label" for="offb-workflow">Workflow</label><input id="offb-workflow" class="input" type="text" value="' + esc(wfNamesStr) + '" /></div>' +
+            '<div class="form-group"><label class="form-label" for="offb-reported">Reported Date (PST)</label><input id="offb-reported" class="input" type="text" value="' + esc(offRec.reported || defaultReportedPt) + '" placeholder="12/21 PST" /></div>' +
+            '<div class="form-group"><label class="form-label" for="offb-effective">Effective / Last Working Day</label><input id="offb-effective" class="input" type="date" value="' + esc(defEffDate) + '" /></div>' +
+            '<div class="form-group"><label class="form-label" for="offb-reason">Offboarding Reason</label><select id="offb-reason" class="select">' +
+              ['Resignation', 'Termination', 'End of Contract', 'Client Reassignment', 'AWOL / Abandonment'].map(function (rs) {
+                return '<option value="' + esc(rs) + '"' + (defReason === rs ? ' selected' : '') + '>' + esc(rs) + '</option>';
+              }).join('') +
+            '</select></div>' +
+            '<div class="form-group"><label class="form-label" for="offb-pronoun">Pronoun in Email</label><select id="offb-pronoun" class="select"><option value="her">her ("suspend her access")</option><option value="his">his ("suspend his access")</option><option value="their" selected>their ("suspend their access")</option></select></div>' +
+            '<div class="form-group"><label class="form-label" for="offb-urgency">Access Suspension Priority</label><select id="offb-urgency" class="select"><option value="Immediate" selected>Immediate (Disable ASAP)</option><option value="End of Shift Today">End of Shift Today</option><option value="On Effective Date">On Effective Date</option></select></div>' +
+          '</div>' +
+
+          '<div class="form-group" style="margin-top:8px;"><label class="form-label" for="offb-handover">Supervisor / Handover Contact (Suggested Addition)</label><input id="offb-handover" class="input" type="text" value="' + esc((emp.manager || 'Johnle Mansueto') + ' (jmansueto@solaristaffing.com)') + '" /></div>' +
+          '<div class="form-group" style="margin-top:8px;"><label class="form-label" for="offb-extra-notes">Additional Notes / Email Forwarding / Data Retention (Optional)</label><input id="offb-extra-notes" class="input" type="text" placeholder="e.g., Forward open tickets/inbox to supervisor or retain email archive..." /></div>' +
+
+          '<div class="grid-2" style="margin-top:12px;">' +
+            '<div style="padding:10px 12px; border:1px solid #fecaca; background:rgba(254,242,242,0.45); border-radius:8px;">' +
+              '<div style="font-weight:800; font-size:12px; color:#991b1b; margin-bottom:6px;">Client Accounts &amp; Logins to Suspend</div>' +
+              '<div id="offb-client-accts-list" style="display:flex; flex-direction:column; gap:5px;">' +
+                acctList.map(function (acc) {
+                  return '<label style="display:flex; align-items:center; gap:7px; font-size:12.5px; cursor:pointer;"><input type="checkbox" class="offb-acct-cb" value="' + esc(acc) + '" checked /><span>' + esc(acc) + '</span></label>';
+                }).join('') +
+              '</div>' +
+              '<div style="display:flex; gap:6px; margin-top:8px;">' +
+                '<input id="offb-custom-acct-input" class="input" type="text" placeholder="Add another client account..." style="padding:4px 8px; font-size:12px;" />' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="emp-offboard-add-acct">+ Add</button>' +
+              '</div>' +
+            '</div>' +
+            '<div style="padding:10px 12px; border:1px solid var(--border); background:var(--surface-subtle); border-radius:8px;">' +
+              '<div style="font-weight:800; font-size:12px; color:var(--text-primary); margin-bottom:6px;">Internal Solari Deactivation Checklist</div>' +
+              '<div style="display:flex; flex-direction:column; gap:5px; font-size:12px;">' +
+                '<label style="display:flex; align-items:center; gap:7px; cursor:pointer;"><input type="checkbox" class="offb-int-cb" value="Suspend ALL Solari ERP Access" checked /><span><strong>Suspend ALL Solari ERP Access</strong> (auto on confirm)</span></label>' +
+                '<label style="display:flex; align-items:center; gap:7px; cursor:pointer;"><input type="checkbox" class="offb-int-cb" value="Set Status from Employment Records" checked /><span><strong>Set Final Status</strong> (Resigned / Terminated)</span></label>' +
+                '<label style="display:flex; align-items:center; gap:7px; cursor:pointer;"><input type="checkbox" class="offb-int-cb" value="Archive User Logs & Activity" checked /><span><strong>Archive User Logs</strong> &amp; activity history</span></label>' +
+                '<label style="display:flex; align-items:center; gap:7px; cursor:pointer;"><input type="checkbox" class="offb-int-cb" value="Revoke WireGuard US VPN Peer"' + (emp.vpnEnabled ? ' checked' : '') + ' /><span>Revoke WireGuard US VPN Peer' + (emp.vpnEnabled ? ' (Active · Auto-Revoke)' : ' (Not Active)') + '</span></label>' +
+                '<label style="display:flex; align-items:center; gap:7px; cursor:pointer;"><input type="checkbox" class="offb-int-cb" value="Deactivate Rocket.Chat & Company Email" checked /><span>Deactivate Rocket.Chat &amp; Company Email</span></label>' +
+                '<label style="display:flex; align-items:center; gap:7px; cursor:pointer;"><input type="checkbox" class="offb-int-cb" value="Final Timesheet Approval & Payroll Cutoff Lock" checked /><span>Final Timesheet &amp; Last Pay Cutoff Lock</span></label>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+
+          '<div style="margin-top:12px;">' +
+            '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">' +
+              '<label class="form-label" style="margin:0;">Client Email Preview (To: ' + esc((offCfg.recipients || []).join(', ') || 'Not configured') + ')</label>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="emp-offboard-refresh-preview" data-emp-id="' + esc(emp.id) + '">↻ Refresh Preview</button>' +
+            '</div>' +
+            '<pre id="offb-email-preview" style="margin:0; padding:10px 12px; border-radius:8px; background:#f8fafc; border:1px solid var(--border); font-size:11.5px; white-space:pre-wrap; max-height:210px; overflow:auto; color:#1e293b;">' + esc(previewBuilt.plainText || '') + '</pre>' +
+          '</div>' +
+
+          (canEditEmp
+            ? '<div style="margin-top:12px; display:flex; flex-direction:column; gap:10px;">' +
+                '<label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; cursor:pointer;">' +
+                  '<input type="checkbox" id="offb-send-email-on-confirm" checked />' +
+                  '<span>Automatically email ' + esc(offClient) + ' (' + esc((offCfg.recipients || []).join(', ') || 'configure above') + ') when confirming offboarding</span>' +
+                '</label>' +
+                '<div class="modal-actions" style="justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:0;">' +
+                  '<button type="button" class="btn btn-secondary btn-sm" data-action="emp-offboard-send-email" data-emp-id="' + esc(emp.id) + '">📧 Send Client Email Only</button>' +
+                  '<button type="submit" class="btn btn-danger btn-sm">🔒 Confirm Offboarding, Suspend ERP &amp; Archive Logs</button>' +
+                '</div>' +
+              '</div>'
+            : '') +
+        '</form>' +
+
+        (offLogs.length
+          ? '<div class="card" style="margin-top:14px;"><div class="card-header"><h3 class="card-title">📧 Sent Offboarding Notifications (' + offLogs.length + ')</h3></div>' +
+              offLogs.map(function (lg) {
+                return '<div style="padding:7px 0; border-bottom:1px solid var(--border); font-size:12px; display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">' +
+                  '<div><strong>' + esc(lg.subject || 'Offboarding Notice') + '</strong><div class="muted" style="font-size:11px;">To: ' + esc((lg.recipients || []).join(', ')) + ' · via ' + esc(lg.provider || 'mailer') + '</div></div>' +
+                  '<span class="tabular muted">' + esc(Solari.Time.formatDateInZone(lg.sentAt, tz)) + '</span>' +
+                '</div>';
+              }).join('') +
+            '</div>'
+          : '');
     } else {
       var st = emp.status || 'Active';
+      var showResignReason = st === 'Resigned' || !!emp.resignationDate;
       var showSuspReason = st === 'Suspended' || !!emp.suspensionStart;
       var showTermReason = st === 'Terminated' || !!emp.terminationDate;
 
@@ -441,6 +595,14 @@
               (emp.suspensionReason ? '<div style="font-size:11.5px; color:#b45309; margin-top:2px;">Reason: ' + esc(emp.suspensionReason) + '</div>' : '') +
               '</div>' +
             '</div>' +
+            '<div class="timeline-event amber">' +
+              '<span class="timeline-dot amber"></span>' +
+              '<div><div class="timeline-label">Resignation Date</div><div class="timeline-date tabular">' +
+                (emp.resignationDate ? esc(formatDateSlash(emp.resignationDate)) : 'N/A') +
+              '</div>' +
+              (emp.resignationReason ? '<div style="font-size:11.5px; color:#b45309; margin-top:2px;">Reason: ' + esc(emp.resignationReason) + '</div>' : '') +
+              '</div>' +
+            '</div>' +
             '<div class="timeline-event rose">' +
               '<span class="timeline-dot rose"></span>' +
               '<div><div class="timeline-label">Termination Date</div><div class="timeline-date tabular">' +
@@ -453,7 +615,10 @@
         '</div>' +
 
         '<form id="form-emp-lifecycle" class="card" data-emp-id="' + esc(emp.id) + '">' +
-          '<div class="card-header"><h3 class="card-title">Status &amp; Lifecycle Controls</h3></div>' +
+          '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
+            '<h3 class="card-title">Status &amp; Lifecycle Controls</h3>' +
+            '<button type="button" class="btn btn-danger-outline btn-xs" data-action="emp-profile-tab" data-tab="offboarding">🚪 Trigger Offboarding &amp; Client Notice &rarr;</button>' +
+          '</div>' +
           '<div class="grid-2">' +
             '<div class="form-group">' +
               '<label class="form-label" for="el-status">Employment Status</label>' +
@@ -461,6 +626,7 @@
                 '<option value="Hired"' + (st === 'Hired' ? ' selected' : '') + '>Hired</option>' +
                 '<option value="Active"' + (st === 'Active' ? ' selected' : '') + '>Active</option>' +
                 '<option value="Suspended"' + (st === 'Suspended' ? ' selected' : '') + '>Suspended</option>' +
+                '<option value="Resigned"' + (st === 'Resigned' ? ' selected' : '') + '>Resigned</option>' +
                 '<option value="Terminated"' + (st === 'Terminated' ? ' selected' : '') + '>Terminated</option>' +
               '</select>' +
             '</div>' +
@@ -477,8 +643,8 @@
               '<input id="el-active-start" class="input" type="date" value="' + esc(emp.activeStartDate || emp.hireDate || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
             '</div>' +
             '<div class="form-group">' +
-              '<label class="form-label" for="el-term-date">Termination Date</label>' +
-              '<input id="el-term-date" class="input" type="date" value="' + esc(emp.terminationDate || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+              '<label class="form-label" for="el-resign-date">Resignation Date</label>' +
+              '<input id="el-resign-date" class="input" type="date" value="' + esc(emp.resignationDate || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
             '</div>' +
             '<div class="form-group">' +
               '<label class="form-label" for="el-susp-start">Suspension Start Date</label>' +
@@ -488,6 +654,14 @@
               '<label class="form-label" for="el-susp-end">Suspension End Date</label>' +
               '<input id="el-susp-end" class="input" type="date" value="' + esc(emp.suspensionEnd || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
             '</div>' +
+            '<div class="form-group">' +
+              '<label class="form-label" for="el-term-date">Termination Date</label>' +
+              '<input id="el-term-date" class="input" type="date" value="' + esc(emp.terminationDate || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+            '</div>' +
+          '</div>' +
+          '<div id="el-resign-reason-wrap" class="form-group" style="margin-top:10px;' + (showResignReason ? '' : 'display:none;') + '">' +
+            '<label class="form-label" for="el-resign-reason">Resignation Reason</label>' +
+            '<input id="el-resign-reason" class="input" type="text" placeholder="Voluntary resignation details..." value="' + esc(emp.resignationReason || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
           '</div>' +
           '<div id="el-susp-reason-wrap" class="form-group" style="margin-top:10px;' + (showSuspReason ? '' : 'display:none;') + '">' +
             '<label class="form-label" for="el-susp-reason">Suspension Reason</label>' +
@@ -495,7 +669,7 @@
           '</div>' +
           '<div id="el-term-reason-wrap" class="form-group" style="margin-top:10px;' + (showTermReason ? '' : 'display:none;') + '">' +
             '<label class="form-label" for="el-term-reason">Termination Reason</label>' +
-            '<input id="el-term-reason" class="input" type="text" placeholder="Voluntary resignation, end of contract, performance separation..." value="' + esc(emp.terminationReason || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
+            '<input id="el-term-reason" class="input" type="text" placeholder="End of contract, performance separation..." value="' + esc(emp.terminationReason || '') + '"' + (!canEditEmp ? ' disabled' : '') + ' />' +
           '</div>' +
           (canEditEmp
             ? '<div class="modal-actions" style="margin-top:12px; justify-content:space-between; flex-wrap:wrap; gap:8px;">' +
@@ -541,6 +715,7 @@
             '<button type="button" class="am-tab' + (tab === 'overview' ? ' active' : '') + '" data-action="emp-profile-tab" data-tab="overview">Overview &amp; ID</button>' +
             '<button type="button" class="am-tab' + (tab === 'comp' ? ' active' : '') + '" data-action="emp-profile-tab" data-tab="comp">Compensation &amp; PH Rate</button>' +
             '<button type="button" class="am-tab' + (tab === 'lifecycle' ? ' active' : '') + '" data-action="emp-profile-tab" data-tab="lifecycle">Employment Lifecycle &amp; Status</button>' +
+            '<button type="button" class="am-tab' + (tab === 'offboarding' ? ' active' : '') + '" data-action="emp-profile-tab" data-tab="offboarding">🚪 Offboarding</button>' +
             '<button type="button" class="am-tab' + (tab === 'roles' ? ' active' : '') + '" data-action="emp-profile-tab" data-tab="roles">Roles &amp; Permissions</button>' +
           '</div>' +
 
