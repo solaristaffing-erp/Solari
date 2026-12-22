@@ -499,8 +499,36 @@
             : '<span class="status-pill status-out">' + (totalCount - ag.signedCount) + ' Awaiting Sign-Off (' + ag.signedCount + '/' + totalCount + ')</span>';
 
           var pm = ag.payoutMeta || {};
+          // Compute visible Late summary across ALL shifts in this row (Approved + Pending) using employee's native timezone
+          var shiftLateDays = [];
+          var shiftLateTotalMin = 0;
+          if (Solari.Time.computeShiftLateInfo) {
+            var seenLateDk = {};
+            ag.shifts.slice().sort(function (a, b) { return a.clockInMs - b.clockInMs; }).forEach(function (shL) {
+              var li = Solari.Time.computeShiftLateInfo(shL, emp, state.schedules || [], tz);
+              if (li && li.isLate) {
+                var dkL = Solari.Time.getDateKeyInZone(shL.clockInMs, li.tz || tz);
+                if (!seenLateDk[dkL]) {
+                  seenLateDk[dkL] = true;
+                  shiftLateTotalMin += li.lateMinutes;
+                  shiftLateDays.push({ dateKey: dkL, lateMinutes: li.lateMinutes, scheduledStart: li.scheduledStart });
+                }
+              }
+            });
+          }
+          var displayLateMins = Math.max(Number(pm.allLoggedLateMinutes || 0), Number(pm.totalLateMinutes || 0), shiftLateTotalMin);
+          var displayLateDays = shiftLateDays.length ? shiftLateDays : (Array.isArray(pm.lateDays) ? pm.lateDays : []);
+          var lateTip = displayLateDays.length
+            ? ('Late clock-ins (sched ' + (displayLateDays[0].scheduledStart || emp.scheduledStart || '') + '): ' +
+                displayLateDays.map(function (d) { return d.dateKey + ' (+' + d.lateMinutes + 'm)'; }).join(', '))
+            : (displayLateMins + 'm total late');
+          var lateBadgeHtml = displayLateMins > 0
+            ? (' <span class="status-pill status-late" style="font-size:10px; padding:1px 6px; margin-left:4px;" title="' + esc(lateTip) + '">⏰ ' + displayLateMins + 'm Late' + (displayLateDays.length ? (' (' + displayLateDays.length + 'd)') : '') + '</span>')
+            : '';
+
           var dedNotes = [];
           if (pm.lateDeductionPhp > 0) dedNotes.push('-' + fmtPhp(pm.lateDeductionPhp) + ' late (' + pm.totalLateMinutes + 'm)');
+          else if (displayLateMins > 0) dedNotes.push(displayLateMins + 'm late logged');
           if (pm.absenceDeductionPhp > 0) dedNotes.push('-' + fmtPhp(pm.absenceDeductionPhp) + ' absent (' + pm.absentDays + 'd)');
           if (pm.undertimeDeductionPhp > 0) dedNotes.push('-' + fmtPhp(pm.undertimeDeductionPhp) + ' undertime');
           var payoutSubHtml = dedNotes.length
@@ -510,8 +538,9 @@
 
           return '<tr>' +
             '<td style="padding-left:34px;">' +
-              '<strong>' + esc(emp.name) + '</strong>' +
-              '<div style="font-size:11px; color:var(--text-muted);">' + esc(emp.employeeId || emp.id) + ' · ' + totalCount + ' shift' + (totalCount === 1 ? '' : 's') + '</div>' +
+              '<strong>' + esc(emp.name) + '</strong>' + lateBadgeHtml +
+              '<div style="font-size:11px; color:var(--text-muted);">' + esc(emp.employeeId || emp.id) + ' · ' + totalCount + ' shift' + (totalCount === 1 ? '' : 's') +
+                (emp.scheduledStart ? (' · Sched ' + esc(emp.scheduledStart)) : '') + '</div>' +
             '</td>' +
             '<td class="tabular"><strong>' + esc(Solari.Time.formatDuration(ag.billableMs, false)) + '</strong> <span style="font-size:11px; color:var(--text-muted);">(' + billDec + 'h)</span></td>' +
             '<td class="tabular">' + excessCellHtml + '</td>' +

@@ -926,9 +926,16 @@
       var tcIssueCount = tcAuditBadgeData && tcAuditBadgeData.stats ? Number(tcAuditBadgeData.stats.totalFindings || 0) : null;
       var timeclockMonitorTabHtml = renderTimeclockMonitorPanel(state, { inModal: false });
       var syncMonBadge = sysCtlUi.syncMonitor || (st && st.syncIntegrity) || null;
+      var syncActiveBugsCnt = syncMonBadge
+        ? (typeof syncMonBadge.activeBugCount === 'number'
+            ? syncMonBadge.activeBugCount
+            : (Array.isArray(syncMonBadge.clientBugs)
+                ? syncMonBadge.clientBugs.filter(function (b) { return b && !b.archived && !b.fixed; }).length
+                : Number(syncMonBadge.bugCount || 0)))
+        : 0;
       var syncAlertCnt = syncMonBadge
         ? (Number(syncMonBadge.blockedDropCount || (Array.isArray(syncMonBadge.blockedDrops) ? syncMonBadge.blockedDrops.length : 0)) +
-           Number(syncMonBadge.bugCount || (Array.isArray(syncMonBadge.clientBugs) ? syncMonBadge.clientBugs.length : 0)) +
+           syncActiveBugsCnt +
            Number(syncMonBadge.anomalyCount || (Array.isArray(syncMonBadge.anomalies) ? syncMonBadge.anomalies.length : 0)))
         : null;
       var syncMonitorTabHtml = renderSyncMonitorPanel(state);
@@ -972,7 +979,9 @@
     var collections = (sm && sm.collections) || {};
     var anomalies = (sm && Array.isArray(sm.anomalies)) ? sm.anomalies : [];
     var blockedDrops = (sm && Array.isArray(sm.blockedDrops)) ? sm.blockedDrops : [];
-    var clientBugs = (sm && Array.isArray(sm.clientBugs)) ? sm.clientBugs : [];
+    var allClientBugs = (sm && Array.isArray(sm.clientBugs)) ? sm.clientBugs : [];
+    var activeBugs = allClientBugs.filter(function (b) { return b && !b.archived && !b.fixed; });
+    var archivedBugs = allClientBugs.filter(function (b) { return b && (b.archived || b.fixed); });
     var wlByAgent = (sm && Array.isArray(sm.workspaceLogsByAgent)) ? sm.workspaceLogsByAgent : [];
     var score = sm && typeof sm.healthScore === 'number' ? sm.healthScore : 100;
     var scoreCls = score >= 95 ? 'status-in' : (score >= 75 ? 'status-break' : 'status-late');
@@ -981,7 +990,7 @@
       try { return Solari.Time.getDateKeyInZone(ms, tz) + ' ' + Solari.Time.formatTimeInZone(ms, tz, true); } catch (_e) { return new Date(ms).toLocaleString(); }
     };
 
-    var filteredBugs = clientBugs.filter(function (b) {
+    var filteredBugs = (filter === 'archived' ? archivedBugs : activeBugs).filter(function (b) {
       if (!b) return false;
       if (filter === 'js') return b.kind === 'js_error' || b.kind === 'unhandled_rejection';
       if (filter === 'sync') return b.kind === 'sync_error' || b.kind === 'api_error';
@@ -1033,16 +1042,28 @@
     }).join('');
 
     var bugsHtml = filteredBugs.map(function (b) {
-      var kindCls = (b.kind === 'sync_error' || b.kind === 'api_error') ? 'status-break' : 'status-late';
+      var isFixedBug = Boolean(b.fixed || b.archived);
+      var kindCls = isFixedBug ? 'status-in' : ((b.kind === 'sync_error' || b.kind === 'api_error') ? 'status-break' : 'status-late');
+      var bugId = String(b.id || ((b.kind || 'bug') + '::' + String(b.message || '').slice(0, 64)));
       return '<tr>' +
         '<td class="tabular" style="white-space:nowrap; font-size:11.5px;">' + esc(fmtWhen(b.lastSeenAt || b.at)) + '</td>' +
         '<td><span class="status-pill ' + kindCls + '" style="font-size:10.5px;">' + esc(b.kind || 'js_error') + '</span></td>' +
         '<td class="tabular"><strong>&times;' + (b.hits || 1) + '</strong></td>' +
         '<td>' + esc(b.actorName || 'Anonymous') + (b.view ? '<div style="font-size:10.5px; color:var(--text-muted);">' + esc(b.view) + '</div>' : '') + '</td>' +
         '<td style="max-width:380px;">' +
-          '<div style="font-weight:600; font-size:12px; color:var(--text-primary); word-break:break-word;">' + esc(b.message || 'Unknown error') + '</div>' +
-          (b.source ? '<div style="font-size:10.5px; color:var(--text-muted);">' + esc(b.source) + '</div>' : '') +
-          (b.stack ? '<details style="margin-top:4px;"><summary style="font-size:10.5px; cursor:pointer; color:var(--primary);">Stack trace</summary><pre style="font-size:10px; white-space:pre-wrap; margin:4px 0 0; max-height:140px; overflow:auto; background:var(--surface-subtle); padding:6px; border-radius:6px;">' + esc(b.stack) + '</pre></details>' : '') +
+          '<div style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px;">' +
+            '<div style="min-width:0; flex:1;">' +
+              '<div style="font-weight:600; font-size:12px; color:var(--text-primary); word-break:break-word;">' + esc(b.message || 'Unknown error') + '</div>' +
+              (b.source ? '<div style="font-size:10.5px; color:var(--text-muted);">' + esc(b.source) + '</div>' : '') +
+              (b.fixSummary ? '<div style="font-size:10.5px; color:#047857; margin-top:3px;">✅ ' + esc(b.fixSummary) + (b.fixedAt ? (' · ' + esc(fmtWhen(b.fixedAt))) : '') + '</div>' : '') +
+              (b.stack ? '<details style="margin-top:4px;"><summary style="font-size:10.5px; cursor:pointer; color:var(--primary);">Stack trace</summary><pre style="font-size:10px; white-space:pre-wrap; margin:4px 0 0; max-height:140px; overflow:auto; background:var(--surface-subtle); padding:6px; border-radius:6px;">' + esc(b.stack) + '</pre></details>' : '') +
+            '</div>' +
+            '<div style="flex-shrink:0;">' +
+              (!isFixedBug
+                ? '<button type="button" class="btn btn-primary btn-xs" data-action="sysctl-syncmon-fix-bug" data-bug-id="' + esc(bugId) + '" title="Auto-heal state/cache, verify integrity & archive this bug">🛠 Fix</button>'
+                : '<span class="status-pill status-in" style="font-size:10px;">📦 Fixed</span>') +
+            '</div>' +
+          '</div>' +
         '</td>' +
       '</tr>';
     }).join('');
@@ -1101,18 +1122,19 @@
 
       '<div class="card">' +
         '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
-          '<div><h3 class="card-title">🐛 Captured Runtime Bugs &amp; Sync Errors (' + clientBugs.length + ')</h3>' +
-          '<div style="font-size:11.5px; color:var(--text-muted);">Auto-captured from all live browsers (<code>window.onerror</code>, unhandled promise rejections &amp; failed cloud syncs).</div></div>' +
+          '<div><h3 class="card-title">🐛 Captured Runtime Bugs &amp; Sync Errors (' + activeBugs.length + ' active' + (archivedBugs.length ? (' · ' + archivedBugs.length + ' archived') : '') + ')</h3>' +
+          '<div style="font-size:11.5px; color:var(--text-muted);">Showing recent unresolved bugs only. Click <strong>🛠 Fix</strong> next to any error to auto-heal &amp; archive it cleanly.</div></div>' +
           '<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">' +
-            '<button type="button" class="btn btn-xs ' + (filter === 'all' ? 'btn-primary' : 'btn-secondary') + '" data-action="sysctl-syncmon-filter" data-filter="all">All (' + clientBugs.length + ')</button>' +
+            '<button type="button" class="btn btn-xs ' + (filter === 'all' ? 'btn-primary' : 'btn-secondary') + '" data-action="sysctl-syncmon-filter" data-filter="all">Active (' + activeBugs.length + ')</button>' +
             '<button type="button" class="btn btn-xs ' + (filter === 'js' ? 'btn-primary' : 'btn-secondary') + '" data-action="sysctl-syncmon-filter" data-filter="js">JS / Promise</button>' +
             '<button type="button" class="btn btn-xs ' + (filter === 'sync' ? 'btn-primary' : 'btn-secondary') + '" data-action="sysctl-syncmon-filter" data-filter="sync">Sync / API</button>' +
-            (clientBugs.length ? '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-syncmon-clear-bugs">🧹 Clear Bugs</button>' : '') +
+            '<button type="button" class="btn btn-xs ' + (filter === 'archived' ? 'btn-primary' : 'btn-secondary') + '" data-action="sysctl-syncmon-filter" data-filter="archived">📦 Archived / Fixed (' + archivedBugs.length + ')</button>' +
+            (activeBugs.length ? '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-syncmon-clear-bugs">📦 Archive All</button>' : '') +
           '</div>' +
         '</div>' +
         '<div class="table-wrap"><table>' +
-          '<thead><tr><th>Last Seen</th><th>Type</th><th>Hits</th><th>User / View</th><th>Error &amp; Stack</th></tr></thead>' +
-          '<tbody>' + (bugsHtml || '<tr><td colspan="5" class="empty-state">✅ Zero captured bugs or runtime errors.</td></tr>') + '</tbody>' +
+          '<thead><tr><th>Last Seen</th><th>Type</th><th>Hits</th><th>User / View</th><th>Error, Stack &amp; Auto-Heal</th></tr></thead>' +
+          '<tbody>' + (bugsHtml || '<tr><td colspan="5" class="empty-state">' + (filter === 'archived' ? 'No archived bugs yet.' : '✅ Zero active runtime bugs or sync errors.') + '</td></tr>') + '</tbody>' +
         '</table></div>' +
       '</div>';
   }

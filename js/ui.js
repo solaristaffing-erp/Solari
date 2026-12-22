@@ -218,9 +218,43 @@
     if (card && card.parentNode) card.parentNode.removeChild(card);
   }
 
+  function isCriticalSentinelBannerAlert(n) {
+    if (!n || n.read || n.archived || n.selfHealed || n.fixedByAntigravity) return false;
+    if (n.channel !== 'Sentinel Bot Alert') return false;
+    var sType = String((n.sentinelType || n.type || '')).toLowerCase();
+    var titleLow = String(n.title || '').toLowerCase();
+    var msgLow = String(n.message || '').toLowerCase();
+    // NEVER surface timeclock excess, runaway shifts, overdue shifts, overbreaks, or Manager/Admin manual overrides as top-banner errors
+    if (
+      sType.indexOf('timeclock_monitor') !== -1 ||
+      sType.indexOf('overdue_shift') !== -1 ||
+      sType.indexOf('overbreak') !== -1 ||
+      sType.indexOf('overlunch') !== -1 ||
+      sType.indexOf('external_status_change') !== -1 ||
+      sType.indexOf('manual_override') !== -1 ||
+      sType.indexOf('timeclock_review') !== -1 ||
+      sType.indexOf('_resolved') !== -1 ||
+      sType.indexOf('_recovered') !== -1 ||
+      titleLow.indexOf('runaway shift') !== -1 ||
+      titleLow.indexOf('overbreak') !== -1 ||
+      titleLow.indexOf('overlunch') !== -1 ||
+      titleLow.indexOf('overdue shift') !== -1 ||
+      titleLow.indexOf('external status change') !== -1 ||
+      titleLow.indexOf('manual override') !== -1 ||
+      msgLow.indexOf('exceed 14h') !== -1
+    ) {
+      return false;
+    }
+    if (String(n.severity || '').toLowerCase() === 'critical') return true;
+    return /(api_http_500|server_500|client_runtime_error|sync_data_drop_blocked|state_sync_failed|status_sync_failed|critical_bug|killswitch|vpn_down|proxy_down|d1_error|worker_error|http 500|5xx|failed to sync|data-drop)/.test(sType + ' ' + titleLow);
+  }
+
   function showMentionFloat(notif) {
     if (!notif || !notif.id) return false;
     if (!isNotificationsEnabled()) return false;
+    if (notif.channel === 'Sentinel Bot Alert' && !isCriticalSentinelBannerAlert(notif)) {
+      return false;
+    }
     var stack = document.getElementById('mention-float-stack');
     if (!stack) return false;
     if (floatedNotifIds[notif.id] && stack.querySelector('[data-float-notif-id="' + notif.id + '"]')) {
@@ -696,21 +730,21 @@
     var tz = state.selectedTimezone;
     var blocks = [];
 
-    // 0. High-priority Sentinel Bot Alert Banner (for Admins / Managers / CEOs)
+    // 0. Critical-Only Sentinel Bug/Error Top Banner (Admins / Managers / CEOs — NEVER timeclock excess or manual overrides)
     var canSeeSentinel = Solari.Store && (Solari.Store.hasPermission('dispatch_alerts') || (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp()));
     var sentinelAlerts = canSeeSentinel
-      ? (state.notifications || []).filter(function (n) { return n && !n.read && n.channel === 'Sentinel Bot Alert'; })
+      ? (state.notifications || []).filter(isCriticalSentinelBannerAlert)
       : [];
     if (sentinelAlerts.length > 0) {
       var latestSent = sentinelAlerts[0];
       blocks.push(
         '<div class="sentinel-alert-banner" id="sentinel-top-banner" role="alert">' +
           '<div class="prev-day-banner-left">' +
-            '<div class="chat-mention-banner-icon" style="background:#dc2626;color:#fff;">🤖</div>' +
+            '<div class="chat-mention-banner-icon" style="background:#dc2626;color:#fff;">🚨</div>' +
             '<div>' +
               '<div class="banner-title">' +
-                '<span class="chat-mention-tag" style="background:#dc2626;">SENTINEL BOT ALERT</span> ' +
-                esc(latestSent.title || ('Unconsented Event · ' + (latestSent.employeeName || 'User'))) +
+                '<span class="chat-mention-tag" style="background:#dc2626;">CRITICAL BUG / ERROR</span> ' +
+                esc(latestSent.title || ('Critical System Error · ' + (latestSent.employeeName || 'System'))) +
                 (sentinelAlerts.length > 1 ? ' <span class="muted">(+' + (sentinelAlerts.length - 1) + ' more)</span>' : '') +
               '</div>' +
               '<div class="banner-sub">' + esc(latestSent.message || '') + ' · <span class="tabular">' + esc(Solari.Time.formatTimeInZone(latestSent.dispatchedAt || Date.now(), tz, false)) + '</span></div>' +
@@ -1333,6 +1367,7 @@
     getView: getView,
     setView: setView,
     isViewAllowed: isViewAllowed,
+    isCriticalSentinelBannerAlert: isCriticalSentinelBannerAlert,
     syncRouteFromHash: syncRouteFromHash,
     registerView: registerView,
     renderAll: renderAll,

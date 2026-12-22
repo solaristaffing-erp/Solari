@@ -251,6 +251,7 @@
         if (Solari.Store.logExecutiveActivity) Solari.Store.logExecutiveActivity('Executive Session', 'Continued into ERP without clocking in (usage logging active)');
         Solari.UI.closeModal();
         Solari.UI.showToast('Executive access granted — app usage recorded in Activity Logs.');
+        setTimeout(function () { maybeShowSupervisorPendingTimecardsModal(false); }, 450);
       });
     }
 
@@ -283,6 +284,7 @@
         });
         Solari.UI.closeModal();
         Solari.UI.showToast(emp.name + ' clocked in (' + proj.client + ' · ' + proj.name + ' · ' + chosenLoginStatus + ').');
+        setTimeout(function () { maybeShowSupervisorPendingTimecardsModal(false); }, 450);
       }
     });
   }
@@ -334,6 +336,129 @@
     if (clsBtn) clsBtn.addEventListener('click', Solari.UI.closeModal);
   }
 
+  var supPendingTcModalChecked = false;
+  function maybeShowSupervisorPendingTimecardsModal(forceOpen) {
+    try {
+      if (global.SOLARI_CHAT_POPOUT || global.SOLARI_QA_RUNNING) return false;
+      if (Solari.UI && typeof Solari.UI.isStandalonePwa === 'function' && Solari.UI.isStandalonePwa()) return false;
+      if (!Solari.Store || !Solari.Store.isSupervisorOrUp || !Solari.Store.isSupervisorOrUp()) return false;
+      var emp = Solari.Store.getActiveEmployee();
+      if (!emp || !emp.id) return false;
+      // Do not interrupt an already-open modal (e.g., blocking Clock-In gate)
+      var mb = typeof document !== 'undefined' ? document.getElementById('modal-backdrop') : null;
+      if (!forceOpen && mb && !mb.hidden) return false;
+
+      var state = Solari.Store.getState();
+      var tz = state.selectedTimezone || 'America/Los_Angeles';
+      var now = Solari.Time.now();
+      var cutoff = Solari.Time.getCutoffPeriod ? Solari.Time.getCutoffPeriod(now, tz) : null;
+      if (!cutoff) return false;
+      var todayKey = Solari.Time.getDateKeyInZone(now, tz);
+      var cutoffKey = cutoff.startKey + '::' + cutoff.endKey;
+      var dismissKey = 'solari_sup_pending_tc_dismissed_' + emp.id + '_' + cutoffKey;
+      if (!forceOpen) {
+        if (supPendingTcModalChecked) return false;
+        try {
+          if (global.sessionStorage && global.sessionStorage.getItem(dismissKey) === '1') {
+            supPendingTcModalChecked = true;
+            return false;
+          }
+        } catch (_e) {}
+      }
+
+      var empMap = {};
+      (state.employees || []).forEach(function (e) { if (e && e.id) empMap[e.id] = e; });
+      var pendingByEmp = {};
+      var pendingTotal = 0;
+      (state.shifts || []).forEach(function (sh) {
+        if (!sh || !sh.id || !sh.clockInMs) return;
+        var stSh = sh.approvalStatus || 'Pending';
+        if (stSh !== 'Pending') return;
+        var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
+        if (dk < cutoff.startKey || dk > cutoff.endKey) return;
+        pendingTotal++;
+        var eObj = empMap[sh.employeeId] || { id: sh.employeeId, name: sh.employeeId || 'Unknown' };
+        if (!pendingByEmp[eObj.id]) {
+          pendingByEmp[eObj.id] = { emp: eObj, count: 0, netMs: 0 };
+        }
+        var m = Solari.Time.getShiftMetrics(sh, now);
+        pendingByEmp[eObj.id].count++;
+        pendingByEmp[eObj.id].netMs += (m.netWorkedMs || 0);
+      });
+
+      supPendingTcModalChecked = true;
+      if (pendingTotal === 0) return false;
+
+      var daysLeft = Math.max(0, Math.round((Date.parse(cutoff.endKey + 'T12:00:00Z') - Date.parse(todayKey + 'T12:00:00Z')) / 86400000));
+      var urgencyText = daysLeft === 0
+        ? 'Cut-off ends TODAY (' + cutoff.endKey + ')!'
+        : (daysLeft === 1
+            ? 'Cut-off ends TOMORROW (' + cutoff.endKey + ')!'
+            : (daysLeft + ' days left before cut-off ends (' + cutoff.endKey + ')'));
+      var escP = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+      var agList = Object.keys(pendingByEmp).map(function (id) { return pendingByEmp[id]; }).sort(function (a, b) {
+        return (b.count - a.count) || String(a.emp.name || '').localeCompare(String(b.emp.name || ''));
+      });
+      var agRowsHtml = agList.slice(0, 12).map(function (r) {
+        return '<tr>' +
+          '<td><strong>' + escP(r.emp.name) + '</strong></td>' +
+          '<td class="tabular"><span class="status-pill status-break" style="font-size:11px;">' + r.count + ' pending</span></td>' +
+          '<td class="tabular">' + escP(Solari.Time.formatDuration(r.netMs, false)) + '</td>' +
+        '</tr>';
+      }).join('');
+      if (agList.length > 12) {
+        agRowsHtml += '<tr><td colspan="3" style="font-size:11.5px; color:var(--text-muted); text-align:center;">+ ' + (agList.length - 12) + ' more employee(s) with pending timecards</td></tr>';
+      }
+
+      var markDismissed = function () {
+        try { if (global.sessionStorage) global.sessionStorage.setItem(dismissKey, '1'); } catch (_e) {}
+      };
+
+      Solari.UI.openModal(
+        '⏰ Pending Timecard Approvals — Cut-Off Reminder',
+        '<div id="sup-pending-tc-modal" style="display:flex; flex-direction:column; gap:12px;">' +
+          '<div style="padding:10px 12px; border-radius:8px; background:#fffbeb; border:1px solid #fcd34d; border-left:4px solid #d97706; color:#92400e; font-size:12.5px; line-height:1.45;">' +
+            '<strong>' + escP(urgencyText) + '</strong><br/>' +
+            'You have <strong>' + pendingTotal + ' pending timecard shift' + (pendingTotal === 1 ? '' : 's') + '</strong> across <strong>' + agList.length + ' team member' + (agList.length === 1 ? '' : 's') + '</strong> in the current cut-off (<strong>' + escP(cutoff.label || (cutoff.startKey + ' – ' + cutoff.endKey)) + '</strong>). Please review &amp; approve before payroll lock.' +
+          '</div>' +
+          '<div class="table-wrap" style="max-height:260px; overflow-y:auto;">' +
+            '<table>' +
+              '<thead><tr><th>Employee</th><th>Pending Shifts</th><th>Logged Hours</th></tr></thead>' +
+              '<tbody>' + agRowsHtml + '</tbody>' +
+            '</table>' +
+          '</div>' +
+          '<div class="modal-actions" style="justify-content:flex-end; gap:8px;">' +
+            '<button type="button" class="btn btn-secondary btn-sm" id="sup-tc-remind-close">Close</button>' +
+            '<button type="button" class="btn btn-primary btn-sm" id="sup-tc-remind-review">Review &amp; Approve Timecards →</button>' +
+          '</div>' +
+        '</div>'
+      );
+
+      var closeBtn = document.getElementById('sup-tc-remind-close');
+      if (closeBtn) {
+        closeBtn.addEventListener('click', function () {
+          markDismissed();
+          Solari.UI.closeModal();
+        });
+      }
+      var revBtn = document.getElementById('sup-tc-remind-review');
+      if (revBtn) {
+        revBtn.addEventListener('click', function () {
+          markDismissed();
+          Solari.UI.closeModal();
+          Solari.UI.setView('approval-timesheets');
+        });
+      }
+      var xClose = document.getElementById('modal-close-btn');
+      if (xClose) {
+        xClose.addEventListener('click', markDismissed, { once: true });
+      }
+      return true;
+    } catch (_err) {
+      return false;
+    }
+  }
+
   function ensureContextGateOnLogin() {
     if (global.SOLARI_CHAT_POPOUT) return false;
     if (Solari.UI && typeof Solari.UI.isStandalonePwa === 'function' && Solari.UI.isStandalonePwa()) return false;
@@ -345,6 +470,7 @@
       if (Solari.Store.logExecutiveActivity) {
         Solari.Store.logExecutiveActivity('Executive Login', 'Entered ERP without clock-in (opt-out preference active)');
       }
+      setTimeout(function () { maybeShowSupervisorPendingTimecardsModal(false); }, 650);
       return false;
     }
     var openShift = Solari.Store.getOpenShift(emp.id);
@@ -355,6 +481,7 @@
       openClockInModal({ blocking: true });
       return true;
     }
+    setTimeout(function () { maybeShowSupervisorPendingTimecardsModal(false); }, 650);
     return false;
   }
 
@@ -1230,12 +1357,19 @@
               (m.excessApprovalStatus === 'Approved' ? 'status-in' : (m.excessApprovalStatus === 'Rejected' ? 'status-late' : 'status-break')) +
               '" style="padding:1px 6px; font-size:10px;">+' + escTc(Solari.Time.formatDuration(m.excessBillableMs, false)) + ' excess (' + escTc(m.excessApprovalStatus) + ')</span></div>')
           : '';
+        var lateInfoTc = Solari.Time.computeShiftLateInfo
+          ? Solari.Time.computeShiftLateInfo(sh, data.emp, state.schedules || [], data.tz)
+          : null;
+        var lateTagTc = (lateInfoTc && lateInfoTc.isLate)
+          ? (' <span class="status-pill status-late" style="padding:1px 6px; font-size:10px;" title="Scheduled ' + escTc(lateInfoTc.scheduledStart) + ' (' + escTc(lateInfoTc.tz) + ')">⏰ Late ' + lateInfoTc.lateMinutes + 'm</span>')
+          : '';
         rowsHtml += '<tr>' +
           '<td class="tabular">' + (idx === 0 ? ('<strong>' + escTc(d.dateKey) + '</strong><div style="font-size:10.5px; color:var(--text-muted);">' + escTc(d.weekday) + '</div>') : '<span style="color:var(--text-muted);">↳</span>') + '</td>' +
           '<td>' + (idx === 0 ? schedSummary : '<span style="font-size:11px; color:var(--text-muted);">Same day</span>') + '</td>' +
           '<td class="tabular">' +
             '<div>' + escTc(Solari.Time.formatTimeInZone(sh.clockInMs, data.tz, false)) + ' → ' +
               (sh.clockOutMs ? escTc(Solari.Time.formatTimeInZone(sh.clockOutMs, data.tz, false)) : '<span class="status-pill status-in">Active</span>') +
+              lateTagTc +
             '</div>' +
             '<div style="font-size:11px; color:var(--text-muted);">' + escTc(item.primaryProj.client + ' · ' + item.primaryProj.name) + '</div>' +
           '</td>' +
@@ -3033,9 +3167,16 @@
         ? ('<strong>' + escHtml(Solari.Time.formatDuration(effBillMs, false)) + '</strong>' + (otInfo && otInfo.cappedBy40h ? '<div style="font-size:9.5px; color:#b45309;">40h cap</div>' : ''))
         : '<span style="font-size:10px; color:var(--text-muted);">Non-Billable</span>';
 
+      var lateDd = Solari.Time.computeShiftLateInfo
+        ? Solari.Time.computeShiftLateInfo(sh, emp, state.schedules || [], tz)
+        : null;
+      var lateDdPill = (lateDd && lateDd.isLate)
+        ? ('<div style="margin-top:2px;"><span class="status-pill status-late" style="font-size:9px; padding:1px 5px;" title="Scheduled ' + escHtml(lateDd.scheduledStart) + ' (' + escHtml(lateDd.tz) + ')">⏰ Late ' + lateDd.lateMinutes + 'm</span></div>')
+        : '';
+
       return '<tr data-row-kind="shift" data-row-date="' + escHtml(dk || '') + '" data-row-month="' + escHtml(String(dk || '').slice(0, 7)) + '" data-row-status="' + escHtml(sh.approvalStatus || 'Pending') + '" data-net-ms="' + (m.netWorkedMs || 0) + '" data-bill-ms="' + (effBillMs || 0) + '" data-elig-ot-ms="' + (eligOtMs || 0) + '" data-app-ot-ms="' + (appOtMs || 0) + '"' + (isSel ? ' style="background:rgba(185,28,28,0.06);"' : '') + '>' +
         '<td class="tabular" style="white-space:nowrap;">' + escHtml(dk) + '</td>' +
-        '<td class="tabular" style="white-space:nowrap;">' + escHtml(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + '</td>' +
+        '<td class="tabular" style="white-space:nowrap;">' + escHtml(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + lateDdPill + '</td>' +
         '<td class="tabular" style="white-space:nowrap;">' + (sh.clockOutMs ? escHtml(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : '<span class="status-pill status-in">Active</span>') + '</td>' +
         '<td class="dd-wf-cell" title="' + escHtml(wfFull) + '">' + escHtml(wfShort) + '</td>' +
         '<td class="tabular">' + billLabel + '</td>' +
@@ -5505,6 +5646,22 @@
           Solari.Views.Admin.setSystemControlState({ syncMonitorFilter: target.dataset.filter || 'all' });
         }
         Solari.UI.renderAll();
+      } else if (action === 'sysctl-syncmon-fix-bug') {
+        var bugIdFix = target.dataset.bugId || '';
+        if (!bugIdFix) return;
+        target.disabled = true;
+        target.textContent = '⚡ Healing…';
+        Solari.Store.fixCapturedBug(bugIdFix).then(function (res) {
+          if (res && res.ok) {
+            Solari.UI.showToast(res.fixSummary || 'Auto-healed & archived bug cleanly.');
+            refreshSyncIntegrityMonitor();
+            if (Solari.Store.fetchCloudState) Solari.Store.fetchCloudState({ full: true });
+          } else {
+            target.disabled = false;
+            target.textContent = '🛠 Fix';
+            Solari.UI.showToast((res && res.error) || 'Failed to auto-heal bug.');
+          }
+        });
       } else if (action === 'sysctl-syncmon-clear-bugs' || action === 'sysctl-syncmon-clear-drops') {
         var clearScope = action === 'sysctl-syncmon-clear-drops' ? 'drops' : 'bugs';
         if (!global.confirm('Clear resolved ' + (clearScope === 'drops' ? 'blocked data-drop' : 'captured bug') + ' entries from Command Center?')) return;
@@ -6761,6 +6918,7 @@
       if (Solari.Store.updateCandidateDetails) {
         Solari.Store.updateCandidateDetails(target.dataset.candId, { archived: false });
         Solari.UI.showToast('Candidate restored to active pipeline.');
+        Solari.UI.renderAll();
         refreshOpenCandidateDetailsModal(target.dataset.candId);
       }
     } else if (action === 'open-req-in-hub') {
@@ -7661,6 +7819,38 @@
         }
         return;
       }
+      var pubLinkEl = e.target.closest('a[href*="/api/public/final-inspection-daily"], a[href*="/api/public/invoicing-daily"], [data-action="rep-open-fi-daily"]');
+      if (pubLinkEl) {
+        var rawHref = pubLinkEl.getAttribute('href') || '';
+        var alreadySigned = /[?&]tok=[^&]+/.test(rawHref);
+        if (!alreadySigned && Solari.Store && typeof Solari.Store.getSignedPublicReportLink === 'function') {
+          e.preventDefault();
+          var isInvPub = rawHref.indexOf('/api/public/invoicing-daily') !== -1 && pubLinkEl.dataset.action !== 'rep-open-fi-daily';
+          var parsedParams = {};
+          try {
+            var uObj = new URL(rawHref || '/api/public/final-inspection-daily', global.location.origin);
+            if (uObj.searchParams.get('date')) parsedParams.date = uObj.searchParams.get('date');
+            if (uObj.searchParams.get('start')) parsedParams.start = uObj.searchParams.get('start');
+            if (uObj.searchParams.get('end')) parsedParams.end = uObj.searchParams.get('end');
+            if (uObj.searchParams.get('tz')) parsedParams.tz = uObj.searchParams.get('tz');
+          } catch (_uErr) {}
+          if (pubLinkEl.dataset.date) parsedParams.date = pubLinkEl.dataset.date;
+          if (pubLinkEl.dataset.start) parsedParams.start = pubLinkEl.dataset.start;
+          if (pubLinkEl.dataset.end) parsedParams.end = pubLinkEl.dataset.end;
+          if (pubLinkEl.dataset.tz) parsedParams.tz = pubLinkEl.dataset.tz;
+          var popWin = null;
+          try { popWin = global.open('about:blank', '_blank'); } catch (_pErr) {}
+          Solari.Store.getSignedPublicReportLink(isInvPub ? 'invoicing' : 'fi', parsedParams).then(function (res) {
+            var dest = (res && res.ok && res.url) ? res.url : rawHref;
+            if (popWin && !popWin.closed) {
+              popWin.location.href = dest;
+            } else if (dest) {
+              global.open(dest, '_blank', 'noopener,noreferrer');
+            }
+          });
+          return;
+        }
+      }
       var btn = e.target.closest('[data-action]');
       if (btn && btn.tagName !== 'SELECT' && btn.tagName !== 'INPUT') {
         if (btn.dataset.action === 'emp-backdrop-close' && !e.target.classList.contains('drawer-backdrop')) {
@@ -8499,6 +8689,7 @@
       } else if (t.dataset && t.dataset.action === 'ats-set-req-status') {
         var updReqSt = Solari.Store.updateRequisition(t.dataset.reqId, { status: t.value });
         Solari.UI.showToast(updReqSt ? ('Requisition "' + updReqSt.title + '" categorized as ' + updReqSt.status + '.') : 'Could not update requisition status.');
+        Solari.UI.renderAll();
         refreshOpenReqDetailsModal(t.dataset.reqId);
       } else if (t.dataset && t.dataset.action === 'ats-move-stage') {
         var mvRes = Solari.Store.moveCandidateStage(t.dataset.candId, t.value);
@@ -9423,14 +9614,11 @@
       }
     }, 3000);
 
-    // Automated Overbreak / Overlunch monitor (fires exact-once Sentinel alerts to Command Center)
+    // Automated Overbreak / Overlunch monitor (timeclock excess is reviewed in Payroll & Timeclock Monitor, NOT alerted as a Sentinel error)
     setInterval(function () {
       if (document.visibilityState === 'hidden' || global.SOLARI_QA_RUNNING) return;
       if (Solari.Store && typeof Solari.Store.checkActiveOverbreaks === 'function') {
         Solari.Store.checkActiveOverbreaks();
-      }
-      if (Solari.Store && typeof Solari.Store.checkOverdueShifts === 'function') {
-        Solari.Store.checkOverdueShifts();
       }
     }, 15000);
 
@@ -10809,6 +10997,7 @@
   Solari.App = {
     openClockInModal: openClockInModal,
     ensureContextGateOnLogin: ensureContextGateOnLogin,
+    maybeShowSupervisorPendingTimecardsModal: maybeShowSupervisorPendingTimecardsModal,
     openClerkProvisionModal: openClerkProvisionModal,
     openScheduleDrillDownPopup: openScheduleDrillDownPopup,
     openTimecardModal: openTimecardModal,

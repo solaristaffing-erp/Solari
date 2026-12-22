@@ -2264,7 +2264,7 @@
               '</div>' +
             '</div>' +
             '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
-              '<a class="btn btn-secondary btn-xs" href="' + esc(fiEodPreview.weekDetailsUrl || '/api/public/final-inspection-daily') + '" target="_blank" rel="noopener noreferrer">&#128202; See Total ↗</a>' +
+              '<a class="btn btn-secondary btn-xs" href="' + esc(fiEodPreview.weekDetailsUrl || '/api/public/final-inspection-daily') + '" data-action="rep-open-fi-daily" data-start="' + esc(fiEodPreview.weekStartKey || '') + '" data-end="' + esc(fiEodPreview.weekRangeEnd || fiEodPreview.dateKey || '') + '" data-tz="' + esc(fiEodPreview.timezone || 'America/Los_Angeles') + '" target="_blank" rel="noopener noreferrer">&#128202; See Total ↗</a>' +
               '<button type="button" class="btn btn-primary btn-xs" data-action="rep-send-eod-now" data-wf-id="ipermit-final-inspection">&#128231; Send FI EOD Now</button>' +
               '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-open-eod-modal" data-wf-id="ipermit-final-inspection">&#9881; Recipients, Preview &amp; Settings</button>' +
             '</div>' +
@@ -3058,7 +3058,7 @@
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;white-space:nowrap;"><strong style="color:#1e3a8a;">' + (wd.avgPerHr ? (wd.avgPerHr + '/hr') : '—') + '</strong> <span style="font-size:10.5px;color:#64748b;">(' + (wd.avgAhtSec ? (wd.avgAhtSec + 's') : '—') + ')</span></td>' +
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;white-space:nowrap;">' +
           (wd.total > 0
-            ? '<a href="' + esc(wd.detailsUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:3px 9px;border-radius:6px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:11px;font-weight:700;text-decoration:none;">See Details &rarr;</a>'
+            ? '<a href="' + esc(wd.detailsUrl) + '" data-action="rep-open-fi-daily" data-date="' + esc(wd.dateKey) + '" data-tz="' + esc(tz) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:3px 9px;border-radius:6px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:11px;font-weight:700;text-decoration:none;">See Details &rarr;</a>'
             : '<span style="color:#94a3b8;font-size:11px;">&mdash;</span>') +
         '</td>' +
       '</tr>';
@@ -3071,7 +3071,7 @@
       '<td style="padding:8px 10px;">' + weekTotals.unresolved + '</td>' +
       '<td style="padding:8px 10px;">' + weekTotals.futureDated + '</td>' +
       '<td style="padding:8px 10px;white-space:nowrap;">' + (weekAvgPerHr ? (weekAvgPerHr + '/hr') : '—') + ' (' + (weekAhtStats.avgSec ? (weekAhtStats.avgSec + 's') : '—') + ')</td>' +
-      '<td style="padding:8px 10px;white-space:nowrap;"><a href="' + esc(fiWeekDetailsUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:3px 9px;border-radius:6px;background:#1d4ed8;color:#ffffff;font-size:11px;font-weight:700;text-decoration:none;">See Total &rarr;</a></td>' +
+      '<td style="padding:8px 10px;white-space:nowrap;"><a href="' + esc(fiWeekDetailsUrl) + '" data-action="rep-open-fi-daily" data-start="' + esc(wkStartKey) + '" data-end="' + esc(weekRangeEnd) + '" data-tz="' + esc(tz) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:3px 9px;border-radius:6px;background:#1d4ed8;color:#ffffff;font-size:11px;font-weight:700;text-decoration:none;">See Total &rarr;</a></td>' +
     '</tr>';
 
     var prioHtmlRows = priorityAgingRows.slice(0, 25).map(function (r) {

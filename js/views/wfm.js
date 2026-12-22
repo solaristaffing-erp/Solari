@@ -841,12 +841,19 @@
         (canDeleteShift ? '<button type="button" class="btn-ghost btn-xs danger-text" data-action="delete-shift" data-shift-id="' + esc(sh.id) + '">Delete</button>' : '') +
       '</td>';
 
+      var lateInfo = Solari.Time.computeShiftLateInfo
+        ? Solari.Time.computeShiftLateInfo(sh, emp, state.schedules || [], tz)
+        : null;
+      var latePillHtml = (lateInfo && lateInfo.isLate)
+        ? ('<div style="margin-top:2px;"><span class="status-pill status-late" style="font-size:9.5px; padding:1px 6px;" title="Scheduled ' + esc(lateInfo.scheduledStart) + ' (' + esc(lateInfo.tz) + ')">⏰ Late ' + lateInfo.lateMinutes + 'm</span></div>')
+        : '';
+
       if (!isAllUsersView) {
         // 3A. Individual User View (Roles below Director) — Date as first column:
         // 1. Date, 2. Client/Workflow, 3. Clock In, 4. Clock Out, 5. Breaks, 6. Net Hours, 7. Billable,
         // 8. Overtime, 9. Apply OT, 10. Approval Status, 11. Approved By, 12. Actions / Request Mod
         var dateCell = '<td class="tabular" style="white-space:nowrap;"><strong>' + esc(dateKey) + '</strong></td>';
-        var clockInCell = '<td class="tabular" style="white-space:nowrap;"><strong>' + esc(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + '</strong></td>';
+        var clockInCell = '<td class="tabular" style="white-space:nowrap;"><strong>' + esc(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + '</strong>' + latePillHtml + '</td>';
         var clockOutCell = '<td class="tabular" style="white-space:nowrap;">' +
           (sh.clockOutMs
             ? ('<strong>' + esc(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) + '</strong>' +
@@ -877,6 +884,7 @@
         clientWfCell +
         '<td class="tabular" style="white-space:nowrap;">' + esc(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + ' → ' +
           (sh.clockOutMs ? esc(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : '<span class="status-pill status-in">Active</span>') +
+          latePillHtml +
           (sh.autoClockOut ? '<div style="font-size:10px; color:#b45309;">Auto Clock-Out (&gt;9h Idle)</div>' : '') +
         '</td>' +
         breaksCell +
