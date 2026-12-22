@@ -970,8 +970,11 @@
         if (!todayEnded) return;
       }
 
-      // Compute late minutes accurately in the employee's/schedule's native timezone (NEVER viewer timezone when schedule is General!)
-      var schedStartStr = (sc && !sc.flexible && sc.start) ? String(sc.start).trim() : (emp && emp.scheduledStart ? String(emp.scheduledStart).trim() : '');
+      // Compute late minutes accurately in the employee's/schedule's native timezone.
+      // Flexible schedules (sc.flexible === true) NEVER incur lates even if a legacy emp.scheduledStart exists.
+      var schedStartStr = sc
+        ? (!sc.flexible && sc.start ? String(sc.start).trim() : '')
+        : (emp && emp.scheduledStart ? String(emp.scheduledStart).trim() : '');
       var sTz = normalizeTimeZone((sc && sc.timezone && sc.timezone !== 'General') ? sc.timezone : ((emp && emp.timezone) ? emp.timezone : tz));
       var loggedLateMins = 0;
       if (loggedEntry && schedStartStr && /^([01]?\d|2[0-3]):([0-5]\d)$/.test(schedStartStr)) {
@@ -1175,7 +1178,11 @@
         return s && s.employeeId === emp.id && (s.dateKey === empDk || s.dateKey === fbDk);
       }) || null;
     }
-    var schedStartStr = (sc && !sc.flexible && sc.start)
+    // Flexible schedules are NEVER late even if a legacy emp.scheduledStart is present
+    if (sc && sc.flexible) {
+      return { isLate: false, lateMinutes: 0, scheduledStart: 'Flex', tz: empTz };
+    }
+    var schedStartStr = (sc && sc.start)
       ? String(sc.start).trim()
       : (emp && emp.scheduledStart ? String(emp.scheduledStart).trim() : '');
     if (!schedStartStr || !/^([01]?\d|2[0-3]):([0-5]\d)$/.test(schedStartStr)) {
@@ -1213,10 +1220,13 @@
     });
     if (schedItem) {
       if (dayShifts.length) {
+        if (schedItem.flexible) {
+          return { color: 'green', label: 'Clocked In (Flex)' };
+        }
         var earliest = dayShifts.reduce(function (minSh, cur) {
           return cur.clockInMs < minSh.clockInMs ? cur : minSh;
         }, dayShifts[0]);
-        var targetStart = (!schedItem.flexible && schedItem.start)
+        var targetStart = schedItem.start
           ? String(schedItem.start).trim()
           : (emp && emp.scheduledStart ? String(emp.scheduledStart).trim() : '');
         if (targetStart && /^([01]?\d|2[0-3]):([0-5]\d)$/.test(targetStart)) {
@@ -1227,10 +1237,7 @@
             var lateMins = actualMins - schedMins;
             return { color: 'orange', label: 'Late (' + lateMins + 'm)', lateMinutes: lateMins };
           }
-          return { color: 'green', label: schedItem.flexible ? 'On Time (Flex)' : 'On Time' };
-        }
-        if (schedItem.flexible) {
-          return { color: 'green', label: 'Clocked In' };
+          return { color: 'green', label: 'On Time' };
         }
         return { color: 'green', label: 'On Time' };
       }
