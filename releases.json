@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "latestReleaseId": "rel-v36-qa-gemini-siteplan-auth-fix",
-  "updatedAt": "2026-12-18T23:08:00.000Z",
+  "latestReleaseId": "rel-v56-fi-reporting-offboarding-sync-monitor",
+  "updatedAt": "2026-12-22T09:30:00.000Z",
   "releases": [
     {
       "id": "ann-rel-day1",
@@ -351,13 +351,25 @@
       "id": "ann-rel-v32",
       "releaseId": "rel-v32-ops-hub-siteplan-payroll-command-center",
       "dateKey": "2026-12-20",
-      "pinned": true,
+      "pinned": false,
       "category": "ERP Releases",
       "title": "Release v32 — Final Inspection Operations Hub, Digital Site Plan Studio, Timecards Revamp, HR Hub Payroll & Command Center Antigravity Console",
       "body": "Platform Release v32 Highlights:\n• Final Inspection Operations Hub & Live Airtable Integration: Structured 3-section Inspection Workspace (H/O Info, Inspection Details, Summary & 1–9 Copy Templates), Contractor Overview auto-match, Backup 2nd H/O Availability, Future Date Follow-Up Ledger modal, Confirmation dropdown, 18 Dispositions & 84 searchable Job Tags.\n• Permit Application Tools & Digital Site Plan Studio: Read-only Airtable auto-match, interactive Google Earth & Pages-style Vector Site Plan Editor with Gemini Auto-Draw (`gemini-3.5-flash-lite` + local vision fallback), US Letter PDF export, and integrated Permit Policies PDF Reader/Editor.\n• Timecards Revamp & HR Hub Payroll: Brand-red topbar, Sentinel contrast upgrade, Client → Workflow → Agent Timecards with synced Payroll Cut-Off filter & Shift Drill-Down Details, Excess Hours, Salary/hr Payout, plus HR Hub Payroll Run & Solari Paystub Generator.\n• Command Center Antigravity Diagnostic Console & Sync Hardening: Eliminated false-positive offline/tab-unload sync alerts, added automatic self-heal tracking, and integrated an inline Antigravity Diagnostic & Manual Fix Console directly inside Command Center → Bot Alerts.",
       "author": "Solari ERP Team · Release Notes",
       "createdAt": 1797775800000,
       "updatedAt": 1797775800000
+    },
+    {
+      "id": "ann-rel-v56",
+      "releaseId": "rel-v56-fi-reporting-offboarding-sync-monitor",
+      "dateKey": "2026-12-22",
+      "pinned": true,
+      "category": "ERP Releases",
+      "title": "Release v56 — Final Inspection Reporting & Ledger Revamp, HR Offboarding Auto-Email & Command Center Sync/Bug Monitor",
+      "body": "Platform Release v56 Highlights:\n• Final Inspection Operations Hub & Reporting: Clicking Reporting next to the timer opens Final Inspection Reporting directly (full workflow for Supervisors+; user-scoped for Agents). Inspect now shows all Operations Hub fields, and clicking any Job # in the Tracker Ledger opens a full job details modal while retaining all actionable items.\n• Final Inspection EOD Weekly Breakdown: Replaced Per-Agent WTD Breakdown with a Details column in Running Weekly Summary linking to a signed external per-agent & ledger breakdown page (/api/public/final-inspection-daily).\n• HR Hub — Employees Lifecycle & Offboarding: Added Resignation Date before Termination Date in Employment Timeline and before Suspension Start Date (with Termination Date last) in Lifecycle Controls. Added an Offboarding tab with per-client auto-email configuration, customizable account suspension checklist (OneArxcis Portal, Microsoft Outlook/Teams, iPermit Pro, Zoho, Ring Central), automatic client email dispatch, immediate ERP access suspension, status sync, and user log archiving.\n• Command Center — Sync Integrity & Bug Capture Monitor: Added Pre-Commit Data-Drop Shield across all 9 D1 collections, global browser JS/sync bug capture, and the new Sync & Bug Monitor tab.",
+      "author": "Solari ERP Team · Release Notes",
+      "createdAt": 1797931800000,
+      "updatedAt": 1797931800000
     }
   ]
 }
