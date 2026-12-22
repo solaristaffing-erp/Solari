@@ -10,7 +10,7 @@
     scheduleWorkflowId: 'All',
     scheduleSort: 'name',
     copiedScheduleId: '',
-    payPeriod: 'all',
+    payPeriod: '',
     tsCustomStart: '',
     tsCustomEnd: '',
     tsStatus: 'All',
@@ -656,9 +656,18 @@
       '</div>';
   }
 
+  function ensureDefaultPayPeriod(tz, now) {
+    if (!wfmFilter.payPeriod) {
+      var curCo = Solari.Time.getCutoffPeriod ? Solari.Time.getCutoffPeriod(now, tz) : null;
+      wfmFilter.payPeriod = curCo ? ('cutoff::' + curCo.startKey + '::' + curCo.endKey) : 'all';
+    }
+    return wfmFilter.payPeriod;
+  }
+
   function getFilteredShifts(state) {
     var tz = state.selectedTimezone;
     var now = Solari.Time.now();
+    ensureDefaultPayPeriod(tz, now);
     var activeEmp = Solari.Store.getActiveEmployee();
     var isAllUsersView = Solari.Store.isDirectorOrUp
       ? Solari.Store.isDirectorOrUp()
@@ -670,7 +679,9 @@
     return (state.shifts || []).filter(function (sh) {
       if (!isAllUsersView && sh.employeeId !== activeEmp.id) return false;
       if (isAllUsersView && wfmFilter.tsEmployeeId !== 'All' && sh.employeeId !== wfmFilter.tsEmployeeId) return false;
-      var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
+      var shEmpTzObj = getEmployee(state, sh.employeeId);
+      var shNativeTz = (shEmpTzObj && shEmpTzObj.timezone) ? shEmpTzObj.timezone : tz;
+      var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, shNativeTz);
       if (wfmFilter.payPeriod === 'custom') {
         if (wfmFilter.tsCustomStart && dk < wfmFilter.tsCustomStart) return false;
         if (wfmFilter.tsCustomEnd && dk > wfmFilter.tsCustomEnd) return false;
@@ -701,6 +712,7 @@
   function renderTimesheets(state) {
     var tz = state.selectedTimezone;
     var now = Solari.Time.now();
+    ensureDefaultPayPeriod(tz, now);
     var activeEmp = Solari.Store.getActiveEmployee();
     var isAllUsersView = Solari.Store.isDirectorOrUp
       ? Solari.Store.isDirectorOrUp()

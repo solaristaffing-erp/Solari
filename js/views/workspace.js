@@ -62,7 +62,7 @@
     fiDraftPermitStatus: 'On Hand (Ready)',
     fiDraftDisposition: 'Final Scheduled',
     fiDraftJobSource: 'Phone Call',
-    fiDraftInspectionType: 'Final',
+    fiDraftInspectionType: 'Electrical',
     fiDraftSchedulingChannel: 'Portal Scheduling',
     fiDraftTemplateKey: 'phone-call',
     fiDraftSummaryNotes: '',
@@ -988,7 +988,7 @@
       '1. Job Number: ' + (String(v.jobNumber || '').trim() || '—'),
       '2. Job Source: ' + srcFormatted,
       '3. Inspection Details (H/O): ' + hoDetails,
-      '4. Inspection Type: ' + (String(v.inspectionType || 'Final').trim() || 'Final'),
+      '4. Inspection Type: ' + (String(v.inspectionType || 'Electrical').trim() || 'Electrical'),
       '5. Scheduling Channel: ' + (String(v.schedulingChannel || 'Portal Scheduling').trim() || 'Portal Scheduling'),
       '6. Permit Status: ' + permLabel,
       '7. Ladder Status: ' + ladderLabel,
@@ -1013,7 +1013,7 @@
     wsUi.fiDraftPermitStatus = 'On Hand (Ready)';
     wsUi.fiDraftDisposition = 'Final Scheduled';
     wsUi.fiDraftJobSource = 'Phone Call';
-    wsUi.fiDraftInspectionType = 'Final';
+    wsUi.fiDraftInspectionType = 'Electrical';
     wsUi.fiDraftSchedulingChannel = 'Portal Scheduling';
     wsUi.fiDraftTemplateKey = 'phone-call';
     wsUi.fiDraftSummaryNotes = '';
@@ -1988,7 +1988,7 @@
       var curInspReqVal = fiEditingLog ? (fiEditingLog.inspectorRequired || 'Standard (No Tech)') : 'Standard (No Tech)';
       var curPermStVal = fiEditingLog ? (fiEditingLog.permitStatus || 'On Hand (Ready)') : (wsUi.fiDraftPermitStatus || 'On Hand (Ready)');
       var curJobSrcVal = fiEditingLog ? (fiEditingLog.jobSource || 'Phone Call') : (wsUi.fiDraftJobSource || 'Phone Call');
-      var curInspTypeVal = fiEditingLog ? (fiEditingLog.inspectionType || 'Final') : (wsUi.fiDraftInspectionType || 'Final');
+      var curInspTypeVal = fiEditingLog ? (fiEditingLog.inspectionType || 'Electrical') : (wsUi.fiDraftInspectionType || 'Electrical');
       var curSchedChanVal = fiEditingLog ? (fiEditingLog.schedulingChannel || 'Portal Scheduling') : (wsUi.fiDraftSchedulingChannel || 'Portal Scheduling');
       var curTplKey = fiEditingLog ? (fiEditingLog.summaryTemplate || wsUi.fiDraftTemplateKey || 'phone-call') : (wsUi.fiDraftTemplateKey || 'phone-call');
       var fiConfirmationsCatalog = (Solari.Fi02Data && Array.isArray(Solari.Fi02Data.FI_CONFIRMATIONS))
@@ -2078,9 +2078,15 @@
               '</div>' +
               '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-insp-type">Inspection Type</label>' +
                 '<select id="ws-fi-insp-type" class="select">' +
-                  ['Final', 'Rough'].map(function (opt) {
-                    return '<option value="' + esc(opt) + '"' + (curInspTypeVal === opt ? ' selected' : '') + '>' + esc(opt) + '</option>';
-                  }).join('') +
+                  (function () {
+                    var baseTypes = ['Electrical', 'Mechanical', 'Plumbing'];
+                    var optsList = (curInspTypeVal && baseTypes.indexOf(curInspTypeVal) === -1)
+                      ? baseTypes.concat([curInspTypeVal])
+                      : baseTypes;
+                    return optsList.map(function (opt) {
+                      return '<option value="' + esc(opt) + '"' + (curInspTypeVal === opt ? ' selected' : '') + '>' + esc(opt) + '</option>';
+                    }).join('');
+                  })() +
                 '</select>' +
               '</div>' +
               '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-sched-channel">Scheduling Channel</label>' +
@@ -2770,7 +2776,7 @@
       if (patch.permitStatus !== undefined) wsUi.fiDraftPermitStatus = String(patch.permitStatus || 'On Hand (Ready)');
       if (patch.disposition !== undefined) wsUi.fiDraftDisposition = String(patch.disposition || 'Final Scheduled');
       if (patch.jobSource !== undefined) wsUi.fiDraftJobSource = String(patch.jobSource || 'Phone Call');
-      if (patch.inspectionType !== undefined) wsUi.fiDraftInspectionType = String(patch.inspectionType || 'Final');
+      if (patch.inspectionType !== undefined) wsUi.fiDraftInspectionType = String(patch.inspectionType || 'Electrical');
       if (patch.schedulingChannel !== undefined) wsUi.fiDraftSchedulingChannel = String(patch.schedulingChannel || 'Portal Scheduling');
       if (patch.summaryTemplate !== undefined) wsUi.fiDraftTemplateKey = String(patch.summaryTemplate || 'phone-call');
       if (patch.summaryNotes !== undefined) wsUi.fiDraftSummaryNotes = String(patch.summaryNotes || '');

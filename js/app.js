@@ -289,6 +289,75 @@
     });
   }
 
+  function executeClockOut(emp) {
+    if (!emp || !emp.id) return;
+    var coName = emp.name || 'Employee';
+    Solari.Store.clockOut(emp.id);
+    if (Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled()) {
+      Solari.UI.showToast('Syncing Clock-Out to cloud — please keep tab open...');
+      var coProm = Solari.Store.getLastClockOutSyncPromise ? Solari.Store.getLastClockOutSyncPromise() : Promise.resolve({ ok: true });
+      Promise.resolve(coProm).then(function (coRes) {
+        if (coRes && coRes.ok !== false && !coRes.error) {
+          Solari.UI.showToast('✓ ' + coName + ' clock-out confirmed & saved to cloud!');
+        } else {
+          Solari.UI.showToast('⚠️ Clock-Out pending cloud sync — retrying automatically (keep tab open)!');
+        }
+      });
+    } else {
+      Solari.UI.showToast(coName + ' clocked out.');
+    }
+  }
+
+  function openClockOutConfirmModal(emp) {
+    if (!emp || !emp.id) return;
+    var openSh = Solari.Store.getOpenShift ? Solari.Store.getOpenShift(emp.id) : null;
+    if (!openSh) {
+      Solari.UI.showToast('You are already clocked out.');
+      return;
+    }
+    var state = Solari.Store.getState();
+    var tz = state.selectedTimezone || 'America/Los_Angeles';
+    var now = Solari.Time.now();
+    var m = Solari.Time.getShiftMetrics ? Solari.Time.getShiftMetrics(openSh, now) : { netWorkedMs: 0, activeBreak: null };
+    var activeSeg = (openSh.segments && openSh.segments.length) ? openSh.segments[openSh.segments.length - 1] : null;
+    var activeProj = activeSeg && Solari.Store.getProjectById ? Solari.Store.getProjectById(activeSeg.projectId) : null;
+    var escCo = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    var clockInStr = Solari.Time.formatTimeInZone ? Solari.Time.formatTimeInZone(openSh.clockInMs, tz, false) : '';
+    var netStr = Solari.Time.formatDuration ? Solari.Time.formatDuration(m.netWorkedMs || 0, false) : '0h 00m';
+    var wfLabel = activeProj ? (activeProj.client + ' · ' + activeProj.name) : 'Active Shift';
+
+    Solari.UI.openModal(
+      'Confirm Clock Out',
+      '<div id="clockout-confirm-modal" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div style="padding:10px 12px; border-radius:8px; background:#fef2f2; border:1px solid #fecaca; border-left:4px solid #dc2626; color:#991b1b; font-size:13px; line-height:1.45;">' +
+          '<strong>Did you mean to click Clock Out?</strong><br/>' +
+          'Confirming will end your current shift and record your clock-out timestamp immediately.' +
+        '</div>' +
+        '<div style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px;">' +
+          '<div style="background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px; padding:8px 10px;"><div style="font-size:10px; font-weight:700; color:var(--text-muted);">CLOCKED IN</div><div class="tabular" style="font-size:13px; font-weight:700;">' + escCo(clockInStr) + '</div></div>' +
+          '<div style="background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px; padding:8px 10px;"><div style="font-size:10px; font-weight:700; color:var(--text-muted);">NET WORKED</div><div class="tabular" style="font-size:13px; font-weight:700; color:var(--emerald);">' + escCo(netStr) + '</div></div>' +
+          '<div style="background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px; padding:8px 10px;"><div style="font-size:10px; font-weight:700; color:var(--text-muted);">WORKFLOW</div><div style="font-size:12px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="' + escCo(wfLabel) + '">' + escCo(wfLabel) + '</div></div>' +
+        '</div>' +
+        (m.activeBreak
+          ? '<div style="padding:8px 10px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:12px;">⚠️ You are currently on <strong>' + escCo(m.activeBreak.name || 'Break') + '</strong> — clocking out will automatically end this break.</div>'
+          : '') +
+        '<div class="modal-actions" style="justify-content:flex-end; gap:8px;">' +
+          '<button type="button" class="btn btn-secondary" id="co-confirm-cancel">Cancel — Stay Clocked In</button>' +
+          '<button type="button" class="btn btn-danger" id="co-confirm-yes">✓ Yes, Clock Out Now</button>' +
+        '</div>' +
+      '</div>'
+    );
+    var cancelBtn = document.getElementById('co-confirm-cancel');
+    if (cancelBtn) cancelBtn.addEventListener('click', Solari.UI.closeModal);
+    var yesBtn = document.getElementById('co-confirm-yes');
+    if (yesBtn) {
+      yesBtn.addEventListener('click', function () {
+        Solari.UI.closeModal();
+        executeClockOut(emp);
+      });
+    }
+  }
+
   function openMobileChatInstallModal() {
     var originUrl = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
       ? (global.location.origin + '/chat')
@@ -3015,6 +3084,8 @@
     var sumBillMs = 0;
     var sumEligOtMs = 0;
     var sumAppOtMs = 0;
+    var sumLateMins = 0;
+    var sumUndertimeMins = 0;
     container.querySelectorAll('tbody tr[data-row-month]').forEach(function (tr) {
       var rd = tr.getAttribute('data-row-date') || '';
       var rm = tr.getAttribute('data-row-month') || '';
@@ -3029,14 +3100,26 @@
           sumBillMs += Number(tr.getAttribute('data-bill-ms') || 0);
           sumEligOtMs += Number(tr.getAttribute('data-elig-ot-ms') || 0);
           sumAppOtMs += Number(tr.getAttribute('data-app-ot-ms') || 0);
+          sumLateMins += Number(tr.getAttribute('data-late-mins') || 0);
+          sumUndertimeMins += Number(tr.getAttribute('data-undertime-mins') || 0);
         } else if (tr.getAttribute('data-row-kind') === 'sched') {
           visSchedCount++;
         }
       }
     });
-    var setTxt = function (sel, val) {
+    var setTxt = function (sel, val, color) {
       var el = container.querySelector(sel);
-      if (el) el.textContent = val;
+      if (el) {
+        el.textContent = val;
+        if (color) el.style.color = color;
+      }
+    };
+    var fmtMinsShort = function (mins) {
+      var mVal = Math.max(0, Math.round(Number(mins) || 0));
+      if (mVal <= 0) return '0m';
+      var h = Math.floor(mVal / 60);
+      var rem = mVal % 60;
+      return h > 0 ? (h + 'h ' + (rem < 10 ? '0' : '') + rem + 'm') : (rem + 'm');
     };
     setTxt('#dd-sum-scheds', String(visSchedCount));
     setTxt('#dd-sum-shifts', String(visShiftCount));
@@ -3044,6 +3127,8 @@
     setTxt('#dd-sum-bill', Solari.Time.formatDuration(sumBillMs, false));
     setTxt('#dd-sum-ot', (sumEligOtMs / 3600000).toFixed(2) + 'h');
     setTxt('#dd-sum-app-ot', (sumAppOtMs / 3600000).toFixed(2) + 'h');
+    setTxt('#dd-sum-late', fmtMinsShort(sumLateMins), sumLateMins > 0 ? '#b91c1c' : 'var(--emerald)');
+    setTxt('#dd-sum-undertime', fmtMinsShort(sumUndertimeMins), sumUndertimeMins > 0 ? '#b45309' : 'var(--emerald)');
   }
 
   function openScheduleDrillDownPopup(empId, existingOpts) {
@@ -3170,14 +3255,25 @@
       var lateDd = Solari.Time.computeShiftLateInfo
         ? Solari.Time.computeShiftLateInfo(sh, emp, state.schedules || [], tz)
         : null;
-      var lateDdPill = (lateDd && lateDd.isLate)
-        ? ('<div style="margin-top:2px;"><span class="status-pill status-late" style="font-size:9px; padding:1px 5px;" title="Scheduled ' + escHtml(lateDd.scheduledStart) + ' (' + escHtml(lateDd.tz) + ')">⏰ Late ' + lateDd.lateMinutes + 'm</span></div>')
+      var lateMinsDd = (lateDd && lateDd.isLate) ? Number(lateDd.lateMinutes || 0) : 0;
+      var lateDdPill = lateMinsDd > 0
+        ? ('<div style="margin-top:2px;"><span class="status-pill status-late" style="font-size:9px; padding:1px 5px;" title="Scheduled ' + escHtml(lateDd.scheduledStart) + ' (' + escHtml(lateDd.tz) + ')">⏰ Late ' + lateMinsDd + 'm</span></div>')
+        : '';
+      var undertimeMinsDd = 0;
+      if (sh.clockOutMs && (sh.approvalStatus || 'Pending') !== 'Rejected') {
+        var netWorkedMinsDd = Math.floor((m.netWorkedMs || 0) / 60000);
+        if (netWorkedMinsDd < 477) {
+          undertimeMinsDd = Math.max(0, (480 - netWorkedMinsDd) - lateMinsDd);
+        }
+      }
+      var undertimeDdPill = undertimeMinsDd > 0
+        ? ('<div style="margin-top:2px;"><span class="status-pill status-break" style="font-size:9px; padding:1px 5px;" title="Short of 8h net shift target (excl. late mins)">⏳ UT ' + (undertimeMinsDd >= 60 ? (Math.floor(undertimeMinsDd / 60) + 'h ' + (undertimeMinsDd % 60 < 10 ? '0' : '') + (undertimeMinsDd % 60) + 'm') : (undertimeMinsDd + 'm')) + '</span></div>')
         : '';
 
-      return '<tr data-row-kind="shift" data-row-date="' + escHtml(dk || '') + '" data-row-month="' + escHtml(String(dk || '').slice(0, 7)) + '" data-row-status="' + escHtml(sh.approvalStatus || 'Pending') + '" data-net-ms="' + (m.netWorkedMs || 0) + '" data-bill-ms="' + (effBillMs || 0) + '" data-elig-ot-ms="' + (eligOtMs || 0) + '" data-app-ot-ms="' + (appOtMs || 0) + '"' + (isSel ? ' style="background:rgba(185,28,28,0.06);"' : '') + '>' +
+      return '<tr data-row-kind="shift" data-row-date="' + escHtml(dk || '') + '" data-row-month="' + escHtml(String(dk || '').slice(0, 7)) + '" data-row-status="' + escHtml(sh.approvalStatus || 'Pending') + '" data-net-ms="' + (m.netWorkedMs || 0) + '" data-bill-ms="' + (effBillMs || 0) + '" data-elig-ot-ms="' + (eligOtMs || 0) + '" data-app-ot-ms="' + (appOtMs || 0) + '" data-late-mins="' + lateMinsDd + '" data-undertime-mins="' + undertimeMinsDd + '"' + (isSel ? ' style="background:rgba(185,28,28,0.06);"' : '') + '>' +
         '<td class="tabular" style="white-space:nowrap;">' + escHtml(dk) + '</td>' +
         '<td class="tabular" style="white-space:nowrap;">' + escHtml(Solari.Time.formatTimeInZone(sh.clockInMs, tz, false)) + lateDdPill + '</td>' +
-        '<td class="tabular" style="white-space:nowrap;">' + (sh.clockOutMs ? escHtml(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : '<span class="status-pill status-in">Active</span>') + '</td>' +
+        '<td class="tabular" style="white-space:nowrap;">' + (sh.clockOutMs ? escHtml(Solari.Time.formatTimeInZone(sh.clockOutMs, tz, false)) : '<span class="status-pill status-in">Active</span>') + undertimeDdPill + '</td>' +
         '<td class="dd-wf-cell" title="' + escHtml(wfFull) + '">' + escHtml(wfShort) + '</td>' +
         '<td class="tabular">' + billLabel + '</td>' +
         '<td class="tabular">' + otCellHtml + '</td>' +
@@ -3330,15 +3426,18 @@
       }
     }
 
+    var ddCurCo = Solari.Time.getCutoffPeriod ? Solari.Time.getCutoffPeriod(now, tz) : { startKey: '', endKey: '' };
+    var ddCurCoKey = (ddCurCo && ddCurCo.startKey && ddCurCo.endKey) ? (ddCurCo.startKey + '::' + ddCurCo.endKey) : '';
     var prevCo = (existingOpts && existingOpts.cutoffKey && existingOpts.cutoffKey !== 'All')
       ? existingOpts.cutoffKey
-      : ((existingOpts && existingOpts.preserveFilters && ddEl.querySelector('#dd-cutoff-filter')) ? ddEl.querySelector('#dd-cutoff-filter').value : '');
+      : ((existingOpts && existingOpts.preserveFilters && ddEl.querySelector('#dd-cutoff-filter'))
+          ? ddEl.querySelector('#dd-cutoff-filter').value
+          : ddCurCoKey);
     var prevM = (existingOpts && existingOpts.preserveFilters && ddEl.querySelector('#dd-month-filter')) ? ddEl.querySelector('#dd-month-filter').value : '';
     var prevS = (existingOpts && existingOpts.preserveFilters && ddEl.querySelector('#dd-status-filter')) ? ddEl.querySelector('#dd-status-filter').value : '';
     var prevScroll = (existingOpts && existingOpts.preserveFilters && ddEl.querySelector('.drilldown-body')) ? ddEl.querySelector('.drilldown-body').scrollTop : 0;
 
     var ddCoParts = prevCo && prevCo.indexOf('::') !== -1 ? prevCo.split('::') : [];
-    var ddCurCo = Solari.Time.getCutoffPeriod ? Solari.Time.getCutoffPeriod(now, tz) : { startKey: '', endKey: '' };
     var ddPmStart = ddCoParts[0] || ddCurCo.startKey;
     var ddPmEnd = ddCoParts[1] || ddCurCo.endKey;
     var ddPayoutInfo = Solari.Time.computeEmployeeCutoffPayout
@@ -3377,6 +3476,8 @@
             '<span class="drilldown-summary-chip">Billable (40h Cap + App. OT): <strong id="dd-sum-bill" style="color:var(--emerald);">0h 00m</strong></span>' +
             '<span class="drilldown-summary-chip">Eligible OT: <strong id="dd-sum-ot">0.00h</strong></span>' +
             '<span class="drilldown-summary-chip">Approved OT: <strong id="dd-sum-app-ot" style="color:var(--emerald);">0.00h</strong></span>' +
+            '<span class="drilldown-summary-chip" title="Total late minutes across visible shifts (Flexible schedules = 0m)">Late Total: <strong id="dd-sum-late" style="color:var(--emerald);">0m</strong></span>' +
+            '<span class="drilldown-summary-chip" title="Total undertime across visible completed shifts (<8h net worked, excl. late)">Undertime Total: <strong id="dd-sum-undertime" style="color:var(--emerald);">0m</strong></span>' +
             '<span class="drilldown-summary-chip" title="' + escHtml(ddAbsTip) + '">Absences (No Clock-In): <strong style="color:' + (ddAbsCount > 0 ? '#b91c1c' : 'var(--emerald)') + ';">' + ddAbsCount + 'd</strong></span>' +
           '</div>' +
           shiftDetailHtml +
@@ -4488,21 +4589,7 @@
     } else if (action === 'clock-out') {
       var tcMenuClose = document.getElementById('topbar-tc-menu');
       if (tcMenuClose) tcMenuClose.hidden = true;
-      var coName = emp.name;
-      Solari.Store.clockOut(emp.id);
-      if (Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled()) {
-        Solari.UI.showToast('Syncing Clock-Out to cloud — please keep tab open...');
-        var coProm = Solari.Store.getLastClockOutSyncPromise ? Solari.Store.getLastClockOutSyncPromise() : Promise.resolve({ ok: true });
-        Promise.resolve(coProm).then(function (coRes) {
-          if (coRes && coRes.ok !== false && !coRes.error) {
-            Solari.UI.showToast('✓ ' + coName + ' clock-out confirmed & saved to cloud!');
-          } else {
-            Solari.UI.showToast('⚠️ Clock-Out pending cloud sync — retrying automatically (keep tab open)!');
-          }
-        });
-      } else {
-        Solari.UI.showToast(coName + ' clocked out.');
-      }
+      openClockOutConfirmModal(emp);
     } else if (action === 'open-manual-shift') {
       openManualShiftModal();
     } else if (action === 'open-pto-modal') {
@@ -6205,7 +6292,7 @@
             permitStatus: loadedLog.permitStatus || 'On Hand (Ready)',
             disposition: loadedLog.disposition || loadedLog.status || 'Final Scheduled',
             jobSource: loadedLog.jobSource || 'Phone Call',
-            inspectionType: loadedLog.inspectionType || 'Final',
+            inspectionType: loadedLog.inspectionType || 'Electrical',
             schedulingChannel: loadedLog.schedulingChannel || 'Portal Scheduling',
             summaryTemplate: loadedLog.summaryTemplate || 'phone-call',
             summaryNotes: loadedLog.summaryNotes || '',
@@ -9851,7 +9938,7 @@
       permitNumber: gv('ws-fi-permit'),
       permitStatus: gv('ws-fi-permit-status') || 'On Hand (Ready)',
       jobSource: gv('ws-fi-job-source') || 'Phone Call',
-      inspectionType: gv('ws-fi-insp-type') || 'Final',
+      inspectionType: gv('ws-fi-insp-type') || 'Electrical',
       schedulingChannel: gv('ws-fi-sched-channel') || 'Portal Scheduling',
       confirmationMethod: gv('ws-fi-confirmation') || 'TEXT CONF - PHONE NUMBER',
       summaryTemplate: gv('ws-fi-tpl-select') || 'phone-call',
@@ -10996,6 +11083,7 @@
 
   Solari.App = {
     openClockInModal: openClockInModal,
+    openClockOutConfirmModal: openClockOutConfirmModal,
     ensureContextGateOnLogin: ensureContextGateOnLogin,
     maybeShowSupervisorPendingTimecardsModal: maybeShowSupervisorPendingTimecardsModal,
     openClerkProvisionModal: openClerkProvisionModal,
