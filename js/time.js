@@ -848,9 +848,10 @@
     var totalApprovedRegularMs = 0;
     var totalUnapprovedRegularMs = 0;
 
+    var empShiftTz = normalizeTimeZone((emp && emp.timezone) ? emp.timezone : tz);
     (empShifts || []).forEach(function (sh) {
       if (!sh || !sh.clockInMs) return;
-      var dk = getDateKeyInZone(sh.clockInMs, tz);
+      var dk = getDateKeyInZone(sh.clockInMs, empShiftTz);
       if (startKey && dk < startKey) return;
       if (endKey && dk > endKey) return;
       if (effectiveStartDate && dk < effectiveStartDate) return;
@@ -943,6 +944,8 @@
     var absentDays = 0;
     var absentDates = [];
     var totalLateMinutes = 0;
+    var allLoggedLateMinutes = 0;
+    var lateDays = [];
     var totalUndertimeHours = 0;
     var totalCappedRegularMs = 0;
     var curNowMinsInTz = getMinutesSinceMidnightInZone(ref, tz);
@@ -958,7 +961,7 @@
       if (dk === todayKey && !loggedEntry && dayPtoHrs < 4) {
         var todayEnded = false;
         if (sc && !sc.flexible && sc.end && /^([01]?\d|2[0-3]):([0-5]\d)$/.test(String(sc.end).trim())) {
-          var sTzEnd = normalizeTimeZone(sc.timezone && sc.timezone !== 'General' ? sc.timezone : tz);
+          var sTzEnd = normalizeTimeZone(sc.timezone && sc.timezone !== 'General' ? sc.timezone : ((emp && emp.timezone) ? emp.timezone : tz));
           var ep = String(sc.end).trim().split(':').map(Number);
           var endMins = ep[0] * 60 + ep[1];
           var nowMinsEnd = getMinutesSinceMidnightInZone(ref, sTzEnd);
@@ -967,14 +970,33 @@
         if (!todayEnded) return;
       }
 
+      // Compute late minutes accurately in the employee's/schedule's native timezone (NEVER viewer timezone when schedule is General!)
+      var schedStartStr = (sc && !sc.flexible && sc.start) ? String(sc.start).trim() : (emp && emp.scheduledStart ? String(emp.scheduledStart).trim() : '');
+      var sTz = normalizeTimeZone((sc && sc.timezone && sc.timezone !== 'General') ? sc.timezone : ((emp && emp.timezone) ? emp.timezone : tz));
+      var loggedLateMins = 0;
+      if (loggedEntry && schedStartStr && /^([01]?\d|2[0-3]):([0-5]\d)$/.test(schedStartStr)) {
+        var spL = schedStartStr.split(':').map(Number);
+        var schedMinsL = spL[0] * 60 + spL[1];
+        var actualMinsL = getMinutesSinceMidnightInZone(loggedEntry.earliestClockInMs, sTz);
+        if (actualMinsL > schedMinsL + 10) {
+          loggedLateMins = actualMinsL - schedMinsL;
+          allLoggedLateMinutes += loggedLateMins;
+          lateDays.push({
+            dateKey: dk,
+            lateMinutes: loggedLateMins,
+            scheduledStart: schedStartStr,
+            tz: sTz,
+            approved: Boolean(activeDayEntry)
+          });
+        }
+      }
+
       elapsedExpectedDays++;
       if (activeDayEntry) {
         presentDays++;
         totalCappedRegularMs += activeDayEntry.regularMs;
         var dayLateMins = 0;
-        var schedStartStr = (sc && !sc.flexible && sc.start) ? String(sc.start).trim() : (emp && emp.scheduledStart ? String(emp.scheduledStart).trim() : '');
         if (schedStartStr && /^([01]?\d|2[0-3]):([0-5]\d)$/.test(schedStartStr)) {
-          var sTz = normalizeTimeZone((sc && sc.timezone && sc.timezone !== 'General') ? sc.timezone : tz);
           var sp = schedStartStr.split(':').map(Number);
           var schedMins = sp[0] * 60 + sp[1];
           var actualMins = getMinutesSinceMidnightInZone(activeDayEntry.earliestClockInMs, sTz);
@@ -1070,6 +1092,8 @@
       absentDays: absentDays,
       absentDates: absentDates,
       totalLateMinutes: totalLateMinutes,
+      allLoggedLateMinutes: allLoggedLateMinutes,
+      lateDays: lateDays,
       totalUndertimeHours: Math.round(totalUndertimeHours * 100) / 100,
       lateDeductionPhp: lateDeductionPhp,
       undertimeDeductionPhp: undertimeDeductionPhp,
@@ -1137,26 +1161,78 @@
     };
   }
 
+  function computeShiftLateInfo(shift, emp, schedules, fallbackTz) {
+    if (!shift || !shift.clockInMs || !emp) {
+      return { isLate: false, lateMinutes: 0, scheduledStart: '', tz: fallbackTz || 'America/Los_Angeles' };
+    }
+    var empTz = normalizeTimeZone((emp && emp.timezone) ? emp.timezone : (fallbackTz || 'America/Los_Angeles'));
+    var empDk = getDateKeyInZone(shift.clockInMs, empTz);
+    var fbTz = normalizeTimeZone(fallbackTz || empTz);
+    var fbDk = getDateKeyInZone(shift.clockInMs, fbTz);
+    var sc = null;
+    if (Array.isArray(schedules)) {
+      sc = schedules.find(function (s) {
+        return s && s.employeeId === emp.id && (s.dateKey === empDk || s.dateKey === fbDk);
+      }) || null;
+    }
+    var schedStartStr = (sc && !sc.flexible && sc.start)
+      ? String(sc.start).trim()
+      : (emp && emp.scheduledStart ? String(emp.scheduledStart).trim() : '');
+    if (!schedStartStr || !/^([01]?\d|2[0-3]):([0-5]\d)$/.test(schedStartStr)) {
+      return { isLate: false, lateMinutes: 0, scheduledStart: '', tz: empTz };
+    }
+    var sTz = normalizeTimeZone((sc && sc.timezone && sc.timezone !== 'General') ? sc.timezone : empTz);
+    var sp = schedStartStr.split(':').map(Number);
+    var schedMins = sp[0] * 60 + sp[1];
+    var actualMins = getMinutesSinceMidnightInZone(shift.clockInMs, sTz);
+    var diff = actualMins - schedMins;
+    if (diff > 10) {
+      return {
+        isLate: true,
+        lateMinutes: diff,
+        scheduledStart: schedStartStr,
+        tz: sTz
+      };
+    }
+    return { isLate: false, lateMinutes: 0, scheduledStart: schedStartStr, tz: sTz };
+  }
+
   function computeScheduleCellStatus(emp, schedItem, dateKey, shifts, ptoRequests, todayKey, refNowMs, timeZone) {
-    var tz = timeZone || 'Asia/Manila';
+    var tz = normalizeTimeZone((schedItem && schedItem.timezone && schedItem.timezone !== 'General')
+      ? schedItem.timezone
+      : ((emp && emp.timezone) ? emp.timezone : (timeZone || 'Asia/Manila')));
+    var viewTz = normalizeTimeZone(timeZone || tz);
     if (isDateOnApprovedPto(ptoRequests, emp.id, dateKey)) {
       return { color: 'pto', label: 'Approved PTO' };
     }
     var dayShifts = (shifts || []).filter(function (sh) {
-      return sh.employeeId === emp.id && getDateKeyInZone(sh.clockInMs, tz) === dateKey;
+      if (!sh || sh.employeeId !== emp.id) return false;
+      var dkNative = getDateKeyInZone(sh.clockInMs, tz);
+      var dkView = getDateKeyInZone(sh.clockInMs, viewTz);
+      return dkNative === dateKey || dkView === dateKey;
     });
     if (schedItem) {
       if (dayShifts.length) {
-        if (schedItem.flexible) {
-          return { color: 'green', label: 'Clocked In' };
-        }
         var earliest = dayShifts.reduce(function (minSh, cur) {
           return cur.clockInMs < minSh.clockInMs ? cur : minSh;
         }, dayShifts[0]);
-        var late = isLateClockIn(earliest.clockInMs, schedItem.start || emp.scheduledStart || '09:00', tz);
-        return late
-          ? { color: 'orange', label: 'Late (>10m)' }
-          : { color: 'green', label: 'On Time' };
+        var targetStart = (!schedItem.flexible && schedItem.start)
+          ? String(schedItem.start).trim()
+          : (emp && emp.scheduledStart ? String(emp.scheduledStart).trim() : '');
+        if (targetStart && /^([01]?\d|2[0-3]):([0-5]\d)$/.test(targetStart)) {
+          var sp = targetStart.split(':').map(Number);
+          var schedMins = sp[0] * 60 + sp[1];
+          var actualMins = getMinutesSinceMidnightInZone(earliest.clockInMs, tz);
+          if (actualMins > schedMins + 10) {
+            var lateMins = actualMins - schedMins;
+            return { color: 'orange', label: 'Late (' + lateMins + 'm)', lateMinutes: lateMins };
+          }
+          return { color: 'green', label: schedItem.flexible ? 'On Time (Flex)' : 'On Time' };
+        }
+        if (schedItem.flexible) {
+          return { color: 'green', label: 'Clocked In' };
+        }
+        return { color: 'green', label: 'On Time' };
       }
       if (dateKey < todayKey) {
         return { color: 'red', label: 'Missed / No Clock-In' };
@@ -1272,6 +1348,7 @@
     summarizeShifts: summarizeShifts,
     getPreviousDaySummary: getPreviousDaySummary,
     isLateClockIn: isLateClockIn,
+    computeShiftLateInfo: computeShiftLateInfo,
     isWeekendDateKey: isWeekendDateKey,
     isDateOnApprovedPto: isDateOnApprovedPto,
     computePtoBalance: computePtoBalance,

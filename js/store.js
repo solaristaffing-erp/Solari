@@ -4418,11 +4418,14 @@
       c.archived = !!patch.archived;
       if (c.archived) {
         c.archivedAt = nowMs();
-        delete c.manuallyUnarchived;
+        c.manuallyUnarchived = false;
       } else {
         c.manuallyUnarchived = true;
-        delete c.archivedAt;
-        delete c.archivedReason;
+        c.archivedAt = null;
+        c.archivedReason = '';
+        if (c.applicantStatus === 'Rejected') {
+          c.applicantStatus = 'Active';
+        }
       }
     }
     c.updatedAt = nowMs();
@@ -5227,7 +5230,7 @@
       r.hiredCount = hiredCount;
       r.remainingOpenings = remainingOpenings;
       if (r.status !== 'Canceled') {
-        if (remainingOpenings === 0) {
+        if (remainingOpenings === 0 && !r.manuallyReopened) {
           r.status = 'Closed';
           if (!r.autoClosedAt) r.autoClosedAt = nowMs();
         } else if (r.status === 'Closed' && r.autoClosedAt) {
@@ -5368,7 +5371,17 @@
     if (patch.jobDescriptionSummary !== undefined) r.jobDescriptionSummary = String(patch.jobDescriptionSummary || '').trim();
     if (patch.status !== undefined) {
       r.status = normalizeRequisitionStatus(patch.status);
-      if (r.status === 'Closed' || r.status === 'Open') delete r.autoClosedAt;
+      if (r.status === 'Open') {
+        r.manuallyReopened = true;
+        r.autoClosedAt = null;
+        var hiredNow = (s.candidates || []).filter(function (c) { return c && c.reqId === r.id && c.stage === 'Hired'; }).length;
+        if (Math.max(1, Number(r.openings || 1)) <= hiredNow) {
+          r.openings = hiredNow + 1;
+        }
+      } else if (r.status === 'Closed' || r.status === 'Canceled') {
+        r.manuallyReopened = false;
+        r.autoClosedAt = null;
+      }
     }
     r.updatedAt = nowMs();
     syncRequisitionOpenings(r.id);
@@ -8653,6 +8666,12 @@
   }
 
   function checkOverdueShifts(opts) {
+    // Timeclock excess / overdue shifts are surfaced in Payroll & Timeclock Monitor as Supervisor/Manager Timeclock Reviews,
+    // NOT emitted as Sentinel Bot error alerts or top-banner notifications.
+    return [];
+  }
+
+  function _legacyCheckOverdueShiftsUnused(opts) {
     if (!Solari.Time || typeof Solari.Time.zonedDateTimeToMs !== 'function') return [];
     var s = getState();
     var refNow = (opts && typeof opts.nowMs === 'number') ? opts.nowMs : nowMs();
@@ -10184,6 +10203,32 @@
     });
   }
 
+  function fixCapturedBug(bugId) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/monitor/sync-integrity/fix-bug', 'POST', { bugId: String(bugId || '') }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to auto-heal captured bug.' };
+    });
+  }
+
+  function getSignedPublicReportLink(kind, params) {
+    var endpoint = kind === 'invoicing' ? '/api/reporting/invoicing-daily-link' : '/api/reporting/fi-daily-link';
+    var p = params || {};
+    var qs = [];
+    if (p.date) qs.push('date=' + encodeURIComponent(p.date));
+    if (p.start) qs.push('start=' + encodeURIComponent(p.start));
+    if (p.end) qs.push('end=' + encodeURIComponent(p.end));
+    if (p.tz) qs.push('tz=' + encodeURIComponent(p.tz));
+    var path = endpoint + (qs.length ? ('?' + qs.join('&')) : '');
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson(path, 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to generate signed client preview link.' };
+    });
+  }
+
   var clientBugRateMap = {};
   function reportClientBug(payload) {
     try {
@@ -11011,6 +11056,8 @@
     uploadAiInterviewAsset: uploadAiInterviewAsset,
     runSyncIntegrityAudit: runSyncIntegrityAudit,
     clearSyncIntegrityMonitor: clearSyncIntegrityMonitor,
+    fixCapturedBug: fixCapturedBug,
+    getSignedPublicReportLink: getSignedPublicReportLink,
     reportClientBug: reportClientBug,
     fetchLiveAirtableFiCodebook: fetchLiveAirtableFiCodebook,
     fetchLiveAirtableBases: fetchLiveAirtableBases,

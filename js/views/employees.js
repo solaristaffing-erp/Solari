@@ -1248,7 +1248,7 @@
               '<div class="form-group" style="margin:0;"><label class="form-label">Client Workflow (from Requisition)</label><input id="cand-detail-workflow" class="input" type="text" value="' + esc(candWorkflow) + '"' + (hasMatchedReqWf ? ' readonly style="background:var(--bg-subtle);"' : '') + ' /></div>' +
             '</div>' +
             '<div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px; flex-wrap:wrap;">' +
-              (c.archived ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ats-unarchive-cand" data-cand-id="' + esc(c.id) + '">Restore to Active Pipeline</button>' : '') +
+              ((c.archived || c.applicantStatus === 'Rejected') ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ats-unarchive-cand" data-cand-id="' + esc(c.id) + '">Restore to Active Pipeline</button>' : '') +
               '<button type="submit" class="btn btn-primary btn-xs">Save Alignment &amp; Training Date</button>' +
             '</div>' +
           '</form>' +
