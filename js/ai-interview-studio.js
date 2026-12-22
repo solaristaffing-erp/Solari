@@ -256,6 +256,10 @@
     }
   }
 
+  function envCloudName() {
+    return global.SOLARI_ENV === 'prod' ? 'Production' : 'QA';
+  }
+
   function lpUploadJobToSlot(jobId, slotMeta) {
     var job = studioState.lp.jobsById[jobId];
     if (!job || job.status !== 'completed' || !job.outputUrl) return Promise.resolve(false);
@@ -302,11 +306,11 @@
               tItem.updatedAt = new Date().toISOString();
               return Solari.Store.saveAiInterviewTemplate(tItem.id, tItem);
             })).then(function () {
-              showToast('Uploaded & saved LivePortrait clip (' + fname + ') to QA R2 + Cloud!');
+              showToast('Uploaded & saved AI Avatar clip (' + fname + ') to ' + envCloudName() + ' R2 + Cloud!');
               return true;
             });
           }
-          showToast('Uploaded LivePortrait clip (' + fname + ') to QA R2!');
+          showToast('Uploaded AI Avatar clip (' + fname + ') to ' + envCloudName() + ' R2!');
           return true;
         });
       } else {
@@ -517,7 +521,7 @@
 
     var voiceObj = (studioState.lp.voices || []).find(function (v) { return v.id === studioState.lp.selectedVoiceId; });
     var voiceLabel = voiceObj ? voiceObj.label : studioState.lp.selectedVoiceId;
-    if (!global.confirm('Generate all ' + items.length + ' clips for "' + tpl.title + '" (6 Shared + ' + (tpl.questions || []).length + ' Questions) using:\n\n• Avatar: ' + av.name + '\n• Voice: ' + voiceLabel + '\n\nEach clip will render in 720p HD on your RTX GPU and auto-upload straight to QA R2 + Cloud KV!')) {
+    if (!global.confirm('Generate all ' + items.length + ' clips for "' + tpl.title + '" (6 Shared + ' + (tpl.questions || []).length + ' Questions) using:\n\n• Avatar: ' + av.name + '\n• Voice: ' + voiceLabel + '\n\nEach clip will render in 720p HD on your RTX GPU and auto-upload straight to ' + envCloudName() + ' R2 + Cloud!')) {
       return;
     }
 
@@ -589,10 +593,10 @@
     });
 
     if (!items.length) {
-      showToast('No uploaded QA R2 clips found on this track yet. Use 🎭 LivePortrait on individual clips to generate from local MP4s.');
+      showToast('No uploaded R2 clips found on this track yet. Use 🎭 LivePortrait on individual clips to generate from local MP4s.');
       return;
     }
-    if (!global.confirm('Queue LivePortrait avatar swap on ' + items.length + ' existing clip(s) using "' + av.name + '"?\n\nClips will render one-by-one on your local RTX GPU and automatically upload to QA R2 + save to QA Cloud.')) {
+    if (!global.confirm('Queue LivePortrait avatar swap on ' + items.length + ' existing clip(s) using "' + av.name + '"?\n\nClips will render one-by-one on your local RTX GPU and automatically upload to ' + envCloudName() + ' R2 + save to Cloud.')) {
       return;
     }
 
@@ -691,7 +695,7 @@
             '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
               (job.concatUrl ? '<button type="button" class="btn btn-ghost btn-xs" data-action="lp-toggle-concat">' + (lp.modalShowConcat ? 'Show Avatar Only' : 'Show Side-by-Side') + '</button>' : '') +
               '<button type="button" class="btn btn-emerald btn-xs" data-action="lp-upload-job" data-job-id="' + esc(job.id) + '"' + (isUploadingToR2 ? ' disabled' : '') + '>' +
-                (isUploadingToR2 ? '⏳ Uploading to QA R2…' : (isUploaded ? '✓ Saved to QA R2 (Re-upload)' : '☁️ Upload to QA R2 & Save Slot')) +
+                (isUploadingToR2 ? ('⏳ Uploading to ' + envCloudName() + ' R2…') : (isUploaded ? ('✓ Saved to ' + envCloudName() + ' R2 (Re-upload)') : ('☁️ Upload to ' + envCloudName() + ' R2 & Save Slot'))) +
               '</button>' +
             '</div>' +
           '</div>' +
@@ -754,7 +758,7 @@
                   '<textarea id="lp-tts-script-input" class="textarea" rows="3" style="font-size:12.5px;" placeholder="Enter the exact words the AI recruiter will speak...">' + esc(slot.script || '') + '</textarea>') +
             '</div>' +
             '<div class="lp-opts-grid">' +
-              '<label class="lp-check-item"><input type="checkbox" id="lp-opt-auto-upload"' + (lp.autoUploadR2 ? ' checked' : '') + ' /> <span>Auto-upload 720p MP4 to QA R2 &amp; Save</span></label>' +
+              '<label class="lp-check-item"><input type="checkbox" id="lp-opt-auto-upload"' + (lp.autoUploadR2 ? ' checked' : '') + ' /> <span>Auto-upload 720p MP4 to ' + envCloudName() + ' R2 &amp; Save</span></label>' +
               '<label style="display:flex; align-items:center; gap:6px; font-size:12px;"><span>Expression strength:</span><input type="number" id="lp-opt-exp-scale" class="input tabular" min="0.4" max="1.2" step="0.05" value="' + esc(isListeningSlot ? 0.5 : lp.expressionScale) + '" style="width:68px; padding:3px 6px; font-size:12px;" /></label>' +
             '</div>'
           : (slot.script ? '<div class="studio-script-box"><strong>Script for <code>' + esc(slot.filename) + '</code>:</strong> ' + esc(slot.script) + '</div>' : '') +
@@ -773,7 +777,7 @@
               '<label class="lp-check-item"><input type="checkbox" id="lp-opt-calm-eyes"' + (lp.calmEyes ? ' checked' : '') + ' /> <span>👁️ Calm Eyes (prevent eye-roll)</span></label>' +
               '<label class="lp-check-item"><input type="checkbox" id="lp-opt-crop-driving"' + (lp.cropDriving ? ' checked' : '') + ' /> <span>Auto-crop driving video</span></label>' +
               '<label class="lp-check-item"><input type="checkbox" id="lp-opt-keep-audio"' + (defaultKeepAudio ? ' checked' : '') + ' /> <span>Preserve driving audio</span></label>' +
-              '<label class="lp-check-item"><input type="checkbox" id="lp-opt-auto-upload"' + (lp.autoUploadR2 ? ' checked' : '') + ' /> <span>Auto-upload to QA R2 &amp; Save</span></label>' +
+              '<label class="lp-check-item"><input type="checkbox" id="lp-opt-auto-upload"' + (lp.autoUploadR2 ? ' checked' : '') + ' /> <span>Auto-upload to ' + envCloudName() + ' R2 &amp; Save</span></label>' +
               '<label style="display:flex; align-items:center; gap:6px; font-size:12px;"><span>Motion strength:</span><input type="number" id="lp-opt-mult" class="input tabular" min="0.3" max="1.6" step="0.05" value="' + esc(defaultMult) + '" style="width:68px; padding:3px 6px; font-size:12px;" /></label>' +
               '<label style="display:flex; align-items:center; gap:6px; font-size:12px;"><span>Crop scale:</span><input type="number" id="lp-opt-scale" class="input tabular" min="1.8" max="3.0" step="0.05" value="' + esc(lp.scale) + '" style="width:68px; padding:3px 6px; font-size:12px;" /></label>' +
             '</div>') +
@@ -832,7 +836,7 @@
                 ? '<span class="status-pill status-in" style="font-size:10.5px;">🟢 Connected · ' + esc(lp.gpu || 'CUDA GPU') + (lp.sadtalkerReady ? ' · Neural Voice + HD Lip-Sync Ready' : '') + '</span>'
                 : '<span class="status-pill status-out" style="font-size:10.5px;">⚪ Local Engine Offline</span>') +
             '</div>' +
-            '<p style="font-size:12px; color:var(--text-muted); margin:3px 0 0;">Generate matched <strong>generic AI voice + 720p photorealistic lip-synced clips</strong> straight from your scripts (no driving video, zero eye-bobbing) and auto-upload straight into QA R2.</p>' +
+            '<p style="font-size:12px; color:var(--text-muted); margin:3px 0 0;">Generate matched <strong>generic AI voice + 720p photorealistic lip-synced clips</strong> straight from your scripts (no driving video, zero eye-bobbing) and auto-upload straight into ' + envCloudName() + ' R2.</p>' +
           '</div>' +
           '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
             '<button type="button" class="btn btn-secondary btn-xs" data-action="lp-check-health">' + (lp.checking ? '⏳ Checking…' : '↻ Check GPU Bridge') + '</button>' +
@@ -1651,7 +1655,7 @@
         '</div>' +
         '<div style="font-size:12px; color:var(--text-muted);">' +
           (Solari.Store && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled()
-            ? '🟢 Connected to Solari Cloud API (QA Isolated)'
+            ? ('🟢 Connected to Solari Cloud API (' + (isProd ? 'Production' : 'QA Isolated') + ')')
             : '🟡 Local Sandbox Storage Mode') +
         '</div>' +
       '</div>' +
@@ -1706,7 +1710,7 @@
       })).then(function (results) {
         studioState.savingTrack = false;
         var anyOk = results.some(function (r) { return r && r.ok; });
-        showToast(anyOk ? ('Saved ' + tpl.title + ' & shared clips to QA Cloud!') : 'Saved locally (cloud API sync pending).');
+        showToast(anyOk ? ('Saved ' + tpl.title + ' & shared clips to ' + envCloudName() + ' Cloud!') : 'Saved locally (cloud API sync pending).');
         renderStudio();
       }).catch(function () {
         studioState.savingTrack = false;
