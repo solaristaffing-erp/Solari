@@ -280,26 +280,21 @@
           <button type="button" class="icon-btn mobile-menu-btn" id="btn-mobile-menu" aria-label="Toggle menu">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
           </button>
-          <div class="employee-picker-wrap" title="Switch or impersonate employee">
-            <label for="active-employee-select" class="sr-only">Active Employee</label>
-            <div class="avatar-dot" id="topbar-avatar">AR</div>
-            <select id="active-employee-select" class="select-clean"></select>
+          <div class="topbar-brand-title">
+            <span class="topbar-brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+            </span>
+            <span class="topbar-title-text" id="topbar-page-title">Operations Hub</span>
           </div>
-          <div class="impersonation-box" id="topbar-impersonation-box" title="Impersonate Role / View Permissions" hidden>
-            <span class="impersonation-label">Role:</span>
-            <label for="topbar-role-preview" class="sr-only">Impersonate Role</label>
-            <select id="topbar-role-preview" class="select-clean">
-              <option value="">Default</option>
-              <option value="Agent">Agent</option>
-              <option value="Supervisor">Supervisor</option>
-              <option value="Manager">Manager</option>
-              <option value="Director">Director</option>
-              <option value="Executive">Executive</option>
-              <option value="HR">HR</option>
-              <option value="QA">QA</option>
-              <option value="Admin">Admin</option>
-              <option value="CEO">CEO</option>
-            </select>
+          <div class="tz-control" title="Live clock &amp; active timezone">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            <span class="tz-live-clock tabular" id="topbar-clock">--:--:--</span>
+            <span class="tz-sep" aria-hidden="true">&middot;</span>
+            <label for="timezone-select" class="sr-only">Timezone</label>
+            <span class="tz-short-wrap">
+              <span class="tz-short-label" id="topbar-tz-short">PT</span>
+              <select id="timezone-select" class="select-clean tz-overlay-select" aria-label="Select timezone"></select>
+            </span>
           </div>
           <div class="impersonation-banner" id="impersonation-banner" hidden>
             <span id="impersonation-banner-text">Impersonating</span>
@@ -331,44 +326,95 @@
           </div>
 
           <button type="button" class="ctx-pill-btn" id="btn-active-context" data-action="open-clockin-modal" title="Select or switch workflow">
-            <span>🎯</span>
+            <span aria-hidden="true">🎯</span>
             <span id="topbar-context-label">Select a Workflow</span>
           </button>
 
-          <div class="tz-control" title="Display and track all shifts in this timezone">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-            <label for="timezone-select" class="sr-only">Timezone</label>
-            <select id="timezone-select" class="select-clean"></select>
-            <span class="tz-live-clock tabular" id="topbar-clock">--:--:--</span>
-          </div>
-
           <div class="topbar-utilities">
-            <button type="button" class="icon-btn" id="btn-access-mgmt" data-view-jump="access" title="Access Management &amp; Roles" aria-label="Access Management">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-            </button>
-
+            <!-- 1. Dark Mode Toggle -->
             <button type="button" class="icon-btn" id="btn-theme-toggle" title="Toggle light/dark theme" aria-label="Toggle light or dark theme">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+              <svg id="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+              <svg id="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" hidden><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
             </button>
 
-            <button type="button" class="notif-toggle-pill is-on" id="btn-notif-toggle" data-action="toggle-notifications" role="switch" aria-checked="true" title="Toggle pop-up &amp; mention notifications ON or OFF">
-              <span class="notif-toggle-track"><span class="notif-toggle-thumb"></span></span>
-              <span class="notif-toggle-label" id="notif-toggle-label">Alerts ON</span>
-            </button>
+            <!-- 2. Notifications Bell + Popover -->
+            <div class="topbar-popover-wrap" id="topbar-notif-wrap">
+              <button type="button" class="icon-btn bell-btn" id="btn-bell" aria-label="Notifications" aria-expanded="false" aria-haspopup="true" title="Notifications">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                <span class="bell-badge" id="bell-badge" hidden>0</span>
+              </button>
+              <div class="topbar-popover topbar-notif-popover" id="topbar-notif-popover" hidden>
+                <div class="topbar-popover-head">
+                  <span class="topbar-popover-title">Notifications</span>
+                  <button type="button" class="notif-toggle-pill is-on" id="btn-notif-toggle" data-action="toggle-notifications" role="switch" aria-checked="true" title="Toggle pop-up &amp; mention notifications ON or OFF">
+                    <span class="notif-toggle-track"><span class="notif-toggle-thumb"></span></span>
+                    <span class="notif-toggle-label" id="notif-toggle-label">Alerts ON</span>
+                  </button>
+                </div>
+                <div class="topbar-notif-list" id="topbar-notif-list">
+                  <div class="topbar-popover-empty">You're all caught up.</div>
+                </div>
+                <div class="topbar-popover-foot">
+                  <button type="button" class="btn-ghost btn-xs" data-action="mark-all-alerts-read">Mark all read</button>
+                  <button type="button" class="btn-ghost btn-xs" data-view-jump="notifications">View all &rarr;</button>
+                </div>
+              </div>
+            </div>
 
-            <button type="button" class="icon-btn bell-btn" id="btn-bell" aria-label="Agent notifications" title="Notifications">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-              <span class="bell-badge" id="bell-badge" hidden>0</span>
-            </button>
-          </div>
-
-          <div class="topbar-account">
-            <span id="cf-user-badge" class="cf-user-badge" hidden></span>
-            <div id="clerk-user-button" class="clerk-user-wrap"></div>
-            <button type="button" class="btn btn-secondary btn-xs" id="btn-clerk-signout" title="Sign out of Solari ERP" hidden>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-              <span>Sign Out</span>
-            </button>
+            <!-- 3. Consolidated User Profile Pill + Dropdown -->
+            <div class="topbar-popover-wrap" id="topbar-profile-wrap">
+              <button type="button" class="topbar-profile-btn" id="btn-profile-menu" aria-expanded="false" aria-haspopup="true" title="Account, Role Switcher &amp; Sign Out">
+                <span class="avatar-dot" id="topbar-avatar">JP</span>
+                <span class="topbar-profile-meta">
+                  <span class="topbar-profile-name" id="topbar-profile-name">User</span>
+                  <span class="topbar-profile-role" id="topbar-profile-role">Default</span>
+                </span>
+                <svg class="topbar-profile-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+              <div class="topbar-popover topbar-profile-popover" id="topbar-profile-popover" hidden>
+                <div class="topbar-profile-card">
+                  <div class="topbar-profile-card-row">
+                    <div class="topbar-profile-card-info">
+                      <div class="topbar-profile-card-name" id="topbar-profile-card-name">User</div>
+                      <div class="topbar-profile-card-email" id="topbar-profile-card-email"></div>
+                      <span id="cf-user-badge" class="cf-user-badge" hidden></span>
+                    </div>
+                    <div id="clerk-user-button" class="clerk-user-wrap"></div>
+                  </div>
+                </div>
+                <div class="topbar-profile-section" id="topbar-switcher-section">
+                  <div class="topbar-profile-field">
+                    <label for="active-employee-select" class="topbar-field-lbl">Switch Employee View</label>
+                    <select id="active-employee-select" class="select topbar-menu-select"></select>
+                  </div>
+                  <div class="topbar-profile-field" id="topbar-impersonation-box" title="Impersonate Role / View Permissions" hidden>
+                    <label for="topbar-role-preview" class="topbar-field-lbl">Role Switcher</label>
+                    <select id="topbar-role-preview" class="select topbar-menu-select">
+                      <option value="">Default</option>
+                      <option value="Agent">Agent</option>
+                      <option value="Supervisor">Supervisor</option>
+                      <option value="Manager">Manager</option>
+                      <option value="Director">Director</option>
+                      <option value="Executive">Executive</option>
+                      <option value="HR">HR</option>
+                      <option value="QA">QA</option>
+                      <option value="Admin">Admin</option>
+                      <option value="CEO">CEO</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="topbar-profile-actions">
+                  <button type="button" class="topbar-menu-item" id="btn-access-mgmt" data-view-jump="access">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="14" height="14" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    <span>Access Management &amp; Roles</span>
+                  </button>
+                  <button type="button" class="topbar-menu-item danger-text" id="btn-clerk-signout" title="Sign out of Solari ERP" hidden>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </header>

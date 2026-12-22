@@ -467,14 +467,86 @@
     return false;
   }
 
+  function getShortTimezoneCode(tz) {
+    var map = {
+      'America/Los_Angeles': 'PT',
+      'America/New_York': 'ET',
+      'America/Chicago': 'CT',
+      'America/Denver': 'MT',
+      'America/Phoenix': 'MST',
+      'Asia/Manila': 'PHT',
+      'UTC': 'UTC',
+      'Europe/London': 'GMT'
+    };
+    if (map[tz]) return map[tz];
+    try {
+      var parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(new Date());
+      var zn = parts.find(function (p) { return p.type === 'timeZoneName'; });
+      if (zn && zn.value) return zn.value;
+    } catch (_e) {}
+    return String(tz || 'PT').split('/').pop().replace(/_/g, ' ');
+  }
+
+  function getTopbarPageTitle(view) {
+    var titles = {
+      'home': 'Home',
+      'agent-workspace': 'Operations Hub',
+      'client-reporting': 'Client Reporting',
+      'client-tools': 'Client Tools',
+      'client-resources': 'Client Resources',
+      'client-profiles': 'Client Profiles',
+      'client-billables': 'Client Billables',
+      'client-workorders': 'Work Orders',
+      'crm-pipeline': 'CRM Pipeline',
+      'wfm-timeclock': 'Timeclock',
+      'wfm-schedules': 'Schedules',
+      'wfm-timesheets': 'Timesheets',
+      'approval-timesheets': 'Approval Center',
+      'approval-leave': 'Leave Approvals',
+      'approval-disputes': 'Disputes & Mods',
+      'emp-directory': 'Employees',
+      'emp-add': 'Add User',
+      'emp-recruitment': 'Recruitment Hub',
+      'emp-payroll': 'Payroll & Payslips',
+      'emp-chat': 'Team Chat',
+      'notifications': 'Notifications',
+      'access': 'Access Management',
+      'system-control': 'Command Center'
+    };
+    return titles[view] || 'Solari ERP';
+  }
+
+  function isOpsHubLanding() {
+    if (currentView !== 'agent-workspace') return false;
+    if (Solari.Views && Solari.Views.Workspace && typeof Solari.Views.Workspace.getMode === 'function') {
+      return Solari.Views.Workspace.getMode() === 'queue';
+    }
+    return true;
+  }
+
   function renderTopControls(state) {
     var activeEmp = Solari.Store.getActiveEmployee();
 
     // Theme & Sidebar collapse state
-    document.documentElement.setAttribute('data-theme', state.theme === 'dark' ? 'dark' : 'light');
+    var isDarkTheme = state.theme === 'dark';
+    document.documentElement.setAttribute('data-theme', isDarkTheme ? 'dark' : 'light');
+    var moonIcon = document.getElementById('theme-icon-moon');
+    var sunIcon = document.getElementById('theme-icon-sun');
+    if (moonIcon) moonIcon.hidden = isDarkTheme;
+    if (sunIcon) sunIcon.hidden = !isDarkTheme;
     var appShell = document.getElementById('app-shell');
     if (appShell) {
       appShell.classList.toggle('sidebar-collapsed', !!state.sidebarCollapsed);
+    }
+
+    var pageTitleEl = document.getElementById('topbar-page-title');
+    if (pageTitleEl) {
+      pageTitleEl.textContent = getTopbarPageTitle(currentView);
+    }
+
+    var tzShortEl = document.getElementById('topbar-tz-short');
+    if (tzShortEl) {
+      tzShortEl.textContent = getShortTimezoneCode(state.selectedTimezone);
     }
 
     var canSwitchAccess = Solari.Store.canSwitchAccess ? Solari.Store.canSwitchAccess() : true;
@@ -491,8 +563,24 @@
       }).join('');
       empSelect.disabled = !canSwitchAccess;
     }
+    var switcherSec = document.getElementById('topbar-switcher-section');
+    if (switcherSec) switcherSec.hidden = !canSwitchAccess;
+
     var avatarEl = document.getElementById('topbar-avatar');
-    if (avatarEl) avatarEl.textContent = activeEmp.initials;
+    if (avatarEl) avatarEl.textContent = activeEmp.initials || String(activeEmp.name || 'U').slice(0, 2).toUpperCase();
+    var profNameEl = document.getElementById('topbar-profile-name');
+    if (profNameEl) profNameEl.textContent = activeEmp.name || 'User';
+    var profRoleEl = document.getElementById('topbar-profile-role');
+    if (profRoleEl) {
+      var primaryRole = empRolesList[0] || 'Agent';
+      profRoleEl.textContent = state.rolePreview
+        ? (primaryRole + ' · Viewing ' + state.rolePreview)
+        : (primaryRole + ' · Default');
+    }
+    var profCardName = document.getElementById('topbar-profile-card-name');
+    if (profCardName) profCardName.textContent = activeEmp.name || 'User';
+    var profCardEmail = document.getElementById('topbar-profile-card-email');
+    if (profCardEmail) profCardEmail.textContent = activeEmp.email || empRolesText;
 
     var tzSelect = document.getElementById('timezone-select');
     if (tzSelect) {
@@ -634,10 +722,12 @@
       }
     }
 
-    // Active workflow topbar pill
+    // Active workflow topbar pill — hidden on Operations Hub landing view (redundant when already picking a workflow)
     var ctxBtn = document.getElementById('btn-active-context');
     var ctxLabel = document.getElementById('topbar-context-label');
     if (ctxBtn && ctxLabel) {
+      var hideCtxPill = isOpsHubLanding() && !(openSh && openSh.segments && openSh.segments.length);
+      ctxBtn.hidden = isOpsHubLanding();
       if (openSh && openSh.segments && openSh.segments.length) {
         var activeSeg = openSh.segments[openSh.segments.length - 1];
         var activeProj = Solari.Store.getProjectById(activeSeg.projectId);
@@ -647,6 +737,7 @@
         ctxLabel.textContent = 'Select a Workflow';
         ctxBtn.classList.remove('active');
       }
+      if (hideCtxPill) ctxBtn.hidden = true;
     }
 
     // Badges
@@ -711,23 +802,45 @@
       }
     }
 
-    var unreadCount = state.notifications.filter(function (n) {
-      return Solari.Store.hasPermission('dispatch_alerts')
-        ? !n.read
-        : (!n.read && n.employeeId === activeEmp.id);
-    }).length;
+    var visibleNotifs = (state.notifications || []).filter(function (n) {
+      if (!n || n.archived) return false;
+      if (n.channel === 'Sentinel Bot Alert' && !isCriticalSentinelBannerAlert(n)) return false;
+      return Solari.Store.hasPermission('dispatch_alerts') ? true : (n.employeeId === activeEmp.id);
+    });
+    var unreadCount = visibleNotifs.filter(function (n) { return !n.read; }).length;
     var bellBadge = document.getElementById('bell-badge');
     if (bellBadge) {
       bellBadge.textContent = String(unreadCount);
       bellBadge.hidden = unreadCount === 0;
+    }
+    var notifListEl = document.getElementById('topbar-notif-list');
+    if (notifListEl) {
+      if (!visibleNotifs.length) {
+        notifListEl.innerHTML = '<div class="topbar-popover-empty">You\'re all caught up.</div>';
+      } else {
+        notifListEl.innerHTML = visibleNotifs.slice(0, 8).map(function (n) {
+          var ts = n.dispatchedAt != null ? n.dispatchedAt : (n.at || Date.now());
+          var tStr = Solari.Time.formatTimeInZone ? Solari.Time.formatTimeInZone(ts, state.selectedTimezone, false) : '';
+          return '<div class="topbar-notif-item' + (n.read ? '' : ' is-unread') + '">' +
+            '<div class="topbar-notif-item-body">' +
+              '<div class="topbar-notif-item-title">' + (!n.read ? '<span class="topbar-unread-dot" aria-hidden="true"></span>' : '') + esc(n.title || 'Notification') + '</div>' +
+              '<div class="topbar-notif-item-msg">' + esc(n.message || '') + '</div>' +
+              '<div class="topbar-notif-item-meta">' + esc(n.employeeName || '') + (tStr ? (' · ' + esc(tStr)) : '') + '</div>' +
+            '</div>' +
+            (!n.read ? '<button type="button" class="btn-ghost btn-xs topbar-notif-read-btn" data-action="mark-alert-read" data-notif-id="' + esc(n.id) + '" title="Mark read">✓</button>' : '') +
+          '</div>';
+        }).join('');
+      }
     }
   }
 
   function renderPrevDayBanner(state) {
     var container = document.getElementById('prev-day-banner-container');
     if (!container) return;
+    container.classList.toggle('is-centered-ops', isOpsHubLanding());
     var emp = Solari.Store.getActiveEmployee();
     var tz = state.selectedTimezone;
+    var shortTz = getShortTimezoneCode(tz);
     var blocks = [];
 
     // 0. Critical-Only Sentinel Bug/Error Top Banner (Admins / Managers / CEOs — NEVER timeclock excess or manual overrides)
@@ -820,11 +933,15 @@
                 '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>' +
               '</div>' +
               '<div>' +
-                '<div class="banner-title">Yesterday\'s Hours Notification for ' + esc(emp.name) + ' (' + esc(summary.formattedDate) + ' · ' + esc(tz) + ')</div>' +
+                '<div class="banner-title">' +
+                  (summary.shiftCount > 0
+                    ? ('Yesterday\'s hours (' + esc(summary.formattedDate) + ' · ' + esc(shortTz) + ')')
+                    : ('No shifts logged yesterday (' + esc(summary.formattedDate) + ' · ' + esc(shortTz) + ')')) +
+                '</div>' +
                 '<div class="banner-sub tabular">' +
                   (summary.shiftCount > 0
-                    ? 'Total worked: <strong>' + esc(netStr) + '</strong> net · ' + esc(billStr) + ' billable · ' + esc(breakStr) + ' unpaid break'
-                    : 'No shifts logged yesterday in ' + esc(tz) + ' (0h 00m total).') +
+                    ? ('<strong>' + esc(netStr) + '</strong> net · ' + esc(billStr) + ' billable · ' + esc(breakStr) + ' unpaid break · ' + esc(emp.name))
+                    : ('0h 00m recorded for ' + esc(emp.name) + '.')) +
                 '</div>' +
               '</div>' +
             '</div>' +
