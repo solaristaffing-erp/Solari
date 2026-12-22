@@ -9821,6 +9821,316 @@
     });
   }
 
+  function getAiInterviewOrigin() {
+    if (typeof global !== 'undefined' && global.location && global.location.origin && global.location.origin.indexOf('http') === 0) {
+      return global.location.origin;
+    }
+    return (typeof global !== 'undefined' && global.SOLARI_ENV === 'qa')
+      ? 'https://qa.solaristaffing.net'
+      : 'https://erp.solaristaffing.net';
+  }
+
+  function generateSecureInviteToken() {
+    var alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+    var out = 'sol_';
+    try {
+      if (global.crypto && typeof global.crypto.getRandomValues === 'function') {
+        var bytes = new Uint8Array(18);
+        global.crypto.getRandomValues(bytes);
+        for (var i = 0; i < bytes.length; i++) out += alphabet[bytes[i] % alphabet.length];
+        return out;
+      }
+    } catch (e) {}
+    for (var j = 0; j < 18; j++) out += alphabet[Math.floor(Math.random() * alphabet.length)];
+    return out;
+  }
+
+  function inferAiInterviewLevel(cand, req) {
+    var title = String((req && req.title) || (cand && cand.roleApplied) || (cand && cand.currentRole) || '').toLowerCase();
+    if (title.indexOf('manager') !== -1) return 'manager';
+    if (title.indexOf('supervisor') !== -1 || title.indexOf('team lead') !== -1) return 'supervisor';
+    return 'agent';
+  }
+
+  function createAiInterviewSession(candId, options) {
+    var opts = options || {};
+    var s = getState();
+    var c = (s.candidates || []).find(function (item) { return item && item.id === candId; });
+    if (!c) return Promise.resolve({ ok: false, error: 'Candidate not found.' });
+    var req = (s.requisitions || []).find(function (r) { return r && r.id === c.reqId; }) || null;
+    var level = ['agent', 'supervisor', 'manager'].indexOf(String(opts.level || '').toLowerCase()) !== -1
+      ? String(opts.level).toLowerCase()
+      : inferAiInterviewLevel(c, req);
+    var sessionId = 'int_' + nowMs().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+    var inviteToken = generateSecureInviteToken();
+    var origin = getAiInterviewOrigin();
+    var inviteUrl = origin + '/interview.html?token=' + encodeURIComponent(inviteToken);
+    var nowIso = new Date(nowMs()).toISOString();
+    var expiresIso = new Date(nowMs() + 24 * 60 * 60 * 1000).toISOString();
+    var actor = getActiveEmployee();
+    var roleApplied = (req && req.title) || c.roleApplied || 'General Pool';
+    var clientName = (req && req.client) || c.client || 'Solari Staffing';
+
+    var localRecord = {
+      sessionId: sessionId,
+      inviteToken: inviteToken,
+      level: level,
+      templateId: 'tpl_' + level + '_v1',
+      inviteUrl: inviteUrl,
+      status: 'invited',
+      invitedAt: nowIso,
+      expiresAt: expiresIso,
+      maxAttempts: 1,
+      attemptCount: 0,
+      invitedBy: (actor && actor.name) || 'Recruiter',
+      completedAt: null,
+      overallScore: null,
+      recommendation: null,
+      summary: '',
+      salaryExtracted: '',
+      startDateExtracted: '',
+      tabSwitchCount: 0,
+      emailSent: false,
+      emailSentAt: null
+    };
+
+    function applySessionToCandidate(rec) {
+      var stNow = getState();
+      var candRef = (stNow.candidates || []).find(function (item) { return item && item.id === candId; });
+      if (!candRef) return;
+      candRef.aiInterview = Object.assign({}, localRecord, rec || {});
+      if (opts.moveAppliedToScreening && candRef.stage === 'Applied') {
+        candRef.stage = 'Screening';
+      }
+      candRef.updatedAt = nowMs();
+      markCandidateDirty(candRef);
+      stNow.auditTrail = stNow.auditTrail || [];
+      stNow.auditTrail.unshift({
+        id: uid('aud'),
+        employeeId: actor ? actor.id : '',
+        action: 'AI Interview Link Generated',
+        detail: candRef.name + ' (' + level.toUpperCase() + ' · ' + roleApplied + ') · Session ' + candRef.aiInterview.sessionId,
+        actor: actor ? actor.name : 'Recruiter',
+        at: nowMs()
+      });
+      save();
+      notifyListeners();
+      if (isCloudSyncEnabled()) pushStateToCloud();
+    }
+
+    if (isCloudSyncEnabled()) {
+      return cloudFetchJson('/api/interviews/sessions', 'POST', {
+        candidateId: c.id,
+        reqId: c.reqId || '',
+        level: level,
+        candidateName: c.name || '',
+        candidateEmail: c.email || '',
+        roleApplied: roleApplied,
+        client: clientName,
+        origin: origin,
+        moveAppliedToScreening: Boolean(opts.moveAppliedToScreening)
+      }).then(function (res) {
+        if (res && res.ok && res.session) {
+          applySessionToCandidate({
+            sessionId: res.session.id || sessionId,
+            inviteToken: res.session.invite_token || inviteToken,
+            level: res.session.level || level,
+            templateId: res.session.template_id || ('tpl_' + level + '_v1'),
+            inviteUrl: res.session.invite_url || inviteUrl,
+            status: res.session.status || 'invited',
+            invitedAt: res.session.created_at || nowIso,
+            expiresAt: res.session.expires_at || expiresIso,
+            maxAttempts: Number(res.session.max_attempts || 1),
+            attemptCount: Number(res.session.attempt_count || 0)
+          });
+          return { ok: true, aiInterview: c.aiInterview, session: res.session, source: 'cloud' };
+        }
+        applySessionToCandidate(localRecord);
+        return { ok: true, aiInterview: c.aiInterview, source: 'local-fallback', warning: (res && res.error) || '' };
+      }).catch(function () {
+        applySessionToCandidate(localRecord);
+        return { ok: true, aiInterview: c.aiInterview, source: 'local-fallback' };
+      });
+    }
+
+    applySessionToCandidate(localRecord);
+    return Promise.resolve({ ok: true, aiInterview: c.aiInterview, source: 'local' });
+  }
+
+  function sendAiInterviewInviteEmail(candId) {
+    var s = getState();
+    var c = (s.candidates || []).find(function (item) { return item && item.id === candId; });
+    if (!c) return Promise.resolve({ ok: false, error: 'Candidate not found.' });
+    if (!c.email) return Promise.resolve({ ok: false, error: 'Candidate does not have an email address on file.' });
+    if (!c.aiInterview || !c.aiInterview.inviteUrl) {
+      return Promise.resolve({ ok: false, error: 'Generate an AI Interview Link first.' });
+    }
+    var req = (s.requisitions || []).find(function (r) { return r && r.id === c.reqId; }) || null;
+    if (!isCloudSyncEnabled() && !global.SOLARI_API_BASE_URL) {
+      return Promise.resolve({ ok: false, offline: true, error: 'Email dispatch requires hosted QA/Prod Worker login.' });
+    }
+    return cloudFetchJson('/api/interviews/sessions/' + encodeURIComponent(c.aiInterview.sessionId) + '/email-invite', 'POST', {
+      candidateId: c.id,
+      candidateName: c.name || '',
+      candidateEmail: c.email || '',
+      roleApplied: (req && req.title) || c.roleApplied || 'Open Role',
+      client: (req && req.client) || c.client || 'Solari Staffing',
+      level: c.aiInterview.level || 'agent',
+      inviteUrl: c.aiInterview.inviteUrl,
+      inviteToken: c.aiInterview.inviteToken
+    }).then(function (res) {
+      if (res && res.emailSent) {
+        c.aiInterview.emailSent = true;
+        c.aiInterview.emailSentAt = res.sentAt || new Date(nowMs()).toISOString();
+        c.aiInterview.emailProvider = res.provider || 'cloudflare_email_service';
+        c.aiInterview.emailError = '';
+        c.updatedAt = nowMs();
+        markCandidateDirty(c);
+        save();
+        notifyListeners();
+        if (isCloudSyncEnabled()) pushStateToCloud();
+      } else if (res && res.error) {
+        c.aiInterview.emailError = String(res.error);
+        save();
+        notifyListeners();
+      }
+      return res || { ok: false, emailSent: false, error: 'Empty response from email endpoint.' };
+    }).catch(function (err) {
+      return { ok: false, emailSent: false, error: (err && err.message) || 'Failed to send AI interview invite email.' };
+    });
+  }
+
+  function getAiInterviewTemplates() {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, offline: true, templates: [] });
+    }
+    return cloudFetchJson('/api/interviews/templates', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load interview templates.' };
+    });
+  }
+
+  function saveAiInterviewTemplate(templateId, templateData) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/interviews/templates/' + encodeURIComponent(String(templateId || '')), 'PUT', templateData || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to save interview template.' };
+    });
+  }
+
+  function getAiInterviewSessions() {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, offline: true, sessions: [] });
+    }
+    return cloudFetchJson('/api/interviews/sessions', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load interview sessions.' };
+    });
+  }
+
+  function getAiInterviewSessionDetail(sessionId) {
+    var sid = String(sessionId || '').trim();
+    if (!sid) return Promise.resolve({ ok: false, error: 'Missing sessionId.' });
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/interviews/sessions/' + encodeURIComponent(sid), 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load interview session details.' };
+    });
+  }
+
+  function scoreAiInterviewSession(sessionId) {
+    var sid = String(sessionId || '').trim();
+    if (!sid) return Promise.resolve({ ok: false, error: 'Missing sessionId.' });
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/interviews/sessions/' + encodeURIComponent(sid) + '/score', 'POST', {}).then(function (res) {
+      if (res && res.ok && res.session) {
+        var s = getState();
+        var candId = res.session.candidate_id || res.session.candidateId;
+        var cand = (s.candidates || []).find(function (c) { return c && (c.id === candId || (c.aiInterview && c.aiInterview.sessionId === sid)); });
+        if (cand) {
+          cand.aiInterview = Object.assign({}, cand.aiInterview || { sessionId: sid }, {
+            status: res.session.status || 'scored',
+            overallScore: res.session.overall_score != null ? res.session.overall_score : null,
+            recommendation: res.session.ai_recommendation || null,
+            summary: res.session.ai_summary || '',
+            salaryExtracted: res.session.salary_extracted || '',
+            startDateExtracted: res.session.start_date_extracted || '',
+            tabSwitchCount: Number(res.session.tab_switch_count || 0)
+          });
+          notifyListeners();
+        }
+      }
+      return res;
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to run Gemini scoring.' };
+    });
+  }
+
+  function saveAiInterviewDecision(sessionId, payload) {
+    var sid = String(sessionId || '').trim();
+    if (!sid) return Promise.resolve({ ok: false, error: 'Missing sessionId.' });
+    var p = payload || {};
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/interviews/sessions/' + encodeURIComponent(sid) + '/decision', 'POST', {
+      decision: p.decision || '',
+      notes: p.notes !== undefined ? String(p.notes) : '',
+      updateErpStage: p.updateErpStage !== false
+    }).then(function (res) {
+      if (res && res.ok && res.session) {
+        var s = getState();
+        var candId = res.session.candidate_id || res.session.candidateId;
+        var cand = (s.candidates || []).find(function (c) { return c && (c.id === candId || (c.aiInterview && c.aiInterview.sessionId === sid)); });
+        if (cand) {
+          if (res.candidateStage) cand.stage = res.candidateStage;
+          if (res.candidateNotes !== undefined) cand.recruitmentNotes = res.candidateNotes;
+          cand.aiInterview = Object.assign({}, cand.aiInterview || { sessionId: sid }, {
+            recruiterDecision: res.session.recruiter_decision || '',
+            recruiterNotes: res.session.recruiter_notes || ''
+          });
+          notifyListeners();
+        }
+      }
+      return res;
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to save recruiter decision.' };
+    });
+  }
+
+  function uploadAiInterviewAsset(file, meta) {
+    if (!file) return Promise.resolve({ ok: false, error: 'No video file selected.' });
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, offline: true, error: 'Cloud upload requires hosted QA/Prod Worker login.' });
+    }
+    var apiBase = getApiBaseUrl();
+    if (!apiBase) return Promise.resolve({ ok: false, error: 'Cloud API base URL is not configured.' });
+    return getCloudAuthToken().then(function (tok) {
+      var headers = {};
+      if (tok && tok !== 'cf-access-cookie') headers.Authorization = 'Bearer ' + tok;
+      var fd = new FormData();
+      fd.append('file', file, file.name || ((meta && meta.filename) || 'clip.mp4'));
+      if (meta && meta.slotKey) fd.append('slotKey', String(meta.slotKey));
+      if (meta && meta.level) fd.append('level', String(meta.level));
+      if (meta && meta.filename) fd.append('filename', String(meta.filename));
+      return fetch(apiBase.replace(/\/$/, '') + '/api/interviews/assets/upload', {
+        method: 'POST',
+        headers: headers,
+        credentials: 'include',
+        body: fd
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (data) {
+          if (!r.ok) return { ok: false, error: (data && data.error) || ('HTTP ' + r.status) };
+          return data;
+        });
+      });
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to upload avatar video.' };
+    });
+  }
+
   function fetchLiveAirtableFiCodebook(forceRefresh) {
     if (!isCloudSyncEnabled()) {
       return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
@@ -10263,6 +10573,16 @@
     runTimeclockMonitorAudit: runTimeclockMonitorAudit,
     runTimeclockMonitorRepair: runTimeclockMonitorRepair,
     toggleTimeclockMonitorAutoHeal: toggleTimeclockMonitorAutoHeal,
+    inferAiInterviewLevel: inferAiInterviewLevel,
+    createAiInterviewSession: createAiInterviewSession,
+    sendAiInterviewInviteEmail: sendAiInterviewInviteEmail,
+    getAiInterviewTemplates: getAiInterviewTemplates,
+    saveAiInterviewTemplate: saveAiInterviewTemplate,
+    getAiInterviewSessions: getAiInterviewSessions,
+    getAiInterviewSessionDetail: getAiInterviewSessionDetail,
+    scoreAiInterviewSession: scoreAiInterviewSession,
+    saveAiInterviewDecision: saveAiInterviewDecision,
+    uploadAiInterviewAsset: uploadAiInterviewAsset,
     runSyncIntegrityAudit: runSyncIntegrityAudit,
     clearSyncIntegrityMonitor: clearSyncIntegrityMonitor,
     reportClientBug: reportClientBug,
