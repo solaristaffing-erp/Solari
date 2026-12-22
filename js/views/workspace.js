@@ -73,6 +73,9 @@
     fiSectionHoOpen: true,
     fiSectionDetailsOpen: true,
     fiSectionSummaryOpen: true,
+    fiActiveSection: 'ho',
+    fiViewMode: 'focused',
+    fiShowAllTags: false,
     fiLastSavedBanner: null,
     fiContractorMatches: [],
     fiContractorSearchLoading: false,
@@ -117,6 +120,38 @@
     paSiteCoords: null,
     paSiteFtPerPx: 0.35
   };
+
+  var FI_QUICK_TAGS = [
+    'HIGH PRIORITY',
+    'CALL H/O',
+    'CALL INSPECTOR',
+    'CALL CONTRACTOR TO BOOK LADDER',
+    'ADDITIONAL INFORMATION NEEDED',
+    'ACCT ON HOLD'
+  ];
+
+  function isFiStandardActive() {
+    return wsUi.mode === 'active' && wsUi.selectedWfId === 'ipermit-final-inspection' && wsUi.fiSubWorkflow !== 'outbound';
+  }
+
+  function countUnfilledFiPlaceholders(text) {
+    var m = String(text || '').match(/\[[A-Z0-9 _/\-#]+\]/g);
+    return m ? m.length : 0;
+  }
+
+  function formatFiTopSlaText(sec, running) {
+    var s = Math.max(0, Number(sec) || 0);
+    if (!running && s === 0) return '⏱ SLA: Waiting for Phone #';
+    var label = s <= 240 ? 'PASS' : (s <= 300 ? 'WARN' : 'OVER');
+    return '⏱ SLA: ' + label + ' · ' + formatMmSs(s);
+  }
+
+  function getFiTopSlaClass(sec, running) {
+    var s = Math.max(0, Number(sec) || 0);
+    if (!running && s === 0) return 'fi-sla-pill is-waiting tabular';
+    if (s <= 240) return 'fi-sla-pill is-active tabular';
+    return 'fi-sla-pill is-warn tabular';
+  }
 
   function usesAirtableCodebook(wfId) {
     return wfId === 'ipermit-final-inspection' || wfId === 'ipermit-permit-application';
@@ -1136,6 +1171,8 @@
     wsUi.fiEditingLogId = '';
     wsUi.fiSelectedTags = [];
     wsUi.fiTagSearch = '';
+    wsUi.fiShowAllTags = false;
+    wsUi.fiActiveSection = 'ho';
     wsUi.fiDraftAddress = '';
     wsUi.fiDraftContractorCode = '';
     wsUi.fiContractorMatches = [];
@@ -1658,9 +1695,61 @@
         '</details>' +
       '</div>';
 
+    var isFiSidecar = wsUi.selectedWfId === 'ipermit-final-inspection';
+    var fiFuTodayPt = (Solari.Time && Solari.Time.getDateKeyInZone)
+      ? Solari.Time.getDateKeyInZone(Solari.Time.now(), 'America/Los_Angeles')
+      : '';
+    var fiSidecarOpenFu = isFiSidecar
+      ? (state.workspaceLogs || []).filter(function (l) {
+          return l && l.workflowId === 'ipermit-final-inspection' && l.needsFollowUp && !l.followUpResolved && emp && l.employeeId === emp.id;
+        })
+      : [];
+    var fiSidecarFuCount = fiSidecarOpenFu.length;
+    var fiSidecarOverdue = fiSidecarOpenFu.filter(function (l) { return !l.followUpDueDate || l.followUpDueDate <= fiFuTodayPt; }).length;
+
+    var followupsTabHtml = '';
+    if (isFiSidecar) {
+      var quickFuCards = fiSidecarOpenFu.map(function (l) {
+        var isDue = !l.followUpDueDate || l.followUpDueDate <= fiFuTodayPt;
+        return '<div class="fi-alert-row' + (isDue ? ' is-overdue' : '') + '">' +
+          '<div style="min-width:0; flex:1;">' +
+            '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
+              '<button type="button" class="btn-ghost tabular" data-action="ws-fi-inspect-job" data-log-id="' + esc(l.id) + '" style="padding:0; font-weight:800; color:var(--primary); text-decoration:underline; cursor:pointer; font-size:12px;">#' + esc(l.jobNumber || l.caseNumber) + '</button>' +
+              '<span class="status-pill ' + (isDue ? 'status-late' : 'status-break') + '" style="font-size:10px; padding:1px 6px;">' + (isDue ? 'DUE / OVERDUE' : ('Due ' + esc(l.followUpDueDate))) + '</span>' +
+              '<span style="font-size:11.5px; font-weight:600;">' + esc(l.homeownerName || 'Homeowner') + '</span>' +
+              '<span class="muted" style="font-size:11px;">· ' + esc(l.disposition || l.status) + '</span>' +
+            '</div>' +
+            '<div style="font-size:11px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' +
+              esc(l.address || '') + ((l.tags && l.tags.length) ? (' · ' + esc(l.tags.slice(0, 3).join(', '))) : '') +
+            '</div>' +
+          '</div>' +
+          '<div style="display:flex; gap:5px; flex-shrink:0;">' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-load-log" data-log-id="' + esc(l.id) + '">Load</button>' +
+            '<button type="button" class="btn btn-emerald btn-xs" data-action="ws-fi-resolve-followup" data-log-id="' + esc(l.id) + '">✓ Resolve</button>' +
+          '</div>' +
+        '</div>';
+      }).join('');
+
+      followupsTabHtml = '<div class="fi-at-scroll-body" id="ws-fi-followups-pane">' +
+        '<div class="fi-sidecar-fu-summary">' +
+          '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+            '<strong style="font-size:12.5px;">🔔 Active Follow-Ups (' + fiSidecarFuCount + ')</strong>' +
+            (fiSidecarOverdue > 0 ? '<span class="status-pill status-late tabular" style="font-size:10px;">' + fiSidecarOverdue + ' Due / Overdue</span>' : '') +
+            (fiSidecarFuCount === 0 ? '<span class="status-pill status-in" style="font-size:10px;">All Clear</span>' : '') +
+          '</div>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-open-followup-modal">↗ Full Ledger Modal</button>' +
+        '</div>' +
+        (quickFuCards
+          ? ('<div style="display:flex; flex-direction:column; gap:6px;">' + quickFuCards + '</div>')
+          : '<div class="fi-overview-empty" style="text-align:center;">✓ No pending follow-ups assigned to you. All jobs are clear.</div>') +
+        '<div class="fi-sidecar-ledger-divider"><span>Recent Tracking Ledger</span></div>' +
+        renderFinalInspectionLedger(state, emp) +
+      '</div>';
+    }
+
     var overviewTabHtml = '' +
       '<div class="fi-at-scroll-body" id="ws-fi-overview-pane">' +
-        '<div class="fi-at-toolbar">' +
+        (isFiSidecar ? '' : '<div class="fi-at-toolbar">' +
           '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
             '<div class="fi-portal-tools-inline" id="ws-fi-portal-tools">' +
               '<span class="fi-portal-tools-lbl">Portal Tools:</span>' +
@@ -1670,7 +1759,7 @@
               ? '<a href="' + esc(directAirtableHref) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">↗ Open Record in Airtable</a>'
               : '') +
           '</div>' +
-        '</div>' +
+        '</div>') +
         '<div class="fi-overview-section" id="ws-fi-overview-address">' +
           '<div class="fi-overview-head">' +
             '<span class="fi-overview-title">Auto-Match Address' + (matchedFromAddr ? (' · ' + esc(matchedFromAddr.city)) : '') + '</span>' +
@@ -1692,19 +1781,49 @@
                 : '<div class="fi-overview-empty">' +
                     (wsUi.fiContractorSearchError
                       ? ('<span class="danger-text">' + esc(wsUi.fiContractorSearchError) + '</span>')
-                      : ('No Contractor Notes matched code <strong>' + esc(contractorCodeVal) + '</strong>. Verify the ID or check the Search &amp; Find tab.')) +
+                      : ('No Contractor Notes matched code <strong>' + esc(contractorCodeVal) + '</strong>. Verify the ID or check the Search tab.')) +
                   '</div>')
             : '<div class="fi-overview-empty">Enter a <strong>Contractor Code</strong> (e.g., <code>CS-103140</code>) on the left to show only its auto-matched contractor details &amp; notes here.</div>') +
         '</div>' +
       '</div>';
 
-    var bodyHtml = curTab === 'overview'
-      ? overviewTabHtml
-      : (curTab === 'logins'
-          ? loginsTabHtml
-          : (curTab === 'script'
-              ? scriptTabHtml
-              : ((curTab === 'explorer' || curTab === 'embed') ? explorerTabHtml : searchTabHtml)));
+    var bodyHtml = (isFiSidecar && curTab === 'followups')
+      ? followupsTabHtml
+      : (curTab === 'overview'
+          ? overviewTabHtml
+          : (curTab === 'logins'
+              ? loginsTabHtml
+              : (curTab === 'script'
+                  ? scriptTabHtml
+                  : ((curTab === 'explorer' || curTab === 'embed') ? explorerTabHtml : searchTabHtml))));
+
+    if (isFiSidecar) {
+      var syncShortLabel = cb.isLive ? '5s Live Sync' : (wsUi.fiAtLiveError ? 'Sync Issue' : '5s Live Sync');
+      return '<div id="ws-fi-airtable-pane" class="fi-sidecar-root">' +
+        '<div class="fi-sidecar-tabbar">' +
+          '<div class="am-tabs fi-sidecar-tabs" role="tablist">' +
+            '<button type="button" role="tab" aria-selected="' + (curTab === 'followups' ? 'true' : 'false') + '" class="am-tab' + (curTab === 'followups' ? ' active' : '') + (fiSidecarFuCount > 0 ? ' has-due' : '') + '" data-action="ws-fi-cb-tab" data-tab="followups">Follow-Ups (' + fiSidecarFuCount + ')</button>' +
+            '<button type="button" role="tab" aria-selected="' + (curTab === 'overview' ? 'true' : 'false') + '" class="am-tab' + (curTab === 'overview' ? ' active' : '') + '" data-action="ws-fi-cb-tab" data-tab="overview">Overview' + (overviewMatchCount > 0 ? (' (' + overviewMatchCount + ')') : '') + '</button>' +
+            '<button type="button" role="tab" aria-selected="' + (curTab === 'logins' ? 'true' : 'false') + '" class="am-tab' + (curTab === 'logins' ? ' active' : '') + '" data-action="ws-fi-cb-tab" data-tab="logins">Logins &amp; Contacts</button>' +
+            '<button type="button" role="tab" aria-selected="' + (curTab === 'search' ? 'true' : 'false') + '" class="am-tab' + (curTab === 'search' ? ' active' : '') + '" data-action="ws-fi-cb-tab" data-tab="search">Search</button>' +
+            '<button type="button" role="tab" aria-selected="' + (curTab === 'script' ? 'true' : 'false') + '" class="am-tab' + (curTab === 'script' ? ' active' : '') + '" data-action="ws-fi-cb-tab" data-tab="script">Script &amp; SOP</button>' +
+            '<button type="button" role="tab" aria-selected="' + (curTab === 'explorer' || curTab === 'embed' ? 'true' : 'false') + '" class="am-tab' + (curTab === 'explorer' || curTab === 'embed' ? ' active' : '') + '" data-action="ws-fi-cb-tab" data-tab="explorer">All Bases</button>' +
+          '</div>' +
+          '<div class="fi-sidecar-sync-group">' +
+            '<span id="ws-fi-at-sync-stamp" class="fi-sync-pill ' + (cb.isLive ? 'is-live' : (wsUi.fiAtLiveError ? 'is-err' : 'is-idle')) + ' tabular" title="' + esc(wsUi.fiAtLiveError || syncStampText) + '">' + esc(syncShortLabel) + '</span>' +
+            '<button type="button" class="btn btn-secondary btn-xs fi-sync-btn" data-action="ws-fi-at-sync" title="Sync Airtable now"' + (wsUi.fiAtLiveLoading ? ' disabled' : '') + '>↻</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="fi-sidecar-portals-strip" id="ws-fi-portal-tools">' +
+          '<span class="fi-portal-tools-lbl">Portals:</span>' +
+          '<div class="fi-portal-links-row">' + portalToolsInlineHtml + '</div>' +
+          ((codeMatchedContractors.length || matchedFromAddr)
+            ? '<a href="' + esc(directAirtableHref) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs fi-at-open-rec">Airtable Record ↗</a>'
+            : '') +
+        '</div>' +
+        bodyHtml +
+      '</div>';
+    }
 
     return '<div id="ws-fi-airtable-pane" style="display:flex; flex-direction:column; flex:1 1 auto; overflow:hidden;">' +
       '<div style="padding:9px 14px; border-bottom:1px solid var(--border); background:var(--surface-subtle); display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; flex-shrink:0;">' +
@@ -2151,20 +2270,38 @@
         : (fiEditingLog && fiEditingLog.summaryNotes ? fiEditingLog.summaryNotes : (wsUi.fiDraftSummaryNotes || autoSummaryDefault));
       var selectedTagArr = wsUi.fiSelectedTags || [];
       var tagQuery = String(wsUi.fiTagSearch || '').trim().toLowerCase();
-      var selectedTagsChipsHtml = selectedTagArr.length
-        ? ('<div style="display:flex; flex-wrap:wrap; gap:4px; margin-bottom:6px;">' + selectedTagArr.map(function (tid) {
-            return '<button type="button" class="fi-tag-pill active" data-action="ws-fi-toggle-tag" data-tag="' + esc(tid) + '" title="Remove tag">✓ ' + esc(tid) + ' ×</button>';
-          }).join('') + '</div>')
-        : '';
-      var tagPillsHtml = fiTagsCatalog.filter(function (tg) {
-        if (!tagQuery) return true;
+      var fiSecActive = wsUi.fiActiveSection || 'ho';
+      var fiFocusedMode = wsUi.fiViewMode !== 'all';
+      var hoDone = Boolean((fiEditingLog ? (fiEditingLog.homeownerName || '') : '') && (fiEditingLog ? (fiEditingLog.address || '') : (wsUi.fiDraftAddress || '')));
+      var detDone = Boolean((fiEditingLog ? (fiEditingLog.preferredDate || fiEditingLog.permitNumber) : (wsUi.fiDraftPrefDate || '')) && curDispVal);
+      var unfilledPhCount = countUnfilledFiPlaceholders(curSummaryNotesVal);
+      var sumDone = Boolean(String(curSummaryNotesVal || '').trim()) && unfilledPhCount === 0;
+
+      var selectedTagsChipsHtml = '<div id="ws-fi-selected-tags-bar" class="fi-selected-tags-bar"' + (selectedTagArr.length ? '' : ' style="display:none;"') + '>' +
+        '<span class="fi-tag-group-lbl">Selected (' + selectedTagArr.length + '):</span>' +
+        selectedTagArr.map(function (tid) {
+          return '<button type="button" class="fi-tag-pill active is-pinned" data-action="ws-fi-toggle-tag" data-tag="' + esc(tid) + '" title="Remove tag">' + esc(tid) + ' ×</button>';
+        }).join('') +
+      '</div>';
+
+      var quickTagPillsHtml = FI_QUICK_TAGS.map(function (qt) {
+        var isAct = selectedTagArr.indexOf(qt) !== -1;
+        return '<button type="button" class="fi-tag-pill fi-quick-tag' + (isAct ? ' active' : '') + '" data-action="ws-fi-toggle-tag" data-tag="' + esc(qt) + '">' +
+          (isAct ? '✓ ' : '+ ') + esc(qt) +
+        '</button>';
+      }).join('');
+
+      var matchingCatalogTags = fiTagsCatalog.filter(function (tg) {
+        if (!tagQuery) return Boolean(wsUi.fiShowAllTags);
         return String(tg.label || tg.id || '').toLowerCase().indexOf(tagQuery) !== -1;
-      }).map(function (tg) {
+      });
+      var tagPillsHtml = matchingCatalogTags.map(function (tg) {
         var activeTag = selectedTagArr.indexOf(tg.id) !== -1;
         return '<button type="button" class="fi-tag-pill' + (activeTag ? ' active' : '') + '" data-action="ws-fi-toggle-tag" data-tag="' + esc(tg.id) + '">' +
           (activeTag ? '✓ ' : '+ ') + esc(tg.label) +
         '</button>';
       }).join('');
+      var showTrayNow = Boolean(tagQuery || wsUi.fiShowAllTags);
 
       var complianceBoxHtml = fiCompliance.items.length
         ? '<div class="fi-compliance-box" id="ws-fi-compliance-alerts">' +
@@ -2174,16 +2311,17 @@
           '</div>'
         : '<div id="ws-fi-compliance-alerts" style="display:none;"></div>';
 
-      fiFormHtml = '<form id="form-ws-fi" style="display:flex; flex-direction:column; gap:10px;">' +
+      var placeholderBadgeHtml = unfilledPhCount > 0
+        ? '<span id="ws-fi-placeholder-badge" class="fi-placeholder-badge is-unfilled">⚠ Unfilled placeholders (' + unfilledPhCount + ')</span>'
+        : '<span id="ws-fi-placeholder-badge" class="fi-placeholder-badge is-ready">✓ All fields filled</span>';
+
+      fiFormHtml = '<form id="form-ws-fi" class="fi-streamlined-form">' +
         '<datalist id="ws-fi-sys-loc-list">' +
           '<option value="Attic"></option><option value="Roof"></option><option value="Garage"></option><option value="Garage Closet"></option><option value="Exterior Side Yard"></option><option value="Crawlspace"></option><option value="Utility Room"></option>' +
         '</datalist>' +
-        '<div class="fi-section-card" id="ws-fi-sec-ho">' +
-          '<button type="button" class="fi-section-head' + (wsUi.fiSectionHoOpen === false ? ' is-collapsed' : '') + '" data-action="ws-fi-toggle-section" data-section="ho">' +
-            '<span>👤 1. H/O Information Page</span>' +
-            '<span>' + (wsUi.fiSectionHoOpen === false ? '▸' : '▾') + '</span>' +
-          '</button>' +
-          (wsUi.fiSectionHoOpen === false ? '' : '<div class="fi-section-body">' +
+        '<div class="fi-section-card fi-step-panel' + (fiFocusedMode && fiSecActive !== 'ho' ? ' fi-sec-hidden' : '') + '" id="ws-fi-sec-ho" data-fi-section="ho">' +
+          '<div class="fi-step-head"><span>1. H/O Info</span><span class="muted" style="font-size:11px; font-weight:500;">Homeowner contact &amp; property address</span></div>' +
+          '<div class="fi-section-body">' +
             (fiEditingLog
               ? '<div style="padding:6px 10px; border-radius:7px; background:#eff6ff; border:1px solid #bfdbfe; font-size:11.5px; color:#1e3a8a; display:flex; justify-content:space-between; align-items:center; gap:6px;">' +
                   '<span>Editing follow-up record: <strong>Job #' + esc(fiEditingLog.jobNumber || fiEditingLog.caseNumber) + '</strong> (Locked Date: <strong>' + esc(fiLockedDisplayDate) + '</strong>)</span>' +
@@ -2194,15 +2332,12 @@
               '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-name">Name (Homeowner) *</label><input id="ws-fi-name" class="input" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.homeownerName || '') : '') + '" placeholder="Full homeowner name" /></div>' +
               '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-email">Email (Confirmation / Docs)</label><input id="ws-fi-email" class="input" type="email" value="' + esc(fiEditingLog ? (fiEditingLog.email || '') : '') + '" placeholder="homeowner@email.com" /></div>' +
             '</div>' +
-            '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-address">Address *</label><input id="ws-fi-address" class="input" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.address || '') : (wsUi.fiDraftAddress || '')) + '" placeholder="34250 east ..." /></div>' +
-          '</div>') +
+            '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-address">Address *</label><input id="ws-fi-address" class="input" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.address || '') : (wsUi.fiDraftAddress || '')) + '" placeholder="Street, City, State (auto-matches city guide on right)" /></div>' +
+          '</div>' +
         '</div>' +
-        '<div class="fi-section-card" id="ws-fi-sec-details">' +
-          '<button type="button" class="fi-section-head' + (wsUi.fiSectionDetailsOpen === false ? ' is-collapsed' : '') + '" data-action="ws-fi-toggle-section" data-section="details">' +
-            '<span>📋 2. Inspection Details</span>' +
-            '<span>' + (wsUi.fiSectionDetailsOpen === false ? '▸' : '▾') + '</span>' +
-          '</button>' +
-          (wsUi.fiSectionDetailsOpen === false ? '' : '<div class="fi-section-body">' +
+        '<div class="fi-section-card fi-step-panel' + (fiFocusedMode && fiSecActive !== 'details' ? ' fi-sec-hidden' : '') + '" id="ws-fi-sec-details" data-fi-section="details">' +
+          '<div class="fi-step-head"><span>2. Inspection &amp; Tags</span><span class="muted" style="font-size:11px; font-weight:500;">Scheduling, disposition, smart tags &amp; QA</span></div>' +
+          '<div class="fi-section-body">' +
             '<div class="grid-3" style="gap:8px;">' +
               '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-job-source">Job Source</label>' +
                 '<select id="ws-fi-job-source" class="select">' +
@@ -2286,31 +2421,35 @@
               '</div>' +
               '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-followup-date">Follow-Up Due Date' + (curDispVal === 'Future Date' ? ' (Future Date Reminder *)' : ' (Reminder)') + '</label><input id="ws-fi-followup-date" class="input tabular" type="date" value="' + esc(curFuDateVal) + '" title="Reminder date for follow-up alerts and Future Date jobs" /></div>' +
             '</div>' +
-            '<div>' +
-              '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:5px; flex-wrap:wrap;">' +
-                '<label class="form-label" for="ws-fi-tag-search" style="margin:0;">Job Tagging (' + selectedTagArr.length + ' selected · ' + fiTagsCatalog.length + ' available)</label>' +
-                '<input id="ws-fi-tag-search" class="input" type="search" value="' + esc(wsUi.fiTagSearch || '') + '" placeholder="Filter job tags (e.g., F/U, FUTURE DATE, HERS, SCN)..." style="max-width:280px; padding:4px 8px; font-size:11.5px;" />' +
+            '<div class="fi-tag-smart" id="ws-fi-smart-tags">' +
+              '<div class="fi-tag-smart-head">' +
+                '<label class="form-label" for="ws-fi-tag-search" style="margin:0;">Smart Job Tagging <span class="muted" style="font-weight:500;">(' + selectedTagArr.length + ' selected · ' + fiTagsCatalog.length + ' tags)</span></label>' +
+                '<div class="fi-tag-search-row">' +
+                  '<input id="ws-fi-tag-search" class="input" type="search" value="' + esc(wsUi.fiTagSearch || '') + '" placeholder="Type to filter all ' + fiTagsCatalog.length + ' tags..." />' +
+                  '<button type="button" class="btn btn-secondary btn-xs" id="ws-fi-toggle-all-tags-btn" data-action="ws-fi-toggle-all-tags">' + (wsUi.fiShowAllTags ? 'Hide All ▴' : ('All ' + fiTagsCatalog.length + ' ▾')) + '</button>' +
+                '</div>' +
               '</div>' +
               selectedTagsChipsHtml +
-              '<div id="ws-fi-tag-tray" style="display:flex; flex-wrap:wrap; gap:5px; max-height:142px; overflow-y:auto; padding:6px; border:1px solid var(--border); border-radius:8px; background:var(--surface-subtle);">' +
+              '<div class="fi-quick-tags-bar" id="ws-fi-quick-tags">' +
+                '<span class="fi-tag-group-lbl">Quick Tags:</span>' +
+                quickTagPillsHtml +
+              '</div>' +
+              '<div id="ws-fi-tag-tray" class="fi-tag-tray-results"' + (showTrayNow ? '' : ' style="display:none;"') + '>' +
                 (tagPillsHtml || '<span class="muted" style="font-size:11.5px;">No matching job tags.</span>') +
               '</div>' +
             '</div>' +
             complianceBoxHtml +
-            '<div style="display:flex; flex-wrap:wrap; gap:6px; padding:7px 9px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:11px;">' +
-              '<label class="checkbox-pill"><input id="ws-fi-chk-proof" type="checkbox"' + (fiEditingLog && fiEditingLog.proofUploaded ? ' checked' : '') + ' /><span>Proof Uploaded First ✓</span></label>' +
-              '<label class="checkbox-pill"><input id="ws-fi-chk-calllog" type="checkbox"' + (fiEditingLog && fiEditingLog.callLogVerified ? ' checked' : '') + ' /><span>3-Item Call Log ✓</span></label>' +
-              '<label class="checkbox-pill"><input id="ws-fi-chk-extnotes" type="checkbox"' + (fiEditingLog && fiEditingLog.externalNotesDone ? ' checked' : '') + ' /><span>6-Item Ext Notes ✓</span></label>' +
-              '<label class="checkbox-pill"><input id="ws-fi-chk-sms" type="checkbox"' + (fiEditingLog && fiEditingLog.homeownerNotified ? ' checked' : '') + ' /><span>H/O Notified Last ✓</span></label>' +
+            '<div class="fi-qa-grid-4" id="ws-fi-qa-row">' +
+              '<label class="checkbox-pill fi-qa-item"><input id="ws-fi-chk-proof" type="checkbox"' + (fiEditingLog && fiEditingLog.proofUploaded ? ' checked' : '') + ' /><span>Proof Uploaded First</span></label>' +
+              '<label class="checkbox-pill fi-qa-item"><input id="ws-fi-chk-calllog" type="checkbox"' + (fiEditingLog && fiEditingLog.callLogVerified ? ' checked' : '') + ' /><span>3-Item Call Log</span></label>' +
+              '<label class="checkbox-pill fi-qa-item"><input id="ws-fi-chk-extnotes" type="checkbox"' + (fiEditingLog && fiEditingLog.externalNotesDone ? ' checked' : '') + ' /><span>6-Item Ext Notes</span></label>' +
+              '<label class="checkbox-pill fi-qa-item"><input id="ws-fi-chk-sms" type="checkbox"' + (fiEditingLog && fiEditingLog.homeownerNotified ? ' checked' : '') + ' /><span>H/O Notified Last</span></label>' +
             '</div>' +
-          '</div>') +
+          '</div>' +
         '</div>' +
-        '<div class="fi-section-card" id="ws-fi-sec-summary">' +
-          '<button type="button" class="fi-section-head' + (wsUi.fiSectionSummaryOpen === false ? ' is-collapsed' : '') + '" data-action="ws-fi-toggle-section" data-section="summary">' +
-            '<span>📝 3. Summary</span>' +
-            '<span>' + (wsUi.fiSectionSummaryOpen === false ? '▸' : '▾') + '</span>' +
-          '</button>' +
-          (wsUi.fiSectionSummaryOpen === false ? '' : '<div class="fi-section-body">' +
+        '<div class="fi-section-card fi-step-panel' + (fiFocusedMode && fiSecActive !== 'summary' ? ' fi-sec-hidden' : '') + '" id="ws-fi-sec-summary" data-fi-section="summary">' +
+          '<div class="fi-step-head"><span>3. Summary &amp; Copy</span>' + placeholderBadgeHtml + '</div>' +
+          '<div class="fi-section-body">' +
             '<div class="fi-tpl-bar">' +
               '<label class="form-label" for="ws-fi-tpl-select" style="margin:0; font-size:11px; white-space:nowrap;">Notes Template:</label>' +
               '<select id="ws-fi-tpl-select" class="select" style="flex:1 1 200px; padding:5px 8px; font-size:12px;">' +
@@ -2321,11 +2460,11 @@
               '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-copy-summary-notes">📋 Copy Notes</button>' +
             '</div>' +
             '<div class="form-group" style="margin:0;">' +
-              '<label class="form-label" for="ws-fi-summary-notes">Editable Auto-Filled Notes</label>' +
+              '<label class="form-label" for="ws-fi-summary-notes">Live Auto-Filled Notes</label>' +
               '<textarea id="ws-fi-summary-notes" class="input fi-summary-textarea" rows="4" placeholder="Auto-filled notes template...">' + esc(curSummaryNotesVal) + '</textarea>' +
             '</div>' +
             '<div class="form-group" style="margin:0;">' +
-              '<label class="form-label" for="ws-fi-notes">Call Log / Municipal Contact &amp; Confirmation # Notes</label>' +
+              '<label class="form-label" for="ws-fi-notes">Call Log / Municipal Contact &amp; Confirmation #</label>' +
               '<input id="ws-fi-notes" class="input" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.notes || '') : '') + '" placeholder="City contact, confirmation #, voicemail timestamp, or hold reason..." />' +
             '</div>' +
             '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
@@ -2333,7 +2472,7 @@
               '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-copy-card">📋 Copy Job Summary</button>' +
               '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-copy-ext-notes">📝 Copy 6-Item External Notes</button>' +
             '</div>' +
-          '</div>') +
+          '</div>' +
         '</div>' +
       '</form>';
     }
@@ -2624,6 +2763,170 @@
 
     var splitCls = 'mc-split mc-w-' + wsUi.widthMode + ' mc-h-' + wsUi.heightMode;
 
+    if (isFinalInsp && !isFiOutbound) {
+      var fiFuTotalCount = fiUnresolvedFollowUps.length;
+      var fiSelectedDispLabel = fiEditingLog ? (fiEditingLog.disposition || fiEditingLog.status || 'Final Scheduled') : (wsUi.fiDraftDisposition || 'Final Scheduled');
+      var fiCurSec = wsUi.fiActiveSection || 'ho';
+      var fiIsFocused = wsUi.fiViewMode !== 'all';
+      var fiHoDoneInit = Boolean((fiEditingLog && fiEditingLog.homeownerName && fiEditingLog.address) || false);
+      var fiDetDoneInit = Boolean(fiEditingLog && (fiEditingLog.preferredDate || fiEditingLog.permitNumber) && fiSelectedDispLabel);
+      var fiSumDoneInit = Boolean(fiEditingLog && fiEditingLog.summaryNotes && countUnfilledFiPlaceholders(fiEditingLog.summaryNotes) === 0);
+
+      var fiRightPaneStreamlined = '';
+      if (wsUi.widthMode !== 'full') {
+        var fiRightBarHtml = wsUi.rightMode === 'airtable'
+          ? ''
+          : '<div class="mc-browser-bar">' +
+              '<div class="mc-url-box tabular" title="' + esc(wsUi.activePortalUrl || 'https://ipermitpro.com') + '">' + esc(wsUi.activePortalUrl || 'https://ipermitpro.com') + '</div>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-jump-followups">← Sidecar</button>' +
+              '<button type="button" class="btn btn-primary btn-xs" data-action="ws-mc-launch-docked">↗ Snap Right Half</button>' +
+            '</div>';
+        fiRightPaneStreamlined = '<section class="mc-pane fi-right-pane">' +
+          fiRightBarHtml +
+          dockedBodyHtml +
+        '</section>';
+      }
+
+      return '<div class="fi-ws-shell" id="ws-fi-streamlined-root">' +
+        '<header class="fi-top-bar">' +
+          '<div class="fi-top-left">' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-exit">&larr; Exit</button>' +
+            '<div class="fi-top-brand">' +
+              '<span class="fi-client-badge">' + esc(currentProj.client) + '</span>' +
+              '<span class="fi-top-title">Final Inspection</span>' +
+            '</div>' +
+            '<select id="ws-fi-subworkflow" class="select fi-top-wf-sel" aria-label="Final Inspection Workflow">' +
+              '<option value="standard" selected>Standard</option>' +
+              '<option value="outbound">📞 Outbound CA (' + fiObQueuedTotal + ')</option>' +
+            '</select>' +
+          '</div>' +
+          '<div class="fi-top-center">' +
+            (isClockedHere
+              ? '<span class="status-pill status-in fi-top-shift-pill"><span class="dot"></span>Clocked In</span>'
+              : '<button type="button" class="btn btn-emerald btn-xs fi-top-clock-btn" data-action="ws-clock-switch" data-wf-id="' + esc(currentProj.id) + '">' + (openShift ? 'Switch Shift' : 'Clock In') + '</button>') +
+            '<div class="mc-timer-pill fi-top-timer">' +
+              '<span class="mc-timer-dot"></span>' +
+              '<span id="ws-aht-clock" class="tabular">' + formatMmSs(elapsedSec) + '</span>' +
+              '<button type="button" class="btn-ghost btn-xs" style="padding:0 3px;" data-action="ws-aht-reset" title="Reset item timer">&#8635;</button>' +
+            '</div>' +
+            '<span id="ws-sla-live-text" class="' + getFiTopSlaClass(elapsedSec, wsUi.ahtRunning) + '">' + esc(formatFiTopSlaText(elapsedSec, wsUi.ahtRunning)) + '</span>' +
+            '<span class="fi-target-pill tabular" id="ws-fi-target-pill">Target: ' + batchCount + ' / ' + wsUi.dailyTarget + '</span>' +
+          '</div>' +
+          '<div class="fi-top-right">' +
+            '<button type="button" id="ws-fi-top-fu-pill" class="fi-fu-pill ' + (fiFuTotalCount > 0 ? 'is-due' : 'is-clear') + '" data-action="ws-fi-jump-followups" title="Open Follow-Ups tab in right sidecar">' +
+              '<span class="fi-fu-dot' + (fiFuTotalCount > 0 ? ' fi-fu-dot-pulse' : '') + '"></span>' +
+              '<span class="tabular">' + (fiFuTotalCount > 0 ? ('Follow-Ups: ' + fiFuTotalCount + ' Due') : 'Follow-Ups (0)') + '</span>' +
+            '</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-jump-sop" title="Open Script & SOP in right sidecar">📖 SOP</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting" data-report-wf-id="' + esc(currentProj.id) + '" data-report-client="' + esc(currentProj.client || 'iPermit') + '" title="Open Final Inspection Reporting">📊 Reporting</button>' +
+            '<div class="fi-layout-wrap">' +
+              '<button type="button" id="ws-fi-layout-btn" class="btn btn-secondary btn-xs fi-gear-btn" data-action="ws-fi-layout-toggle" aria-expanded="false" aria-controls="ws-fi-layout-popover" title="Pane layout &amp; sidecar settings">⚙</button>' +
+              '<div id="ws-fi-layout-popover" class="fi-layout-popover" hidden>' +
+                '<div class="fi-pop-section">' +
+                  '<div class="fi-pop-label">Tracker Width</div>' +
+                  '<div class="fi-pop-seg">' +
+                    ['compact:40/60', '5050:50/50', 'wide:60/40', 'full:Full'].map(function (item) {
+                      var pts = item.split(':');
+                      return '<button type="button" class="mc-seg-btn' + (wsUi.widthMode === pts[0] ? ' active' : '') + '" data-action="ws-mc-width" data-val="' + pts[0] + '">' + pts[1] + '</button>';
+                    }).join('') +
+                  '</div>' +
+                '</div>' +
+                '<div class="fi-pop-section">' +
+                  '<div class="fi-pop-label">Pane Height</div>' +
+                  '<div class="fi-pop-seg">' +
+                    ['fit:Fit', 'tall:Tall', 'auto:Auto'].map(function (item) {
+                      var pts = item.split(':');
+                      return '<button type="button" class="mc-seg-btn' + (wsUi.heightMode === pts[0] ? ' active' : '') + '" data-action="ws-mc-height" data-val="' + pts[0] + '">' + pts[1] + '</button>';
+                    }).join('') +
+                  '</div>' +
+                '</div>' +
+                '<div class="fi-pop-section">' +
+                  '<label class="fi-pop-label" for="ws-mc-right-mode">Right Sidecar Mode</label>' +
+                  '<select id="ws-mc-right-mode" class="select" style="width:100%; padding:4px 8px; font-size:12px;">' +
+                    '<option value="airtable"' + (wsUi.rightMode === 'airtable' ? ' selected' : '') + '>Follow-Ups &amp; Codebook Sidecar</option>' +
+                    '<option value="ledger"' + (wsUi.rightMode === 'ledger' ? ' selected' : '') + '>Full Tracker Ledger (' + totalLedgerCount + ')</option>' +
+                    '<option value="docked"' + (wsUi.rightMode === 'docked' ? ' selected' : '') + '>Docked Portal Window</option>' +
+                    '<option value="embed"' + (wsUi.rightMode === 'embed' ? ' selected' : '') + '>Embedded Portal Frame</option>' +
+                  '</select>' +
+                '</div>' +
+                '<div class="fi-pop-footer">' +
+                  '<button type="button" class="btn btn-secondary btn-xs" style="width:100%;" data-action="ws-mc-new">+ Reset / New Item</button>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</header>' +
+
+        '<div class="' + splitCls + ' fi-ws-split">' +
+          '<section class="mc-pane fi-left-pane">' +
+            '<div class="fi-intake-strip" id="ws-fi-intake-strip">' +
+              '<div class="fi-intake-grid">' +
+                '<div class="form-group" style="margin:0;">' +
+                  '<label class="form-label" for="ws-fi-job">Job# *</label>' +
+                  '<input id="ws-fi-job" class="input tabular" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.jobNumber || fiEditingLog.caseNumber || '') : '') + '" placeholder="e.g., 2409112" required />' +
+                '</div>' +
+                '<div class="form-group" style="margin:0;">' +
+                  '<label class="form-label" for="ws-fi-phone">Phone # * <span class="fi-label-hint">(Starts SLA)</span></label>' +
+                  '<input id="ws-fi-phone" class="input tabular" type="tel" value="' + esc(fiEditingLog ? (fiEditingLog.phoneNumber || '') : '') + '" placeholder="(XXX) XXX-XXXX" />' +
+                '</div>' +
+                '<div class="form-group" style="margin:0;">' +
+                  '<label class="form-label" for="ws-fi-contractor-code">Contractor Code <span class="fi-label-hint">(Auto-notes)</span></label>' +
+                  '<input id="ws-fi-contractor-code" class="input tabular" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.contractorCode || '') : (wsUi.fiDraftContractorCode || '')) + '" placeholder="e.g., CS-103140" />' +
+                '</div>' +
+                '<div class="fi-locked-date-wrap" title="Date is locked to real-time Pacific date (read-only)">' +
+                  '<span class="fi-locked-date-ico">🔒</span>' +
+                  '<input id="ws-fi-date" class="fi-locked-date-input tabular" type="text" value="' + esc(fiLockedDisplayDate) + '" readonly aria-readonly="true" aria-label="Locked Pacific Date" />' +
+                '</div>' +
+              '</div>' +
+              (wsUi.fiLastSavedBanner
+                ? '<div class="fi-saved-toast-inline">' +
+                    '<span>&#10003; Saved <strong>Job #' + esc(wsUi.fiLastSavedBanner.jobNumber) + '</strong> &middot; ' + esc(wsUi.fiLastSavedBanner.disposition) + (wsUi.fiLastSavedBanner.needsFollowUp ? (' &middot; 🔔 Follow-Up ' + esc(wsUi.fiLastSavedBanner.followUpDueDate || 'Flagged')) : '') + '</span>' +
+                    '<button type="button" class="btn-ghost btn-xs" data-action="ws-fi-jump-followups">View in Follow-Ups →</button>' +
+                  '</div>'
+                : '') +
+            '</div>' +
+
+            '<div class="fi-section-tabs" id="ws-fi-section-tabs" role="tablist">' +
+              '<div class="fi-section-tabs-left">' +
+                '<button type="button" role="tab" aria-selected="' + (fiCurSec === 'ho' ? 'true' : 'false') + '" class="fi-sec-tab' + (fiCurSec === 'ho' ? ' active' : '') + '" data-action="ws-fi-section-tab" data-section="ho">' +
+                  '<span>1. H/O Info</span>' +
+                  '<span id="ws-fi-tab-ho-chk" class="fi-tab-chk' + (fiHoDoneInit ? ' is-done' : '') + '">✓</span>' +
+                '</button>' +
+                '<button type="button" role="tab" aria-selected="' + (fiCurSec === 'details' ? 'true' : 'false') + '" class="fi-sec-tab' + (fiCurSec === 'details' ? ' active' : '') + '" data-action="ws-fi-section-tab" data-section="details">' +
+                  '<span>2. Inspection &amp; Tags</span>' +
+                  '<span id="ws-fi-tab-details-chk" class="fi-tab-chk' + (fiDetDoneInit ? ' is-done' : '') + '">✓</span>' +
+                '</button>' +
+                '<button type="button" role="tab" aria-selected="' + (fiCurSec === 'summary' ? 'true' : 'false') + '" class="fi-sec-tab' + (fiCurSec === 'summary' ? ' active' : '') + '" data-action="ws-fi-section-tab" data-section="summary">' +
+                  '<span>3. Summary &amp; Copy</span>' +
+                  '<span id="ws-fi-tab-summary-chk" class="fi-tab-chk' + (fiSumDoneInit ? ' is-done' : '') + '">✓</span>' +
+                '</button>' +
+              '</div>' +
+              '<button type="button" id="ws-fi-view-mode-btn" class="fi-view-mode-btn" data-action="ws-fi-toggle-view-mode" title="Switch between single focused section and continuous all-sections view">' +
+                (fiIsFocused ? 'View: Focused Step' : 'View: All Sections') +
+              '</button>' +
+            '</div>' +
+
+            '<div class="mc-pane-body fi-form-body">' +
+              fiFormHtml +
+            '</div>' +
+
+            '<div class="mc-disp-footer fi-footer-3btn">' +
+              '<div class="mc-disp-meta">' +
+                '<label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer;"><input id="ws-mc-exit-after" type="checkbox" /><span>Go on Break after completing this item</span></label>' +
+                '<button type="button" class="fi-instance-copy-btn tabular" data-action="ws-mc-copy-instance" title="Click to copy instance ID">ID: ' + esc(shortInst) + ' ⧉</button>' +
+              '</div>' +
+              '<div class="fi-disp-row-3">' +
+                '<button type="button" class="fi-footer-btn fi-btn-hold" data-action="ws-mc-submit-disp" data-disp="OG / Permit Issue (Needs Attention)">⚠ Hold</button>' +
+                '<button type="button" class="fi-footer-btn fi-btn-followup" data-action="ws-mc-submit-disp" data-disp="Follow-Up Required">🔔 Follow-Up</button>' +
+                '<button type="button" id="ws-fi-save-primary-btn" class="fi-footer-btn fi-btn-primary-save" data-action="ws-mc-submit-disp" data-disp="">✓ Save: ' + esc(fiSelectedDispLabel) + ' &amp; Next</button>' +
+              '</div>' +
+            '</div>' +
+          '</section>' +
+          fiRightPaneStreamlined +
+        '</div>' +
+      '</div>';
+    }
+
     return '<div class="' + splitCls + '">' +
       '<section class="mc-pane">' +
         '<div class="mc-pane-head">' +
@@ -2807,6 +3110,26 @@
     setOpsFilter: function (v) { wsUi.opsFilter = v || 'all'; },
     setOpsLayout: function (v) { wsUi.opsLayout = v === 'grid' ? 'grid' : 'list'; },
     resetOpsFilters: function () { wsUi.opsSearch = ''; wsUi.opsFilter = 'all'; },
+    isFiStandardActive: isFiStandardActive,
+    setFiActiveSection: function (sec) {
+      if (sec === 'ho' || sec === 'details' || sec === 'summary') wsUi.fiActiveSection = sec;
+      return wsUi.fiActiveSection;
+    },
+    getFiActiveSection: function () { return wsUi.fiActiveSection || 'ho'; },
+    toggleFiViewMode: function () {
+      wsUi.fiViewMode = wsUi.fiViewMode === 'all' ? 'focused' : 'all';
+      return wsUi.fiViewMode;
+    },
+    getFiViewMode: function () { return wsUi.fiViewMode || 'focused'; },
+    toggleFiShowAllTags: function () {
+      wsUi.fiShowAllTags = !wsUi.fiShowAllTags;
+      return wsUi.fiShowAllTags;
+    },
+    getFiShowAllTags: function () { return Boolean(wsUi.fiShowAllTags); },
+    countUnfilledFiPlaceholders: countUnfilledFiPlaceholders,
+    formatFiTopSlaText: formatFiTopSlaText,
+    getFiTopSlaClass: getFiTopSlaClass,
+    FI_QUICK_TAGS: FI_QUICK_TAGS,
     startMission: startMission,
     exitMission: exitMission,
     selectWorkflow: function (wfId) { return startMission(wfId); },
