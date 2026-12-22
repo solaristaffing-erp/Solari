@@ -1216,6 +1216,13 @@
 
     var main = document.getElementById('main-content');
     if (!main) return;
+    var isFiFullBleed = Boolean(
+      currentView === 'agent-workspace' &&
+      Solari.Views.Workspace &&
+      Solari.Views.Workspace.isFiStandardActive &&
+      Solari.Views.Workspace.isFiStandardActive()
+    );
+    main.classList.toggle('is-fi-fullbleed', isFiFullBleed);
 
     var prevThreadBox = document.getElementById('chat-thread-box');
     var prevChatCh = prevThreadBox ? (prevThreadBox.getAttribute('data-channel-key') || '') : '';
@@ -1258,7 +1265,7 @@
           selStart: (activeEl && typeof activeEl.selectionStart === 'number') ? activeEl.selectionStart : null,
           selEnd: (activeEl && typeof activeEl.selectionEnd === 'number') ? activeEl.selectionEnd : null
         };
-        ['ws-inv-job', 'ws-inv-company', 'ws-inv-date', 'ws-inv-qb', 'ws-inv-status', 'ws-inv-notes', 'ws-inv-review-note', 'ws-inv-search', 'ws-biz-search', 'ws-case-num', 'ws-muni', 'ws-status', 'ws-notes', 'ws-fi-job', 'ws-fi-name', 'ws-fi-phone', 'ws-fi-contractor-code', 'ws-fi-address', 'ws-fi-email', 'ws-fi-job-source', 'ws-fi-insp-type', 'ws-fi-sched-channel', 'ws-fi-pref-date', 'ws-fi-backup-date', 'ws-fi-ladder', 'ws-fi-sys-loc', 'ws-fi-gate-code', 'ws-fi-inspector-req', 'ws-fi-permit', 'ws-fi-permit-status', 'ws-fi-disposition', 'ws-fi-followup-date', 'ws-fi-tpl-select', 'ws-fi-summary-notes', 'ws-fi-notes', 'ws-fi-cb-search', 'ws-fi-at-explorer-search', 'ws-fi-ledger-search', 'ws-fi-at-embed-url', 'ws-pa-job', 'ws-pa-contractor-code', 'ws-pa-address', 'ws-pa-homeowner', 'ws-pa-job-type', 'ws-pa-bldg-type', 'ws-pa-scope', 'ws-pa-site-url', 'ws-pa-status', 'ws-pa-notes'].forEach(function (id) {
+        ['ws-inv-job', 'ws-inv-company', 'ws-inv-date', 'ws-inv-qb', 'ws-inv-status', 'ws-inv-notes', 'ws-inv-review-note', 'ws-inv-search', 'ws-biz-search', 'ws-case-num', 'ws-muni', 'ws-status', 'ws-notes', 'ws-fi-job', 'ws-fi-name', 'ws-fi-phone', 'ws-fi-contractor-code', 'ws-fi-address', 'ws-fi-email', 'ws-fi-job-source', 'ws-fi-insp-type', 'ws-fi-sched-channel', 'ws-fi-pref-date', 'ws-fi-backup-date', 'ws-fi-ladder', 'ws-fi-sys-loc', 'ws-fi-gate-code', 'ws-fi-inspector-req', 'ws-fi-permit', 'ws-fi-permit-status', 'ws-fi-disposition', 'ws-fi-confirmation', 'ws-fi-followup-date', 'ws-fi-tpl-select', 'ws-fi-summary-notes', 'ws-fi-notes', 'ws-fi-tag-search', 'ws-fi-cb-search', 'ws-fi-at-explorer-search', 'ws-fi-ledger-search', 'ws-fi-at-embed-url', 'ws-pa-job', 'ws-pa-contractor-code', 'ws-pa-address', 'ws-pa-homeowner', 'ws-pa-job-type', 'ws-pa-bldg-type', 'ws-pa-scope', 'ws-pa-site-url', 'ws-pa-status', 'ws-pa-notes'].forEach(function (id) {
           var el = document.getElementById(id);
           if (el) wsDraftSnap.values[id] = el.value;
         });
@@ -1283,6 +1290,28 @@
             var el = document.getElementById(id);
             if (el) el.checked = wsDraftSnap.checks[id];
           });
+          if (isFiFullBleed && Solari.Views.Workspace) {
+            var rName = ((document.getElementById('ws-fi-name') || {}).value || '').trim();
+            var rAddr = ((document.getElementById('ws-fi-address') || {}).value || '').trim();
+            var rPref = ((document.getElementById('ws-fi-pref-date') || {}).value || '').trim();
+            var rPerm = ((document.getElementById('ws-fi-permit') || {}).value || '').trim();
+            var rDisp = ((document.getElementById('ws-fi-disposition') || {}).value || 'Final Scheduled').trim();
+            var rSum = ((document.getElementById('ws-fi-summary-notes') || {}).value || '');
+            var rUnf = Solari.Views.Workspace.countUnfilledFiPlaceholders ? Solari.Views.Workspace.countUnfilledFiPlaceholders(rSum) : 0;
+            var cHo = document.getElementById('ws-fi-tab-ho-chk');
+            var cDet = document.getElementById('ws-fi-tab-details-chk');
+            var cSum = document.getElementById('ws-fi-tab-summary-chk');
+            if (cHo) cHo.classList.toggle('is-done', Boolean(rName && rAddr));
+            if (cDet) cDet.classList.toggle('is-done', Boolean((rPref || rPerm) && rDisp));
+            if (cSum) cSum.classList.toggle('is-done', Boolean(rSum.trim() && rUnf === 0));
+            var pBdg = document.getElementById('ws-fi-placeholder-badge');
+            if (pBdg) {
+              pBdg.className = 'fi-placeholder-badge ' + (rUnf > 0 ? 'is-unfilled' : 'is-ready');
+              pBdg.textContent = rUnf > 0 ? ('⚠ Unfilled placeholders (' + rUnf + ')') : '✓ All fields filled';
+            }
+            var pBtn = document.getElementById('ws-fi-save-primary-btn');
+            if (pBtn) pBtn.textContent = '✓ Save: ' + (rDisp || 'Final Scheduled') + ' & Next';
+          }
           if (wsDraftSnap.focusedId) {
             var fEl = document.getElementById(wsDraftSnap.focusedId);
             if (fEl) {
