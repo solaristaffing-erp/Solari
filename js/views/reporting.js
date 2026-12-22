@@ -2264,6 +2264,7 @@
               '</div>' +
             '</div>' +
             '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+              '<a class="btn btn-secondary btn-xs" href="' + esc(fiEodPreview.weekDetailsUrl || '/api/public/final-inspection-daily') + '" target="_blank" rel="noopener noreferrer">&#128202; See Total ↗</a>' +
               '<button type="button" class="btn btn-primary btn-xs" data-action="rep-send-eod-now" data-wf-id="ipermit-final-inspection">&#128231; Send FI EOD Now</button>' +
               '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-open-eod-modal" data-wf-id="ipermit-final-inspection">&#9881; Recipients, Preview &amp; Settings</button>' +
             '</div>' +
@@ -2795,6 +2796,12 @@
         curUtc.setUTCDate(curUtc.getUTCDate() + 1);
       }
     }
+    var hostOriginFi = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
+      ? global.location.origin
+      : 'https://erp.solaristaffing.net';
+    var fiDetailsBaseUrl = hostOriginFi + '/api/public/final-inspection-daily';
+    var fiWeekDetailsUrl = fiDetailsBaseUrl + '?start=' + encodeURIComponent(wkStartKey) + '&end=' + encodeURIComponent(weekRangeEnd) + '&tz=' + encodeURIComponent(tz);
+
     var dayNamesShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     var weeklyDateMap = {};
     allWeekDates.forEach(function (dk) { weeklyDateMap[dk] = { dateKey: dk, rows: [] }; });
@@ -2816,6 +2823,7 @@
       return {
         dateKey: dk,
         dayLabel: dayNamesShort[dayIdx] || '',
+        detailsUrl: fiDetailsBaseUrl + '?date=' + encodeURIComponent(dk) + '&tz=' + encodeURIComponent(tz),
         total: list.length,
         scheduled: sc,
         conversionPct: list.length ? Math.round((sc / list.length) * 100) : 0,
@@ -2933,30 +2941,18 @@
       plainLines.push('   • No Final Inspection touches logged for ' + dateKey + '.');
     }
     plainLines.push('');
-    plainLines.push('5. PER-AGENT WEEK-TO-DATE BREAKDOWN (' + wkStartKey + ' – ' + weekRangeEnd + ')');
-    if (wtdAgentBreakdown.length) {
-      wtdAgentBreakdown.forEach(function (ag) {
-        plainLines.push('   • ' + ag.agentName + ' (' + ag.activeDays + 'd): ' + ag.total + ' touched | ' + ag.scheduled + ' Scheduled (' + ag.conversionPct + '%) | ' + ag.followUp + ' Follow-Up | ' + ag.unresolved + ' Unresolved | ' + ag.futureDated + ' Future | ' + (ag.avgPerHr ? (ag.avgPerHr + '/hr') : '—') + ' (AHT: ' + (ag.avgAhtSec ? (ag.avgAhtSec + 's') : '—') + ')');
-        if (ag.dispositions.length) {
-          plainLines.push('       Dispositions: ' + ag.dispositions.map(function (d) { return d.disposition + ' (' + d.count + ')'; }).join(' · '));
-        }
-      });
-    } else {
-      plainLines.push('   • No Final Inspection touches logged week-to-date.');
-    }
-    plainLines.push('');
-    plainLines.push('6. RUNNING WEEKLY SUMMARY (Week of ' + wkStartKey + ' – ' + wkEndKey + ')');
+    plainLines.push('5. RUNNING WEEKLY SUMMARY (Week of ' + wkStartKey + ' – ' + wkEndKey + ')');
     weeklyDailyRows.forEach(function (wd) {
       plainLines.push(
-        '   • ' + wd.dayLabel + ' ' + wd.dateKey + ' | Touched: ' + wd.total + ' | Scheduled: ' + wd.scheduled + ' (' + wd.conversionPct + '%) | Follow-Up: ' + wd.followUp + ' | Unresolved: ' + wd.unresolved + ' | Future: ' + wd.futureDated + ' | ' + (wd.avgPerHr ? (wd.avgPerHr + '/hr') : '—')
+        '   • ' + wd.dayLabel + ' ' + wd.dateKey + ' | Touched: ' + wd.total + ' | Scheduled: ' + wd.scheduled + ' (' + wd.conversionPct + '%) | Follow-Up: ' + wd.followUp + ' | Unresolved: ' + wd.unresolved + ' | Future: ' + wd.futureDated + ' | ' + (wd.avgPerHr ? (wd.avgPerHr + '/hr') : '—') + (wd.total > 0 ? (' | Details: ' + wd.detailsUrl) : '')
       );
     });
     plainLines.push(
-      '   TOTAL: ' + weekTotals.total + ' touched | ' + weekTotals.scheduled + ' scheduled (' + weekConvPct + '%) | ' + weekTotals.followUp + ' follow-up | ' + weekTotals.unresolved + ' unresolved | ' + weekTotals.futureDated + ' future dated'
+      '   TOTAL: ' + weekTotals.total + ' touched | ' + weekTotals.scheduled + ' scheduled (' + weekConvPct + '%) | ' + weekTotals.followUp + ' follow-up | ' + weekTotals.unresolved + ' unresolved | ' + weekTotals.futureDated + ' future dated | Full Week Details: ' + fiWeekDetailsUrl
     );
     if (priorityAgingRows.length) {
       plainLines.push('');
-      plainLines.push('7. PRIORITY ATTENTION: UNRESOLVED / 48H+ AGING JOBS (' + priorityAgingRows.length + ')');
+      plainLines.push('6. PRIORITY ATTENTION: UNRESOLVED / 48H+ AGING JOBS (' + priorityAgingRows.length + ')');
       priorityAgingRows.slice(0, 30).forEach(function (r) {
         plainLines.push('   • Job #' + r.refNumber + ' | ' + r.coreStatus + ' (' + r.agingBucket + ') | ' + r.disposition + (r.notes ? (' — ' + r.notes) : ''));
       });
@@ -3060,6 +3056,11 @@
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#b91c1c;">' + wd.unresolved + '</td>' +
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#0369a1;">' + wd.futureDated + '</td>' +
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;white-space:nowrap;"><strong style="color:#1e3a8a;">' + (wd.avgPerHr ? (wd.avgPerHr + '/hr') : '—') + '</strong> <span style="font-size:10.5px;color:#64748b;">(' + (wd.avgAhtSec ? (wd.avgAhtSec + 's') : '—') + ')</span></td>' +
+        '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;white-space:nowrap;">' +
+          (wd.total > 0
+            ? '<a href="' + esc(wd.detailsUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:3px 9px;border-radius:6px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:11px;font-weight:700;text-decoration:none;">See Details &rarr;</a>'
+            : '<span style="color:#94a3b8;font-size:11px;">&mdash;</span>') +
+        '</td>' +
       '</tr>';
     }).join('');
     var weeklyFooterHtml = '<tr style="background:#eef2ff;font-weight:800;color:#1e3a8a;border-top:2px solid #c7d2fe;">' +
@@ -3070,6 +3071,7 @@
       '<td style="padding:8px 10px;">' + weekTotals.unresolved + '</td>' +
       '<td style="padding:8px 10px;">' + weekTotals.futureDated + '</td>' +
       '<td style="padding:8px 10px;white-space:nowrap;">' + (weekAvgPerHr ? (weekAvgPerHr + '/hr') : '—') + ' (' + (weekAhtStats.avgSec ? (weekAhtStats.avgSec + 's') : '—') + ')</td>' +
+      '<td style="padding:8px 10px;white-space:nowrap;"><a href="' + esc(fiWeekDetailsUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:3px 9px;border-radius:6px;background:#1d4ed8;color:#ffffff;font-size:11px;font-weight:700;text-decoration:none;">See Total &rarr;</a></td>' +
     '</tr>';
 
     var prioHtmlRows = priorityAgingRows.slice(0, 25).map(function (r) {
@@ -3142,12 +3144,6 @@
             '<tbody>' + dailyAgentHtmlRows + '</tbody>' +
           '</table>' +
 
-          '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#1e3a8a;margin-bottom:8px;">Per-Agent Week-to-Date Breakdown (' + esc(wkStartKey) + ' &ndash; ' + esc(weekRangeEnd) + ')</div>' +
-          '<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;margin-bottom:16px;">' +
-            '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Agent</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Days</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Touched</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Scheduled</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Follow-Up</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Unres.</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Future</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Rate (AHT)</th></tr></thead>' +
-            '<tbody>' + wtdAgentHtmlRows + '</tbody>' +
-          '</table>' +
-
           (priorityAgingRows.length
             ? '<div style="background:#fffbeb;border:1px solid #fcd34d;border-left:4px solid #f59e0b;border-radius:8px;padding:11px 14px;margin-bottom:16px;">' +
                 '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#92400e;margin-bottom:8px;">Priority Attention: Unresolved &amp; 48h+ Aging Jobs (' + priorityAgingRows.length + ')</div>' +
@@ -3160,7 +3156,7 @@
 
           '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#1e3a8a;margin-bottom:8px;">Running Weekly Summary (Week of ' + esc(wkStartKey) + ' &ndash; ' + esc(wkEndKey) + ')</div>' +
           '<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">' +
-            '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Date</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Touched</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Scheduled</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Follow-Up</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Unres.</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Future</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Rate (AHT)</th></tr></thead>' +
+            '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Date</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Touched</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Scheduled</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Follow-Up</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Unres.</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Future</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Rate (AHT)</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Details</th></tr></thead>' +
             '<tbody>' + weeklyHtmlRows + weeklyFooterHtml + '</tbody>' +
           '</table>' +
         '</div>' +
@@ -3193,8 +3189,9 @@
       wtdAgentBreakdown: wtdAgentBreakdown,
       attendanceRows: attendanceRows,
       weeklyDailyRows: weeklyDailyRows,
+      weekDetailsUrl: fiWeekDetailsUrl,
       priorityAgingRows: priorityAgingRows,
-      reportFormatVersion: 2,
+      reportFormatVersion: 3,
       subject: subject,
       plainText: plainLines.join('\n'),
       htmlBody: htmlBody

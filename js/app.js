@@ -4876,6 +4876,57 @@
     } else if (action === 'emp-profile-tab') {
       Solari.Views.Employees.setProfileTab(target.dataset.tab);
       Solari.UI.renderAll();
+    } else if (action === 'emp-offboard-add-acct') {
+      var customAcctEl = document.getElementById('offb-custom-acct-input');
+      var acctBox = document.getElementById('offb-client-accts-list');
+      var valAcct = customAcctEl ? customAcctEl.value.trim() : '';
+      if (!valAcct) {
+        Solari.UI.showToast('Enter a client account or login name to add.');
+        return;
+      }
+      if (acctBox) {
+        var lbl = document.createElement('label');
+        lbl.style.cssText = 'display:flex; align-items:center; gap:7px; font-size:12.5px; cursor:pointer;';
+        var cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'offb-acct-cb';
+        cb.value = valAcct;
+        cb.checked = true;
+        var sp = document.createElement('span');
+        sp.textContent = valAcct;
+        lbl.appendChild(cb);
+        lbl.appendChild(sp);
+        acctBox.appendChild(lbl);
+      }
+      if (customAcctEl) customAcctEl.value = '';
+      refreshOffboardingPreviewFromForm();
+    } else if (action === 'emp-offboard-refresh-preview') {
+      refreshOffboardingPreviewFromForm();
+    } else if (action === 'emp-offboard-send-email') {
+      var offEmpId = target.dataset.empId || '';
+      var offPayload = collectOffboardingFormPayload();
+      if (!offPayload) return;
+      target.disabled = true;
+      Solari.UI.showToast('Sending client offboarding email...');
+      Solari.Store.sendOffboardingEmail(offEmpId, offPayload).then(function (res) {
+        target.disabled = false;
+        if (res && res.ok) {
+          Solari.UI.showToast('Client offboarding email sent to ' + ((res.recipients || []).join(', ') || 'configured recipients') + ' via ' + (res.provider || 'mailer') + '!');
+          Solari.UI.renderAll();
+        } else {
+          Solari.UI.showToast((res && res.error) || 'Failed to send client offboarding email.');
+        }
+      });
+    } else if (action === 'emp-offboard-reactivate') {
+      var reEmpId = target.dataset.empId || '';
+      if (!global.confirm('Restore Active employment status and re-enable ERP access for this employee?')) return;
+      var reRes = Solari.Store.reactivateOffboardedEmployee(reEmpId);
+      if (reRes && reRes.ok) {
+        Solari.UI.showToast('Employee restored to Active status and ERP access re-enabled.');
+        Solari.UI.renderAll();
+      } else {
+        Solari.UI.showToast((reRes && reRes.error) || 'Unable to reactivate employee.');
+      }
     } else if (action === 'open-comp-modal') {
       openCompModal();
     } else if (action === 'comp-approve') {
@@ -5974,6 +6025,8 @@
         syncFiDraftStateFromDom();
         Solari.UI.renderAll();
       }
+    } else if (action === 'ws-fi-inspect-job') {
+      openFiJobDetailsModal(target.dataset.logId || '');
     } else if (action === 'ws-fi-load-log') {
       var loadLogId = target.dataset.logId || '';
       var loadedLog = (Solari.Store.getState().workspaceLogs || []).find(function (l) { return l && l.id === loadLogId; });
@@ -7584,8 +7637,26 @@
       }
       var jump = e.target.closest('[data-view-jump]');
       if (jump) {
-        Solari.UI.setView(jump.dataset.viewJump);
-        if (jump.dataset.viewJump === 'system-control') {
+        var destView = jump.dataset.viewJump;
+        if (destView === 'client-reporting' && Solari.Views.Reporting) {
+          var jumpWfId = jump.dataset.reportWfId || '';
+          var jumpClient = jump.dataset.reportClient || '';
+          if (jumpClient && Solari.Views.Reporting.selectClient) {
+            Solari.Views.Reporting.selectClient(jumpClient);
+          }
+          if (jumpWfId && Solari.Views.Reporting.selectWorkflow) {
+            Solari.Views.Reporting.selectWorkflow(jumpWfId);
+          }
+          var canSupView = Boolean(Solari.Store && Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp());
+          var curActEmp = Solari.Store && Solari.Store.getActiveEmployee ? Solari.Store.getActiveEmployee() : null;
+          if (!canSupView && curActEmp && curActEmp.name && Solari.Views.Reporting.setFilter) {
+            Solari.Views.Reporting.setFilter('agent', curActEmp.name);
+          } else if (canSupView && jumpWfId && Solari.Views.Reporting.setFilter) {
+            Solari.Views.Reporting.setFilter('agent', 'All');
+          }
+        }
+        Solari.UI.setView(destView);
+        if (destView === 'system-control') {
           refreshSystemControlBox();
         }
         return;
@@ -7693,6 +7764,8 @@
           hireDate: document.getElementById('el-hire').value,
           trainingStartDate: (document.getElementById('el-training-start') || {}).value || '',
           activeStartDate: document.getElementById('el-active-start').value,
+          resignationDate: (document.getElementById('el-resign-date') || {}).value || '',
+          resignationReason: (document.getElementById('el-resign-reason') || {}).value || '',
           suspensionStart: document.getElementById('el-susp-start').value,
           suspensionEnd: document.getElementById('el-susp-end').value,
           suspensionReason: document.getElementById('el-susp-reason').value,
@@ -7700,6 +7773,40 @@
           terminationReason: document.getElementById('el-term-reason').value
         });
         if (updatedLife) Solari.UI.showToast('Lifecycle updated (' + updatedLife.status + ' · ' + updatedLife.employeeId + ').');
+      } else if (e.target && e.target.id === 'form-emp-offb-cfg') {
+        e.preventDefault();
+        var cfgClient = (document.getElementById('offb-cfg-client') || {}).value || e.target.dataset.client || 'iPermit';
+        var savedOffbCfg = Solari.Store.setOffboardingConfig(cfgClient.trim(), {
+          senderEmail: (document.getElementById('offb-cfg-sender') || {}).value || 'jp@solaristaffing.com',
+          recipients: (document.getElementById('offb-cfg-to') || {}).value || '',
+          ccEmails: (document.getElementById('offb-cfg-cc') || {}).value || '',
+          accounts: (document.getElementById('offb-cfg-accounts') || {}).value || '',
+          webhookUrl: (document.getElementById('offb-cfg-webhook') || {}).value || ''
+        });
+        Solari.UI.showToast('Saved ' + savedOffbCfg.clientName + ' offboarding auto-email config (' + (savedOffbCfg.recipients || []).length + ' recipient(s), ' + (savedOffbCfg.accounts || []).length + ' account(s)).');
+        Solari.UI.renderAll();
+      } else if (e.target && e.target.id === 'form-emp-offboarding') {
+        e.preventDefault();
+        var offConfEmpId = e.target.dataset.empId || '';
+        var offConfPayload = collectOffboardingFormPayload();
+        if (!offConfPayload) return;
+        var sendMailCb = document.getElementById('offb-send-email-on-confirm');
+        offConfPayload.sendClientEmail = Boolean(sendMailCb && sendMailCb.checked);
+        if (!global.confirm('CONFIRM OFFBOARDING?\n\nThis will:\n• Immediately SUSPEND ALL Solari ERP access\n• Set final employment status (' + (/resign/i.test(offConfPayload.reason) ? 'Resigned' : (/terminat|awol/i.test(offConfPayload.reason) ? 'Terminated' : 'Inactive')) + ')\n• Archive all user logs & revoke VPN if active' + (offConfPayload.sendClientEmail ? '\n• Automatically email the client to suspend checked logins' : ''))) {
+          return;
+        }
+        Solari.UI.showToast('Confirming offboarding, suspending ERP access & archiving logs...');
+        Solari.Store.confirmEmployeeOffboarding(offConfEmpId, offConfPayload).then(function (res) {
+          if (res && res.ok) {
+            var emNote = offConfPayload.sendClientEmail
+              ? (res.emailResult && res.emailResult.ok ? ' + client email sent!' : (' (client email notice: ' + ((res.emailResult && res.emailResult.error) || 'check config') + ')'))
+              : '';
+            Solari.UI.showToast('Offboarding confirmed (' + res.status + ') · ERP access suspended & logs archived' + emNote);
+            Solari.UI.renderAll();
+          } else {
+            Solari.UI.showToast((res && res.error) || 'Offboarding confirmation failed.');
+          }
+        });
       } else if (e.target && e.target.id === 'form-ws-log') {
         e.preventDefault();
         submitMissionControlDisposition('');
@@ -8455,14 +8562,19 @@
         }
       } else if (t.id === 'am-show-revoked') {
         Solari.UI.setShowRevoked(t.checked);
-      } else if (t.id === 'el-status' || t.id === 'el-susp-start' || t.id === 'el-term-date') {
+      } else if (t.id === 'el-status' || t.id === 'el-resign-date' || t.id === 'el-susp-start' || t.id === 'el-term-date') {
         var elSt = document.getElementById('el-status');
+        var elResignDate = document.getElementById('el-resign-date');
         var elSuspStart = document.getElementById('el-susp-start');
         var elTermDate = document.getElementById('el-term-date');
+        var resignWrap = document.getElementById('el-resign-reason-wrap');
         var suspWrap = document.getElementById('el-susp-reason-wrap');
         var termWrap = document.getElementById('el-term-reason-wrap');
+        if (resignWrap) resignWrap.style.display = ((elSt && elSt.value === 'Resigned') || (elResignDate && elResignDate.value)) ? '' : 'none';
         if (suspWrap) suspWrap.style.display = ((elSt && elSt.value === 'Suspended') || (elSuspStart && elSuspStart.value)) ? '' : 'none';
         if (termWrap) termWrap.style.display = ((elSt && elSt.value === 'Terminated') || (elTermDate && elTermDate.value)) ? '' : 'none';
+      } else if (t.closest && t.closest('#form-emp-offboarding')) {
+        refreshOffboardingPreviewFromForm();
       } else if (t.id === 'ob-status') {
         var obBadge = document.getElementById('ob-id-badge');
         var obEmpIdEl = document.getElementById('ob-empid');
@@ -10288,6 +10400,191 @@
     if (closeBtn) closeBtn.addEventListener('click', Solari.UI.closeModal);
   }
 
+  function collectOffboardingFormPayload() {
+    var form = document.getElementById('form-emp-offboarding');
+    if (!form) return null;
+    var accts = [];
+    var cbs = form.querySelectorAll('.offb-acct-cb:checked');
+    for (var i = 0; i < cbs.length; i++) accts.push(cbs[i].value);
+    var intChecks = [];
+    var icbs = form.querySelectorAll('.offb-int-cb:checked');
+    for (var j = 0; j < icbs.length; j++) intChecks.push(icbs[j].value);
+    return {
+      clientName: form.dataset.client || 'iPermit',
+      clientEmail: (document.getElementById('offb-client-email') || {}).value || '',
+      workflowLabel: (document.getElementById('offb-workflow') || {}).value || '',
+      reported: (document.getElementById('offb-reported') || {}).value || '',
+      effectiveDate: (document.getElementById('offb-effective') || {}).value || '',
+      reason: (document.getElementById('offb-reason') || {}).value || 'Resignation',
+      pronoun: (document.getElementById('offb-pronoun') || {}).value || 'their',
+      urgency: (document.getElementById('offb-urgency') || {}).value || 'Immediate',
+      handoverContact: (document.getElementById('offb-handover') || {}).value || '',
+      extraNotes: (document.getElementById('offb-extra-notes') || {}).value || '',
+      accounts: accts,
+      internalChecklist: intChecks
+    };
+  }
+
+  function refreshOffboardingPreviewFromForm() {
+    var form = document.getElementById('form-emp-offboarding');
+    var pre = document.getElementById('offb-email-preview');
+    if (!form || !pre || !Solari.Store || !Solari.Store.buildOffboardingEmailPayload) return;
+    var empId = form.dataset.empId || '';
+    var emp = (Solari.Store.getState().employees || []).find(function (e) { return e && e.id === empId; });
+    if (!emp) return;
+    var payload = collectOffboardingFormPayload();
+    var built = Solari.Store.buildOffboardingEmailPayload(emp, payload);
+    pre.textContent = built.plainText || '';
+  }
+
+  function renderFiFullDetailsSectionsHtml(raw, txMeta, tz) {
+    var r = raw || {};
+    var m = txMeta || {};
+    var escF = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    var valOr = function (v) { var s = String(v == null ? '' : v).trim(); return s ? escF(s) : '<span style="color:var(--text-muted);">&mdash;</span>'; };
+    var tagsArr = Array.isArray(r.tags) ? r.tags.filter(Boolean) : [];
+    var tagsHtml = tagsArr.length
+      ? tagsArr.map(function (tg) { return '<span class="status-pill status-out" style="font-size:10.5px; padding:2px 7px; margin:2px 4px 2px 0;">' + escF(tg) + '</span>'; }).join('')
+      : '<span style="color:var(--text-muted);">None</span>';
+    var startedAt = Number(m.startedAt || r.startedAt || r.createdAt || 0);
+    var completedAt = Number(m.completedAt || r.completedAt || r.createdAt || 0);
+    var hSec = Number(m.handlingSec != null ? m.handlingSec : (r.handlingSec || 0));
+    var fmtTs = function (ms) { return ms ? (Solari.Time.getDateKeyInZone(ms, tz) + ' ' + Solari.Time.formatTimeInZone(ms, tz, true)) : '—'; };
+    var boolPill = function (b, lbl) {
+      return '<span class="status-pill ' + (b ? 'status-in' : 'status-out') + '" style="font-size:10.5px; padding:2px 7px; margin:2px 4px 2px 0;">' + (b ? '✓ ' : '○ ') + escF(lbl) + '</span>';
+    };
+    return '' +
+      '<div style="display:flex; flex-direction:column; gap:10px; font-size:12px;">' +
+        '<div style="padding:10px 12px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); display:grid; grid-template-columns:1fr 1fr; gap:6px;">' +
+          '<div><strong>Job #:</strong> <span class="tabular" style="font-weight:800;">#' + escF(r.jobNumber || r.caseNumber || m.refNumber || '—') + '</span></div>' +
+          '<div><strong>Locked Date (PT):</strong> <span class="tabular">' + valOr(r.lockedDate || m.dateUs) + '</span></div>' +
+          '<div><strong>Agent:</strong> ' + valOr((m.agentName || r.employeeName || '') + ((m.agentEmail || r.agentEmail) ? (' (' + (m.agentEmail || r.agentEmail) + ')') : '')) + '</div>' +
+          '<div><strong>Handle Time (AHT):</strong> <span class="tabular">' + escF(hSec) + 's</span>' + (m.isOutlier ? ' <span class="rep-outlier-pill">Outlier</span>' : '') + '</div>' +
+          '<div><strong>Start Time:</strong> <span class="tabular">' + escF(fmtTs(startedAt)) + '</span></div>' +
+          '<div><strong>Completion Time:</strong> <span class="tabular">' + escF(fmtTs(completedAt)) + '</span></div>' +
+          '<div><strong>Instance Id:</strong> <code class="tabular">' + escF(m.instanceId || r.instanceId || r.id || '—') + '</code></div>' +
+          '<div><strong>Client / Workflow:</strong> ' + escF((m.clientName || r.clientName || 'iPermit') + ' · ' + (m.workflowName || r.workflowName || 'Final Inspection')) + '</div>' +
+        '</div>' +
+
+        '<div style="padding:10px 12px; border-radius:8px; border:1px solid var(--border); background:var(--surface);">' +
+          '<div style="font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.05em; color:#1e3a8a; margin-bottom:6px;">Homeowner &amp; Contractor Information</div>' +
+          '<div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">' +
+            '<div><strong>Homeowner Name:</strong> ' + valOr(r.homeownerName || r.homeowner) + '</div>' +
+            '<div><strong>Contractor Code:</strong> <span class="tabular">' + valOr(r.contractorCode) + '</span></div>' +
+            '<div style="grid-column:1 / -1;"><strong>Property Address:</strong> ' + valOr(r.address || r.streetAddress) + '</div>' +
+            '<div><strong>Phone Number:</strong> <span class="tabular">' + valOr(r.phoneNumber || r.contactPhone || r.phone) + '</span></div>' +
+            '<div><strong>Homeowner Email:</strong> ' + valOr(r.email) + '</div>' +
+          '</div>' +
+        '</div>' +
+
+        '<div style="padding:10px 12px; border-radius:8px; border:1px solid var(--border); background:var(--surface);">' +
+          '<div style="font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.05em; color:#1e3a8a; margin-bottom:6px;">Inspection Details, Site Prep &amp; Scheduling</div>' +
+          '<div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">' +
+            '<div><strong>Permit #:</strong> <span class="tabular">' + valOr(r.permitNumber) + '</span></div>' +
+            '<div><strong>Permit Status:</strong> ' + valOr(r.permitStatus) + '</div>' +
+            '<div><strong>Job Source:</strong> ' + valOr(r.jobSource || m.jobSource) + '</div>' +
+            '<div><strong>Inspection Type:</strong> ' + valOr(r.inspectionType || m.inspectionType) + '</div>' +
+            '<div><strong>Scheduling Channel:</strong> ' + valOr(r.schedulingChannel || m.schedulingChannel) + '</div>' +
+            '<div><strong>Confirmation Method:</strong> ' + valOr(r.confirmationMethod) + '</div>' +
+            '<div><strong>Preferred Date:</strong> <span class="tabular">' + valOr(r.preferredDate || m.targetDate) + '</span></div>' +
+            '<div><strong>Backup Date (2nd Avail.):</strong> <span class="tabular">' + valOr(r.backupDate) + '</span></div>' +
+            '<div><strong>Ladder:</strong> ' + valOr(r.ladder) + '</div>' +
+            '<div><strong>System Location:</strong> ' + valOr(r.systemLocation) + '</div>' +
+            '<div><strong>Gate Code / Access:</strong> ' + valOr(r.gateCode) + '</div>' +
+            '<div><strong>Inspector Required:</strong> ' + valOr(r.inspectorRequired) + '</div>' +
+            (r.scopeOfWork ? '<div style="grid-column:1 / -1;"><strong>Scope of Work:</strong> ' + escF(r.scopeOfWork) + '</div>' : '') +
+            '<div><strong>Core Status:</strong> ' + valOr(m.coreStatus || r.status) + '</div>' +
+            '<div><strong>Disposition:</strong> <strong>' + valOr(r.disposition || m.disposition || r.status) + '</strong></div>' +
+            '<div style="grid-column:1 / -1;"><strong>Job Tags:</strong> ' + tagsHtml + '</div>' +
+          '</div>' +
+        '</div>' +
+
+        '<div style="padding:10px 12px; border-radius:8px; border:1px solid var(--border); background:var(--surface);">' +
+          '<div style="font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.05em; color:#1e3a8a; margin-bottom:6px;">Follow-Up &amp; Verification Checklist</div>' +
+          '<div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px;">' +
+            '<div><strong>Follow-Up Required:</strong> ' + (r.needsFollowUp ? (r.followUpResolved ? '<span style="color:#047857; font-weight:700;">✓ Resolved</span>' : '<span style="color:#b45309; font-weight:700;">🔔 Open Follow-Up</span>') : 'No') + '</div>' +
+            '<div><strong>Follow-Up Due Date:</strong> <span class="tabular">' + valOr(r.followUpDueDate) + '</span></div>' +
+            (r.followUpReason ? '<div style="grid-column:1 / -1;"><strong>Follow-Up Reason:</strong> ' + escF(r.followUpReason) + '</div>' : '') +
+          '</div>' +
+          '<div>' +
+            boolPill(Boolean(r.callLogVerified), 'Call Log Verified') +
+            boolPill(Boolean(r.proofUploaded), 'Proof Uploaded') +
+            boolPill(Boolean(r.externalNotesDone), 'External Notes Done') +
+            boolPill(Boolean(r.homeownerNotified), 'Homeowner Notified') +
+          '</div>' +
+        '</div>' +
+
+        (r.summaryNotes
+          ? '<div style="padding:10px 12px; border-radius:8px; border:1px solid #bfdbfe; background:#eff6ff;">' +
+              '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">' +
+                '<span style="font-size:11px; font-weight:800; text-transform:uppercase; color:#1e3a8a;">Generated Summary (' + escF(r.summaryTemplate || 'Standard') + ')</span>' +
+                '<button type="button" class="btn btn-secondary btn-xs" id="fi-detail-copy-summary">📋 Copy Summary</button>' +
+              '</div>' +
+              '<div id="fi-detail-summary-text" style="font-size:12px; color:#0f172a; white-space:pre-wrap;">' + escF(r.summaryNotes) + '</div>' +
+            '</div>'
+          : '') +
+      '</div>';
+  }
+
+  function openFiJobDetailsModal(logId) {
+    var state = Solari.Store.getState();
+    var log = (state.workspaceLogs || []).find(function (l) { return l && l.id === logId; });
+    if (!log) return Solari.UI.showToast('Final Inspection job record not found.');
+    var tz = state.selectedTimezone || 'America/Los_Angeles';
+    var escL = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    var detailsHtml = renderFiFullDetailsSectionsHtml(log, null, tz);
+    var notesHtml = '<div style="padding:10px 12px; border-radius:8px; border:1px solid var(--border); background:var(--surface-subtle); font-size:12px;">' +
+      '<strong>Call / Execution Notes:</strong><div style="margin-top:4px; white-space:pre-wrap;">' + escL(log.notes || '—') + '</div>' +
+    '</div>';
+    Solari.UI.openModal(
+      'Final Inspection Job Details · #' + escL(log.jobNumber || log.caseNumber || log.id),
+      '<div style="display:flex; flex-direction:column; gap:12px; max-height:76vh; overflow-y:auto; padding-right:2px;">' +
+        detailsHtml +
+        notesHtml +
+        '<div class="modal-actions" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">' +
+          '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+            '<button type="button" class="btn btn-primary btn-xs" id="fi-det-load">Load into Form</button>' +
+            ((log.needsFollowUp && !log.followUpResolved) ? '<button type="button" class="btn btn-emerald btn-xs" id="fi-det-resolve">✓ Resolve Follow-Up</button>' : '') +
+          '</div>' +
+          '<button type="button" class="btn btn-secondary btn-xs" id="fi-det-close">Close</button>' +
+        '</div>' +
+      '</div>'
+    );
+    var closeEl = document.getElementById('fi-det-close');
+    if (closeEl) closeEl.addEventListener('click', Solari.UI.closeModal);
+    var copyBtn = document.getElementById('fi-detail-copy-summary');
+    if (copyBtn && log.summaryNotes) {
+      copyBtn.addEventListener('click', function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(log.summaryNotes).then(function () { Solari.UI.showToast('Copied inspection summary!'); });
+        }
+      });
+    }
+    var loadEl = document.getElementById('fi-det-load');
+    if (loadEl) {
+      loadEl.addEventListener('click', function () {
+        Solari.UI.closeModal();
+        if (Solari.Views.Workspace) {
+          if (Solari.Views.Workspace.resetFiDrafts) Solari.Views.Workspace.resetFiDrafts();
+          if (Solari.Views.Workspace.setFiSubWorkflow) Solari.Views.Workspace.setFiSubWorkflow('standard');
+          if (Solari.Views.Workspace.setFiEditingLogId) Solari.Views.Workspace.setFiEditingLogId(log.id);
+          if (Solari.Views.Workspace.setFiSelectedTags) Solari.Views.Workspace.setFiSelectedTags(log.tags || []);
+          Solari.UI.renderAll();
+          Solari.UI.showToast('Loaded Job #' + (log.jobNumber || log.caseNumber) + ' into Final Inspection form.');
+        }
+      });
+    }
+    var resEl = document.getElementById('fi-det-resolve');
+    if (resEl) {
+      resEl.addEventListener('click', function () {
+        Solari.Store.resolveFiFollowUp(log.id, 'Resolved from Tracker Ledger Job Details');
+        Solari.UI.closeModal();
+        Solari.UI.showToast('Marked Follow-Up resolved for Job #' + (log.jobNumber || log.caseNumber) + '.');
+        Solari.UI.renderAll();
+      });
+    }
+  }
+
   function openQaInspectorModal(txId) {
     if (!Solari.Views.Reporting || !Solari.Views.Reporting.getTransactionById) return;
     var state = Solari.Store.getState();
@@ -10300,27 +10597,22 @@
       ? ['Invoiced', 'On Hold', 'Fees in Ext — Needs Review', 'Pending']
       : (isFi ? ['Scheduled', 'Follow-Up', 'Unresolved', 'Future Dated'] : ['Completed', 'Submitted', 'Exception / Hold', 'Escalated']);
     if (stOpts.indexOf(tx.status) === -1 && tx.status) stOpts = [tx.status].concat(stOpts);
-    Solari.UI.openModal(
-      'QA Review Inspector · ' + escM(tx.refNumber),
-      '<form id="form-qa-inspect" style="display:flex; flex-direction:column; gap:12px;">' +
-        '<div style="padding:10px 12px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:12px; display:grid; grid-template-columns:1fr 1fr; gap:6px;">' +
+    var headerMetaHtml = isFi
+      ? renderFiFullDetailsSectionsHtml(tx.raw || {}, tx, tz)
+      : '<div style="padding:10px 12px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:12px; display:grid; grid-template-columns:1fr 1fr; gap:6px;">' +
           '<div><strong>Instance Id:</strong> <code class="tabular">' + escM(tx.instanceId) + '</code></div>' +
           '<div><strong>Client / Workflow:</strong> ' + escM(tx.clientName + ' · ' + tx.workflowName) + '</div>' +
           '<div><strong>Agent:</strong> ' + escM(tx.agentName + (tx.agentEmail ? ' (' + tx.agentEmail + ')' : '')) + '</div>' +
           '<div><strong>Handle Time (AHT):</strong> <span class="tabular">' + escM(tx.handlingSec || 0) + 's</span>' + (tx.isOutlier ? ' <span class="rep-outlier-pill">Outlier</span>' : '') + '</div>' +
           '<div><strong>Start Time:</strong> <span class="tabular">' + escM(Solari.Time.getDateKeyInZone(tx.startedAt, tz) + ' ' + Solari.Time.formatTimeInZone(tx.startedAt, tz, true)) + '</span></div>' +
           '<div><strong>Completion Time:</strong> <span class="tabular">' + escM(Solari.Time.getDateKeyInZone(tx.completedAt, tz) + ' ' + Solari.Time.formatTimeInZone(tx.completedAt, tz, true)) + '</span></div>' +
-          (isFi
-            ? '<div><strong>Core Status:</strong> ' + escM(tx.coreStatus || '—') + '</div>' +
-              '<div><strong>Disposition:</strong> ' + escM(tx.disposition || '—') + '</div>' +
-              '<div><strong>Scheduling Channel:</strong> ' + escM(tx.schedulingChannel || '—') + '</div>' +
-              '<div><strong>Inspection Type:</strong> ' + escM(tx.inspectionType || '—') + '</div>' +
-              '<div><strong>Job Source:</strong> ' + escM(tx.jobSource || '—') + '</div>' +
-              '<div><strong>Target / Sched Date:</strong> <span class="tabular">' + escM(tx.targetDate || '—') + '</span></div>'
-            : '') +
-        '</div>' +
+        '</div>';
+    Solari.UI.openModal(
+      (isFi ? 'Final Inspection Execution Details · #' : 'QA Review Inspector · ') + escM(tx.refNumber),
+      '<form id="form-qa-inspect" style="display:flex; flex-direction:column; gap:12px; max-height:78vh; overflow-y:auto; padding-right:2px;">' +
+        headerMetaHtml +
         '<div class="grid-2">' +
-          '<div class="form-group"><label class="form-label">Company / Account</label><input class="input" type="text" value="' + escM(tx.company) + '" readonly /></div>' +
+          '<div class="form-group"><label class="form-label">' + (isFi ? 'Address / Contractor' : 'Company / Account') + '</label><input class="input" type="text" value="' + escM(isFi ? ((tx.raw && (tx.raw.address || tx.raw.contractorCode)) || tx.company) : tx.company) + '" readonly /></div>' +
           '<div class="form-group"><label class="form-label" for="qa-ins-status">Disposition / Tag</label><select id="qa-ins-status" class="select">' +
             stOpts.map(function (s) { return '<option value="' + escM(s) + '"' + (tx.status === s ? ' selected' : '') + '>' + escM(s) + '</option>'; }).join('') +
           '</select></div>' +
@@ -10346,6 +10638,14 @@
       '</form>'
     );
     document.getElementById('qa-ins-cancel').addEventListener('click', Solari.UI.closeModal);
+    var copySumBtn = document.getElementById('fi-detail-copy-summary');
+    if (copySumBtn && tx.raw && tx.raw.summaryNotes) {
+      copySumBtn.addEventListener('click', function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(tx.raw.summaryNotes).then(function () { Solari.UI.showToast('Copied inspection summary!'); });
+        }
+      });
+    }
     var qaDelBtn = document.getElementById('qa-ins-delete');
     if (qaDelBtn) {
       qaDelBtn.addEventListener('click', function () {
