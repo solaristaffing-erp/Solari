@@ -536,7 +536,9 @@
     if (sunIcon) sunIcon.hidden = !isDarkTheme;
     var appShell = document.getElementById('app-shell');
     if (appShell) {
-      appShell.classList.toggle('sidebar-collapsed', !!state.sidebarCollapsed);
+      var autoHideSidebar = currentView === 'agent-workspace';
+      appShell.classList.toggle('sidebar-auto-hidden', autoHideSidebar);
+      appShell.classList.toggle('sidebar-collapsed', !autoHideSidebar && !!state.sidebarCollapsed);
     }
 
     var pageTitleEl = document.getElementById('topbar-page-title');

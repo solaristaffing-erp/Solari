@@ -1763,6 +1763,9 @@
         '<div class="fi-overview-section" id="ws-fi-overview-address">' +
           '<div class="fi-overview-head">' +
             '<span class="fi-overview-title">Auto-Match Address' + (matchedFromAddr ? (' · ' + esc(matchedFromAddr.city)) : '') + '</span>' +
+            ((isFiSidecar && (codeMatchedContractors.length || matchedFromAddr))
+              ? '<a href="' + esc(directAirtableHref) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">Airtable Record ↗</a>'
+              : '') +
           '</div>' +
           (String(wsUi.fiDraftAddress || '').trim()
             ? (matchedFromAddr
@@ -1813,13 +1816,6 @@
             '<span id="ws-fi-at-sync-stamp" class="fi-sync-pill ' + (cb.isLive ? 'is-live' : (wsUi.fiAtLiveError ? 'is-err' : 'is-idle')) + ' tabular" title="' + esc(wsUi.fiAtLiveError || syncStampText) + '">' + esc(syncShortLabel) + '</span>' +
             '<button type="button" class="btn btn-secondary btn-xs fi-sync-btn" data-action="ws-fi-at-sync" title="Sync Airtable now"' + (wsUi.fiAtLiveLoading ? ' disabled' : '') + '>↻</button>' +
           '</div>' +
-        '</div>' +
-        '<div class="fi-sidecar-portals-strip" id="ws-fi-portal-tools">' +
-          '<span class="fi-portal-tools-lbl">Portals:</span>' +
-          '<div class="fi-portal-links-row">' + portalToolsInlineHtml + '</div>' +
-          ((codeMatchedContractors.length || matchedFromAddr)
-            ? '<a href="' + esc(directAirtableHref) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs fi-at-open-rec">Airtable Record ↗</a>'
-            : '') +
         '</div>' +
         bodyHtml +
       '</div>';
@@ -2315,12 +2311,12 @@
         ? '<span id="ws-fi-placeholder-badge" class="fi-placeholder-badge is-unfilled">⚠ Unfilled placeholders (' + unfilledPhCount + ')</span>'
         : '<span id="ws-fi-placeholder-badge" class="fi-placeholder-badge is-ready">✓ All fields filled</span>';
 
-      fiFormHtml = '<form id="form-ws-fi" class="fi-streamlined-form">' +
+      fiFormHtml = '<form id="form-ws-fi" class="fi-streamlined-form" novalidate>' +
         '<datalist id="ws-fi-sys-loc-list">' +
           '<option value="Attic"></option><option value="Roof"></option><option value="Garage"></option><option value="Garage Closet"></option><option value="Exterior Side Yard"></option><option value="Crawlspace"></option><option value="Utility Room"></option>' +
         '</datalist>' +
         '<div class="fi-section-card fi-step-panel' + (fiFocusedMode && fiSecActive !== 'ho' ? ' fi-sec-hidden' : '') + '" id="ws-fi-sec-ho" data-fi-section="ho">' +
-          '<div class="fi-step-head"><span>1. H/O Info</span><span class="muted" style="font-size:11px; font-weight:500;">Homeowner contact &amp; property address</span></div>' +
+          '<div class="fi-step-head"><span>1. H/O Info</span><span class="muted" style="font-size:11px; font-weight:500;">Homeowner contact &amp; property address (NA allowed)</span></div>' +
           '<div class="fi-section-body">' +
             (fiEditingLog
               ? '<div style="padding:6px 10px; border-radius:7px; background:#eff6ff; border:1px solid #bfdbfe; font-size:11.5px; color:#1e3a8a; display:flex; justify-content:space-between; align-items:center; gap:6px;">' +
@@ -2329,10 +2325,10 @@
                 '</div>'
               : '') +
             '<div class="grid-2" style="gap:8px;">' +
-              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-name">Name (Homeowner) *</label><input id="ws-fi-name" class="input" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.homeownerName || '') : '') + '" placeholder="Full homeowner name" /></div>' +
-              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-email">Email (Confirmation / Docs)</label><input id="ws-fi-email" class="input" type="email" value="' + esc(fiEditingLog ? (fiEditingLog.email || '') : '') + '" placeholder="homeowner@email.com" /></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-name">Name (Homeowner) *</label><input id="ws-fi-name" class="input" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.homeownerName || '') : '') + '" placeholder="Full homeowner name (or NA)" /></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-email">Email (Confirmation / Docs)</label><input id="ws-fi-email" class="input" type="text" inputmode="email" value="' + esc(fiEditingLog ? (fiEditingLog.email || '') : '') + '" placeholder="homeowner@email.com (or NA)" /></div>' +
             '</div>' +
-            '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-address">Address *</label><input id="ws-fi-address" class="input" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.address || '') : (wsUi.fiDraftAddress || '')) + '" placeholder="Street, City, State (auto-matches city guide on right)" /></div>' +
+            '<div class="form-group" style="margin:0;"><label class="form-label" for="ws-fi-address">Address *</label><input id="ws-fi-address" class="input" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.address || '') : (wsUi.fiDraftAddress || '')) + '" placeholder="Street, City, State (or NA)" /></div>' +
           '</div>' +
         '</div>' +
         '<div class="fi-section-card fi-step-panel' + (fiFocusedMode && fiSecActive !== 'details' ? ' fi-sec-hidden' : '') + '" id="ws-fi-sec-details" data-fi-section="details">' +
@@ -2787,6 +2783,10 @@
         '</section>';
       }
 
+      var fiTopPortalsHtml = (portals || []).map(function (p) {
+        return '<a href="' + esc(p.url) + '" target="_blank" rel="noopener noreferrer" class="fi-top-portal-link" title="' + esc(p.note || p.label) + '">' + esc(p.shortLabel || p.label) + ' ↗</a>';
+      }).join('');
+
       return '<div class="fi-ws-shell" id="ws-fi-streamlined-root">' +
         '<header class="fi-top-bar">' +
           '<div class="fi-top-left">' +
@@ -2811,6 +2811,10 @@
             '</div>' +
             '<span id="ws-sla-live-text" class="' + getFiTopSlaClass(elapsedSec, wsUi.ahtRunning) + '">' + esc(formatFiTopSlaText(elapsedSec, wsUi.ahtRunning)) + '</span>' +
             '<span class="fi-target-pill tabular" id="ws-fi-target-pill">Target: ' + batchCount + ' / ' + wsUi.dailyTarget + '</span>' +
+            '<div class="fi-top-portals" id="ws-fi-portal-tools" aria-label="Client Portals">' +
+              '<span class="fi-top-portals-lbl">Portals:</span>' +
+              fiTopPortalsHtml +
+            '</div>' +
           '</div>' +
           '<div class="fi-top-right">' +
             '<button type="button" id="ws-fi-top-fu-pill" class="fi-fu-pill ' + (fiFuTotalCount > 0 ? 'is-due' : 'is-clear') + '" data-action="ws-fi-jump-followups" title="Open Follow-Ups tab in right sidecar">' +
@@ -2863,11 +2867,11 @@
               '<div class="fi-intake-grid">' +
                 '<div class="form-group" style="margin:0;">' +
                   '<label class="form-label" for="ws-fi-job">Job# *</label>' +
-                  '<input id="ws-fi-job" class="input tabular" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.jobNumber || fiEditingLog.caseNumber || '') : '') + '" placeholder="e.g., 2409112" required />' +
+                  '<input id="ws-fi-job" class="input tabular" type="text" value="' + esc(fiEditingLog ? (fiEditingLog.jobNumber || fiEditingLog.caseNumber || '') : '') + '" placeholder="e.g., 2409112 (or NA)" />' +
                 '</div>' +
                 '<div class="form-group" style="margin:0;">' +
                   '<label class="form-label" for="ws-fi-phone">Phone # * <span class="fi-label-hint">(Starts SLA)</span></label>' +
-                  '<input id="ws-fi-phone" class="input tabular" type="tel" value="' + esc(fiEditingLog ? (fiEditingLog.phoneNumber || '') : '') + '" placeholder="(XXX) XXX-XXXX" />' +
+                  '<input id="ws-fi-phone" class="input tabular" type="text" inputmode="tel" value="' + esc(fiEditingLog ? (fiEditingLog.phoneNumber || '') : '') + '" placeholder="(XXX) XXX-XXXX (or NA)" />' +
                 '</div>' +
                 '<div class="form-group" style="margin:0;">' +
                   '<label class="form-label" for="ws-fi-contractor-code">Contractor Code <span class="fi-label-hint">(Auto-notes)</span></label>' +
@@ -2915,9 +2919,10 @@
                 '<label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer;"><input id="ws-mc-exit-after" type="checkbox" /><span>Go on Break after completing this item</span></label>' +
                 '<button type="button" class="fi-instance-copy-btn tabular" data-action="ws-mc-copy-instance" title="Click to copy instance ID">ID: ' + esc(shortInst) + ' ⧉</button>' +
               '</div>' +
-              '<div class="fi-disp-row-3">' +
+              '<div class="fi-disp-row-4">' +
                 '<button type="button" class="fi-footer-btn fi-btn-hold" data-action="ws-mc-submit-disp" data-disp="OG / Permit Issue (Needs Attention)">⚠ Hold</button>' +
                 '<button type="button" class="fi-footer-btn fi-btn-followup" data-action="ws-mc-submit-disp" data-disp="Follow-Up Required">🔔 Follow-Up</button>' +
+                '<button type="button" class="fi-footer-btn fi-btn-nodetails" data-action="ws-mc-submit-disp" data-disp="No Details Provided">⊘ No Details Provided</button>' +
                 '<button type="button" id="ws-fi-save-primary-btn" class="fi-footer-btn fi-btn-primary-save" data-action="ws-mc-submit-disp" data-disp="">✓ Save: ' + esc(fiSelectedDispLabel) + ' &amp; Next</button>' +
               '</div>' +
             '</div>' +

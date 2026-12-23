@@ -2796,8 +2796,8 @@
         curUtc.setUTCDate(curUtc.getUTCDate() + 1);
       }
     }
-    var hostOriginFi = (global.location && global.location.origin && global.location.origin.indexOf('http') === 0)
-      ? global.location.origin
+    var hostOriginFi = (global.location && global.location.origin && /^https?:\/\//i.test(global.location.origin) && global.location.origin.indexOf('null') === -1)
+      ? global.location.origin.replace(/\/+$/, '')
       : 'https://erp.solaristaffing.net';
     var fiDetailsBaseUrl = hostOriginFi + '/api/public/final-inspection-daily';
     var fiWeekDetailsUrl = fiDetailsBaseUrl + '?start=' + encodeURIComponent(wkStartKey) + '&end=' + encodeURIComponent(weekRangeEnd) + '&tz=' + encodeURIComponent(tz);

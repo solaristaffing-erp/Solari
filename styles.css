@@ -3553,6 +3553,17 @@ body.chat-popout-mode .chat-thread {
   --border-strong: #cbd5e1;
 }
 
+html[data-theme="dark"] {
+  --bg: #0b1120;
+  --surface: #111827;
+  --surface-subtle: #1e293b;
+  --border: #1f2937;
+  --border-strong: #334155;
+  --text: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+}
+
 body {
   font-size: 13px;
   line-height: 1.42;
@@ -10215,11 +10226,235 @@ body.view-emp-chat-locked .rc-embed-foot {
   color: var(--text);
 }
 
-.fi-disp-row-3 {
+.fi-disp-row-3,
+.fi-disp-row-4 {
   display: grid;
-  grid-template-columns: auto auto 1fr;
+  grid-template-columns: auto auto auto 1fr;
   gap: 8px;
   align-items: stretch;
+}
+
+.fi-btn-nodetails {
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+}
+
+.fi-btn-nodetails:hover {
+  background: var(--border);
+  color: var(--text);
+}
+
+/* Compact Portals placed right next to Target in Top Bar */
+.fi-top-portals {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 6px;
+  margin-left: 2px;
+  border-left: 1px solid var(--border);
+  flex-wrap: nowrap;
+}
+
+.fi-top-portals-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin-right: 1px;
+}
+
+.fi-top-portal-link {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.fi-top-portal-link:hover {
+  border-color: #a5b4fc;
+  background: #eef2ff;
+  color: #4338ca;
+}
+
+[data-theme="dark"] .fi-top-portal-link:hover {
+  background: rgba(99, 102, 241, 0.22);
+  border-color: rgba(129, 140, 248, 0.45);
+  color: #c7d2fe;
+}
+
+/* Auto-hide Left Sidebar when Operations Hub / Agent Workspace is open */
+.app-shell.sidebar-auto-hidden {
+  grid-template-columns: 1fr !important;
+}
+
+.app-shell.sidebar-auto-hidden .sidebar {
+  display: none;
+}
+
+.app-shell.sidebar-auto-hidden .sidebar.open {
+  display: flex !important;
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 248px;
+  z-index: 65;
+  box-shadow: 0 20px 44px rgba(15, 23, 42, 0.35);
+}
+
+.app-shell.sidebar-auto-hidden .mobile-menu-btn {
+  display: inline-flex !important;
+}
+
+/* Full ERP Dark Mode Integrity Overrides (prevents any light surface/card inversion) */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b1120;
+  --surface: #111827;
+  --surface-subtle: #1e293b;
+  --border: #1f2937;
+  --border-strong: #334155;
+  --text: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --primary-soft: rgba(99, 102, 241, 0.2);
+  --emerald-soft: rgba(16, 185, 129, 0.16);
+  --emerald-border: rgba(16, 185, 129, 0.38);
+  --amber-soft: rgba(245, 158, 11, 0.16);
+  --amber-border: rgba(245, 158, 11, 0.38);
+  --rose-soft: rgba(239, 68, 68, 0.16);
+  --rose-border: rgba(239, 68, 68, 0.38);
+  --violet-soft: rgba(139, 92, 246, 0.18);
+  --violet-border: rgba(139, 92, 246, 0.38);
+  --sky-soft: rgba(14, 165, 233, 0.18);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme="dark"] body,
+html[data-theme="dark"] .app-shell,
+html[data-theme="dark"] .main-wrap {
+  background: var(--bg);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .sidebar,
+html[data-theme="dark"] .card,
+html[data-theme="dark"] .modal,
+html[data-theme="dark"] .clock-hero,
+html[data-theme="dark"] .mc-pane,
+html[data-theme="dark"] .rep-filter-panel,
+html[data-theme="dark"] .rep-kpi-card,
+html[data-theme="dark"] .rep-wf-bar {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .prev-day-banner {
+  background: linear-gradient(90deg, rgba(79, 70, 229, 0.16), rgba(30, 41, 59, 0.92));
+  border-color: rgba(129, 140, 248, 0.35);
+}
+
+html[data-theme="dark"] .prev-day-banner .banner-title {
+  color: #e0e7ff;
+}
+
+html[data-theme="dark"] .prev-day-banner .banner-sub {
+  color: #a5b4fc;
+}
+
+html[data-theme="dark"] .input,
+html[data-theme="dark"] .select,
+html[data-theme="dark"] textarea {
+  background: #0f172a;
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .btn-secondary {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+html[data-theme="dark"] .btn-secondary:hover {
+  background: #293548;
+  border-color: #475569;
+  color: #ffffff;
+}
+
+html[data-theme="dark"] .btn-ghost {
+  color: #cbd5e1;
+}
+
+html[data-theme="dark"] .btn-ghost:hover {
+  background: rgba(148, 163, 184, 0.14);
+  color: #ffffff;
+}
+
+html[data-theme="dark"] table th {
+  background: #1e293b;
+  color: #cbd5e1;
+  border-bottom-color: var(--border-strong);
+}
+
+html[data-theme="dark"] table td {
+  border-bottom-color: var(--border);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .am-tab {
+  background: #1e293b;
+  border-color: #334155;
+  color: #cbd5e1;
+}
+
+html[data-theme="dark"] .am-tab.active {
+  background: #4f46e5;
+  border-color: #6366f1;
+  color: #ffffff;
+}
+
+html[data-theme="dark"] .status-out {
+  background: #1e293b;
+  color: #cbd5e1;
+  border-color: #334155;
+}
+
+html[data-theme="dark"] .status-in {
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.36);
+}
+
+html[data-theme="dark"] .status-break {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.36);
+}
+
+html[data-theme="dark"] .status-late {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.36);
+}
+
+html[data-theme="dark"] .status-billable {
+  background: rgba(99, 102, 241, 0.22);
+  color: #c7d2fe;
+  border-color: rgba(129, 140, 248, 0.4);
 }
 
 .fi-footer-btn {
@@ -10458,7 +10693,8 @@ body.view-emp-chat-locked .rc-embed-foot {
   .fi-intake-grid {
     grid-template-columns: 1fr 1fr;
   }
-  .fi-disp-row-3 {
+  .fi-disp-row-3,
+  .fi-disp-row-4 {
     grid-template-columns: 1fr 1fr;
   }
   .fi-btn-primary-save {

@@ -186,6 +186,18 @@
     var low = rawDisp.toLowerCase();
     var tagsArr = Array.isArray(r.tags) ? r.tags.map(function (t) { return String(t || '').toLowerCase(); }) : [];
     var hasFutureTag = tagsArr.some(function (t) { return t.indexOf('future date') !== -1; });
+    if (low === 'invoiced') {
+      var snLow = String(r.summaryNotes || '').toLowerCase();
+      var jnLow = String(r.jobNumber || r.caseNumber || '').trim().toLowerCase();
+      if (hasFutureTag || String(r.summaryTemplate || '') === 'future-date' || snLow.indexOf('set future date') !== -1) {
+        rawDisp = 'Future Date';
+      } else if (!String(r.homeownerName || '').trim() || jnLow === 'na' || jnLow === 'n/a' || jnLow.indexOf('wrong number') !== -1) {
+        rawDisp = 'No Details Provided';
+      } else {
+        rawDisp = 'Final Scheduled';
+      }
+      low = rawDisp.toLowerCase();
+    }
     var channel = normalizeFiChannel(r.schedulingChannel, r.notes || r.callNote, rawDisp);
     var jobSource = normalizeFiJobSource(r.jobSource, r.notes || r.callNote);
     var inspectionType = normalizeFiInspectionType(r.inspectionType, r.jobType);
@@ -219,6 +231,7 @@
         }
       } else if (
         low === 'unresolved' ||
+        low === 'no details provided' ||
         low === 'hold' ||
         low === 'hold / not ready' ||
         low === 'failed' ||
