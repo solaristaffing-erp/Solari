@@ -5779,6 +5779,9 @@
       systemLocation: String(p.systemLocation || '').trim(),
       gateCode: String(p.gateCode || '').trim(),
       inspectorRequired: String(p.inspectorRequired || '').trim(),
+      guidebookAlertsCount: Math.max(0, Number(p.guidebookAlertsCount) || 0),
+      guidebookAlertsAcknowledged: Boolean(p.guidebookAlertsAcknowledged),
+      guidebookAlertSummary: Array.isArray(p.guidebookAlertSummary) ? p.guidebookAlertSummary.slice(0, 6) : [],
       permitNumber: String(p.permitNumber || '').trim(),
       permitStatus: String(p.permitStatus || '').trim(),
       scopeOfWork: String(p.scopeOfWork || '').trim(),
@@ -5859,6 +5862,9 @@
       if (p[k] !== undefined) item[k] = String(p[k] || '').trim();
     });
     if (p.sitePlanGenerated !== undefined) item.sitePlanGenerated = Boolean(p.sitePlanGenerated);
+    if (p.guidebookAlertsCount !== undefined) item.guidebookAlertsCount = Math.max(0, Number(p.guidebookAlertsCount) || 0);
+    if (p.guidebookAlertsAcknowledged !== undefined) item.guidebookAlertsAcknowledged = Boolean(p.guidebookAlertsAcknowledged);
+    if (Array.isArray(p.guidebookAlertSummary)) item.guidebookAlertSummary = p.guidebookAlertSummary.slice(0, 6);
     if (p.jobNumber !== undefined || p.caseNumber !== undefined) {
       var ref = String(p.jobNumber || p.caseNumber || item.caseNumber || '').trim();
       if (ref) {
@@ -10672,6 +10678,15 @@
     });
   }
 
+  function scanFiGuidebookWithAi(payload) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', usedGemini: false, alerts: [] });
+    }
+    return cloudFetchJson('/api/ai/fi-guidebook-scan', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, usedGemini: false, alerts: [], error: (err && err.message) || 'AI guidebook scan unavailable.' };
+    });
+  }
+
   function triggerAntigravityManualFix(alertPayload) {
     if (!isCloudSyncEnabled()) {
       return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
@@ -11084,6 +11099,7 @@
     fetchLiveAirtableRecords: fetchLiveAirtableRecords,
     fetchLiveAirtableContractorSearch: fetchLiveAirtableContractorSearch,
     generateAiSitePlan: generateAiSitePlan,
+    scanFiGuidebookWithAi: scanFiGuidebookWithAi,
     triggerAntigravityManualFix: triggerAntigravityManualFix,
     getAntigravityManualFixJobs: getAntigravityManualFixJobs,
     updateAntigravityManualFixStatus: updateAntigravityManualFixStatus,

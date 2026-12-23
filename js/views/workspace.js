@@ -76,6 +76,10 @@
     fiActiveSection: 'ho',
     fiViewMode: 'focused',
     fiShowAllTags: false,
+    fiGuidebookAckKey: '',
+    fiGuidebookCollapsed: false,
+    fiGuidebookAiCache: {},
+    fiGuidebookAiLoadingKey: '',
     fiLastSavedBanner: null,
     fiContractorMatches: [],
     fiContractorSearchLoading: false,
@@ -1173,6 +1177,8 @@
     wsUi.fiTagSearch = '';
     wsUi.fiShowAllTags = false;
     wsUi.fiActiveSection = 'ho';
+    wsUi.fiGuidebookAckKey = '';
+    wsUi.fiGuidebookCollapsed = false;
     wsUi.fiDraftAddress = '';
     wsUi.fiDraftContractorCode = '';
     wsUi.fiContractorMatches = [];
@@ -1217,6 +1223,251 @@
     wsUi.fiDraftContractorCode = '';
     wsUi.fiContractorMatches = [];
     wsUi.fiContractorSearchError = '';
+  }
+
+  function extractMatchingExcerpt(text, regex) {
+    var raw = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!raw) return '';
+    var parts = raw.split(/(?<=[.!?\n;])\s+|\s*[\r\n]+\s*/);
+    for (var i = 0; i < parts.length; i++) {
+      var seg = String(parts[i] || '').trim();
+      if (seg && regex.test(seg)) {
+        return seg.length > 200 ? (seg.slice(0, 197) + '…') : seg;
+      }
+    }
+    var m = raw.match(regex);
+    if (!m) return raw.slice(0, 180);
+    var idx = m.index || 0;
+    var start = Math.max(0, idx - 65);
+    var end = Math.min(raw.length, idx + 125);
+    return (start > 0 ? '…' : '') + raw.slice(start, end).trim() + (end < raw.length ? '…' : '');
+  }
+
+  function highlightGuidebookProseHtml(text) {
+    var safe = esc(text || '');
+    if (!safe) return '';
+    var hlRe = /(\b(?:contractor(?:\s+tech)?\s+on[-\s]?site|tech(?:nician)?\s+on[-\s]?site|on[-\s]?site\s+(?:tech|contractor|required|needed)|must\s+be\s+present|meet\s+(?:the\s+)?inspector|split\s+system(?:s)?|mini[-\s]?split(?:s)?|heat\s+pump|contractor\s+ladder|ipermit[-\s]?provided\s+ladder|robert\s+magana|account\s+(?:on\s+)?hold|acct\s+on\s+hold|do\s+not\s+schedule|self[-\s]?cert(?:ification)?|never\s+say\s+ipermit|og\s+permit|original\s+permit|smoke\s+form|manometer|reassign\s+to\s+[a-z]+|1[-–]2\s+weeks?\s+advance|48\s*h(?:ours?)?\s+notice|7[- ]?day(?:s)?\s+advance)\b)/gi;
+    return safe.replace(hlRe, '<mark class="fi-gb-mark">$1</mark>');
+  }
+
+  function buildFiGuidebookMatchKey(matchedCity, matchedContractors) {
+    var cityKey = matchedCity ? String(matchedCity.city || '').trim().toLowerCase() : '';
+    var ctKeys = (matchedContractors || []).slice(0, 3).map(function (c) {
+      return String((c && (c.contractorCode || c.contractor)) || '').trim().toLowerCase();
+    }).filter(Boolean).join('|');
+    return cityKey + '::' + ctKeys;
+  }
+
+  function isMeaningfulFieldVal(v) {
+    var s = String(v == null ? '' : v).trim();
+    if (!s) return false;
+    return !/^(no|none|n\/a|na|not required|no tech|no ladder|standard|false|-|—)$/i.test(s);
+  }
+
+  function scanFiGuidebookAlerts(matchedCity, matchedContractors) {
+    var alerts = [];
+    var seenKeys = {};
+    function pushAlert(obj) {
+      if (!obj || !obj.title) return;
+      var k = String(obj.category || '') + '::' + String(obj.source || '') + '::' + String(obj.excerpt || '').slice(0, 50).toLowerCase();
+      if (seenKeys[k]) return;
+      seenKeys[k] = true;
+      alerts.push(obj);
+    }
+
+    var onsiteRe = /\b(contractor(?:\s+tech)?\s+on[-\s]?site|tech(?:nician)?\s+on[-\s]?site|on[-\s]?site\s+(?:tech|technician|contractor|required|needed|only)|someone\s+on[-\s]?site|must\s+be\s+(?:on[-\s]?site|present)|meet\s+(?:the\s+)?inspector|require[sd]?\s+(?:a\s+)?(?:contractor|tech(?:nician)?)\s+(?:on[-\s]?site|present)|contractor\s+must\s+attend|tech\s+required)\b/i;
+    var equipRe = /\b(split\s+system(?:s)?|mini[-\s]?split(?:s)?|heat\s+pump|package\s+unit|attic\s+(?:access|furnace|unit)|roof\s+access|water\s+heater|repipe|mobile\s+home|hcd\b|hers\s+(?:test|verification|cert)|smoke\s+form|manometer|palm\s+desert\s+virtual|combination\s+inspection)\b/i;
+    var ladderRe = /\b(ladder|attic\s+access|robert\s+magana|book\s+ladder|provide\s+ladder|max\s+\d+\s+ladders?)\b/i;
+    var holdRe = /\b(account\s+(?:on\s+)?hold|acct\s+on\s+hold|account\s+blocked|do\s+not\s+schedule|self[-\s]?cert(?:ification)?|never\s+say\s+["']?ipermit|reassign\s+to\b|email\s+robert\s+magana|vicki\s+hidalgo|christian\s+christobal|jess\s+and\s+jose|karen\s+brown)\b/i;
+    var ogDocsRe = /\b(og\s+permit|original\s+permit|physical\s+(?:original|permit)|signed\s+.*smoke\s+form|otc\s+permit|hard\s+copy\s+permit|must\s+be\s+on\s+hand)\b/i;
+    var noticeRe = /\b(\d+\s*[-–]?\s*\d*\s*(?:week|day|hour|hr)s?\s+(?:advance|notice|prior)|advance\s+notice|cut\s*off|onsite\s+days?|only\s+(?:mon|tue|wed|thu|fri))\b/i;
+
+    var allProseForAi = [];
+
+    function scanSource(sourceLabel, sourceType, fields) {
+      var joined = fields.map(function (f) { return f.val ? (f.label + ': ' + f.val) : ''; }).filter(Boolean).join('\n');
+      if (joined) allProseForAi.push('[' + sourceLabel + ']\n' + joined);
+
+      fields.forEach(function (f) {
+        var val = String(f.val || '').trim();
+        if (!val) return;
+        // Direct structured Onsite fields
+        if (f.isOnsiteField && isMeaningfulFieldVal(val)) {
+          pushAlert({
+            id: 'gb-onsite-' + sourceType,
+            category: 'onsite',
+            severity: 'critical',
+            source: sourceLabel,
+            title: 'Contractor / Tech On-Site Rule',
+            excerpt: f.label + ': ' + val,
+            quickAction: 'apply-onsite'
+          });
+        } else if (onsiteRe.test(val)) {
+          var isSplitRelated = /split\s+system|mini[-\s]?split/i.test(val);
+          pushAlert({
+            id: 'gb-onsite-txt-' + sourceType + '-' + f.label,
+            category: 'onsite',
+            severity: 'critical',
+            source: sourceLabel,
+            title: isSplitRelated ? 'Split System — Contractor On-Site Required' : 'Contractor / Tech On-Site Mentioned',
+            excerpt: extractMatchingExcerpt(val, onsiteRe),
+            quickAction: 'apply-onsite'
+          });
+        }
+
+        if (holdRe.test(val)) {
+          pushAlert({
+            id: 'gb-hold-' + sourceType + '-' + f.label,
+            category: 'hold_block',
+            severity: 'critical',
+            source: sourceLabel,
+            title: 'Special Routing / Hold Rule',
+            excerpt: extractMatchingExcerpt(val, holdRe),
+            quickAction: ''
+          });
+        }
+
+        if (f.isLadderField && isMeaningfulFieldVal(val) && !/no\s+ladder\s+needed/i.test(val)) {
+          var isIpermitLad = /ipermit|robert\s+magana/i.test(val);
+          pushAlert({
+            id: 'gb-ladder-' + sourceType,
+            category: 'ladder',
+            severity: 'warn',
+            source: sourceLabel,
+            title: isIpermitLad ? 'iPermit-Provided Ladder (Confirm w/ Robert Magana)' : 'Ladder Requirement Detected',
+            excerpt: f.label + ': ' + val,
+            quickAction: isIpermitLad ? 'apply-ipermit-ladder' : 'apply-ladder'
+          });
+        } else if (!f.isLadderField && ladderRe.test(val) && !/no\s+ladder/i.test(val)) {
+          var isIpermitLad2 = /ipermit.*ladder|robert\s+magana/i.test(val);
+          pushAlert({
+            id: 'gb-ladder-txt-' + sourceType + '-' + f.label,
+            category: 'ladder',
+            severity: 'warn',
+            source: sourceLabel,
+            title: isIpermitLad2 ? 'iPermit-Provided Ladder Rule' : 'Ladder Rule in Guidebook',
+            excerpt: extractMatchingExcerpt(val, ladderRe),
+            quickAction: isIpermitLad2 ? 'apply-ipermit-ladder' : 'apply-ladder'
+          });
+        }
+
+        if (equipRe.test(val) && !onsiteRe.test(val)) {
+          pushAlert({
+            id: 'gb-equip-' + sourceType + '-' + f.label,
+            category: 'equipment',
+            severity: 'warn',
+            source: sourceLabel,
+            title: 'Equipment / Trade Condition',
+            excerpt: extractMatchingExcerpt(val, equipRe),
+            quickAction: /split\s+system|mini[-\s]?split/i.test(val) ? 'apply-onsite' : ''
+          });
+        }
+
+        if ((f.isOgField && isMeaningfulFieldVal(val)) || ogDocsRe.test(val)) {
+          pushAlert({
+            id: 'gb-og-' + sourceType + '-' + f.label,
+            category: 'docs_og',
+            severity: 'warn',
+            source: sourceLabel,
+            title: 'Permit / Document Readiness Rule',
+            excerpt: f.isOgField ? (f.label + ': ' + val) : extractMatchingExcerpt(val, ogDocsRe),
+            quickAction: ''
+          });
+        }
+
+        if ((f.isNoticeField && isMeaningfulFieldVal(val)) || noticeRe.test(val)) {
+          pushAlert({
+            id: 'gb-notice-' + sourceType + '-' + f.label,
+            category: 'advance_notice',
+            severity: 'info',
+            source: sourceLabel,
+            title: 'Advance Notice / Scheduling Window',
+            excerpt: f.isNoticeField ? (f.label + ': ' + val) : extractMatchingExcerpt(val, noticeRe),
+            quickAction: ''
+          });
+        }
+      });
+    }
+
+    (matchedContractors || []).slice(0, 3).forEach(function (ct) {
+      if (!ct) return;
+      var label = 'Contractor Guide' + (ct.contractor ? (' · ' + ct.contractor) : '');
+      scanSource(label, 'contractor', [
+        { label: 'Hot Tip', val: ct.hotTip },
+        { label: 'Onsite Availability', val: ct.onsiteAvailability, isOnsiteField: true },
+        { label: 'Onsite Days', val: ct.onsiteDays, isOnsiteField: true },
+        { label: 'Provide Ladder', val: ct.provideLadder, isLadderField: true },
+        { label: 'Ladder Availability', val: ct.ladderAvailability, isLadderField: true },
+        { label: 'Advance Notice', val: ct.advanceNotice, isNoticeField: true },
+        { label: 'Contractor Rule', val: ct.rule },
+        { label: 'Contractor Notes', val: ct.notes },
+        { label: 'Follow-Up Notes', val: ct.followUpNotes },
+        { label: 'Who Can Schedule', val: ct.whoCanSchedule }
+      ]);
+    });
+
+    if (matchedCity) {
+      var cLabel = 'City Guide' + (matchedCity.city ? (' · ' + matchedCity.city) : '');
+      scanSource(cLabel, 'city', [
+        { label: 'Must Do', val: matchedCity.mustDo },
+        { label: 'Contractor Onsite', val: matchedCity.contractorOnsite || (matchedCity.contractorOnsiteRequired ? 'Required' : ''), isOnsiteField: true },
+        { label: 'Contractor Step', val: matchedCity.contractorStep },
+        { label: 'City Step', val: matchedCity.cityStep },
+        { label: 'Ladder Rule', val: matchedCity.ladderRule, isLadderField: true },
+        { label: 'OG Permit', val: matchedCity.ogRequired, isOgField: true },
+        { label: 'Required Docs', val: matchedCity.requiredDocs },
+        { label: 'Cutoff', val: matchedCity.cutoff, isNoticeField: true },
+        { label: 'How to Schedule', val: matchedCity.howToSchedule },
+        { label: 'City Notes', val: matchedCity.notes }
+      ]);
+    }
+
+    var matchKey = buildFiGuidebookMatchKey(matchedCity, matchedContractors);
+    var combinedProse = allProseForAi.join('\n\n');
+    var aiEntry = (matchKey && wsUi.fiGuidebookAiCache && wsUi.fiGuidebookAiCache[matchKey]) || null;
+    if (aiEntry && Array.isArray(aiEntry.alerts)) {
+      aiEntry.alerts.forEach(function (a, idx) {
+        if (!a || !a.requiredAction) return;
+        var cat = String(a.category || 'ai_rule');
+        var qAct = cat === 'onsite' ? 'apply-onsite' : (cat === 'ladder' ? 'apply-ladder' : '');
+        pushAlert({
+          id: 'gb-ai-' + idx,
+          category: cat,
+          severity: a.severity === 'critical' ? 'critical' : (a.severity === 'info' ? 'info' : 'warn'),
+          source: '✨ AI Smart-Read',
+          title: String(a.triggerCondition || a.title || 'Conditional Guidebook Rule'),
+          excerpt: String(a.requiredAction || '') + (a.excerpt ? (' — "' + String(a.excerpt) + '"') : ''),
+          quickAction: qAct,
+          isAi: true
+        });
+      });
+    }
+
+    // Sort critical first, then warn, then info
+    var sevOrder = { critical: 0, warn: 1, info: 2 };
+    alerts.sort(function (a, b) { return (sevOrder[a.severity] || 2) - (sevOrder[b.severity] || 2); });
+
+    return {
+      matchKey: matchKey,
+      alerts: alerts,
+      criticalCount: alerts.filter(function (a) { return a.severity === 'critical'; }).length,
+      warnCount: alerts.filter(function (a) { return a.severity === 'warn'; }).length,
+      hasOnsiteAlert: alerts.some(function (a) { return a.category === 'onsite'; }),
+      hasLadderAlert: alerts.some(function (a) { return a.category === 'ladder'; }),
+      acked: Boolean(matchKey && wsUi.fiGuidebookAckKey === matchKey),
+      combinedProse: combinedProse,
+      aiVerified: Boolean(aiEntry && aiEntry.usedGemini),
+      aiLoading: Boolean(matchKey && wsUi.fiGuidebookAiLoadingKey === matchKey),
+      needsAiScan: Boolean(matchKey && combinedProse.length >= 120 && !aiEntry && wsUi.fiGuidebookAiLoadingKey !== matchKey)
+    };
+  }
+
+  function getActiveFiGuidebookScan() {
+    var cb = getCombinedFiCodebook();
+    var matchedCity = findMatchedCityFromAddress(wsUi.fiDraftAddress, cb.cities);
+    var contractorCodeVal = String(wsUi.fiDraftContractorCode || '').trim();
+    var matchedContractors = contractorCodeVal ? findMatchedContractorsByCode(contractorCodeVal, cb.contractors) : [];
+    return scanFiGuidebookAlerts(matchedCity, matchedContractors);
   }
 
   function buildFiComplianceSignals(todayPtKey) {
@@ -1370,13 +1621,13 @@
             '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-cb-apply" data-city="' + esc(c.city) + '" data-vpn="' + (c.vpnRequired ? '1' : '0') + '" data-portal="' + esc(portalHref) + '">Apply Rules</button>' +
           '</div>' +
         '</div>' +
-        (mustDoTxt ? '<div class="fi-cb-mustdo"><strong>MUST DO:</strong> ' + esc(mustDoTxt) + '</div>' : '') +
-        (c.cityStep ? '<div class="fi-cb-substep"><strong>City Step:</strong> ' + esc(c.cityStep) + '</div>' : '') +
-        (c.contractorStep ? '<div class="fi-cb-substep"><strong>Contractor Step:</strong> ' + esc(c.contractorStep) + '</div>' : '') +
+        (mustDoTxt ? '<div class="fi-cb-mustdo"><strong>MUST DO:</strong> ' + highlightGuidebookProseHtml(mustDoTxt) + '</div>' : '') +
+        (c.cityStep ? '<div class="fi-cb-substep"><strong>City Step:</strong> ' + highlightGuidebookProseHtml(c.cityStep) + '</div>' : '') +
+        (c.contractorStep ? '<div class="fi-cb-substep"><strong>Contractor Step:</strong> ' + highlightGuidebookProseHtml(c.contractorStep) + '</div>' : '') +
         (kvHtml ? '<div class="fi-kv-grid">' + kvHtml + '</div>' : '') +
         (c.contact && c.contact !== c.phone ? '<div class="fi-cb-prose"><strong>Contact / Link:</strong> ' + esc(c.contact) + '</div>' : '') +
-        (c.howToSchedule ? '<div class="fi-cb-prose"><strong>How to Schedule:</strong> ' + esc(c.howToSchedule) + '</div>' : '') +
-        (c.notes ? '<div class="fi-cb-prose"><strong>Notes:</strong> ' + esc(c.notes) + '</div>' : '') +
+        (c.howToSchedule ? '<div class="fi-cb-prose"><strong>How to Schedule:</strong> ' + highlightGuidebookProseHtml(c.howToSchedule) + '</div>' : '') +
+        (c.notes ? '<div class="fi-cb-prose"><strong>Notes:</strong> ' + highlightGuidebookProseHtml(c.notes) + '</div>' : '') +
         ((c.loginRef || c.loginCreds) ? '<div class="fi-cb-prose muted"><strong>Login Info:</strong> ' + esc([c.loginRef, c.loginCreds].filter(Boolean).join(' · ')) + '</div>' : '') +
       '</div>';
 
@@ -1441,11 +1692,11 @@
             '<a href="' + esc(atLink) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">↗ Open in Airtable</a>' +
           '</div>' +
         '</div>' +
-        (ct.hotTip ? '<div class="fi-cb-mustdo"><strong>HOT TIP:</strong> ' + esc(ct.hotTip) + '</div>' : '') +
+        (ct.hotTip ? '<div class="fi-cb-mustdo"><strong>HOT TIP:</strong> ' + highlightGuidebookProseHtml(ct.hotTip) + '</div>' : '') +
         (kvHtml ? '<div class="fi-kv-grid">' + kvHtml + '</div>' : '') +
-        (summary ? '<div class="fi-cb-prose">' + esc(summary) + '</div>' : '') +
-        (ct.notes ? '<div class="fi-cb-prose" style="white-space:pre-line;"><strong>Contractor Notes:</strong> ' + esc(ct.notes) + '</div>' : '') +
-        (ct.followUpNotes ? '<div class="fi-cb-prose muted" style="white-space:pre-line;"><strong>Follow Up Notes:</strong> ' + esc(ct.followUpNotes) + '</div>' : '') +
+        (summary ? '<div class="fi-cb-prose">' + highlightGuidebookProseHtml(summary) + '</div>' : '') +
+        (ct.notes ? '<div class="fi-cb-prose" style="white-space:pre-line;"><strong>Contractor Notes:</strong> ' + highlightGuidebookProseHtml(ct.notes) + '</div>' : '') +
+        (ct.followUpNotes ? '<div class="fi-cb-prose muted" style="white-space:pre-line;"><strong>Follow Up Notes:</strong> ' + highlightGuidebookProseHtml(ct.followUpNotes) + '</div>' : '') +
       '</div>';
     }
 
@@ -2787,6 +3038,56 @@
         return '<a href="' + esc(p.url) + '" target="_blank" rel="noopener noreferrer" class="fi-top-portal-link" title="' + esc(p.note || p.label) + '">' + esc(p.shortLabel || p.label) + ' ↗</a>';
       }).join('');
 
+      var fiGuidebookScan = getActiveFiGuidebookScan();
+      var fiGuidebookBannerHtml = '';
+      if (fiGuidebookScan && (fiGuidebookScan.alerts.length > 0 || fiGuidebookScan.aiLoading)) {
+        var gbSevCls = fiGuidebookScan.acked
+          ? 'is-acked'
+          : (fiGuidebookScan.criticalCount > 0 ? 'is-critical' : (fiGuidebookScan.warnCount > 0 ? 'is-warn' : 'is-info'));
+        var gbAiPill = fiGuidebookScan.aiLoading
+          ? '<span class="fi-gb-ai-pill is-scanning">✨ AI scanning notes…</span>'
+          : (fiGuidebookScan.aiVerified ? '<span class="fi-gb-ai-pill is-verified">✨ AI Smart-Read</span>' : '');
+        var gbItemsHtml = fiGuidebookScan.alerts.map(function (al) {
+          var qBtn = '';
+          if (al.quickAction === 'apply-onsite') {
+            qBtn = '<button type="button" class="btn btn-primary btn-xs fi-gb-quick-btn" data-action="ws-fi-gb-apply-onsite">⚡ Set Tech On-Site + Tag</button>';
+          } else if (al.quickAction === 'apply-ladder') {
+            qBtn = '<button type="button" class="btn btn-secondary btn-xs fi-gb-quick-btn" data-action="ws-fi-gb-apply-ladder" data-ladder-val="Contractor Ladder">⚡ Set Contractor Ladder</button>';
+          } else if (al.quickAction === 'apply-ipermit-ladder') {
+            qBtn = '<button type="button" class="btn btn-secondary btn-xs fi-gb-quick-btn" data-action="ws-fi-gb-apply-ladder" data-ladder-val="iPermit-Provided Ladder (Email Robert Magana)">⚡ Set iPermit Ladder</button>';
+          }
+          return '<div class="fi-gb-item is-' + esc(al.severity) + '">' +
+            '<div class="fi-gb-item-main">' +
+              '<div class="fi-gb-item-head">' +
+                '<span class="fi-gb-sev-dot"></span>' +
+                '<strong class="fi-gb-item-title">' + esc(al.title) + '</strong>' +
+                '<span class="fi-gb-src-pill">' + esc(al.source) + '</span>' +
+              '</div>' +
+              '<div class="fi-gb-excerpt">' + highlightGuidebookProseHtml(al.excerpt) + '</div>' +
+            '</div>' +
+            (qBtn ? ('<div class="fi-gb-item-act">' + qBtn + '</div>') : '') +
+          '</div>';
+        }).join('');
+
+        fiGuidebookBannerHtml = '<div id="ws-fi-guidebook-alerts" class="fi-gb-banner ' + gbSevCls + '">' +
+          '<div class="fi-gb-banner-head">' +
+            '<div class="fi-gb-banner-left">' +
+              '<span class="fi-gb-banner-title">' +
+                (fiGuidebookScan.acked
+                  ? ('✓ Guidebook Rules Reviewed (' + fiGuidebookScan.alerts.length + ')')
+                  : ((fiGuidebookScan.criticalCount > 0 ? '🚨 ' : '⚠ ') + 'Guidebook Action Required (' + fiGuidebookScan.alerts.length + ')')) +
+              '</span>' +
+              gbAiPill +
+            '</div>' +
+            '<div class="fi-gb-banner-actions">' +
+              '<button type="button" class="btn btn-xs ' + (fiGuidebookScan.acked ? 'btn-secondary' : 'btn-emerald') + '" id="ws-fi-gb-ack-btn" data-action="ws-fi-gb-ack">' + (fiGuidebookScan.acked ? '✓ Reviewed' : '✓ Mark Reviewed / N/A') + '</button>' +
+              '<button type="button" class="btn-ghost btn-xs" data-action="ws-fi-gb-toggle">' + (wsUi.fiGuidebookCollapsed ? 'Show ▾' : 'Hide ▴') + '</button>' +
+            '</div>' +
+          '</div>' +
+          (wsUi.fiGuidebookCollapsed ? '' : ('<div class="fi-gb-list">' + (gbItemsHtml || '<div class="muted" style="font-size:11.5px;">Scanning Airtable guidebook notes with AI…</div>') + '</div>')) +
+        '</div>';
+      }
+
       return '<div class="fi-ws-shell" id="ws-fi-streamlined-root">' +
         '<header class="fi-top-bar">' +
           '<div class="fi-top-left">' +
@@ -2889,6 +3190,7 @@
                   '</div>'
                 : '') +
             '</div>' +
+            fiGuidebookBannerHtml +
 
             '<div class="fi-section-tabs" id="ws-fi-section-tabs" role="tablist">' +
               '<div class="fi-section-tabs-left">' +
@@ -3135,6 +3437,26 @@
     formatFiTopSlaText: formatFiTopSlaText,
     getFiTopSlaClass: getFiTopSlaClass,
     FI_QUICK_TAGS: FI_QUICK_TAGS,
+    scanFiGuidebookAlerts: scanFiGuidebookAlerts,
+    getActiveFiGuidebookScan: getActiveFiGuidebookScan,
+    ackFiGuidebookAlerts: function (acked) {
+      var sc = getActiveFiGuidebookScan();
+      wsUi.fiGuidebookAckKey = acked && sc && sc.matchKey ? sc.matchKey : '';
+      return Boolean(wsUi.fiGuidebookAckKey);
+    },
+    toggleFiGuidebookCollapse: function () {
+      wsUi.fiGuidebookCollapsed = !wsUi.fiGuidebookCollapsed;
+      return wsUi.fiGuidebookCollapsed;
+    },
+    setFiGuidebookAiLoading: function (key) {
+      wsUi.fiGuidebookAiLoadingKey = String(key || '');
+    },
+    setFiGuidebookAiResult: function (key, result) {
+      if (!key) return;
+      wsUi.fiGuidebookAiCache = wsUi.fiGuidebookAiCache || {};
+      wsUi.fiGuidebookAiCache[key] = result || { usedGemini: false, alerts: [] };
+      if (wsUi.fiGuidebookAiLoadingKey === key) wsUi.fiGuidebookAiLoadingKey = '';
+    },
     startMission: startMission,
     exitMission: exitMission,
     selectWorkflow: function (wfId) { return startMission(wfId); },
