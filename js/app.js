@@ -6558,6 +6558,66 @@
         layPop.hidden = nextHidden;
         if (layBtn) layBtn.setAttribute('aria-expanded', nextHidden ? 'false' : 'true');
       }
+    } else if (action === 'ws-fi-gb-apply-onsite' || action === 'ws-fi-gb-modal-fix-onsite') {
+      var inspElGb = document.getElementById('ws-fi-inspector-req');
+      if (inspElGb) {
+        inspElGb.value = 'Contractor Tech On-Site';
+      }
+      if (Solari.Views.Workspace && Solari.Views.Workspace.getFiSelectedTags && Solari.Views.Workspace.toggleFiTag) {
+        var curTagsGb = Solari.Views.Workspace.getFiSelectedTags();
+        if (curTagsGb.indexOf('NOTIFY CONTRACTOR-TECH ON SITE') === -1) {
+          Solari.Views.Workspace.toggleFiTag('NOTIFY CONTRACTOR-TECH ON SITE');
+        }
+      }
+      if (Solari.Views.Workspace && Solari.Views.Workspace.setFiInspectorSynced) {
+        Solari.Views.Workspace.setFiInspectorSynced(Date.now());
+      }
+      syncFiDraftStateFromDom();
+      if (action === 'ws-fi-gb-modal-fix-onsite' && Solari.UI && Solari.UI.closeModal) {
+        Solari.UI.closeModal();
+      }
+      Solari.UI.renderAll();
+      var inspElAfter = document.getElementById('ws-fi-inspector-req');
+      if (inspElAfter) inspElAfter.value = 'Contractor Tech On-Site';
+      Solari.UI.showToast('Applied: Inspector = Contractor Tech On-Site + Tag "NOTIFY CONTRACTOR-TECH ON SITE".');
+    } else if (action === 'ws-fi-gb-apply-ladder' || action === 'ws-fi-gb-modal-fix-ladder') {
+      var ladValGb = target.dataset.ladderVal || 'Contractor Ladder';
+      var ladElGb = document.getElementById('ws-fi-ladder');
+      if (ladElGb) ladElGb.value = ladValGb;
+      if (Solari.Views.Workspace && Solari.Views.Workspace.setFiDraftState) {
+        Solari.Views.Workspace.setFiDraftState({ ladder: ladValGb });
+      }
+      if (Solari.Views.Workspace && Solari.Views.Workspace.getFiSelectedTags && Solari.Views.Workspace.toggleFiTag) {
+        var ladTag = /ipermit/i.test(ladValGb) ? 'IPERMIT PROVIDING LADDER' : 'CALL CONTRACTOR TO BOOK LADDER';
+        if (Solari.Views.Workspace.getFiSelectedTags().indexOf(ladTag) === -1) {
+          Solari.Views.Workspace.toggleFiTag(ladTag);
+        }
+      }
+      syncFiDraftStateFromDom();
+      refreshFiSummaryTemplate(false);
+      if (action === 'ws-fi-gb-modal-fix-ladder' && Solari.UI && Solari.UI.closeModal) {
+        Solari.UI.closeModal();
+      }
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Applied Ladder Rule: ' + ladValGb + '.');
+    } else if (action === 'ws-fi-gb-ack') {
+      if (Solari.Views.Workspace && Solari.Views.Workspace.ackFiGuidebookAlerts) {
+        var curScanAck = Solari.Views.Workspace.getActiveFiGuidebookScan ? Solari.Views.Workspace.getActiveFiGuidebookScan() : null;
+        Solari.Views.Workspace.ackFiGuidebookAlerts(!(curScanAck && curScanAck.acked));
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'ws-fi-gb-toggle') {
+      if (Solari.Views.Workspace && Solari.Views.Workspace.toggleFiGuidebookCollapse) {
+        Solari.Views.Workspace.toggleFiGuidebookCollapse();
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'ws-fi-gb-modal-confirm-save') {
+      var pendingDispGb = target.dataset.pendingDisp || '';
+      if (Solari.Views.Workspace && Solari.Views.Workspace.ackFiGuidebookAlerts) {
+        Solari.Views.Workspace.ackFiGuidebookAlerts(true);
+      }
+      if (Solari.UI && Solari.UI.closeModal) Solari.UI.closeModal();
+      submitMissionControlDisposition(pendingDispGb, { bypassGuidebookGuard: true });
     } else if (action === 'ws-fi-refill-tpl') {
       refreshFiSummaryTemplate(true);
       Solari.UI.showToast('Re-filled summary notes from captured form fields.');
@@ -9333,6 +9393,7 @@
               } else {
                 Solari.UI.renderAll();
               }
+              triggerFiGuidebookAiScanIfNeeded();
             }).catch(function (err) {
               if (!Solari.Views.Workspace || !Solari.Views.Workspace.setFiContractorMatchState) return;
               Solari.Views.Workspace.setFiContractorMatchState({
@@ -9391,6 +9452,7 @@
               Solari.Views.Workspace.setFiDraftState({ address: v });
               Solari.UI.renderAll();
             });
+            triggerFiGuidebookAiScanIfNeeded();
           }
         }
       } else if (t.id === 'ws-fi-cb-search' && Solari.Views.Workspace && Solari.Views.Workspace.setFiCodebookSearch) {
@@ -10275,6 +10337,34 @@
     }
   }
 
+  var fiAiScanDebounceTimer = null;
+  function triggerFiGuidebookAiScanIfNeeded() {
+    if (!Solari.Views.Workspace || !Solari.Views.Workspace.getActiveFiGuidebookScan) return;
+    if (!Solari.Store || !Solari.Store.scanFiGuidebookWithAi || !Solari.Store.isCloudSyncEnabled || !Solari.Store.isCloudSyncEnabled()) return;
+    if (fiAiScanDebounceTimer) clearTimeout(fiAiScanDebounceTimer);
+    fiAiScanDebounceTimer = setTimeout(function () {
+      var sc = Solari.Views.Workspace.getActiveFiGuidebookScan();
+      if (!sc || !sc.needsAiScan || !sc.matchKey || !sc.combinedProse) return;
+      var scanKey = sc.matchKey;
+      Solari.Views.Workspace.setFiGuidebookAiLoading(scanKey);
+      Solari.UI.renderAll();
+      Solari.Store.scanFiGuidebookWithAi({
+        matchKey: scanKey,
+        prose: sc.combinedProse.slice(0, 4500),
+        inspectionType: ((document.getElementById('ws-fi-insp-type') || {}).value) || ''
+      }).then(function (res) {
+        Solari.Views.Workspace.setFiGuidebookAiResult(scanKey, {
+          usedGemini: Boolean(res && res.usedGemini),
+          alerts: (res && Array.isArray(res.alerts)) ? res.alerts : []
+        });
+        Solari.UI.renderAll();
+      }).catch(function () {
+        Solari.Views.Workspace.setFiGuidebookAiResult(scanKey, { usedGemini: false, alerts: [] });
+        Solari.UI.renderAll();
+      });
+    }, 350);
+  }
+
   function submitMissionControlDisposition(overrideStatus, opts) {
     if (!Solari.Views.Workspace) return;
     var wfId = Solari.Views.Workspace.getSelectedWorkflowId();
@@ -10370,8 +10460,61 @@
         }
       }
       var fiTags = Solari.Views.Workspace.getFiSelectedTags ? Solari.Views.Workspace.getFiSelectedTags() : [];
+      var gbScanNow = (Solari.Views.Workspace && Solari.Views.Workspace.getActiveFiGuidebookScan)
+        ? Solari.Views.Workspace.getActiveFiGuidebookScan()
+        : { alerts: [], acked: true };
+      var isSchedulingDisp = /^(final scheduled|rough scheduled|re scheduled|completed)$/i.test(String(chosenDisp || '').trim());
+      if (isSchedulingDisp && !(opts && opts.bypassGuidebookGuard) && gbScanNow && gbScanNow.alerts && gbScanNow.alerts.length) {
+        var unaddressedGb = gbScanNow.alerts.filter(function (al) {
+          if (al.category === 'onsite') {
+            return String(fiVals.inspectorRequired || 'Standard (No Tech)') === 'Standard (No Tech)' && !gbScanNow.acked;
+          }
+          if (al.category === 'ladder') {
+            return String(fiVals.ladder || 'No Ladder Needed') === 'No Ladder Needed' && !gbScanNow.acked;
+          }
+          if (al.severity === 'critical' || al.severity === 'warn') {
+            return !gbScanNow.acked;
+          }
+          return false;
+        });
+        if (unaddressedGb.length > 0 && Solari.UI && Solari.UI.openModal) {
+          var escGb = function (s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+          var needsOnsiteFix = unaddressedGb.some(function (a) { return a.category === 'onsite' && String(fiVals.inspectorRequired || 'Standard (No Tech)') === 'Standard (No Tech)'; });
+          var needsLadderFix = unaddressedGb.some(function (a) { return a.category === 'ladder' && String(fiVals.ladder || 'No Ladder Needed') === 'No Ladder Needed'; });
+          var modalListHtml = unaddressedGb.map(function (a) {
+            return '<div class="fi-gb-modal-item is-' + escGb(a.severity) + '">' +
+              '<div style="display:flex; justify-content:space-between; gap:8px; align-items:center; flex-wrap:wrap;">' +
+                '<strong>' + (a.severity === 'critical' ? '🚨 ' : '⚠ ') + escGb(a.title) + '</strong>' +
+                '<span class="fi-gb-src-pill">' + escGb(a.source) + '</span>' +
+              '</div>' +
+              '<div style="font-size:12px; margin-top:4px; line-height:1.45;">' + escGb(a.excerpt) + '</div>' +
+            '</div>';
+          }).join('');
+          var fixBtnsHtml = '' +
+            (needsOnsiteFix ? '<button type="button" class="btn btn-primary btn-sm" data-action="ws-fi-gb-modal-fix-onsite">⚡ Set Contractor Tech On-Site &amp; Tag</button>' : '') +
+            (needsLadderFix ? '<button type="button" class="btn btn-secondary btn-sm" data-action="ws-fi-gb-modal-fix-ladder" data-ladder-val="Contractor Ladder">⚡ Set Contractor Ladder</button>' : '');
+          Solari.UI.openModal(
+            '⚠ Guidebook Oversight Check — Review Before Saving',
+            '<div id="ws-fi-gb-guard-modal">' +
+              '<p style="margin:0 0 10px; font-size:12.5px; color:var(--text-secondary);">Airtable matched <strong>' + unaddressedGb.length + ' guidebook rule(s)</strong> for this job that have not been applied or marked N/A yet (e.g., Contractor Tech On-Site for split systems, ladder requirements, or special routing):</p>' +
+              '<div style="display:flex; flex-direction:column; gap:8px; margin-bottom:14px;">' + modalListHtml + '</div>' +
+              '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; border-top:1px solid var(--border); padding-top:12px;">' +
+                '<div style="display:flex; gap:8px; flex-wrap:wrap;">' + fixBtnsHtml + '</div>' +
+                '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-left:auto;">' +
+                  '<button type="button" class="btn btn-ghost btn-sm" data-action="close-modal">Review Form</button>' +
+                  '<button type="button" class="btn btn-emerald btn-sm" id="ws-fi-gb-confirm-save-btn" data-action="ws-fi-gb-modal-confirm-save" data-pending-disp="' + escGb(chosenDisp) + '">✓ Confirm Reviewed / N/A &amp; Save</button>' +
+                '</div>' +
+              '</div>' +
+            '</div>'
+          );
+          return;
+        }
+      }
       var fiDoneChk = document.querySelectorAll('#form-ws-fi input[type="checkbox"]:checked').length;
       var fiPayload = {
+        guidebookAlertsCount: (gbScanNow && gbScanNow.alerts) ? gbScanNow.alerts.length : 0,
+        guidebookAlertsAcknowledged: Boolean(gbScanNow && (gbScanNow.acked || (opts && opts.bypassGuidebookGuard))),
+        guidebookAlertSummary: (gbScanNow && gbScanNow.alerts) ? gbScanNow.alerts.slice(0, 5).map(function (a) { return a.title + ' (' + a.source + ')'; }) : [],
         instanceId: instId,
         workflowId: 'ipermit-final-inspection',
         caseNumber: fiVals.jobNumber,
