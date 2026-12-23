@@ -8033,6 +8033,11 @@
         fiLayPop.hidden = true;
         if (fiLayBtn) fiLayBtn.setAttribute('aria-expanded', 'false');
       }
+      var autoHiddenShell = document.getElementById('app-shell');
+      var openSideEl = document.getElementById('sidebar');
+      if (autoHiddenShell && autoHiddenShell.classList.contains('sidebar-auto-hidden') && openSideEl && openSideEl.classList.contains('open') && !e.target.closest('#sidebar') && !e.target.closest('#btn-mobile-menu')) {
+        openSideEl.classList.remove('open');
+      }
       var jump = e.target.closest('[data-view-jump]');
       if (jump) {
         if (notifPopClk) { notifPopClk.hidden = true; if (bellBtnClk) bellBtnClk.setAttribute('aria-expanded', 'false'); }
@@ -10336,13 +10341,20 @@
 
     if (wfId === 'ipermit-final-inspection' && (!Solari.Views.Workspace.getFiSubWorkflow || Solari.Views.Workspace.getFiSubWorkflow() !== 'outbound')) {
       var fiVals = getFiActiveFormValues();
+      var chosenDispRaw = (overrideStatus && overrideStatus !== 'Completed' && overrideStatus !== 'Invoiced')
+        ? overrideStatus
+        : (fiVals.disposition || 'Final Scheduled');
+      var chosenDisp = String(chosenDispRaw || '').toLowerCase() === 'invoiced' ? 'Final Scheduled' : chosenDispRaw;
       if (!fiVals.jobNumber) {
-        Solari.UI.showToast('Please enter Job# before saving.');
-        var fjEl = document.getElementById('ws-fi-job');
-        if (fjEl) fjEl.focus();
-        return;
+        if (chosenDisp === 'No Details Provided') {
+          fiVals.jobNumber = 'NA';
+        } else {
+          Solari.UI.showToast('Please enter Job# (or NA) before saving.');
+          var fjEl = document.getElementById('ws-fi-job');
+          if (fjEl) fjEl.focus();
+          return;
+        }
       }
-      var chosenDisp = (overrideStatus && overrideStatus !== 'Completed') ? overrideStatus : (fiVals.disposition || 'Final Scheduled');
       var fiTags = Solari.Views.Workspace.getFiSelectedTags ? Solari.Views.Workspace.getFiSelectedTags() : [];
       var fiDoneChk = document.querySelectorAll('#form-ws-fi input[type="checkbox"]:checked').length;
       var fiPayload = {

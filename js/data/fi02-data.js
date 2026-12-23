@@ -911,6 +911,7 @@
     { value: 'Mail Certified Letter', label: 'Mail Certified Letter', triggersFollowUp: true, defaultFollowUpDays: 7 },
     { value: 'Mail Certified Letter 2', label: 'Mail Certified Letter 2', triggersFollowUp: true, defaultFollowUpDays: 7 },
     { value: 'No Result', label: 'No Result', triggersFollowUp: true, defaultFollowUpDays: 1 },
+    { value: 'No Details Provided', label: 'No Details Provided', triggersFollowUp: false, defaultFollowUpDays: 0 },
     { value: 'Needs Attention', label: 'Needs Attention', triggersFollowUp: true, defaultFollowUpDays: 1 },
     { value: 'Emailed City', label: 'Emailed City', triggersFollowUp: true, defaultFollowUpDays: 2 },
     { value: 'Pending City Response', label: 'Pending City Response', triggersFollowUp: true, defaultFollowUpDays: 2 },
