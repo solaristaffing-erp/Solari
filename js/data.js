@@ -1921,12 +1921,56 @@
       id: 'ann-rel-v32',
       releaseId: 'rel-v32-ops-hub-siteplan-payroll-command-center',
       dateKey: '2026-12-20',
-      pinned: true,
+      pinned: false,
       category: 'ERP Releases',
       title: 'Release v32 — Final Inspection Operations Hub, Digital Site Plan Studio, Timecards Revamp, HR Hub Payroll & Command Center Antigravity Console',
       body: 'Platform Release v32 Highlights:\n• Final Inspection Operations Hub & Live Airtable Integration: Structured 3-section Inspection Workspace (H/O Info, Inspection Details, Summary & 1–9 Copy Templates), Contractor Overview auto-match, Backup 2nd H/O Availability, Future Date Follow-Up Ledger modal, Confirmation dropdown, 18 Dispositions & 84 searchable Job Tags.\n• Permit Application Tools & Digital Site Plan Studio: Read-only Airtable auto-match, interactive Google Earth & Pages-style Vector Site Plan Editor with Gemini Auto-Draw (gemini-3.5-flash-lite + local vision fallback), US Letter PDF export, and integrated Permit Policies PDF Reader/Editor.\n• Timecards Revamp & HR Hub Payroll: Brand-red topbar, Sentinel contrast upgrade, Client → Workflow → Agent Timecards with synced Payroll Cut-Off filter & Shift Drill-Down Details, Excess Hours, Salary/hr Payout, plus HR Hub Payroll Run & Solari Paystub Generator.\n• Command Center Antigravity Diagnostic Console & Sync Hardening: Eliminated false-positive offline/tab-unload sync alerts, added automatic self-heal tracking, and integrated an inline Antigravity Diagnostic & Manual Fix Console directly inside Command Center → Bot Alerts.',
       author: 'Solari ERP Team · Release Notes',
       createdAt: Date.UTC(2026, 11, 20, 14, 10, 0)
+    },
+    {
+      id: 'ann-rel-v56',
+      releaseId: 'rel-v56-fi-reporting-offboarding-sync-monitor',
+      dateKey: '2026-12-22',
+      pinned: false,
+      category: 'ERP Releases',
+      title: 'Release v56 — Final Inspection Reporting & Ledger Revamp, HR Offboarding Auto-Email & Command Center Sync/Bug Monitor',
+      body: 'Platform Release v56 Highlights:\n• Final Inspection Operations Hub & Reporting: Clicking Reporting opens Final Inspection Reporting directly; Inspect shows all Operations Hub fields; clicking any Job # in the Tracker Ledger opens a full job details modal.\n• Final Inspection EOD Weekly Breakdown: Details column in Running Weekly Summary linking to signed external per-agent & ledger breakdown (/api/public/final-inspection-daily).\n• HR Hub Lifecycle & Offboarding: Added Resignation Date, Offboarding auto-email checklist, immediate ERP access suspension, and log archiving.\n• Command Center Sync & Bug Monitor: Added Pre-Commit Data-Drop Shield across all 9 D1 collections and global runtime bug capture.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: 1797931800000
+    },
+    {
+      id: 'ann-rel-v59',
+      releaseId: 'rel-v59-timecards-flex-clockout-modal',
+      dateKey: '2026-12-22',
+      pinned: false,
+      category: 'ERP Releases',
+      title: 'Release v57–v59 — Timecards Cut-Off Defaults, Clock-Out Confirmation, Flexible Schedules & Command Center Auto-Heal',
+      body: 'Platform Releases v57–v59 Highlights:\n• Final Inspection types standardized to Electrical, Mechanical, and Plumbing.\n• Schedule Drill-Down Undertime & Late totals; Timecards/Timesheets/Drill-Down default to current pay cut-off; Clock-Out confirmation modal.\n• Flexible schedule 0m-late rule (8h billable + 60m unbilled lunch = 9h gross) & Supervisor pending timecard login reminder.\n• Fixed Requisition Closed → Open, Archived applicant restore, and Command Center active-only bugs with 1-click Auto-Heal.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: 1797960000000
+    },
+    {
+      id: 'ann-rel-v74',
+      releaseId: 'rel-v74-ops-hub-fi-redesign-darkmode-hr',
+      dateKey: '2026-12-23',
+      pinned: false,
+      category: 'ERP Releases',
+      title: 'Release v71–v74 — Operations Hub & Final Inspection Workspace Redesign, Persistent Dark Mode, Active-Only Schedules & EOD Guardrails',
+      body: 'Platform Releases v71–v74 Highlights:\n• Redesigned Operations Hub & unified neutral/Indigo topbar (Dark Mode, Notifications popover, Profile dropdown) with automatic sidebar collapse on workflow launch.\n• Streamlined full-bleed Final Inspection workspace: promoted Live SLA Monitor, Follow-Ups pill & Portals strip, 3-step tabs, 6 Quick Tags + 84-tag filter, 1-row QA checklist, live placeholder guardrail, NA support, and No Details Provided button.\n• FI EOD integrity fixes (no Invoiced leak, NAs excluded from Priority/Aging, Jobs/Hr metrics) + Active-only Schedules, widened Employee Profile drawer, and persistent Dark Mode.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: 1798004400000
+    },
+    {
+      id: 'ann-rel-v76',
+      releaseId: 'rel-v76-fi-guidebook-scanner-rc-updater',
+      dateKey: '2026-12-23',
+      pinned: true,
+      category: 'ERP Releases',
+      title: 'Release v75–v76 — Live Airtable Guidebook Rule Scanner, Pre-Save Oversight Guardrail, Gemini AI Smart-Read & 1-Click Rocket.Chat Updater',
+      body: 'Platform Releases v75–v76 Highlights:\n• Live Airtable Guidebook Rule Scanner (Final Inspection): Automatically scans matched City & Contractor Guide notes in real time, pinning Critical/Warning banners (Split System/Mini-Split/Heat Pump contractor on-site rules, ladder requirements, advance notice, holds & OG permits) with 1-click fix actions and inline sidecar highlights.\n• Pre-Save Oversight Guardrail & Gemini AI Smart-Read: Interactive confirmation modal blocks accidental oversights before saving, backed by /api/ai/fi-guidebook-scan and QA audit fields per job.\n• Rocket.Chat v9.1.2 + 1-Click Command Center Updater: Live release checks and 1-click 🚀 Update Rocket.Chat button in Command Center.',
+      author: 'Solari ERP Team · Release Notes',
+      createdAt: 1798039500000
     }
   ];
 
