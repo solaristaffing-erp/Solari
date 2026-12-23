@@ -524,6 +524,14 @@
     return true;
   }
 
+  var lastOpsActiveForCollapse = false;
+  var opsManualExpandOverride = false;
+
+  function isOpsWorkflowOpenNow() {
+    return currentView === 'agent-workspace' &&
+      Boolean(Solari.Views && Solari.Views.Workspace && typeof Solari.Views.Workspace.getMode === 'function' && Solari.Views.Workspace.getMode() === 'active');
+  }
+
   function renderTopControls(state) {
     var activeEmp = Solari.Store.getActiveEmployee();
 
@@ -534,11 +542,18 @@
     var sunIcon = document.getElementById('theme-icon-sun');
     if (moonIcon) moonIcon.hidden = isDarkTheme;
     if (sunIcon) sunIcon.hidden = !isDarkTheme;
+    var opsWfOpen = isOpsWorkflowOpenNow();
+    if (opsWfOpen && !lastOpsActiveForCollapse) {
+      opsManualExpandOverride = false;
+    } else if (!opsWfOpen && lastOpsActiveForCollapse) {
+      opsManualExpandOverride = false;
+    }
+    lastOpsActiveForCollapse = opsWfOpen;
     var appShell = document.getElementById('app-shell');
     if (appShell) {
-      var autoHideSidebar = currentView === 'agent-workspace';
-      appShell.classList.toggle('sidebar-auto-hidden', autoHideSidebar);
-      appShell.classList.toggle('sidebar-collapsed', !autoHideSidebar && !!state.sidebarCollapsed);
+      appShell.classList.remove('sidebar-auto-hidden');
+      var shouldCollapse = opsWfOpen ? !opsManualExpandOverride : !!state.sidebarCollapsed;
+      appShell.classList.toggle('sidebar-collapsed', shouldCollapse);
     }
 
     var pageTitleEl = document.getElementById('topbar-page-title');
@@ -1514,6 +1529,14 @@
   Solari.UI = {
     getView: getView,
     setView: setView,
+    toggleSidebarManual: function () {
+      if (isOpsWorkflowOpenNow()) {
+        opsManualExpandOverride = !opsManualExpandOverride;
+        renderTopControls(Solari.Store.getState());
+      } else {
+        Solari.Store.toggleSidebarCollapsed();
+      }
+    },
     isViewAllowed: isViewAllowed,
     isCriticalSentinelBannerAlert: isCriticalSentinelBannerAlert,
     syncRouteFromHash: syncRouteFromHash,

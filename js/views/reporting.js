@@ -970,6 +970,18 @@
     });
   }
 
+  function isNonActionableFiTouch(tx) {
+    if (!tx) return true;
+    var dispLow = String(tx.disposition || tx.rawDisposition || '').trim().toLowerCase();
+    var refLow = String(tx.refNumber || tx.jobNumber || tx.caseNumber || '').trim().toLowerCase();
+    var noteLow = String(tx.notes || '').trim().toLowerCase();
+    if (dispLow === 'no details provided') return true;
+    if (!refLow || refLow === 'na' || refLow === 'n/a' || refLow === '—' || refLow === '-') return true;
+    if (refLow.indexOf('n/a') === 0 || refLow.indexOf('na ') === 0 || refLow.indexOf('wrong number') !== -1 || refLow.indexOf('hang up') !== -1 || refLow.indexOf('hung up') !== -1) return true;
+    if (noteLow.indexOf('wrong number') !== -1 && !/^\d{5,}$/.test(refLow)) return true;
+    return false;
+  }
+
   function fiStatusPillClass(coreStatus) {
     if (coreStatus === 'Scheduled') return 'status-in';
     if (coreStatus === 'Unresolved') return 'status-late';
@@ -999,6 +1011,7 @@
     };
     rows.forEach(function (tx) {
       if (tx.followUpResolved) return;
+      if (isNonActionableFiTouch(tx)) return;
       if (tx.coreStatus !== 'Follow-Up' && tx.coreStatus !== 'Unresolved') return;
       var bk = getFiAgingBucket(tx, nowMs);
       agingBuckets[bk].total++;
@@ -1152,7 +1165,7 @@
           '<div style="font-size:11px; color:var(--text-muted);">Scheduled pipeline</div>' +
         '</div>' +
         '<div class="rep-kpi-card accent-purple">' +
-          '<div class="rep-kpi-title">ITEMS / HR</div>' +
+          '<div class="rep-kpi-title">JOBS / HR</div>' +
           '<div class="rep-kpi-num tabular" style="color:#7c3aed;">' + itemsPerHr + '</div>' +
           '<div style="font-size:11px; color:var(--text-muted);">Active-hour velocity</div>' +
         '</div>' +
@@ -1198,7 +1211,7 @@
           '<div class="card-header"><div><h2 class="card-title">' + esc(gMeta.label) + ' Final Inspection Volume &amp; Conversion</h2><div style="font-size:11.5px; color:var(--text-muted);">' + esc(gMeta.label) + ' rollup trend &amp; scheduling conversion</div></div><span class="status-pill status-billable tabular">Total: ' + total + '</span></div>' +
           '<div class="rep-bar-chart">' + barColsHtml + '</div>' +
           '<div class="table-wrap" style="margin-top:12px; max-height:210px; overflow-y:auto;"><table>' +
-            '<thead><tr><th>' + esc(gMeta.noun) + '</th><th>Touched</th><th>Scheduled</th><th>Follow-Up</th><th>Unres.</th><th>Future</th><th>Items/Hr</th></tr></thead>' +
+            '<thead><tr><th>' + esc(gMeta.noun) + '</th><th>Touched</th><th>Scheduled</th><th>Follow-Up</th><th>Unres.</th><th>Future</th><th>Jobs/Hr</th></tr></thead>' +
             '<tbody>' + (periodTableHtml || '<tr><td colspan="7" class="empty-state">No period data.</td></tr>') + '</tbody>' +
           '</table></div>' +
         '</div>' +
@@ -2748,11 +2761,12 @@
     var dayAhtStats = computeAhtStats(dayItems, true);
     var dayAvgPerHr = computeAvgInvoicesPerHour(dayItems, tz);
 
-    // Aging buckets across ALL open Follow-Up & Unresolved FI jobs
+    // Aging buckets across ALL open actionable Follow-Up & Unresolved FI jobs (excludes NA / No Details Provided)
     var agingCounts = { '0-24h': 0, '24-48h': 0, '48h+': 0 };
     var priorityAgingRows = [];
     allFiTx.forEach(function (tx) {
       if (tx.followUpResolved) return;
+      if (isNonActionableFiTouch(tx)) return;
       if (tx.coreStatus !== 'Follow-Up' && tx.coreStatus !== 'Unresolved') return;
       var bk = getFiAgingBucket(tx, nowMsVal);
       agingCounts[bk] = (agingCounts[bk] || 0) + 1;
@@ -2922,7 +2936,7 @@
     plainLines.push('   - Follow-Up:          ' + fuRows.length);
     plainLines.push('   - Unresolved:         ' + unresRows.length);
     plainLines.push('   - Future Dated:       ' + futureRows.length);
-    plainLines.push('   - Items / Hour:       ' + (dayAvgPerHr ? (dayAvgPerHr + ' / hr') : '0 / hr') + ' (AHT: ' + (dayAhtStats.avgSec ? dayAhtStats.avgSec + 's' : 'N/A') + ', Median: ' + (dayAhtStats.medianSec ? dayAhtStats.medianSec + 's' : 'N/A') + ')');
+    plainLines.push('   - Jobs / Hour:        ' + (dayAvgPerHr ? (dayAvgPerHr + ' jobs/hr') : '0 jobs/hr') + ' (AHT: ' + (dayAhtStats.avgSec ? dayAhtStats.avgSec + 's' : 'N/A') + ', Median: ' + (dayAhtStats.medianSec ? dayAhtStats.medianSec + 's' : 'N/A') + ')');
     plainLines.push('');
     plainLines.push('3. OPEN SLA AGING BUCKETS (FOLLOW-UP & UNRESOLVED)');
     plainLines.push('   - 0-24h (On Track):   ' + agingCounts['0-24h']);
@@ -3122,8 +3136,8 @@
               '<div style="font-size:11px;color:#991b1b;">48h+ Aging: ' + agingCounts['48h+'] + '</div>' +
             '</td>' +
             '<td style="width:25%;background:#f8fafc;border:1px solid #e2e8f0;border-top:3px solid #1e3a8a;border-radius:8px;padding:11px 12px;">' +
-              '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#1e3a8a;">ITEMS / HR</div>' +
-              '<div style="font-size:23px;font-weight:800;color:#0f172a;margin:3px 0 2px;">' + (dayAvgPerHr ? (dayAvgPerHr + ' <span style="font-size:12px;color:#475569;">/ hr</span>') : '0 <span style="font-size:12px;color:#475569;">/ hr</span>') + '</div>' +
+              '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#1e3a8a;">JOBS / HR</div>' +
+              '<div style="font-size:23px;font-weight:800;color:#0f172a;margin:3px 0 2px;">' + (dayAvgPerHr ? (dayAvgPerHr + ' <span style="font-size:12px;color:#475569;">jobs/hr</span>') : '0 <span style="font-size:12px;color:#475569;">jobs/hr</span>') + '</div>' +
               '<div style="font-size:10.5px;color:#64748b;">AHT: ' + (dayAhtStats.avgSec ? (dayAhtStats.avgSec + 's') : '—') + ' &bull; Med: ' + (dayAhtStats.medianSec ? (dayAhtStats.medianSec + 's') : '—') + '</div>' +
             '</td>' +
           '</tr></table>' +
@@ -3239,7 +3253,7 @@
         '- Follow-Up: ' + fu,
         '- Unresolved: ' + un,
         '- Future Dated: ' + fd,
-        '- Items / Hr: ' + itemsPerHr,
+        '- Jobs / Hr: ' + itemsPerHr,
         '- AHT: ' + (ahtStats.avgSec ? ahtStats.avgSec + 's' : 'N/A') + ' | Median HT: ' + (ahtStats.medianSec ? ahtStats.medianSec + 's' : 'N/A') + (repUi.excludeOutliers ? ' (outliers excluded)' : ''),
         '',
         'Open Follow-Up / Unresolved Aging Buckets:',

@@ -376,7 +376,12 @@
     var canAddSched = Solari.Store.isSupervisorOrUp() || Solari.Store.hasPermission('manage_schedules');
     var canEditSched = Solari.Store.isManagerOrUp();
     var canSeeTeam = Solari.Store.hasPermission('view_attendance') || Solari.Store.hasPermission('view_team_timesheets');
-    var visibleEmployees = (canSeeTeam ? state.employees : [activeEmp]).slice();
+    var isEmpActiveForSched = function (e) {
+      if (!e) return false;
+      var st = String(e.status || 'Active').trim().toLowerCase();
+      return st === 'active';
+    };
+    var visibleEmployees = (canSeeTeam ? state.employees : [activeEmp]).filter(isEmpActiveForSched);
     var allSchedProjs = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : ((Solari.Data && Solari.Data.PROJECTS) || []);
     if (wfmFilter.scheduleWorkflowId && wfmFilter.scheduleWorkflowId !== 'All') {
       visibleEmployees = visibleEmployees.filter(function (e) {
