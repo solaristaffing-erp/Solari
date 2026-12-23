@@ -9,7 +9,8 @@
     profileTab: 'overview',
     search: '',
     clientFilter: 'All',
-    showActiveOnly: false,
+    statusFilter: 'Active',
+    showActiveOnly: true,
     asOfDate: '',
     colFilters: {
       firstName: '',
@@ -691,6 +692,12 @@
         '</div>'
       : '';
 
+    var vpnStatusHeaderBadge = emp.vpnClientId
+      ? (emp.vpnEnabled !== false
+          ? '<span class="status-pill status-in" style="font-size:11px; padding:2px 8px;" title="US WireGuard VPN Active (' + esc(emp.vpnAddress || 'Assigned') + ')">🇺🇸 US VPN Active</span>'
+          : '<span class="status-pill status-late" style="font-size:11px; padding:2px 8px;" title="US WireGuard VPN Disabled">🇺🇸 US VPN Disabled</span>')
+      : '<span class="status-pill status-out" style="font-size:11px; padding:2px 8px;" title="No US WireGuard VPN provisioned">🇺🇸 US VPN Off</span>';
+
     return '' +
       '<div class="drawer-backdrop" data-action="emp-backdrop-close">' +
         '<div class="drawer-panel" role="dialog" aria-modal="true" aria-label="Employee Profile Drawer">' +
@@ -701,6 +708,7 @@
                 '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
                   '<h2 style="margin:0; font-size:18px;">' + esc(emp.name) + '</h2>' +
                   '<span class="status-pill ' + statusPillClass(emp.status) + '"><span class="dot"></span>' + esc(emp.status) + '</span>' +
+                  vpnStatusHeaderBadge +
                   idLockBadge +
                 '</div>' +
                 '<div style="font-size:12px; color:var(--text-secondary); margin-top:2px;">' +
@@ -711,7 +719,7 @@
             '<button type="button" class="btn btn-secondary btn-sm" data-action="emp-back-dir">✕ Close</button>' +
           '</div>' +
 
-          '<div class="am-tabs" style="margin-bottom:14px;">' +
+          '<div class="am-tabs drawer-profile-tabs" style="margin-bottom:14px;">' +
             '<button type="button" class="am-tab' + (tab === 'overview' ? ' active' : '') + '" data-action="emp-profile-tab" data-tab="overview">Overview &amp; ID</button>' +
             '<button type="button" class="am-tab' + (tab === 'comp' ? ' active' : '') + '" data-action="emp-profile-tab" data-tab="comp">Compensation &amp; PH Rate</button>' +
             '<button type="button" class="am-tab' + (tab === 'lifecycle' ? ' active' : '') + '" data-action="emp-profile-tab" data-tab="lifecycle">Employment Lifecycle &amp; Status</button>' +
@@ -736,9 +744,11 @@
     var q = (dirState.search || '').trim().toLowerCase();
     var cf = dirState.colFilters || {};
     var clientFilter = dirState.clientFilter || 'All';
+    var statusFilter = dirState.statusFilter || (dirState.showActiveOnly ? 'Active' : 'All');
     return (st.employees || []).filter(function (emp) {
       if (!emp) return false;
-      if (dirState.showActiveOnly && emp.status !== 'Active') return false;
+      var empSt = String(emp.status || 'Active').trim();
+      if (statusFilter && statusFilter !== 'All' && empSt.toLowerCase() !== statusFilter.toLowerCase()) return false;
       if (dirState.asOfDate && emp.hireDate && emp.hireDate > dirState.asOfDate) return false;
       if (clientFilter && clientFilter !== 'All') {
         if (String(emp.assignedClient || '').trim() !== clientFilter) return false;
@@ -885,6 +895,18 @@
       clientOptsDir += '<option value="' + esc(clean) + '"' + (dirState.clientFilter === clean ? ' selected' : '') + '>' + esc(clean) + '</option>';
     });
 
+    var statusPool = ['Active', 'Training', 'Probationary', 'Suspended', 'Resigned', 'Terminated', 'Inactive'];
+    (state.employees || []).forEach(function (e) {
+      var stVal = String((e && e.status) || '').trim();
+      if (stVal && statusPool.indexOf(stVal) === -1) statusPool.push(stVal);
+    });
+    var curStatusFilter = dirState.statusFilter || 'Active';
+    var statusOptsDir = '<option value="All"' + (curStatusFilter === 'All' ? ' selected' : '') + '>All Statuses</option>' +
+      statusPool.map(function (stVal) {
+        var cnt = (state.employees || []).filter(function (e) { return e && String(e.status || 'Active').trim().toLowerCase() === stVal.toLowerCase(); }).length;
+        return '<option value="' + esc(stVal) + '"' + (curStatusFilter === stVal ? ' selected' : '') + '>' + esc(stVal) + ' (' + cnt + ')</option>';
+      }).join('');
+
     var rowsHtml = filtered.map(function (emp) {
       var onLeave = Solari.Time.isDateOnApprovedPto(state.ptoRequests, emp.id, Solari.Time.getDateKeyInZone(Solari.Time.now(), tz));
       return '<tr class="emp-row-clickable" data-action="emp-open-profile" data-emp-id="' + esc(emp.id) + '">' +
@@ -900,11 +922,6 @@
         '<td>' +
           (onLeave ? '<span class="status-pill status-break" style="font-size:11px; margin-bottom:2px;">On Leave</span> ' : '') +
           '<span class="status-pill ' + statusPillClass(emp.status) + '" style="font-size:11px;">' + esc(emp.status) + '</span>' +
-          (emp.vpnClientId
-            ? (emp.vpnEnabled !== false
-                ? ' <span class="status-pill status-in" style="font-size:10px; padding:1px 6px;" title="US WireGuard VPN Active (' + esc(emp.vpnAddress || 'Assigned') + ')">🇺🇸 VPN</span>'
-                : ' <span class="status-pill status-out" style="font-size:10px; padding:1px 6px;" title="US WireGuard VPN Disabled">🇺🇸 VPN Off</span>')
-            : '') +
         '</td>' +
       '</tr>';
     }).join('');
@@ -914,9 +931,8 @@
         '<div class="am-toolbar">' +
           '<div class="am-toolbar-left">' +
             '<input type="search" id="emp-dir-search" class="input" style="width:240px;" placeholder="Search by name or Employee ID.." value="' + esc(dirState.search) + '" />' +
-            '<label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; cursor:pointer;">' +
-              '<input type="checkbox" id="emp-dir-active"' + (dirState.showActiveOnly ? ' checked' : '') + ' />' +
-              'Show Active Only' +
+            '<label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px;">' +
+              'Employment Status: <select id="emp-dir-status" class="select" style="width:auto; padding:4px 8px;">' + statusOptsDir + '</select>' +
             '</label>' +
             '<label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px;">' +
               'Client: <select id="emp-dir-client" class="select" style="width:auto; padding:4px 8px;">' + clientOptsDir + '</select>' +
@@ -1813,11 +1829,11 @@
     }) : [];
 
     var pendingInterviewBannerHtml = pendingInterviewAiCands.length
-      ? '<div class="card" style="margin-bottom:14px; padding:12px 15px; border-left:4px solid #d97706; background:#fffbeb; border-color:#fde68a;">' +
+      ? '<div class="card ats-interview-alert-banner">' +
           '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">' +
             '<div>' +
-              '<div style="font-size:13px; font-weight:800; color:#92400e;">🔔 Recruiter Action Needed: Send AI Interview Link (' + pendingInterviewAiCands.length + ')</div>' +
-              '<div style="font-size:11.5px; color:#78350f; margin-top:2px;">Applicants moved to <strong>Interview</strong> need an AI Interview link (<strong>1 attempt only · expires in 24 hours</strong>; expired links prompt applicants to contact <strong>jp@solaristaffing.com</strong>).</div>' +
+              '<div class="ats-interview-alert-title">🔔 Recruiter Action Needed: Send AI Interview Link (' + pendingInterviewAiCands.length + ')</div>' +
+              '<div class="ats-interview-alert-sub">Applicants moved to <strong>Interview</strong> need an AI Interview link (<strong>1 attempt only · expires in 24 hours</strong>; expired links prompt applicants to contact <strong>jp@solaristaffing.com</strong>).</div>' +
             '</div>' +
           '</div>' +
           '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:9px;">' +
@@ -1825,7 +1841,7 @@
               var pReq = reqs.find(function (r) { return r && r.id === pc.reqId; });
               var pAi = pc.aiInterview || null;
               var isExp = Boolean(pAi && pAi.inviteUrl);
-              return '<div style="display:inline-flex; align-items:center; gap:8px; padding:6px 10px; border-radius:8px; background:#ffffff; border:1px solid #fcd34d; font-size:12px;">' +
+              return '<div class="ats-interview-alert-chip">' +
                 '<div>' +
                   '<strong>' + esc(pc.name) + '</strong>' +
                   '<span class="muted" style="font-size:11px;"> · ' + esc((pReq && pReq.title) || 'General Pool') + (isExp ? ' · Link Expired' : '') + '</span>' +
@@ -2636,7 +2652,14 @@
     setProfileTab: function (t) { dirState.profileTab = t; },
     setSearch: function (q) { dirState.search = q; },
     setClientFilter: function (c) { dirState.clientFilter = c || 'All'; },
-    setShowActiveOnly: function (v) { dirState.showActiveOnly = !!v; },
+    setStatusFilter: function (st) {
+      dirState.statusFilter = st || 'Active';
+      dirState.showActiveOnly = dirState.statusFilter === 'Active';
+    },
+    setShowActiveOnly: function (v) {
+      dirState.showActiveOnly = !!v;
+      dirState.statusFilter = dirState.showActiveOnly ? 'Active' : 'All';
+    },
     setAsOfDate: function (d) { dirState.asOfDate = d; },
     setColFilter: function (col, val) { dirState.colFilters[col] = val; },
     updateOnboardDraft: updateOnboardDraft,

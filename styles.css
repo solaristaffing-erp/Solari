@@ -2183,7 +2183,7 @@ tr:last-child td {
 }
 
 .drawer-panel {
-  width: min(760px, 95vw);
+  width: min(880px, 96vw);
   height: 100%;
   background: var(--surface);
   border-left: 1px solid var(--border);
@@ -2195,7 +2195,26 @@ tr:last-child td {
   gap: 12px;
 }
 
+.drawer-profile-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+.drawer-profile-tabs .am-tab {
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 7px 12px;
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+
 .drawer-status-bar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -10293,34 +10312,44 @@ body.view-emp-chat-locked .rc-embed-foot {
   color: #c7d2fe;
 }
 
-/* Auto-hide Left Sidebar when Operations Hub / Agent Workspace is open */
-.app-shell.sidebar-auto-hidden {
-  grid-template-columns: 1fr !important;
+/* Recruitment Hub AI Interview Alert Banner (Light + Dark) */
+.ats-interview-alert-banner {
+  margin-bottom: 14px;
+  padding: 12px 15px;
+  border-left: 4px solid #d97706 !important;
+  background: #fffbeb !important;
+  border-color: #fde68a !important;
 }
 
-.app-shell.sidebar-auto-hidden .sidebar {
-  display: none;
+.ats-interview-alert-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #92400e;
 }
 
-.app-shell.sidebar-auto-hidden .sidebar.open {
-  display: flex !important;
-  position: fixed;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 248px;
-  z-index: 65;
-  box-shadow: 0 20px 44px rgba(15, 23, 42, 0.35);
+.ats-interview-alert-sub {
+  font-size: 11.5px;
+  color: #78350f;
+  margin-top: 2px;
 }
 
-.app-shell.sidebar-auto-hidden .mobile-menu-btn {
-  display: inline-flex !important;
+.ats-interview-alert-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #fcd34d;
+  font-size: 12px;
+  color: #0f172a;
 }
 
 /* Full ERP Dark Mode Integrity Overrides (prevents any light surface/card inversion) */
 html[data-theme="dark"] {
   color-scheme: dark;
   --bg: #0b1120;
+  --bg-card: #111827;
   --surface: #111827;
   --surface-subtle: #1e293b;
   --border: #1f2937;
@@ -10340,6 +10369,86 @@ html[data-theme="dark"] {
   --sky-soft: rgba(14, 165, 233, 0.18);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme="dark"] .ats-req-card-compact,
+html[data-theme="dark"] .fi-ob-card,
+html[data-theme="dark"] .kanban-card,
+html[data-theme="dark"] .drawer-panel {
+  background: var(--surface) !important;
+  border-color: var(--border-strong) !important;
+  color: var(--text) !important;
+}
+
+html[data-theme="dark"] .ats-archived-hires-wrap,
+html[data-theme="dark"] .rc-job-card.is-archived,
+html[data-theme="dark"] .kanban-col,
+html[data-theme="dark"] .drawer-status-bar,
+html[data-theme="dark"] .ats-client-group-card {
+  background: var(--surface-subtle) !important;
+  border-color: var(--border-strong) !important;
+  color: var(--text) !important;
+}
+
+html[data-theme="dark"] .ats-interview-alert-banner {
+  background: rgba(217, 119, 6, 0.14) !important;
+  border-color: rgba(251, 191, 36, 0.38) !important;
+  border-left-color: #f59e0b !important;
+}
+
+html[data-theme="dark"] .ats-interview-alert-title {
+  color: #fde68a;
+}
+
+html[data-theme="dark"] .ats-interview-alert-sub {
+  color: #fcd34d;
+}
+
+html[data-theme="dark"] .ats-interview-alert-chip {
+  background: #1e293b;
+  border-color: rgba(251, 191, 36, 0.42);
+  color: #f8fafc;
+}
+
+html[data-theme="dark"] .ats-client-chip {
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(96, 165, 250, 0.38);
+  color: #93c5fd;
+}
+
+html[data-theme="dark"] .ats-wf-chip {
+  background: rgba(99, 102, 241, 0.22);
+  border-color: rgba(129, 140, 248, 0.42);
+  color: #c7d2fe;
+}
+
+html[data-theme="dark"] .ats-details-link {
+  color: #93c5fd;
+}
+
+html[data-theme="dark"] .ats-stage-pill {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+html[data-theme="dark"] .ats-stage-pill.is-active {
+  background: #4f46e5;
+  border-color: #6366f1;
+  color: #ffffff;
+}
+
+html[data-theme="dark"] .rep-aging-card,
+html[data-theme="dark"] .rep-bar-chart,
+html[data-theme="dark"] .badge,
+html[data-theme="dark"] .checkbox-pill {
+  background: var(--surface-subtle);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .rep-kpi-num {
+  color: var(--text) !important;
 }
 
 html[data-theme="dark"] body,

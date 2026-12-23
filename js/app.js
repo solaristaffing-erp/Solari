@@ -1052,8 +1052,13 @@
       return Solari.UI.showToast('Only Managers and up can edit schedules.');
     }
     var todayKey = defaultDateKey || Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
-    var targetEmpId = existing ? existing.employeeId : (defaultEmpId || (state.employees[0] && state.employees[0].id));
-    var empOpts = state.employees.map(function (e) {
+    var activeSchedEmps = (state.employees || []).filter(function (e) {
+      if (!e) return false;
+      if (existing && e.id === existing.employeeId) return true;
+      return String(e.status || 'Active').trim().toLowerCase() === 'active';
+    });
+    var targetEmpId = existing ? existing.employeeId : (defaultEmpId || (activeSchedEmps[0] && activeSchedEmps[0].id));
+    var empOpts = activeSchedEmps.map(function (e) {
       return '<option value="' + e.id + '"' + (targetEmpId === e.id ? ' selected' : '') + '>' + e.name.replace(/</g, '&lt;') + '</option>';
     }).join('');
     var allWorkflows = Solari.Store.getAllProjects().concat(Solari.Store.getSolariManagementWorkflows ? Solari.Store.getSolariManagementWorkflows() : []);
@@ -7859,7 +7864,11 @@
     var collapseBtn = document.getElementById('btn-collapse-sidebar');
     if (collapseBtn) {
       collapseBtn.addEventListener('click', function () {
-        Solari.Store.toggleSidebarCollapsed();
+        if (Solari.UI && Solari.UI.toggleSidebarManual) {
+          Solari.UI.toggleSidebarManual();
+        } else {
+          Solari.Store.toggleSidebarCollapsed();
+        }
       });
     }
 
@@ -8901,6 +8910,11 @@
       } else if (t.id === 'rep-biz-sort' && Solari.Views.Reporting) {
         Solari.Views.Reporting.setFilter('bizSort', t.value);
         Solari.UI.renderAll();
+      } else if (t.id === 'emp-dir-status') {
+        if (Solari.Views.Employees && Solari.Views.Employees.setStatusFilter) {
+          Solari.Views.Employees.setStatusFilter(t.value || 'Active');
+          Solari.UI.renderAll();
+        }
       } else if (t.id === 'emp-dir-active') {
         Solari.Views.Employees.setShowActiveOnly(t.checked);
         Solari.UI.renderAll();

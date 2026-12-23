@@ -603,7 +603,13 @@
       return w && w.client !== 'Wisconsin Vision Associates, Inc.' && w.client !== 'Solari' &&
         String(w.id || '').indexOf('wva-') !== 0 && String(w.id || '').indexOf('solari-') !== 0;
     });
-    if (!parsed.theme) parsed.theme = 'light';
+    var savedThemePref = null;
+    try {
+      var tpRaw = global.localStorage && global.localStorage.getItem('solari_theme_pref_v1');
+      if (tpRaw === 'dark' || tpRaw === 'light') savedThemePref = tpRaw;
+    } catch (e) {}
+    if (savedThemePref) parsed.theme = savedThemePref;
+    else if (!parsed.theme) parsed.theme = 'light';
     if (typeof parsed.sidebarCollapsed !== 'boolean') parsed.sidebarCollapsed = false;
     if (!parsed.usdToPhpRate) parsed.usdToPhpRate = 58.50;
     (parsed.shifts || []).forEach(function (sh) {
@@ -711,6 +717,10 @@
       // Fall back to fresh clean state if storage is unavailable or corrupted
     }
     state = Solari.Data.createCleanState();
+    try {
+      var tpBoot = global.localStorage && global.localStorage.getItem('solari_theme_pref_v1');
+      if (tpBoot === 'dark' || tpBoot === 'light') state.theme = tpBoot;
+    } catch (e) {}
     save();
     return state;
   }
@@ -2546,7 +2556,11 @@
 
   function setTheme(theme) {
     var s = getState();
-    s.theme = theme === 'dark' ? 'dark' : 'light';
+    var nextTheme = theme === 'dark' ? 'dark' : 'light';
+    s.theme = nextTheme;
+    try {
+      if (global.localStorage) global.localStorage.setItem('solari_theme_pref_v1', nextTheme);
+    } catch (e) {}
     notifyListeners();
   }
 
@@ -9090,7 +9104,12 @@
     }
     lastRemoteSignature = sig;
 
-    normalized.theme = current.theme || normalized.theme;
+    var persistedTheme = null;
+    try {
+      var tpSync = global.localStorage && global.localStorage.getItem('solari_theme_pref_v1');
+      if (tpSync === 'dark' || tpSync === 'light') persistedTheme = tpSync;
+    } catch (e) {}
+    normalized.theme = persistedTheme || current.theme || normalized.theme;
     normalized.sidebarCollapsed = Boolean(current.sidebarCollapsed);
     normalized.selectedTimezone = current.selectedTimezone || normalized.selectedTimezone;
     normalized.rolePreview = current.rolePreview || null;
