@@ -685,15 +685,48 @@
         '<div class="card">' +
           '<div class="card-header">' +
             '<h3 class="card-title">💬 Team Chat &amp; Jitsi Video</h3>' +
-            '<span class="status-pill ' + (chat && chat.ok ? 'status-in' : (chat && chat.ok === false ? 'status-late' : 'status-out')) + '">' +
-              (chat && chat.ok ? ('Online · v' + esc(chat.version || 'Live')) : (chat && chat.ok === false ? 'Unreachable' : 'Embedded Live')) +
-            '</span>' +
+            '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+              (function () {
+                var rcUpd = (st && st.rocketChatUpdater) || {};
+                var curVer = String(rcUpd.currentVersion || (chat && chat.version) || '').trim();
+                var latVer = String(rcUpd.latestVersion || '').trim();
+                var updAvail = Boolean(rcUpd.updateAvailable && latVer && curVer && latVer !== curVer);
+                var daemonOn = Boolean(rcUpd.daemonOnline);
+                var statusPill = '<span class="status-pill ' + (chat && chat.ok ? 'status-in' : (chat && chat.ok === false ? 'status-late' : 'status-out')) + '">' +
+                  (chat && chat.ok ? ('Online · v' + esc(curVer || 'Live')) : (chat && chat.ok === false ? 'Unreachable' : 'Embedded Live')) +
+                '</span>';
+                var verPill = latVer
+                  ? (updAvail
+                      ? '<span class="status-pill status-break" style="font-size:10.5px;">⬆ v' + esc(latVer) + ' Available</span>'
+                      : '<span class="status-pill status-in" style="font-size:10.5px;">✓ Latest (v' + esc(latVer) + ')</span>')
+                  : '';
+                var dPill = '<span class="status-pill ' + (daemonOn ? 'status-in' : 'status-out') + '" style="font-size:10px;" title="Local Docker Auto-Updater Daemon">' +
+                  (daemonOn ? '🟢 Updater Ready' : '⚪ Updater Standby') +
+                '</span>';
+                return statusPill + verPill + dPill;
+              })() +
+            '</div>' +
           '</div>' +
-          '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 10px;">Rocket.Chat (<code>chat.solaristaffing.net</code>) with Jitsi VideoConf. Bot alerts are now routed to Command Center → <strong>Bot Alerts</strong> (' + (chatForwardingOn ? '#systemlogs mirror ON' : '#systemlogs mirror OFF') + ').</p>' +
-          '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
-            '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="emp-chat">Open Team Chat ↗</button>' +
-            '<a href="https://chat.solaristaffing.net" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs" style="margin-left:auto;">Open Chat Direct ↗</a>' +
-          '</div>' +
+          '<p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 10px;">Rocket.Chat (<code>chat.solaristaffing.net</code>) with Jitsi VideoConf. Bot alerts are routed to Command Center → <strong>Bot Alerts</strong> (' + (chatForwardingOn ? '#systemlogs mirror ON' : '#systemlogs mirror OFF') + ').</p>' +
+          (function () {
+            var rcUpd = (st && st.rocketChatUpdater) || {};
+            var job = rcUpd.activeJob || rcUpd.lastJob || null;
+            var isBusy = Boolean(job && (job.status === 'queued' || job.status === 'pulling' || job.status === 'restarting' || job.status === 'verifying'));
+            var jobMsgHtml = job
+              ? '<div style="font-size:11.5px; padding:6px 9px; border-radius:7px; margin-bottom:10px; background:var(--surface-subtle); border:1px solid var(--border); color:var(--text-secondary);">' +
+                  '<strong>' + (isBusy ? '⏳ ' : (job.status === 'completed' ? '✅ ' : (job.status === 'failed' ? '❌ ' : 'ℹ '))) + esc(job.message || job.status) + '</strong>' +
+                  (job.updatedAt ? (' <span class="muted">(' + esc(Solari.Time.formatTimeInZone(job.updatedAt, tz, false)) + ')</span>') : '') +
+                '</div>'
+              : '';
+            return jobMsgHtml +
+              '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+                '<button type="button" class="btn btn-primary btn-xs" id="btn-sysctl-rc-update" data-action="sysctl-rc-update"' + (isBusy ? ' disabled' : '') + '>' +
+                  (isBusy ? ('⏳ ' + esc(job.status) + '…') : '🚀 Update Rocket.Chat') +
+                '</button>' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="emp-chat">Open Team Chat ↗</button>' +
+                '<a href="https://chat.solaristaffing.net" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs" style="margin-left:auto;">Open Chat Direct ↗</a>' +
+              '</div>';
+          })() +
         '</div>' +
 
         '<div class="card">' +
