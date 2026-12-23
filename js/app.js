@@ -5795,6 +5795,38 @@
         var nextFwd = !(stInteg.sentinelChatForwarding === true);
         var fwdRes = Solari.Store.setSentinelChatForwarding(nextFwd);
         Solari.UI.showToast(fwdRes && fwdRes.ok ? ('Rocket.Chat #systemlogs mirror turned ' + (nextFwd ? 'ON.' : 'OFF (Command Center only).')) : ((fwdRes && fwdRes.error) || 'Failed to update alert routing.'));
+      } else if (action === 'sysctl-rc-update') {
+        if (!(Solari.Store && Solari.Store.triggerRocketChatUpdate)) {
+          return Solari.UI.showToast('Rocket.Chat updater API unavailable.');
+        }
+        if (!global.confirm('Update Rocket.Chat (chat.solaristaffing.net) to the latest stable version now? Chat will briefly reconnect for ~20–30 seconds while the container restarts.')) return;
+        target.disabled = true;
+        Solari.Store.triggerRocketChatUpdate({ targetVersion: 'latest' }).then(function (res) {
+          if (res && res.ok) {
+            Solari.UI.showToast(res.daemonOnline
+              ? 'Rocket.Chat update queued — Local Auto-Updater is pulling the latest image now!'
+              : 'Rocket.Chat update queued — will execute automatically as soon as Local Auto-Updater daemon polls.');
+            refreshSystemControlBox(true);
+            var polls = 0;
+            var rcPollIv = setInterval(function () {
+              polls++;
+              refreshSystemControlBox(true);
+              var curStRc = Solari.Views.Admin && Solari.Views.Admin.getSystemControlState ? Solari.Views.Admin.getSystemControlState().status : null;
+              var rJob = curStRc && curStRc.rocketChatUpdater && (curStRc.rocketChatUpdater.activeJob || curStRc.rocketChatUpdater.lastJob);
+              if (polls >= 30 || (rJob && (rJob.status === 'completed' || rJob.status === 'failed'))) {
+                clearInterval(rcPollIv);
+                if (rJob && rJob.status === 'completed') {
+                  Solari.UI.showToast('✅ ' + (rJob.message || 'Rocket.Chat updated successfully!'));
+                } else if (rJob && rJob.status === 'failed') {
+                  Solari.UI.showToast('❌ Rocket.Chat update failed: ' + (rJob.error || rJob.message || 'Unknown error'));
+                }
+              }
+            }, 5000);
+          } else {
+            target.disabled = false;
+            Solari.UI.showToast((res && res.error) || 'Could not queue Rocket.Chat update.');
+          }
+        });
       } else if (action === 'sysctl-refresh') {
         refreshSystemControlBox();
         var curRefreshTab = Solari.Views.Admin && Solari.Views.Admin.getSystemControlState ? Solari.Views.Admin.getSystemControlState().tab : '';

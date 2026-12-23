@@ -10201,6 +10201,24 @@
     });
   }
 
+  function getRocketChatUpdaterStatus() {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/system/rocketchat/status', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to check Rocket.Chat updater status.' };
+    });
+  }
+
+  function triggerRocketChatUpdate(payload) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/system/rocketchat/update', 'POST', payload || { targetVersion: 'latest' }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to queue Rocket.Chat update.' };
+    });
+  }
+
   function runTimeclockMonitorAudit() {
     if (!isCloudSyncEnabled()) {
       return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
@@ -11075,6 +11093,8 @@
     setVpnRoutingMode: setVpnRoutingMode,
     bulkToggleVpnPeers: bulkToggleVpnPeers,
     testResidentialProxy: testResidentialProxy,
+    getRocketChatUpdaterStatus: getRocketChatUpdaterStatus,
+    triggerRocketChatUpdate: triggerRocketChatUpdate,
     runTimeclockMonitorAudit: runTimeclockMonitorAudit,
     runTimeclockMonitorRepair: runTimeclockMonitorRepair,
     toggleTimeclockMonitorAutoHeal: toggleTimeclockMonitorAutoHeal,
