@@ -438,11 +438,11 @@
     var isOb = isFinal && wsUi.fiSubWorkflow === 'outbound';
     if (isOb) {
       return {
-        label: 'Outbound Call Queue — CA',
+        label: 'ARS Outbound — Final Inspection',
         steps: [
-          'Filter by California city and click Claim Next to pull a 0-call job.',
-          'Call homeowner to confirm availability >= 7 calendar days out + ladder/gate access.',
-          'Log disposition, Textline SMS sent status, and call notes to save & advance.'
+          'Review Embedded Airtable Blue Book & launch the auto-identified Final Scheduling Portal BEFORE dialing.',
+          'Check off the Pre-Call Verification Gate once portal dates & ladder policy are confirmed.',
+          'Use Direct QR Decoder (Ctrl+V) or Ask Gemini for click-path steps, then log 1-click disposition & IP notation.'
         ]
       };
     }
@@ -686,7 +686,7 @@
           '</div>' +
           '<div class="ops-wf-actions">' +
             (isFi
-              ? '<button type="button" class="btn btn-secondary btn-sm ops-secondary-btn" data-action="ws-mc-start-outbound">📞 Outbound CA (' + esc(fmtComma(item.outboundCount)) + ')</button>'
+              ? '<button type="button" class="btn btn-secondary btn-sm ops-secondary-btn" data-action="ws-mc-start-outbound">📞 ARS Outbound (' + esc(fmtComma(item.outboundCount)) + ')</button>'
               : '') +
             '<button type="button" class="mc-start-btn" data-action="ws-mc-start" data-wf-id="' + esc(item.wf.id) + '">Start Recording &rarr;</button>' +
           '</div>' +
@@ -2242,6 +2242,9 @@
     var isFinalInsp = currentProj.id === 'ipermit-final-inspection';
     var isPermitApp = currentProj.id === 'ipermit-permit-application';
     var isFiOutbound = isFinalInsp && wsUi.fiSubWorkflow === 'outbound';
+    if (isFiOutbound && Solari.Views.ArsOutbound && Solari.Views.ArsOutbound.render) {
+      return Solari.Views.ArsOutbound.render(state, emp, currentProj);
+    }
     var paLockedDate = Solari.Time.getDateKeyInZone(Solari.Time.now(), 'America/Los_Angeles');
     var tz = state.selectedTimezone || (emp && emp.timezone) || 'America/Los_Angeles';
     var todayUs = getUsTodayDate(tz);
@@ -2381,9 +2384,9 @@
       } else {
         activeCardHtml =
           '<div class="fi-ob-card" style="align-items:center; text-align:center; padding:18px 14px;">' +
-            '<div style="font-weight:700; font-size:13.5px;">Ready for Next California Outbound Call (' + fiObFiltered.length + ' in filter)</div>' +
-            '<div class="muted" style="font-size:11.5px;">Click Claim Next to pull the next 0-call CA job and copy its Job # into iPermit Pro &amp; RingCentral.</div>' +
-            '<button type="button" class="btn btn-primary btn-sm" data-action="ws-fi-ob-claim-next">⚡ Claim Next CA Job (0 Calls) &rarr;</button>' +
+            '<div style="font-weight:700; font-size:13.5px;">Ready for Next ARS Outbound Call (' + fiObFiltered.length + ' in filter)</div>' +
+            '<div class="muted" style="font-size:11.5px;">Click Claim Next to pull the next 0-call job and copy its Job # into iPermit Pro &amp; RingCentral.</div>' +
+            '<button type="button" class="btn btn-primary btn-sm" data-action="ws-fi-ob-claim-next">⚡ Claim Next Job (0 Calls) &rarr;</button>' +
           '</div>';
       }
 
@@ -3098,7 +3101,7 @@
             '</div>' +
             '<select id="ws-fi-subworkflow" class="select fi-top-wf-sel" aria-label="Final Inspection Workflow">' +
               '<option value="standard" selected>Standard</option>' +
-              '<option value="outbound">📞 Outbound CA (' + fiObQueuedTotal + ')</option>' +
+              '<option value="outbound">📞 ARS Outbound (' + fiObQueuedTotal + ')</option>' +
             '</select>' +
           '</div>' +
           '<div class="fi-top-center">' +
@@ -3261,7 +3264,7 @@
               ? '<label for="ws-fi-subworkflow" style="color:var(--text-muted); font-weight:700;">Workflow:</label>' +
                 '<select id="ws-fi-subworkflow" class="select" style="width:auto; padding:3px 8px; font-size:11.5px; font-weight:600;">' +
                   '<option value="standard"' + (wsUi.fiSubWorkflow !== 'outbound' ? ' selected' : '') + '>Standard Final Inspection</option>' +
-                  '<option value="outbound"' + (wsUi.fiSubWorkflow === 'outbound' ? ' selected' : '') + '>📞 Outbound Call Queue — CA (0 Calls · ' + fiObQueuedTotal + ' left)</option>' +
+                  '<option value="outbound"' + (wsUi.fiSubWorkflow === 'outbound' ? ' selected' : '') + '>📞 ARS Outbound (' + fiObQueuedTotal + ' left)</option>' +
                 '</select>'
               : '<span style="font-size:11.5px; font-weight:700; color:var(--text-muted);">Workflow: <strong style="color:var(--text);">' + esc(currentProj.name) + '</strong></span>') +
             '<button type="button" id="ws-mc-sop-top-btn" class="btn btn-secondary btn-xs" data-action="ws-mc-toggle-sop" title="Auto-detected SOP Cheat Sheet for ' + esc(sopInfo.label) + '">📋 SOP Cheat Sheet (' + (wsUi.sopVisible ? 'Hide ▾' : 'Show ▸') + ')</button>' +

@@ -6040,12 +6040,159 @@
       Solari.Views.Workspace.startMission('ipermit-final-inspection');
       if (Solari.Views.Workspace.setFiSubWorkflow) Solari.Views.Workspace.setFiSubWorkflow('outbound');
       Solari.UI.renderAll();
-      var obPortalUrl = Solari.Views.Workspace.getActivePortalUrl ? Solari.Views.Workspace.getActivePortalUrl() : '';
-      var obRightMode = Solari.Views.Workspace.getRightMode ? Solari.Views.Workspace.getRightMode() : 'docked';
-      if (obPortalUrl && obRightMode === 'docked') {
-        launchDockedPortal(obPortalUrl);
+      Solari.UI.showToast('ARS Outbound — Final Inspection Flight Deck opened.');
+    } else if (action === 'ars-filter' && Solari.Views.ArsOutbound) {
+      Solari.Views.ArsOutbound.setFilter(target.dataset.filter || '0calls');
+      Solari.UI.renderAll();
+    } else if (action === 'ars-toggle-queue' && Solari.Views.ArsOutbound) {
+      Solari.Views.ArsOutbound.toggleQueue();
+      Solari.UI.renderAll();
+    } else if (action === 'ars-select-job' && Solari.Views.ArsOutbound) {
+      var arsSelId = target.dataset.jobId || '';
+      Solari.Views.ArsOutbound.selectJob(arsSelId, Solari.Store.getState());
+      Solari.Views.Workspace.resetAht(true);
+      Solari.UI.renderAll();
+    } else if (action === 'ars-outreach-tab' && Solari.Views.ArsOutbound) {
+      Solari.Views.ArsOutbound.setOutreachTab(target.dataset.tab || 'checklist');
+      Solari.UI.renderAll();
+    } else if (action === 'ars-pick-disp' && Solari.Views.ArsOutbound) {
+      Solari.Views.ArsOutbound.setSelectedDisp(target.dataset.disp || 'Scheduled');
+      Solari.UI.renderAll();
+    } else if (action === 'ars-double-dial' && Solari.Views.ArsOutbound) {
+      var dCnt = Solari.Views.ArsOutbound.bumpDoubleDial();
+      if (Solari.Store.pingArsRingCentral) Solari.Store.pingArsRingCentral();
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Logged RingCentral Dial #' + dCnt + ' — presence timer reset.');
+    } else if (action === 'ars-rc-ping') {
+      if (Solari.Store.pingArsRingCentral) Solari.Store.pingArsRingCentral();
+      Solari.UI.renderAll();
+      Solari.UI.showToast('RingCentral Active heartbeat reset (0m ago).');
+    } else if (action === 'ars-toggle-jur-override' && Solari.Views.ArsOutbound) {
+      Solari.Views.ArsOutbound.toggleJurOverride();
+      Solari.UI.renderAll();
+    } else if (action === 'ars-apply-jur-override' && Solari.Views.ArsOutbound) {
+      var ovSel = document.getElementById('ars-jur-override-sel');
+      var ovVal = ovSel ? String(ovSel.value || '').trim() : '';
+      var activeArsJob = Solari.Views.ArsOutbound.getActiveJobObj(Solari.Store.getState());
+      if (activeArsJob && Solari.Store.updateFiOutboundJobMeta) {
+        if (!ovVal) {
+          Solari.Store.updateFiOutboundJobMeta(activeArsJob.id, { jurisdictionOverride: null });
+        } else {
+          var partsOv = ovVal.split(',');
+          var cNameOv = (partsOv[0] || ovVal).trim().replace(/\b\w/g, function (ch) { return ch.toUpperCase(); });
+          var sNameOv = (partsOv[1] || activeArsJob.state || 'CA').trim().toUpperCase();
+          Solari.Store.updateFiOutboundJobMeta(activeArsJob.id, {
+            jurisdictionOverride: {
+              city: cNameOv,
+              county: cNameOv + ' (Override)',
+              state: sNameOv,
+              jurisdictionType: 'Manual Override',
+              airtableLookupKey: cNameOv + (sNameOv ? (', ' + sNameOv) : '')
+            }
+          });
+        }
+        Solari.Views.ArsOutbound.toggleJurOverride();
+        Solari.UI.renderAll();
+        Solari.UI.showToast(ovVal ? ('Jurisdiction overridden to ' + ovVal) : 'Restored automatic jurisdiction detection.');
       }
-      Solari.UI.showToast('iPermit Final Inspection Outbound Call Queue opened (CA · 0 Calls).');
+    } else if (action === 'ars-qr-save' && Solari.Views.ArsOutbound) {
+      var qrJob = Solari.Views.ArsOutbound.getActiveJobObj(Solari.Store.getState());
+      var qrVal = (Solari.Views.ArsOutbound.getState() || {}).qrLastValue || '';
+      if (qrJob && qrVal && Solari.Store.updateFiOutboundJobMeta) {
+        Solari.Store.updateFiOutboundJobMeta(qrJob.id, { decodedQrUrl: qrVal, hasQrPermit: true });
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Saved decoded QR URL to Job #' + qrJob.jobNumber + '.');
+      }
+    } else if (action === 'ars-qr-webcam' && Solari.Views.ArsOutbound && Solari.ArsOutbound) {
+      openArsQrWebcamModal();
+    } else if (action === 'ars-qr-webcam-stop') {
+      stopArsQrWebcam();
+      Solari.UI.closeModal();
+    } else if (action === 'ars-ask-gemini' && Solari.Views.ArsOutbound && Solari.ArsOutbound) {
+      var gemJob = Solari.Views.ArsOutbound.getActiveJobObj(Solari.Store.getState());
+      if (gemJob) {
+        var gemCb = Solari.Views.Workspace && Solari.Views.Workspace.getCombinedFiCodebook ? Solari.Views.Workspace.getCombinedFiCodebook() : { cities: [] };
+        var gemJur = gemJob.jurisdictionOverride || Solari.ArsOutbound.resolveJurisdictionFromAddress(gemJob.streetAddress, gemJob.assignedCity, gemJob.state, gemJob.zip, gemJob.jobType);
+        var gemBb = Solari.ArsOutbound.resolveFinalSchedulingPortal(gemJur, gemJob, gemCb);
+        Solari.Views.ArsOutbound.setGeminiState({ loading: true, error: '' });
+        Solari.UI.renderAll();
+        Solari.Store.askGeminiPortalNav({
+          city: gemJur.city,
+          county: gemJur.county,
+          state: gemJur.state,
+          finalSchedulingPortalUrl: (gemBb.finalSchedulingSite && gemBb.finalSchedulingSite.directScheduleUrl) || '',
+          permitType: gemJob.jobType || 'Final Inspection',
+          contractorId: gemJob.contractorId || gemJob.company || 'ARS',
+          blueBookNotes: [gemBb.specialRule, gemBb.portalOutageNotice, gemBb.docsRequired].filter(Boolean).join(' | ')
+        }).then(function (res) {
+          Solari.Views.ArsOutbound.setGeminiState({ loading: false, guide: res });
+          Solari.UI.renderAll();
+          Solari.UI.showToast('Portal navigation click-path ready for ' + gemJur.city + '.');
+        });
+      }
+    } else if (action === 'ars-gemini-verify' && Solari.Views.ArsOutbound) {
+      var vJurKey = target.dataset.jurKey || '';
+      var curGuide = (Solari.Views.ArsOutbound.getState() || {}).geminiTransientGuide;
+      if (vJurKey && curGuide && Solari.Store.saveArsGeminiPortalGuide) {
+        Solari.Store.saveArsGeminiPortalGuide(vJurKey, Object.assign({}, curGuide, { verified: true }));
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Path verified & cached for entire ARS Outbound team!');
+      }
+    } else if (action === 'ars-complete-next' && Solari.Views.ArsOutbound) {
+      var curArsJob = Solari.Views.ArsOutbound.getActiveJobObj(Solari.Store.getState());
+      if (!curArsJob) {
+        Solari.UI.showToast('Select an ARS Outbound job first.');
+        return;
+      }
+      var uiSt = Solari.Views.ArsOutbound.getState();
+      var noteGenerated = Solari.Views.ArsOutbound.buildCurrentIpNote(curArsJob);
+      var hSecArs = Solari.Views.Workspace.getAhtElapsedSec ? Solari.Views.Workspace.getAhtElapsedSec() : 0;
+      var compRes = Solari.Store.completeFiOutboundJob(curArsJob.id, {
+        disposition: uiSt.selectedDisp || 'Scheduled',
+        scheduledDate: uiSt.scheduledDate || '',
+        callNote: noteGenerated,
+        textlineSent: Boolean(uiSt.textlineSent),
+        tenantName: uiSt.tenantName,
+        tenantPhone: uiSt.tenantPhone,
+        verifiedEmail: uiSt.verifiedEmail,
+        decodedQrUrl: uiSt.qrLastValue,
+        handlingSec: hSecArs
+      });
+      if (compRes && compRes.ok) {
+        var nextArs = Solari.Views.ArsOutbound.advanceAfterComplete(Solari.Store.getState(), curArsJob.id);
+        Solari.Views.Workspace.resetAht(true);
+        Solari.UI.renderAll();
+        Solari.UI.showToast(
+          'Logged "' + compRes.job.queueStatus + '" for Job #' + compRes.job.jobNumber +
+          (compRes.hitCertifiedMail ? ' — ✉️ Flagged for Certified Mail!' : '') +
+          (nextArs ? (' · Loaded #' + nextArs.jobNumber) : ' · Filter queue clear!')
+        );
+      }
+    } else if (action === 'ars-open-batch-import' && Solari.Views.ArsOutbound) {
+      Solari.UI.openModal('Import IP Batch — ARS Outbound', Solari.Views.ArsOutbound.renderBatchImportModalHtml(), { wide: true });
+    } else if (action === 'ars-batch-preview' && Solari.Views.ArsOutbound && Solari.ArsOutbound) {
+      var ta = document.getElementById('ars-batch-textarea');
+      var rawBatch = ta ? ta.value : '';
+      var parsedBatch = Solari.ArsOutbound.parseIpBatchText(rawBatch);
+      Solari.Views.ArsOutbound.setBatchState(rawBatch, parsedBatch);
+      Solari.UI.openModal('Import IP Batch — ARS Outbound', Solari.Views.ArsOutbound.renderBatchImportModalHtml(), { wide: true });
+    } else if (action === 'ars-batch-confirm' && Solari.Views.ArsOutbound && Solari.ArsOutbound) {
+      var taC = document.getElementById('ars-batch-textarea');
+      var rawBatchC = taC ? taC.value : ((Solari.Views.ArsOutbound.getState() || {}).batchPasteText || '');
+      var incExcl = Boolean((document.getElementById('ars-batch-include-excluded') || {}).checked);
+      var parsedC = Solari.ArsOutbound.parseIpBatchText(rawBatchC);
+      if (!parsedC.rows.length) {
+        Solari.UI.showToast('Paste at least 1 job row from iPermit Pro first.');
+        return;
+      }
+      var batchImp = Solari.Store.importArsBatchRows(parsedC.rows, { includeExcluded: incExcl });
+      Solari.Views.ArsOutbound.setBatchState('', null);
+      Solari.UI.closeModal();
+      if (parsedC.rows[0]) {
+        Solari.Views.ArsOutbound.selectJob(parsedC.rows[0].id, Solari.Store.getState());
+      }
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Imported ' + batchImp.added + ' ARS Outbound job(s) · Skipped: ' + batchImp.skippedExcluded + ' excluded (NV/Riverside), ' + batchImp.skippedDup + ' duplicate.');
     } else if (action === 'ws-mc-exit') {
       Solari.Views.Workspace.exitMission();
       Solari.UI.renderAll();
@@ -6263,7 +6410,7 @@
         obJobId = Solari.Views.Workspace.getFiObActiveJobId();
       }
       if (!obJobId) {
-        Solari.UI.showToast('Claim a California 0-call job before recording an outbound call.');
+        Solari.UI.showToast('Select or claim an ARS Outbound job before recording an outbound call.');
         return;
       }
       var obDispVal = target.dataset.disp || 'Scheduled';
@@ -8772,6 +8919,32 @@
           Solari.UI.showToast('Imported ' + (impRes ? impRes.added : 0) + ' new invoicing row(s). Total: ' + (impRes ? impRes.total : 0));
         };
         reader.readAsText(csvFile);
+      } else if (t.dataset && t.dataset.arsGate && Solari.Views.ArsOutbound) {
+        Solari.Views.ArsOutbound.setGate(t.dataset.arsGate, t.checked);
+        Solari.UI.renderAll();
+      } else if (t.dataset && t.dataset.arsChk && Solari.Views.ArsOutbound) {
+        Solari.Views.ArsOutbound.setChecklistFlag(t.dataset.arsChk, t.checked);
+        Solari.UI.renderAll();
+      } else if (t.id === 'ars-sched-date' && Solari.Views.ArsOutbound) {
+        Solari.Views.ArsOutbound.setField('scheduledDate', t.value);
+        if (t.value) Solari.Views.ArsOutbound.setChecklistFlag('portalDate', true);
+        Solari.UI.renderAll();
+      } else if (t.id === 'ars-confirm-chan' && Solari.Views.ArsOutbound) {
+        Solari.Views.ArsOutbound.setField('confirmChannel', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'ars-qr-file-input' && t.files && t.files[0] && Solari.Views.ArsOutbound && Solari.ArsOutbound) {
+        var qrFile = t.files[0];
+        Solari.Views.ArsOutbound.setQrState({ decoding: true, statusMsg: 'Decoding uploaded image…' });
+        Solari.UI.renderAll();
+        Solari.ArsOutbound.decodeQrFromImageSource(qrFile).then(function (qrRes) {
+          if (qrRes && qrRes.ok) {
+            Solari.Views.ArsOutbound.setQrState({ decoding: false, lastValue: qrRes.value, engine: qrRes.engine, statusMsg: '✓ Decoded QR code successfully!' });
+            Solari.UI.showToast('Decoded QR URL: ' + qrRes.value);
+          } else {
+            Solari.Views.ArsOutbound.setQrState({ decoding: false, statusMsg: (qrRes && qrRes.error) || 'No QR detected.' });
+          }
+          Solari.UI.renderAll();
+        });
       } else if (t.id === 'ws-fi-subworkflow' && Solari.Views.Workspace && Solari.Views.Workspace.setFiSubWorkflow) {
         Solari.Views.Workspace.setFiSubWorkflow(t.value);
         Solari.UI.renderAll();
@@ -9539,6 +9712,26 @@
           Solari.Views.Workspace.setInvSearch(v);
           Solari.UI.renderAll();
         });
+      } else if (t.id === 'ars-q-search' && Solari.Views.ArsOutbound) {
+        preserveInputFocus('ars-q-search', function (v) {
+          Solari.Views.ArsOutbound.setSearch(v);
+          Solari.UI.renderAll();
+        });
+      } else if (
+        (t.id === 'ars-tenant-name' || t.id === 'ars-tenant-phone' || t.id === 'ars-gate-code' || t.id === 'ars-verified-email' || t.id === 'ars-custom-note') &&
+        Solari.Views.ArsOutbound
+      ) {
+        var fieldKeyMap = {
+          'ars-tenant-name': 'tenantName',
+          'ars-tenant-phone': 'tenantPhone',
+          'ars-gate-code': 'gateCode',
+          'ars-verified-email': 'verifiedEmail',
+          'ars-custom-note': 'customNote'
+        };
+        Solari.Views.ArsOutbound.setField(fieldKeyMap[t.id], t.value);
+        var noteEl = document.getElementById('ars-ip-note-box');
+        var actArs = Solari.Views.ArsOutbound.getActiveJobObj(Solari.Store.getState());
+        if (noteEl && actArs) noteEl.value = Solari.Views.ArsOutbound.buildCurrentIpNote(actArs);
       } else if (t.id === 'ws-fi-ob-search' && Solari.Views.Workspace && Solari.Views.Workspace.setFiObSearch) {
         preserveInputFocus('ws-fi-ob-search', function (v) {
           Solari.Views.Workspace.setFiObSearch(v);
@@ -11554,6 +11747,163 @@
     buildBillablesInvoiceHtml: buildBillablesInvoiceHtml,
     renderPublicSigningPortal: renderPublicSigningPortal
   };
+
+  // Optional Webcam QR Scan fallback modal for ARS Outbound
+  var arsWebcamStream = null;
+  var arsWebcamTimer = null;
+
+  function stopArsQrWebcam() {
+    if (arsWebcamTimer) {
+      clearInterval(arsWebcamTimer);
+      arsWebcamTimer = null;
+    }
+    if (arsWebcamStream) {
+      try {
+        arsWebcamStream.getTracks().forEach(function (t) { t.stop(); });
+      } catch (_e) {}
+      arsWebcamStream = null;
+    }
+  }
+
+  function openArsQrWebcamModal() {
+    stopArsQrWebcam();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      Solari.UI.showToast('Webcam access is unavailable in this browser. Use Ctrl+V paste or Upload QR Image.');
+      return;
+    }
+    Solari.UI.openModal(
+      '🎥 Scan Permit QR via Webcam',
+      '<div style="display:flex; flex-direction:column; gap:10px;">' +
+        '<p class="muted" style="margin:0; font-size:12px;">Hold the permit QR code up to your camera. Decoding happens locally inside your browser.</p>' +
+        '<video id="ars-qr-webcam-video" class="ars-qr-cam-video" autoplay playsinline muted></video>' +
+        '<div id="ars-qr-webcam-status" class="muted" style="font-size:12px;">Starting camera…</div>' +
+        '<div style="display:flex; justify-content:flex-end; gap:8px;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="ars-qr-webcam-stop">Close Camera</button>' +
+        '</div>' +
+      '</div>'
+    );
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(function (stream) {
+      arsWebcamStream = stream;
+      var vid = document.getElementById('ars-qr-webcam-video');
+      var stEl = document.getElementById('ars-qr-webcam-status');
+      if (!vid) {
+        stopArsQrWebcam();
+        return;
+      }
+      vid.srcObject = stream;
+      if (stEl) stEl.textContent = 'Scanning frames for QR code…';
+      var canvas = document.createElement('canvas');
+      var scanning = false;
+      arsWebcamTimer = setInterval(function () {
+        if (!document.getElementById('ars-qr-webcam-video')) {
+          stopArsQrWebcam();
+          return;
+        }
+        if (scanning || !vid.videoWidth || !vid.videoHeight) return;
+        scanning = true;
+        canvas.width = vid.videoWidth;
+        canvas.height = vid.videoHeight;
+        var ctx = canvas.getContext('2d');
+        ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(function (blob) {
+          if (!blob) { scanning = false; return; }
+          Solari.ArsOutbound.decodeQrFromImageSource(blob).then(function (res) {
+            scanning = false;
+            if (res && res.ok && res.value) {
+              stopArsQrWebcam();
+              Solari.UI.closeModal();
+              Solari.Views.ArsOutbound.setQrState({
+                decoding: false,
+                lastValue: res.value,
+                engine: res.engine,
+                statusMsg: '✓ Decoded via Webcam (' + res.engine + ')'
+              });
+              Solari.UI.renderAll();
+              Solari.UI.showToast('QR Decoded: ' + res.value);
+            }
+          }).catch(function () { scanning = false; });
+        }, 'image/png');
+      }, 650);
+    }).catch(function (err) {
+      var stEl = document.getElementById('ars-qr-webcam-status');
+      if (stEl) stEl.textContent = 'Camera permission denied or unavailable: ' + ((err && err.message) || 'Unknown error');
+    });
+  }
+
+  // Global Ctrl+V clipboard paste & drag-and-drop QR Code decoder when ARS Outbound Flight Deck is open
+  function handleArsQrBlob(blob, sourceLabel) {
+    if (!blob || !Solari.Views.ArsOutbound || !Solari.ArsOutbound) return;
+    Solari.Views.ArsOutbound.setQrState({ decoding: true, statusMsg: 'Decoding QR from ' + sourceLabel + '…' });
+    Solari.UI.renderAll();
+    Solari.ArsOutbound.decodeQrFromImageSource(blob).then(function (qrRes) {
+      if (qrRes && qrRes.ok) {
+        Solari.Views.ArsOutbound.setQrState({
+          decoding: false,
+          lastValue: qrRes.value,
+          engine: qrRes.engine,
+          statusMsg: '✓ Decoded via ' + sourceLabel + ' (' + qrRes.engine + ')'
+        });
+        Solari.UI.showToast('QR Decoded: ' + qrRes.value);
+      } else {
+        Solari.Views.ArsOutbound.setQrState({
+          decoding: false,
+          statusMsg: (qrRes && qrRes.error) || 'No QR code found in pasted image.'
+        });
+      }
+      Solari.UI.renderAll();
+    });
+  }
+
+  document.addEventListener('paste', function (e) {
+    if (!document.getElementById('ars-outbound-root')) return;
+    var items = (e.clipboardData && e.clipboardData.items) ? e.clipboardData.items : [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].type && items[i].type.indexOf('image/') === 0) {
+        var imgBlob = items[i].getAsFile();
+        if (imgBlob) {
+          e.preventDefault();
+          handleArsQrBlob(imgBlob, 'Clipboard Paste');
+          return;
+        }
+      }
+    }
+  });
+
+  document.addEventListener('dragover', function (e) {
+    var dz = e.target && e.target.closest ? e.target.closest('#ars-qr-dropzone') : null;
+    if (dz) {
+      e.preventDefault();
+      dz.classList.add('is-dragover');
+    }
+  });
+
+  document.addEventListener('dragleave', function (e) {
+    var dz = e.target && e.target.closest ? e.target.closest('#ars-qr-dropzone') : null;
+    if (dz) dz.classList.remove('is-dragover');
+  });
+
+  document.addEventListener('drop', function (e) {
+    var dz = e.target && e.target.closest ? e.target.closest('#ars-qr-dropzone') : null;
+    if (!dz) return;
+    e.preventDefault();
+    dz.classList.remove('is-dragover');
+    var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file && file.type && file.type.indexOf('image/') === 0) {
+      handleArsQrBlob(file, 'Drag & Drop');
+    }
+  });
+
+  // Refresh RingCentral heartbeat elapsed badge every 60s when ARS Outbound is visible
+  setInterval(function () {
+    var rcBtn = document.getElementById('ars-rc-heartbeat');
+    if (!rcBtn || !Solari.Store || !Solari.Store.getArsOutboundTelemetry) return;
+    var tel = Solari.Store.getArsOutboundTelemetry();
+    var mins = Math.max(0, Math.floor((Date.now() - Number(tel.rcLastPingAt || Date.now())) / 60000));
+    var stale = mins >= 15;
+    rcBtn.className = 'ars-rc-pill ' + (stale ? 'is-stale' : 'is-live');
+    var txtEl = rcBtn.querySelector('.tabular');
+    if (txtEl) txtEl.textContent = stale ? 'Ping RingCentral — JJ Monitoring' : ('RC Active · ' + (mins === 0 ? 'just now' : (mins + 'm ago')));
+  }, 60000);
 
   document.addEventListener('DOMContentLoaded', init);
 })(window);

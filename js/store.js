@@ -384,8 +384,33 @@
       parsed.fiOutboundQueue = fiObSeed.map(function (r) { return Object.assign({}, r); });
     }
     parsed.fiOutboundQueue = (parsed.fiOutboundQueue || []).filter(function (r) {
-      return r && r.jobNumber && isCaliforniaAssignedCityRow(r.streetAddress, r.assignedCity);
+      return r && r.jobNumber && (r.isArsFeatured || r.isBatchImported || isCaliforniaAssignedCityRow(r.streetAddress, r.assignedCity));
     });
+    // Ensure featured ARS Outbound walkthrough jobs (Lake Forest Park WA, Seattle Rental, San Jose 3rd-Call) are available
+    if (!parsed.fiOutboundSeedCleared && Solari.ArsOutbound && Array.isArray(Solari.ArsOutbound.FEATURED_QA_JOBS)) {
+      var existingArsIds = {};
+      parsed.fiOutboundQueue.forEach(function (j) { if (j && j.jobNumber) existingArsIds[String(j.jobNumber)] = true; });
+      Solari.ArsOutbound.FEATURED_QA_JOBS.slice().reverse().forEach(function (fj) {
+        if (fj && fj.jobNumber && !existingArsIds[String(fj.jobNumber)]) {
+          parsed.fiOutboundQueue.unshift(Object.assign({}, fj));
+        }
+      });
+    }
+    if (!parsed.fiArsOutbound || typeof parsed.fiArsOutbound !== 'object' || Array.isArray(parsed.fiArsOutbound)) {
+      parsed.fiArsOutbound = {
+        dailyTarget: 25,
+        sessionDispositions: [],
+        rcLastPingAt: Date.now(),
+        geminiPortalGuideCache: {}
+      };
+    } else {
+      if (!Number(parsed.fiArsOutbound.dailyTarget)) parsed.fiArsOutbound.dailyTarget = 25;
+      if (!Array.isArray(parsed.fiArsOutbound.sessionDispositions)) parsed.fiArsOutbound.sessionDispositions = [];
+      if (!Number(parsed.fiArsOutbound.rcLastPingAt)) parsed.fiArsOutbound.rcLastPingAt = Date.now();
+      if (!parsed.fiArsOutbound.geminiPortalGuideCache || typeof parsed.fiArsOutbound.geminiPortalGuideCache !== 'object') {
+        parsed.fiArsOutbound.geminiPortalGuideCache = {};
+      }
+    }
     if (!parsed.workflowOverrides || typeof parsed.workflowOverrides !== 'object' || Array.isArray(parsed.workflowOverrides)) {
       parsed.workflowOverrides = {};
     }
@@ -6849,7 +6874,8 @@
       target = s.fiOutboundQueue.find(function (j) { return j && j.id === jobId; }) || null;
     } else {
       target = s.fiOutboundQueue.find(function (j) {
-        if (!j || !isCaliforniaAssignedCityRow(j.streetAddress, j.assignedCity)) return false;
+        if (!j || !j.jobNumber) return false;
+        if (!j.isArsFeatured && !j.isBatchImported && !isCaliforniaAssignedCityRow(j.streetAddress, j.assignedCity)) return false;
         if (cityFilter && cityFilter !== 'All' && String(j.assignedCity || '').trim() !== cityFilter) return false;
         if (searchQ) {
           var hay = [j.jobNumber, j.homeowner, j.assignedCity, j.streetAddress, j.company, j.jobType, j.tagName].join(' ').toLowerCase();
@@ -6907,23 +6933,45 @@
   function completeFiOutboundJob(jobId, payload) {
     var s = getState();
     var target = (s.fiOutboundQueue || []).find(function (j) { return j && j.id === jobId; });
-    if (!target) return { ok: false, error: 'Outbound job not found.' };
+    if (!target) return { ok: false, error: 'ARS Outbound job not found.' };
     var p = payload || {};
     var actor = getActiveEmployee();
     var now = nowMs();
-    var disp = String(p.disposition || 'VM + Text Sent').trim() || 'VM + Text Sent';
-    var nextCalls = Math.max(1, (Number(target.numberOfCalls) || 0) + 1);
+    var disp = String(p.disposition || 'Voicemail Left').trim() || 'Voicemail Left';
+    var isUnsuccessfulCall = /^(Voicemail Left|No Voicemail Setup|Busy \/ Dropped|VM \+ Text Sent|No Answer)$/i.test(disp);
+    var shouldIncrementCall = disp !== 'Portal Blocked' && disp !== 'Scheduled by Other';
+    var nextCalls = shouldIncrementCall ? Math.max(1, (Number(target.numberOfCalls) || 0) + 1) : Number(target.numberOfCalls || 0);
+    var hitCertifiedMail = isUnsuccessfulCall && nextCalls >= 3;
+    var finalStatus = hitCertifiedMail ? 'Certified Mail' : disp;
     var noteStr = String(p.callNote || '').trim();
     var schedDate = String(p.scheduledDate || '').trim();
     var handlingSec = Math.max(0, Math.round(Number(p.handlingSec) || 0));
 
     target.numberOfCalls = nextCalls;
-    target.queueStatus = disp;
+    target.queueStatus = finalStatus;
     target.lastDisposition = disp;
     target.scheduledDate = schedDate || target.scheduledDate || '';
     if (schedDate && disp === 'Scheduled') target.schedDate = schedDate;
     target.callNote = noteStr;
     target.textlineSent = Boolean(p.textlineSent);
+    if (p.tenantName !== undefined || p.tenantPhone !== undefined) {
+      target.tenant = {
+        name: String(p.tenantName || (target.tenant && target.tenant.name) || '').trim(),
+        phone: String(p.tenantPhone || (target.tenant && target.tenant.phone) || '').trim()
+      };
+    }
+    if (p.decodedQrUrl) target.decodedQrUrl = String(p.decodedQrUrl).trim();
+    if (p.verifiedEmail) target.email = String(p.verifiedEmail).trim();
+    target.dispositionHistory = Array.isArray(target.dispositionHistory) ? target.dispositionHistory : [];
+    target.dispositionHistory.unshift({
+      at: now,
+      agentId: actor.id,
+      agentName: actor.name,
+      disposition: disp,
+      status: finalStatus,
+      callNumber: nextCalls,
+      note: noteStr
+    });
     target.handlingSec = handlingSec;
     target.completedById = actor.id;
     target.completedByName = actor.name;
@@ -6933,21 +6981,241 @@
     target.claimedAt = 0;
     markFiOutboundDirty(target);
 
+    // Record ARS Outbound telemetry (Daily Quota + Hourly Velocity + RingCentral ping)
+    s.fiArsOutbound = (s.fiArsOutbound && typeof s.fiArsOutbound === 'object')
+      ? s.fiArsOutbound
+      : { dailyTarget: 25, sessionDispositions: [], rcLastPingAt: now, geminiPortalGuideCache: {} };
+    s.fiArsOutbound.sessionDispositions = Array.isArray(s.fiArsOutbound.sessionDispositions) ? s.fiArsOutbound.sessionDispositions : [];
+    s.fiArsOutbound.sessionDispositions.push({
+      at: now,
+      jobNumber: target.jobNumber,
+      disposition: disp,
+      agentId: actor.id,
+      dateKey: Solari.Time.getDateKeyInZone(now, 'America/Los_Angeles')
+    });
+    if (s.fiArsOutbound.sessionDispositions.length > 500) {
+      s.fiArsOutbound.sessionDispositions = s.fiArsOutbound.sessionDispositions.slice(-500);
+    }
+    s.fiArsOutbound.rcLastPingAt = now;
+
     var logEntry = addWorkspaceLog({
       workflowId: 'ipermit-final-inspection',
       caseNumber: target.jobNumber,
       municipality: target.assignedCity + (target.homeowner ? (' · ' + target.homeowner) : ''),
-      status: disp,
+      status: finalStatus,
       handlingSec: handlingSec,
-      notes: '[Outbound CA · Calls: ' + nextCalls + '] ' + (schedDate ? ('Date: ' + schedDate + ' · ') : '') + (p.textlineSent ? 'Textline SMS ✓ · ' : '') + (noteStr || target.company || ''),
+      notes: '[ARS Outbound · Call #' + nextCalls + '] ' + (schedDate ? ('Date: ' + schedDate + ' · ') : '') + (p.textlineSent ? 'Textline SMS ✓ · ' : '') + (noteStr || target.company || ''),
       agentId: actor.id,
       agentName: actor.name
     });
 
-    emitAction('completeFiOutbound', target.jobNumber + ' -> ' + disp + ' (Calls: ' + nextCalls + ')');
+    emitAction('completeFiOutbound', target.jobNumber + ' -> ' + finalStatus + ' (Calls: ' + nextCalls + ')');
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
-    return { ok: true, job: target, logEntry: logEntry };
+    return { ok: true, job: target, logEntry: logEntry, hitCertifiedMail: hitCertifiedMail };
+  }
+
+  function updateFiOutboundJobMeta(jobId, patch) {
+    var s = getState();
+    var target = (s.fiOutboundQueue || []).find(function (j) { return j && j.id === jobId; });
+    if (!target || !patch || typeof patch !== 'object') return null;
+    if (patch.decodedQrUrl !== undefined) target.decodedQrUrl = String(patch.decodedQrUrl || '').trim();
+    if (patch.hasQrPermit !== undefined) target.hasQrPermit = Boolean(patch.hasQrPermit);
+    if (patch.jurisdictionOverride !== undefined) target.jurisdictionOverride = patch.jurisdictionOverride || null;
+    if (patch.tenant !== undefined && patch.tenant) {
+      target.tenant = {
+        name: String(patch.tenant.name || '').trim(),
+        phone: String(patch.tenant.phone || '').trim()
+      };
+    }
+    if (patch.phone !== undefined) target.phone = String(patch.phone || '').trim();
+    if (patch.email !== undefined) target.email = String(patch.email || '').trim();
+    if (patch.permitNumber !== undefined) target.permitNumber = String(patch.permitNumber || '').trim();
+    if (patch.authCode !== undefined) target.authCode = String(patch.authCode || '').trim();
+    markFiOutboundDirty(target);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return target;
+  }
+
+  function importArsBatchRows(parsedRows, opts) {
+    var s = getState();
+    s.fiOutboundQueue = Array.isArray(s.fiOutboundQueue) ? s.fiOutboundQueue : [];
+    var skipExcluded = !(opts && opts.includeExcluded);
+    var existingByJob = {};
+    s.fiOutboundQueue.forEach(function (j) {
+      if (j && j.jobNumber) existingByJob[String(j.jobNumber).trim()] = j;
+    });
+    var added = 0;
+    var skippedDup = 0;
+    var skippedExcluded = 0;
+    var nowImp = nowMs();
+
+    (parsedRows || []).forEach(function (r) {
+      if (!r || !r.jobNumber) return;
+      if (skipExcluded && r.exclusionReason) {
+        skippedExcluded++;
+        return;
+      }
+      if (existingByJob[r.jobNumber]) {
+        skippedDup++;
+        return;
+      }
+      var item = Object.assign({
+        id: 'fi-ob-' + String(r.jobNumber).replace(/[^a-zA-Z0-9_-]/g, ''),
+        duplicateOf: '',
+        cityType: 'Online',
+        requirement: 'Standard, ladder: no',
+        permitStatus: 'Issued',
+        hersStatus: '',
+        schedulingStatus: '',
+        mailingStatus: 'Emailed',
+        inspectionStatus: 'Pending',
+        reminderDate: '',
+        permitExpiredDate: '',
+        permitAssignee: '',
+        inspAssignee: '',
+        fuAssignee: '',
+        schedDate: '',
+        fails: 0,
+        result: '',
+        lastNoteDate: '',
+        lastNote: '',
+        scheduledDate: '',
+        callNote: '',
+        textlineSent: false,
+        claimedById: '',
+        claimedByName: '',
+        claimedAt: 0,
+        completedById: '',
+        completedByName: '',
+        completedAt: 0,
+        handlingSec: 0,
+        isBatchImported: true,
+        updatedAt: nowImp
+      }, r);
+      existingByJob[r.jobNumber] = item;
+      s.fiOutboundQueue.unshift(item);
+      dirtyFiOutboundIds[item.id] = nowImp;
+      added++;
+    });
+
+    if (added > 0) {
+      s.fiOutboundSeedCleared = false;
+      emitAction('importArsBatch', added + ' ARS Outbound jobs imported');
+      notifyListeners();
+      if (isCloudSyncEnabled()) pushStateToCloud();
+    }
+    return { ok: true, added: added, skippedDup: skippedDup, skippedExcluded: skippedExcluded, total: s.fiOutboundQueue.length };
+  }
+
+  function pingArsRingCentral() {
+    var s = getState();
+    s.fiArsOutbound = (s.fiArsOutbound && typeof s.fiArsOutbound === 'object')
+      ? s.fiArsOutbound
+      : { dailyTarget: 25, sessionDispositions: [], rcLastPingAt: Date.now(), geminiPortalGuideCache: {} };
+    s.fiArsOutbound.rcLastPingAt = Date.now();
+    notifyListeners();
+    return s.fiArsOutbound.rcLastPingAt;
+  }
+
+  function getArsOutboundTelemetry() {
+    var s = getState();
+    var cfg = (s.fiArsOutbound && typeof s.fiArsOutbound === 'object')
+      ? s.fiArsOutbound
+      : { dailyTarget: 25, sessionDispositions: [], rcLastPingAt: Date.now(), geminiPortalGuideCache: {} };
+    var now = nowMs();
+    var todayPt = Solari.Time.getDateKeyInZone(now, 'America/Los_Angeles');
+    var todayList = (cfg.sessionDispositions || []).filter(function (d) { return d && d.dateKey === todayPt; });
+    var dailyCount = todayList.length;
+    var lastHourCount = todayList.filter(function (d) { return (now - Number(d.at || 0)) <= 3600000; }).length;
+    var velocity = 0;
+    if (todayList.length >= 2) {
+      var firstTs = Number(todayList[0].at || now);
+      var spanHrs = Math.max(0.25, (now - firstTs) / 3600000);
+      velocity = Math.round((todayList.length / spanHrs) * 10) / 10;
+    } else if (lastHourCount > 0) {
+      velocity = lastHourCount;
+    }
+    var certMailCount = (s.fiOutboundQueue || []).filter(function (j) {
+      return j && (j.queueStatus === 'Certified Mail' || (Number(j.numberOfCalls || 0) >= 3 && j.queueStatus !== 'Scheduled' && j.queueStatus !== 'Scheduled by Other'));
+    }).length;
+    return {
+      dailyTarget: Number(cfg.dailyTarget || 25),
+      dailyCount: dailyCount,
+      velocityPerHr: velocity,
+      certMailCount: certMailCount,
+      rcLastPingAt: Number(cfg.rcLastPingAt || Date.now()),
+      geminiPortalGuideCache: cfg.geminiPortalGuideCache || {}
+    };
+  }
+
+  function saveArsGeminiPortalGuide(jurisdictionKey, guideObj) {
+    var key = String(jurisdictionKey || '').trim().toLowerCase();
+    if (!key || !guideObj) return false;
+    var s = getState();
+    s.fiArsOutbound = (s.fiArsOutbound && typeof s.fiArsOutbound === 'object')
+      ? s.fiArsOutbound
+      : { dailyTarget: 25, sessionDispositions: [], rcLastPingAt: Date.now(), geminiPortalGuideCache: {} };
+    s.fiArsOutbound.geminiPortalGuideCache = s.fiArsOutbound.geminiPortalGuideCache || {};
+    var actor = getActiveEmployee();
+    s.fiArsOutbound.geminiPortalGuideCache[key] = Object.assign({}, guideObj, {
+      lastUpdated: nowMs(),
+      verifiedBy: guideObj.verified ? (actor ? actor.name : 'QA Specialist') : (guideObj.verifiedBy || '')
+    });
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return true;
+  }
+
+  function askGeminiPortalNav(payload) {
+    var ctx = payload || {};
+    if (!isCloudSyncEnabled()) {
+      var fbOff = (Solari.ArsOutbound && Solari.ArsOutbound.buildFallbackPortalGuide)
+        ? Solari.ArsOutbound.buildFallbackPortalGuide(ctx)
+        : { usedGemini: false, steps: [], searchTips: [], caveats: [] };
+      return Promise.resolve(Object.assign({ ok: true }, fbOff));
+    }
+    // Reuse live Worker Gemini endpoint (/api/ai/fi-guidebook-scan) with portal navigation instructions
+    var promptProse = [
+      'TASK: Provide exact step-by-step municipal portal navigation instructions to schedule a Final Inspection.',
+      'Jurisdiction: ' + (ctx.city || '') + ', ' + (ctx.county || '') + ', ' + (ctx.state || ''),
+      'Final Scheduling Portal URL: ' + (ctx.finalSchedulingPortalUrl || 'Unknown'),
+      'Permit Type: ' + (ctx.permitType || 'Final Inspection'),
+      'Contractor ID: ' + (ctx.contractorId || 'ARS'),
+      'Blue Book Notes: ' + (ctx.blueBookNotes || 'Standard municipal portal scheduling'),
+      'Include: numbered click path, address stripping tips, parcel search fallback, runner login check, and Issued-vs-Receipt verification.'
+    ].join('\n');
+
+    return cloudFetchJson('/api/ai/fi-guidebook-scan', 'POST', {
+      city: ctx.city || '',
+      contractorCode: ctx.contractorId || '',
+      prose: promptProse,
+      mode: 'portal_nav',
+      portalUrl: ctx.finalSchedulingPortalUrl || '',
+      permitType: ctx.permitType || ''
+    }).then(function (res) {
+      var fb = (Solari.ArsOutbound && Solari.ArsOutbound.buildFallbackPortalGuide)
+        ? Solari.ArsOutbound.buildFallbackPortalGuide(ctx)
+        : { steps: [], searchTips: [], caveats: [] };
+      var aiAlerts = (res && Array.isArray(res.alerts)) ? res.alerts : [];
+      var aiSteps = aiAlerts.map(function (a) {
+        return (a.title ? (a.title + ': ') : '') + (a.excerpt || a.detail || '');
+      }).filter(Boolean);
+      return {
+        ok: true,
+        usedGemini: Boolean(res && res.usedGemini),
+        source: (res && res.usedGemini) ? 'Gemini AI + Blue Book' : 'Blue Book Playbook',
+        steps: aiSteps.length >= 2 ? aiSteps.concat(fb.steps.slice(0, 3)) : fb.steps,
+        searchTips: fb.searchTips,
+        caveats: fb.caveats
+      };
+    }).catch(function () {
+      var fbErr = (Solari.ArsOutbound && Solari.ArsOutbound.buildFallbackPortalGuide)
+        ? Solari.ArsOutbound.buildFallbackPortalGuide(ctx)
+        : { usedGemini: false, steps: [], searchTips: [], caveats: [] };
+      return Object.assign({ ok: true }, fbErr);
+    });
   }
 
   function requeueFiOutboundJob(jobId) {
@@ -9005,6 +9273,31 @@
         normalized.fiOutboundQueue.unshift(lOb);
       }
     });
+    // Merge ARS Outbound telemetry & team-verified Gemini portal guides so local edits survive remote polls
+    var curArs = (current.fiArsOutbound && typeof current.fiArsOutbound === 'object') ? current.fiArsOutbound : {};
+    var remArs = (normalized.fiArsOutbound && typeof normalized.fiArsOutbound === 'object') ? normalized.fiArsOutbound : {};
+    var mergedGuideCache = Object.assign({}, remArs.geminiPortalGuideCache || {}, curArs.geminiPortalGuideCache || {});
+    Object.keys(remArs.geminiPortalGuideCache || {}).forEach(function (k) {
+      var rG = remArs.geminiPortalGuideCache[k];
+      var lG = curArs.geminiPortalGuideCache && curArs.geminiPortalGuideCache[k];
+      if (rG && lG && (Number(rG.lastUpdated) || 0) > (Number(lG.lastUpdated) || 0)) {
+        mergedGuideCache[k] = rG;
+      }
+    });
+    var mergedDispMap = {};
+    (remArs.sessionDispositions || []).concat(curArs.sessionDispositions || []).forEach(function (d) {
+      if (!d || !d.at) return;
+      mergedDispMap[String(d.at) + '|' + String(d.jobNumber || '')] = d;
+    });
+    var mergedDisps = Object.keys(mergedDispMap).map(function (k) { return mergedDispMap[k]; })
+      .sort(function (a, b) { return Number(a.at || 0) - Number(b.at || 0); })
+      .slice(-500);
+    normalized.fiArsOutbound = {
+      dailyTarget: Number(remArs.dailyTarget || curArs.dailyTarget || 25),
+      sessionDispositions: mergedDisps,
+      rcLastPingAt: Math.max(Number(remArs.rcLastPingAt || 0), Number(curArs.rcLastPingAt || 0)) || Date.now(),
+      geminiPortalGuideCache: mergedGuideCache
+    };
     if (pendingDeletedWorkspaceLogIds.length) {
       normalized.workspaceLogs = (normalized.workspaceLogs || []).filter(function (w) {
         return w && pendingDeletedWorkspaceLogIds.indexOf(w.id) === -1;
@@ -9535,6 +9828,9 @@
       }
       if (Object.keys(obMap).length) {
         delta.fiOutboundQueue = (currentState.fiOutboundQueue || []).filter(function (j) { return j && obMap[j.id]; });
+      }
+      if (currentState.fiArsOutbound) {
+        delta.fiArsOutbound = currentState.fiArsOutbound;
       }
       if (Object.keys(wsMap).length) {
         delta.workspaceLogs = (currentState.workspaceLogs || []).filter(function (w) { return w && wsMap[w.id]; });
@@ -11044,6 +11340,12 @@
     claimFiOutboundJob: claimFiOutboundJob,
     releaseFiOutboundJob: releaseFiOutboundJob,
     completeFiOutboundJob: completeFiOutboundJob,
+    updateFiOutboundJobMeta: updateFiOutboundJobMeta,
+    importArsBatchRows: importArsBatchRows,
+    pingArsRingCentral: pingArsRingCentral,
+    getArsOutboundTelemetry: getArsOutboundTelemetry,
+    saveArsGeminiPortalGuide: saveArsGeminiPortalGuide,
+    askGeminiPortalNav: askGeminiPortalNav,
     requeueFiOutboundJob: requeueFiOutboundJob,
     importFiOutboundRows: importFiOutboundRows,
     canUserAccessChannel: canUserAccessChannel,
