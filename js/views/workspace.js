@@ -138,6 +138,24 @@
     return wsUi.mode === 'active' && wsUi.selectedWfId === 'ipermit-final-inspection' && wsUi.fiSubWorkflow !== 'outbound';
   }
 
+  function isFiFullBleedActive() {
+    return wsUi.mode === 'active' && wsUi.selectedWfId === 'ipermit-final-inspection';
+  }
+
+  function getFiAirtableSyncMeta() {
+    var cb = getCombinedFiCodebook();
+    return {
+      isLive: Boolean(cb && cb.isLive),
+      loading: Boolean(wsUi.fiAtLiveLoading),
+      loaded: Boolean(wsUi.fiAtLiveLoaded),
+      error: String(wsUi.fiAtLiveError || ''),
+      syncedAt: Number(wsUi.fiAtLiveSyncedAt || (cb && cb.syncedAt) || 0),
+      syncedClock: wsUi.fiAtLiveSyncedAt ? formatSyncClock(wsUi.fiAtLiveSyncedAt) : '',
+      cityCount: (cb && Array.isArray(cb.cities)) ? cb.cities.length : 0,
+      contractorCount: (cb && Array.isArray(cb.contractors)) ? cb.contractors.length : 0
+    };
+  }
+
   function countUnfilledFiPlaceholders(text) {
     var m = String(text || '').match(/\[[A-Z0-9 _/\-#]+\]/g);
     return m ? m.length : 0;
@@ -3421,6 +3439,8 @@
     setOpsLayout: function (v) { wsUi.opsLayout = v === 'grid' ? 'grid' : 'list'; },
     resetOpsFilters: function () { wsUi.opsSearch = ''; wsUi.opsFilter = 'all'; },
     isFiStandardActive: isFiStandardActive,
+    isFiFullBleedActive: isFiFullBleedActive,
+    getFiAirtableSyncMeta: getFiAirtableSyncMeta,
     setFiActiveSection: function (sec) {
       if (sec === 'ho' || sec === 'details' || sec === 'summary') wsUi.fiActiveSection = sec;
       return wsUi.fiActiveSection;

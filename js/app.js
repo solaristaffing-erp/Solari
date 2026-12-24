@@ -6039,10 +6039,16 @@
     } else if (action === 'ws-mc-start-outbound') {
       Solari.Views.Workspace.startMission('ipermit-final-inspection');
       if (Solari.Views.Workspace.setFiSubWorkflow) Solari.Views.Workspace.setFiSubWorkflow('outbound');
+      if (Solari.Views.Workspace.fetchLiveFiAirtable && Solari.Store && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled()) {
+        Solari.Views.Workspace.fetchLiveFiAirtable(false, { silent: true });
+      }
       Solari.UI.renderAll();
       Solari.UI.showToast('ARS Outbound — Final Inspection Flight Deck opened.');
     } else if (action === 'ars-filter' && Solari.Views.ArsOutbound) {
-      Solari.Views.ArsOutbound.setFilter(target.dataset.filter || '0calls');
+      Solari.Views.ArsOutbound.setFilter(target.dataset.filter || '0calls', Solari.Store.getState());
+      Solari.UI.renderAll();
+    } else if (action === 'ars-center-tab' && Solari.Views.ArsOutbound) {
+      Solari.Views.ArsOutbound.setCenterTab(target.dataset.tab || 'bluebook');
       Solari.UI.renderAll();
     } else if (action === 'ars-toggle-queue' && Solari.Views.ArsOutbound) {
       Solari.Views.ArsOutbound.toggleQueue();
@@ -6169,27 +6175,33 @@
         );
       }
     } else if (action === 'ars-open-batch-import' && Solari.Views.ArsOutbound) {
-      Solari.UI.openModal('Import IP Batch — ARS Outbound', Solari.Views.ArsOutbound.renderBatchImportModalHtml(), { wide: true });
+      Solari.UI.openModal('Import IPP Batch (.xlsx / .csv / Paste) — ARS Outbound', Solari.Views.ArsOutbound.renderBatchImportModalHtml(), { wide: true });
     } else if (action === 'ars-batch-preview' && Solari.Views.ArsOutbound && Solari.ArsOutbound) {
       var ta = document.getElementById('ars-batch-textarea');
       var rawBatch = ta ? ta.value : '';
-      var parsedBatch = Solari.ArsOutbound.parseIpBatchText(rawBatch);
-      Solari.Views.ArsOutbound.setBatchState(rawBatch, parsedBatch);
-      Solari.UI.openModal('Import IP Batch — ARS Outbound', Solari.Views.ArsOutbound.renderBatchImportModalHtml(), { wide: true });
+      if (rawBatch.trim()) {
+        var parsedBatch = Solari.ArsOutbound.parseIpBatchText(rawBatch, 'Pasted IPP Rows');
+        Solari.Views.ArsOutbound.setBatchState(rawBatch, parsedBatch, '');
+      }
+      Solari.UI.openModal('Import IPP Batch (.xlsx / .csv / Paste) — ARS Outbound', Solari.Views.ArsOutbound.renderBatchImportModalHtml(), { wide: true });
     } else if (action === 'ars-batch-confirm' && Solari.Views.ArsOutbound && Solari.ArsOutbound) {
       var taC = document.getElementById('ars-batch-textarea');
       var rawBatchC = taC ? taC.value : ((Solari.Views.ArsOutbound.getState() || {}).batchPasteText || '');
       var incExcl = Boolean((document.getElementById('ars-batch-include-excluded') || {}).checked);
-      var parsedC = Solari.ArsOutbound.parseIpBatchText(rawBatchC);
-      if (!parsedC.rows.length) {
-        Solari.UI.showToast('Paste at least 1 job row from iPermit Pro first.');
+      var existingPrev = (Solari.Views.ArsOutbound.getState() || {}).batchPreview;
+      var parsedC = (existingPrev && Array.isArray(existingPrev.rows) && existingPrev.rows.length && (!rawBatchC.trim() || (Solari.Views.ArsOutbound.getState() || {}).batchFileName))
+        ? existingPrev
+        : Solari.ArsOutbound.parseIpBatchText(rawBatchC, 'Pasted IPP Rows');
+      if (!parsedC || !parsedC.rows || !parsedC.rows.length) {
+        Solari.UI.showToast('Upload an .xlsx / .csv file or paste at least 1 job row from iPermit Pro Portal (IPP) first.');
         return;
       }
       var batchImp = Solari.Store.importArsBatchRows(parsedC.rows, { includeExcluded: incExcl });
-      Solari.Views.ArsOutbound.setBatchState('', null);
+      Solari.Views.ArsOutbound.setBatchState('', null, '');
       Solari.UI.closeModal();
-      if (parsedC.rows[0]) {
-        Solari.Views.ArsOutbound.selectJob(parsedC.rows[0].id, Solari.Store.getState());
+      var firstEligible = parsedC.rows.find(function (r) { return incExcl || !r.exclusionReason; }) || parsedC.rows[0];
+      if (firstEligible) {
+        Solari.Views.ArsOutbound.selectJob(firstEligible.id, Solari.Store.getState());
       }
       Solari.UI.renderAll();
       Solari.UI.showToast('Imported ' + batchImp.added + ' ARS Outbound job(s) · Skipped: ' + batchImp.skippedExcluded + ' excluded (NV/Riverside), ' + batchImp.skippedDup + ' duplicate.');
@@ -7076,6 +7088,64 @@
     } else if (action === 'rep-wf-pill' && Solari.Views.Reporting) {
       Solari.Views.Reporting.selectWorkflow(target.dataset.wfId || 'All');
       Solari.UI.renderAll();
+    } else if (action === 'rep-fi-track' && Solari.Views.Reporting && Solari.Views.Reporting.setFiTrack) {
+      Solari.Views.Reporting.setFiTrack(target.dataset.track || 'all');
+      Solari.UI.renderAll();
+    } else if (action === 'rep-toggle-client-view' && Solari.Views.Reporting && Solari.Views.Reporting.toggleClientSafe) {
+      Solari.Views.Reporting.toggleClientSafe();
+      Solari.UI.renderAll();
+    } else if (action === 'rep-open-agent-drawer' && Solari.Views.Reporting && Solari.Views.Reporting.openAgentDrawer) {
+      Solari.Views.Reporting.openAgentDrawer(target.dataset.agentName || '', target.dataset.tab || 'all');
+      Solari.UI.renderAll();
+    } else if (action === 'rep-close-agent-drawer' && Solari.Views.Reporting && Solari.Views.Reporting.closeAgentDrawer) {
+      Solari.Views.Reporting.closeAgentDrawer();
+      Solari.UI.renderAll();
+    } else if (action === 'rep-drawer-tab' && Solari.Views.Reporting && Solari.Views.Reporting.setDrawerTab) {
+      Solari.Views.Reporting.setDrawerTab(target.dataset.tab || 'all');
+      Solari.UI.renderAll();
+    } else if (action === 'rep-export-agent-csv' && Solari.Views.Reporting && Solari.Views.Reporting.getAgentDrawerExportDataset) {
+      var agDs = Solari.Views.Reporting.getAgentDrawerExportDataset(Solari.Store.getState());
+      var escAg = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+      var agCsv = [agDs.headers.map(escAg).join(',')].concat(agDs.rows.map(function (r) { return r.map(escAg).join(','); })).join('\n');
+      var agBlob = new Blob([agCsv], { type: 'text/csv;charset=utf-8;' });
+      var agUrl = URL.createObjectURL(agBlob);
+      var agLink = document.createElement('a');
+      agLink.href = agUrl;
+      agLink.download = agDs.agentName.replace(/\s+/g, '_') + '_DrillDown.csv';
+      document.body.appendChild(agLink);
+      agLink.click();
+      document.body.removeChild(agLink);
+      URL.revokeObjectURL(agUrl);
+      Solari.UI.showToast('Exported ' + agDs.rows.length + ' drill-down row(s) for ' + agDs.agentName + '.');
+    } else if (action === 'rep-open-targets' && Solari.Views.Reporting && Solari.Views.Reporting.renderTargetSettingsModalHtml) {
+      Solari.UI.openModal('⚙ Reporting Target Settings', Solari.Views.Reporting.renderTargetSettingsModalHtml());
+    } else if (action === 'rep-save-targets' && Solari.Views.Reporting && Solari.Views.Reporting.saveTargets) {
+      var gv = function (id, fb) { var el = document.getElementById(id); var n = el ? parseFloat(el.value) : NaN; return isFinite(n) && n > 0 ? n : fb; };
+      Solari.Views.Reporting.saveTargets({
+        attendancePct: gv('rep-tgt-att', 95),
+        fiStandardPerHr: gv('rep-tgt-fi-hr', 6),
+        fiConvPct: gv('rep-tgt-fi-conv', 65),
+        arsDailyQuota: gv('rep-tgt-ars-quota', 25),
+        arsPerHr: gv('rep-tgt-ars-hr', 5),
+        invoicePerHr: gv('rep-tgt-inv-hr', 12),
+        invoiceCompletionPct: gv('rep-tgt-inv-comp', 92)
+      });
+      Solari.UI.closeModal();
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Updated Reporting targets — Ring cards & quadrants recalculated.');
+    } else if (action === 'rep-metric-guide') {
+      var mTitle = target.dataset.metricTitle || 'Metric Guide';
+      var mDesc = target.dataset.metricDesc || '';
+      var mFormula = target.dataset.metricFormula || '';
+      var escM = function (s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+      Solari.UI.openModal(
+        mTitle,
+        '<div style="display:flex; flex-direction:column; gap:10px;">' +
+          '<p style="margin:0; font-size:13px; color:var(--text-secondary);">' + escM(mDesc) + '</p>' +
+          '<div class="rep-oi-affected"><div class="rep-oi-affected-lbl">Platform Formula &amp; Target Rule</div><div style="font-size:12.5px; font-weight:700; color:var(--text);">' + escM(mFormula) + '</div></div>' +
+          '<div style="display:flex; justify-content:flex-end;"><button type="button" class="btn btn-primary btn-xs" data-action="close-modal">Got it</button></div>' +
+        '</div>'
+      );
     } else if (action === 'rep-granularity' && Solari.Views.Reporting) {
       Solari.Views.Reporting.setFilter('granularity', target.dataset.granularity || 'daily');
       Solari.UI.renderAll();
@@ -8945,8 +9015,20 @@
           }
           Solari.UI.renderAll();
         });
+      } else if (t.id === 'ars-batch-file-input' && t.files && t.files[0] && Solari.Views.ArsOutbound && Solari.ArsOutbound && Solari.ArsOutbound.parseIppBatchFile) {
+        var ippFile = t.files[0];
+        Solari.ArsOutbound.parseIppBatchFile(ippFile).then(function (parsedFileRes) {
+          Solari.Views.ArsOutbound.setBatchState('', parsedFileRes, ippFile.name);
+          Solari.UI.openModal('Import IPP Batch (.xlsx / .csv / Paste) — ARS Outbound', Solari.Views.ArsOutbound.renderBatchImportModalHtml(), { wide: true });
+          Solari.UI.showToast('Parsed ' + parsedFileRes.rows.length + ' row(s) from ' + ippFile.name + '.');
+        }).catch(function (err) {
+          Solari.UI.showToast((err && err.message) || 'Could not parse uploaded file.');
+        });
       } else if (t.id === 'ws-fi-subworkflow' && Solari.Views.Workspace && Solari.Views.Workspace.setFiSubWorkflow) {
         Solari.Views.Workspace.setFiSubWorkflow(t.value);
+        if (t.value === 'outbound' && Solari.Views.Workspace.fetchLiveFiAirtable && Solari.Store && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled()) {
+          Solari.Views.Workspace.fetchLiveFiAirtable(false, { silent: true });
+        }
         Solari.UI.renderAll();
       } else if (t.id === 'ws-fi-ob-city' && Solari.Views.Workspace && Solari.Views.Workspace.setFiObCity) {
         Solari.Views.Workspace.setFiObCity(t.value);

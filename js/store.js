@@ -7000,9 +7000,16 @@
 
     var logEntry = addWorkspaceLog({
       workflowId: 'ipermit-final-inspection',
+      subWorkflow: 'outbound',
+      fiTrack: 'ars-outbound',
       caseNumber: target.jobNumber,
       municipality: target.assignedCity + (target.homeowner ? (' · ' + target.homeowner) : ''),
       status: finalStatus,
+      disposition: disp,
+      schedulingChannel: 'Phone Scheduling',
+      jobSource: 'iPermit Pro Queue',
+      inspectionType: target.jobType || 'Mechanical Final',
+      preferredDate: schedDate || '',
       handlingSec: handlingSec,
       notes: '[ARS Outbound · Call #' + nextCalls + '] ' + (schedDate ? ('Date: ' + schedDate + ' · ') : '') + (p.textlineSent ? 'Textline SMS ✓ · ' : '') + (noteStr || target.company || ''),
       agentId: actor.id,

@@ -629,43 +629,24 @@
   }
 
   /**
-   * 3. Batch IP TSV/CSV Importer with East Division / Nevada & Riverside Exclusion Guardrails
+   * 3. Batch IPP (.xlsx / .csv / TSV) Importer with East Division / Nevada & Riverside Exclusion Guardrails
    */
-  function parseIpBatchText(rawText) {
-    var text = String(rawText || '').replace(/^\uFEFF/, '').trim();
-    if (!text) return { rows: [], warnings: [], excludedCount: 0 };
+  function parseIppBatchMatrix(matrix, sourceName) {
+    var cleanMatrix = (Array.isArray(matrix) ? matrix : []).map(function (row) {
+      return (Array.isArray(row) ? row : []).map(function (c) { return String(c == null ? '' : c).trim(); });
+    }).filter(function (row) {
+      return row.some(function (c) { return c.length > 0; });
+    });
+    if (!cleanMatrix.length) return { rows: [], warnings: [], excludedCount: 0, sourceName: sourceName || '' };
 
-    var lines = text.split(/\r?\n/).filter(function (l) { return l.trim().length > 0; });
-    if (!lines.length) return { rows: [], warnings: [], excludedCount: 0 };
-
-    var isTsv = lines[0].indexOf('\t') !== -1;
-    function splitRow(line) {
-      if (isTsv) return line.split('\t').map(function (c) { return c.trim().replace(/^"|"$/g, ''); });
-      var out = [];
-      var cur = '';
-      var inQ = false;
-      for (var i = 0; i < line.length; i++) {
-        var ch = line[i];
-        if (inQ) {
-          if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
-          else if (ch === '"') inQ = false;
-          else cur += ch;
-        } else if (ch === '"') inQ = true;
-        else if (ch === ',') { out.push(cur.trim()); cur = ''; }
-        else cur += ch;
-      }
-      out.push(cur.trim());
-      return out;
-    }
-
-    var firstCols = splitRow(lines[0]);
+    var firstCols = cleanMatrix[0];
     var hasHeader = firstCols.some(function (c) {
-      return /^(job\s*#?|job\s*number|address|street|homeowner|company|contractor|state|calls)/i.test(c);
+      return /^(job\s*#?|job\s*number|address|street|homeowner|homowner|company|contractor|state|calls|assigned\s*city)/i.test(c);
     });
     var headers = hasHeader
       ? firstCols.map(function (h) { return h.toLowerCase().trim(); })
       : ['job #', 'address', 'state', 'date', 'company', 'job type', 'homeowner', 'calls', 'tags'];
-    var dataLines = hasHeader ? lines.slice(1) : lines;
+    var dataRows = hasHeader ? cleanMatrix.slice(1) : cleanMatrix;
 
     function pick(obj, keys) {
       for (var i = 0; i < keys.length; i++) {
@@ -676,8 +657,7 @@
 
     var parsedRows = [];
     var warnings = [];
-    dataLines.forEach(function (line, idx) {
-      var cols = splitRow(line);
+    dataRows.forEach(function (cols, idx) {
       if (!cols.some(Boolean)) return;
       var rec = {};
       headers.forEach(function (h, i) { rec[h] = cols[i] !== undefined ? cols[i] : ''; });
@@ -749,8 +729,103 @@
     return {
       rows: parsedRows,
       warnings: warnings,
-      excludedCount: warnings.length
+      excludedCount: warnings.length,
+      sourceName: sourceName || ''
     };
+  }
+
+  function parseCsvOrTsvToMatrix(rawText) {
+    var text = String(rawText || '').replace(/^\uFEFF/, '');
+    if (!text.trim()) return [];
+    var firstLine = text.split(/\r?\n/)[0] || '';
+    if (firstLine.indexOf('\t') !== -1) {
+      return text.split(/\r?\n/).filter(function (l) { return l.trim().length > 0; }).map(function (l) {
+        return l.split('\t').map(function (c) { return c.trim().replace(/^"|"$/g, ''); });
+      });
+    }
+    // Full RFC-4180 CSV parser (handles quoted commas and embedded newlines)
+    var rows = [];
+    var row = [];
+    var cur = '';
+    var inQ = false;
+    for (var i = 0; i < text.length; i++) {
+      var ch = text[i];
+      if (inQ) {
+        if (ch === '"' && text[i + 1] === '"') { cur += '"'; i++; }
+        else if (ch === '"') inQ = false;
+        else cur += ch;
+      } else if (ch === '"') {
+        inQ = true;
+      } else if (ch === ',') {
+        row.push(cur.trim());
+        cur = '';
+      } else if (ch === '\r') {
+        continue;
+      } else if (ch === '\n') {
+        row.push(cur.trim());
+        if (row.some(Boolean)) rows.push(row);
+        row = [];
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    row.push(cur.trim());
+    if (row.some(Boolean)) rows.push(row);
+    return rows;
+  }
+
+  function parseIpBatchText(rawText, sourceName) {
+    var matrix = parseCsvOrTsvToMatrix(rawText);
+    return parseIppBatchMatrix(matrix, sourceName || 'Pasted IPP Text');
+  }
+
+  function parseIppBatchFile(file) {
+    return new Promise(function (resolve, reject) {
+      if (!file) {
+        reject(new Error('No file selected.'));
+        return;
+      }
+      var name = String(file.name || 'upload');
+      var isExcel = /\.(xlsx|xls|xlsm|ods)$/i.test(name);
+      var reader = new FileReader();
+      reader.onerror = function () {
+        reject(new Error('Could not read file "' + name + '".'));
+      };
+      if (isExcel) {
+        reader.onload = function (ev) {
+          try {
+            if (!global.XLSX || !global.XLSX.read) {
+              reject(new Error('Excel (.xlsx) parser is still loading — please wait a second and retry or upload as .csv.'));
+              return;
+            }
+            var data = new Uint8Array(ev.target.result);
+            var wb = global.XLSX.read(data, { type: 'array' });
+            var firstSheetName = wb.SheetNames && wb.SheetNames[0];
+            if (!firstSheetName) {
+              reject(new Error('Workbook "' + name + '" has no sheets.'));
+              return;
+            }
+            var sheet = wb.Sheets[firstSheetName];
+            var matrix = global.XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '' });
+            resolve(parseIppBatchMatrix(matrix, name + ' (' + firstSheetName + ')'));
+          } catch (err) {
+            reject(new Error('Failed to parse Excel workbook: ' + ((err && err.message) || 'Unknown error')));
+          }
+        };
+        reader.readAsArrayBuffer(file);
+      } else {
+        reader.onload = function (ev) {
+          try {
+            var txt = String((ev && ev.target && ev.target.result) || '');
+            resolve(parseIpBatchText(txt, name));
+          } catch (err) {
+            reject(new Error('Failed to parse CSV file: ' + ((err && err.message) || 'Unknown error')));
+          }
+        };
+        reader.readAsText(file);
+      }
+    });
   }
 
   /**
@@ -873,7 +948,7 @@
       return 'ARS OUTBOUND HOLD — PORTAL BLOCKED / OUTAGE ON ' + String((job && job.assignedCity) || 'JURISDICTION').toUpperCase() + ' (PERMIT #' + String((job && job.permitNumber) || 'N/A') + '). ' + (extra || 'Awaiting portal recovery / planner email confirmation before calling H/O.');
     }
     if (d === 'Scheduled by Other') {
-      return 'ARS OUTBOUND — VERIFIED ON PORTAL / IP THAT FINAL INSPECTION WAS ALREADY SCHEDULED BY ANOTHER PARTY / CONTRACTOR (' + schedDate + '). NO FURTHER OUTBOUND CALL NEEDED.' + (extra ? (' ' + extra) : '');
+      return 'ARS OUTBOUND — VERIFIED ON PORTAL / IPP THAT FINAL INSPECTION WAS ALREADY SCHEDULED BY ANOTHER PARTY / CONTRACTOR (' + schedDate + '). NO FURTHER OUTBOUND CALL NEEDED.' + (extra ? (' ' + extra) : '');
     }
     return 'ARS OUTBOUND CALL #' + callsNext + ' — ' + d.toUpperCase() + (extra ? (': ' + extra) : '.');
   }
@@ -948,6 +1023,8 @@
     resolveJurisdictionFromAddress: resolveJurisdictionFromAddress,
     resolveFinalSchedulingPortal: resolveFinalSchedulingPortal,
     parseIpBatchText: parseIpBatchText,
+    parseIppBatchMatrix: parseIppBatchMatrix,
+    parseIppBatchFile: parseIppBatchFile,
     decodeQrFromImageSource: decodeQrFromImageSource,
     buildVoicemailScript: buildVoicemailScript,
     buildStandardizedIpNote: buildStandardizedIpNote,

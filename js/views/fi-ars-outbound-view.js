@@ -12,6 +12,7 @@
     search: '',
     activeJobId: '',
     queueCollapsed: false,
+    centerTab: 'bluebook', // bluebook | tools
     outreachTab: 'checklist', // script | checklist
     selectedDisp: 'Scheduled',
     // Per-job ephemeral flight-deck state
@@ -51,8 +52,29 @@
     jurOverrideOpen: false,
     // Batch Import modal state
     batchPasteText: '',
+    batchFileName: '',
     batchPreview: null
   };
+
+  function isPreviouslyContacted(job) {
+    if (!job) return false;
+    var st = String(job.queueStatus || 'Queued');
+    return Boolean(
+      Number(job.completedAt) > 0 ||
+      Number(job.numberOfCalls || 0) > 0 ||
+      (job.lastDisposition && job.lastDisposition !== 'New') ||
+      (st !== 'Queued' && st !== 'In Progress')
+    );
+  }
+
+  function formatShortStamp(ms) {
+    if (!ms) return '';
+    try {
+      return new Date(Number(ms)).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    } catch (e) {
+      return '';
+    }
+  }
 
   function esc(str) {
     return String(str == null ? '' : str)
@@ -99,13 +121,13 @@
     var f = arsUi.filter || '0calls';
     var q = String(arsUi.search || '').trim().toLowerCase();
 
-    return all.filter(function (j) {
+    var matched = all.filter(function (j) {
       if (!j || !j.jobNumber) return false;
       var calls = Number(j.numberOfCalls || 0);
       var st = String(j.queueStatus || 'Queued');
 
       if (f === '0calls') {
-        if (calls !== 0 || st === 'Scheduled' || st === 'Scheduled by Other' || st === 'Portal Blocked') return false;
+        if (calls !== 0 || st === 'Scheduled' || st === 'Scheduled by Other' || st === 'Portal Blocked' || Number(j.completedAt) > 0) return false;
       } else if (f === '2nd') {
         if (calls !== 1 && st !== '2nd Call') return false;
       } else if (f === '3rd') {
@@ -114,32 +136,46 @@
         if (st !== 'Portal Blocked') return false;
       } else if (f === 'scheduled') {
         if (st !== 'Scheduled' && st !== 'Scheduled by Other') return false;
+      } else if (f === 'worked') {
+        if (!isPreviouslyContacted(j)) return false;
       }
 
       if (q) {
         var hay = [
           j.jobNumber, j.homeowner, j.company, j.assignedCity, j.streetAddress,
-          j.permitNumber, j.jobType, j.tagName, j.state
+          j.permitNumber, j.jobType, j.tagName, j.state, j.lastDisposition, j.completedByName
         ].join(' ').toLowerCase();
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
     });
+
+    // In 'All' view, keep unworked contacts at the top and previously completed/contacted records clearly below
+    if (f === 'all') {
+      matched.sort(function (a, b) {
+        var aDone = isPreviouslyContacted(a) ? 1 : 0;
+        var bDone = isPreviouslyContacted(b) ? 1 : 0;
+        if (aDone !== bDone) return aDone - bDone;
+        return Number(a.numberOfCalls || 0) - Number(b.numberOfCalls || 0);
+      });
+    }
+    return matched;
   }
 
   function getArsCounts(state) {
     var all = (state && Array.isArray(state.fiOutboundQueue)) ? state.fiOutboundQueue : [];
-    var c = { all: 0, zero: 0, second: 0, third: 0, blocked: 0, scheduled: 0 };
+    var c = { all: 0, zero: 0, second: 0, third: 0, blocked: 0, scheduled: 0, worked: 0 };
     all.forEach(function (j) {
       if (!j || !j.jobNumber) return;
       c.all++;
       var calls = Number(j.numberOfCalls || 0);
       var st = String(j.queueStatus || 'Queued');
-      if (calls === 0 && st !== 'Scheduled' && st !== 'Scheduled by Other' && st !== 'Portal Blocked') c.zero++;
+      if (calls === 0 && st !== 'Scheduled' && st !== 'Scheduled by Other' && st !== 'Portal Blocked' && !Number(j.completedAt)) c.zero++;
       if (calls === 1 || st === '2nd Call') c.second++;
       if (calls >= 2 || st === 'Certified Mail' || st === '3rd Call') c.third++;
       if (st === 'Portal Blocked') c.blocked++;
       if (st === 'Scheduled' || st === 'Scheduled by Other') c.scheduled++;
+      if (isPreviouslyContacted(j)) c.worked++;
     });
     return c;
   }
@@ -151,11 +187,12 @@
       found = all.find(function (j) { return j && j.id === arsUi.activeJobId; }) || null;
     }
     if (!found && filtered && filtered.length) {
-      found = filtered[0];
+      // Prefer first unworked contact if available so previously completed contacts never auto-reopen
+      found = filtered.find(function (j) { return !isPreviouslyContacted(j); }) || filtered[0];
       arsUi.activeJobId = found.id;
       resetJobFormState(found);
     } else if (!found && all.length) {
-      found = all[0];
+      found = all.find(function (j) { return !isPreviouslyContacted(j); }) || all[0];
       arsUi.activeJobId = found.id;
       resetJobFormState(found);
     }
@@ -198,6 +235,9 @@
     var codebook = (Solari.Views.Workspace && Solari.Views.Workspace.getCombinedFiCodebook)
       ? Solari.Views.Workspace.getCombinedFiCodebook()
       : { cities: [], contractors: [] };
+    var atSyncMeta = (Solari.Views.Workspace && Solari.Views.Workspace.getFiAirtableSyncMeta)
+      ? Solari.Views.Workspace.getFiAirtableSyncMeta()
+      : { isLive: false, loading: false, error: '', syncedClock: '', cityCount: codebook.cities.length, contractorCount: codebook.contractors.length };
 
     // Resolve Automated City/County & Final Scheduling Portal for Active Job
     var jur = null;
@@ -223,13 +263,13 @@
           '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-exit">&larr; Exit</button>' +
           '<div class="ars-brand-wrap">' +
             '<span class="ars-brand-title">Final Inspection — ARS Outbound</span>' +
-            '<span class="ars-rel-badge">v79-qa</span>' +
+            '<span class="ars-rel-badge">v80-qa</span>' +
           '</div>' +
           '<select id="ws-fi-subworkflow" class="select ars-wf-sel" aria-label="Final Inspection Mode">' +
             '<option value="standard">Standard Final Inspection</option>' +
             '<option value="outbound" selected>📞 ARS Outbound (' + counts.zero + ')</option>' +
           '</select>' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-action="ars-open-batch-import" title="Paste CSV/TSV rows from iPermit Pro Pendings export">📥 Import IP Batch</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="ars-open-batch-import" title="Import .xlsx, .csv, or paste rows from iPermit Pro Portal (IPP)">📥 Import IPP Batch</button>' +
         '</div>' +
         '<div class="ars-topbar-center">' +
           '<div class="ars-quota-pill' + (quotaMet ? ' is-met' : '') + '" title="Daily ARS Outbound Quota Target: ' + telemetry.dailyTarget + '+ jobs">' +
@@ -258,6 +298,7 @@
     var filterPills = [
       { id: 'all', lbl: 'All', cnt: counts.all },
       { id: '0calls', lbl: '0 Calls', cnt: counts.zero },
+      { id: 'worked', lbl: 'Worked', cnt: counts.worked },
       { id: '2nd', lbl: '2nd Call', cnt: counts.second },
       { id: '3rd', lbl: '3rd / Mail', cnt: counts.third },
       { id: 'blocked', lbl: 'Blocked', cnt: counts.blocked },
@@ -282,9 +323,13 @@
       var shortCompany = String(item.company || 'ARS').replace(/\s*\([^)]*\)\s*/g, '').trim();
       var stateTag = item.state || ((String(item.streetAddress || '').match(/,\s*([A-Z]{2})\b/i) || [])[1] || 'CA').toUpperCase();
 
-      return '<button type="button" class="ars-q-card' + (isActive ? ' is-active' : '') + '" data-action="ars-select-job" data-job-id="' + esc(item.id) + '">' +
+      var isDone = isPreviouslyContacted(item);
+      var lastDispLabel = String(item.lastDisposition || (st !== 'Queued' ? st : '') || '').trim();
+      var doneStamp = item.completedAt ? formatShortStamp(item.completedAt) : '';
+
+      return '<button type="button" class="ars-q-card' + (isActive ? ' is-active' : '') + (isDone ? ' is-completed' : '') + '" data-action="ars-select-job" data-job-id="' + esc(item.id) + '">' +
         '<div class="ars-q-card-top">' +
-          '<span class="ars-q-jobnum tabular">#' + esc(item.jobNumber) + '</span>' +
+          '<span class="ars-q-jobnum tabular">' + (isDone ? '✓ ' : '') + '#' + esc(item.jobNumber) + '</span>' +
           '<span style="display:inline-flex; align-items:center; gap:5px;">' +
             '<span class="ars-call-pill ' + callCls + '">' + esc(callLbl) + '</span>' +
             '<span class="ars-st-dot ' + stDotCls + '" title="' + esc(st) + '"></span>' +
@@ -292,6 +337,12 @@
         '</div>' +
         '<div class="ars-q-ho">' + esc(item.homeowner || 'Unknown Homeowner') + '</div>' +
         '<div class="ars-q-co">' + esc(shortCompany) + '</div>' +
+        (isDone
+          ? '<div class="ars-q-worked-line">' +
+              '<span class="ars-mini-badge ' + (st === 'Scheduled' || st === 'Scheduled by Other' ? 'is-green' : 'is-indigo') + '">✓ ' + esc(lastDispLabel || 'Contacted') + '</span>' +
+              (item.completedByName ? '<span class="muted" style="font-size:10px;">' + esc(item.completedByName.split(' ')[0]) + (doneStamp ? (' · ' + esc(doneStamp)) : '') + '</span>' : '') +
+            '</div>'
+          : '') +
         '<div class="ars-q-foot">' +
           '<span class="ars-q-city">' + esc(item.assignedCity || 'Unknown') + ', ' + esc(stateTag) + '</span>' +
           '<span class="ars-q-badges">' +
@@ -318,7 +369,7 @@
           '<div class="ars-q-pills">' + filterPills + '</div>' +
         '</div>' +
         '<div class="ars-q-list">' +
-          (queueCardsHtml || '<div class="empty-state" style="padding:24px 12px;">No ARS Outbound jobs match this filter.<div style="margin-top:8px;"><button type="button" class="btn btn-primary btn-xs" data-action="ars-open-batch-import">📥 Import IP Batch</button></div></div>') +
+          (queueCardsHtml || '<div class="empty-state" style="padding:24px 12px;">No ARS Outbound jobs match this filter.<div style="margin-top:8px;"><button type="button" class="btn btn-primary btn-xs" data-action="ars-open-batch-import">📥 Import IPP Batch</button></div></div>') +
         '</div>' +
       '</aside>';
 
@@ -335,7 +386,7 @@
     if (!job) {
       centerPaneHtml =
         '<section class="ars-center-pane">' +
-          '<div class="empty-state" style="padding:48px 20px;">Select a job from the ARS Outbound queue or click <strong>Import IP Batch</strong> to start.</div>' +
+          '<div class="empty-state" style="padding:48px 20px;">Select a job from the ARS Outbound queue or click <strong>Import IPP Batch</strong> to start.</div>' +
         '</section>';
     } else {
       var permitsArr = Array.isArray(job.permitsUploaded) && job.permitsUploaded.length
@@ -391,6 +442,136 @@
 
       var qrOutputUrl = arsUi.qrLastValue || job.decodedQrUrl || '';
       var isHttpQr = /^https?:\/\//i.test(qrOutputUrl);
+      var jobWasContacted = isPreviouslyContacted(job);
+      var atSyncStampTxt = atSyncMeta.isLive
+        ? ('5s Live Sync' + (atSyncMeta.syncedClock ? (' · ' + atSyncMeta.syncedClock) : ''))
+        : (atSyncMeta.loading ? 'Syncing Live Airtable…' : (atSyncMeta.error ? 'Airtable Sync Issue' : ('Seeded (' + atSyncMeta.cityCount + ' cities)')));
+
+      var blueBookTabHtml =
+        '<div class="ars-card ars-bluebook-card">' +
+          '<div class="ars-section-head">' +
+            '<div>' +
+              '<strong>📘 Embedded Airtable Blue Book &amp; Contractor Notes</strong>' +
+              '<span class="muted" style="font-size:11px; margin-left:6px;">' + esc(site.sourceGuideline) + '</span>' +
+            '</div>' +
+            '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
+              '<span id="ws-fi-at-sync-stamp" class="ars-mini-badge ' + (atSyncMeta.isLive ? 'is-green' : (atSyncMeta.error ? 'is-amber' : 'is-indigo')) + ' tabular" title="' + esc(atSyncMeta.error || atSyncStampTxt) + '">' + esc(atSyncStampTxt) + '</span>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-at-sync"' + (atSyncMeta.loading ? ' disabled' : '') + ' title="Sync live Airtable Blue Book now">↻ Sync</button>' +
+            '</div>' +
+          '</div>' +
+
+          // Automated Final Scheduling Portal Site Callout
+          '<div class="ars-portal-callout">' +
+            '<div class="ars-portal-callout-main">' +
+              '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:3px;">' +
+                '<span class="ars-portal-kicker">FINAL SCHEDULING PORTAL SITE</span>' +
+                '<span class="ars-method-badge">' + esc(site.schedulingMethod) + '</span>' +
+              '</div>' +
+              '<div class="ars-portal-name">' + esc(site.siteName) + '</div>' +
+              '<div class="ars-portal-url">' +
+                (site.directScheduleUrl ? ('<code>' + esc(site.directScheduleUrl) + '</code>') : '<span class="muted">No direct URL in Blue Book — switch to Pre-Call Gate, QR &amp; Gemini tab</span>') +
+                (site.fallbackContact ? (' <span class="muted">· Fallback: <strong>' + esc(site.fallbackContact) + '</strong></span>') : '') +
+              '</div>' +
+            '</div>' +
+            '<div class="ars-portal-callout-act">' +
+              (site.directScheduleUrl
+                ? '<a href="' + esc(site.directScheduleUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Launch Final Scheduling Portal ↗</a>'
+                : '<button type="button" class="btn btn-secondary btn-sm" data-action="ars-center-tab" data-tab="tools">Open QR &amp; Gemini ✨</button>') +
+            '</div>' +
+          '</div>' +
+          secondaryPortalHtml +
+
+          // Jurisdiction Rules (2-Column Grid)
+          '<div class="ars-bb-grid">' +
+            '<div class="ars-bb-cell"><span class="ars-bb-lbl">Contractor Needed</span><strong>' + (blueBook.contractorRequired ? '⚠ YES — Contractor Tech On-Site' : 'No (Homeowner Access OK)') + '</strong></div>' +
+            '<div class="ars-bb-cell"><span class="ars-bb-lbl">Advance Notice</span><strong>' + esc(blueBook.advanceNoticeLabel) + '</strong></div>' +
+            '<div class="ars-bb-cell"><span class="ars-bb-lbl">Docs Required On-Site</span><strong>' + esc(blueBook.docsRequired) + '</strong></div>' +
+            '<div class="ars-bb-cell"><span class="ars-bb-lbl">Correction Photos Allowed</span><strong>' + (blueBook.correctionPhotosAccepted ? 'Yes' : 'No (Physical Final Required)') + '</strong></div>' +
+            (blueBook.specialRule
+              ? '<div class="ars-bb-cell is-full"><span class="ars-bb-lbl">Special Jurisdiction Rule</span><div>' + esc(blueBook.specialRule) + '</div></div>'
+              : '') +
+          '</div>' +
+
+          // Portal & Runner Login Box + Contractor Notes
+          '<div class="ars-runner-strip' + (runnerMismatch ? ' is-mismatch' : '') + '">' +
+            '<div class="ars-runner-item"><span class="ars-bb-lbl">Permit Runner</span><strong class="tabular">' + esc(blueBook.runnerOnPermit) + '</strong></div>' +
+            '<div class="ars-runner-item"><span class="ars-bb-lbl">Airtable Login</span><strong class="tabular">' + esc(blueBook.airtableLogin) + '</strong>' + (runnerMismatch ? ' <span class="ars-mini-badge is-amber">⚠ Login Mismatch</span>' : '') + '</div>' +
+            '<div class="ars-runner-item"><span class="ars-bb-lbl">Auth / Access Code</span>' +
+              (job.authCode
+                ? '<button type="button" class="btn btn-secondary btn-xs tabular" data-action="ws-fi-ob-copy" data-copy-val="' + esc(job.authCode) + '">' + esc(job.authCode) + ' ⧉</button>'
+                : '<span class="muted">None</span>') +
+            '</div>' +
+            '<div class="ars-runner-item"><span class="ars-bb-lbl">Ladder Policy</span><span class="ars-mini-badge ' + (blueBook.ladderProvidedByContractor ? 'is-amber' : 'is-green') + '">' + (blueBook.ladderProvidedByContractor ? 'Contractor Provides' : 'Homeowner Provides / None') + '</span></div>' +
+            '<div class="ars-runner-item"><span class="ars-bb-lbl">Callback #</span><button type="button" class="btn-ghost btn-xs tabular" data-action="ws-fi-ob-copy" data-copy-val="855-742-8171"><strong>855-742-8171</strong> ⧉</button></div>' +
+          '</div>' +
+        '</div>';
+
+      var gateToolsTabHtml =
+        // 1. PRE-CALL VERIFICATION GATE
+        '<div class="ars-card ars-gate-card' + (gateReadyToCall ? ' is-ready' : '') + '">' +
+          '<div class="ars-section-head">' +
+            '<strong>🚦 Pre-Call Verification Gate</strong>' +
+            '<span class="ars-mini-badge ' + (gateReadyToCall ? 'is-green' : 'is-amber') + '">' + (gateReadyToCall ? '✓ Ready to Dial Homeowner' : 'Check Portal Dates Before Calling') + '</span>' +
+          '</div>' +
+          '<div class="ars-gate-checks">' +
+            '<label class="ars-gate-item' + (arsUi.gateBlueBook ? ' is-done' : '') + '">' +
+              '<input type="checkbox" data-ars-gate="bluebook"' + (arsUi.gateBlueBook ? ' checked' : '') + ' />' +
+              '<span>1. Blue Book &amp; Contractor Notes Checked</span>' +
+            '</label>' +
+            '<label class="ars-gate-item' + (arsUi.gatePortalChecked ? ' is-done' : '') + '">' +
+              '<input type="checkbox" data-ars-gate="portal"' + (arsUi.gatePortalChecked ? ' checked' : '') + ' />' +
+              '<span>2. Final Scheduling Portal Logged In &amp; Dates Verified</span>' +
+            '</label>' +
+            '<label class="ars-gate-item' + (arsUi.gateLadderChecked ? ' is-done' : '') + '">' +
+              '<input type="checkbox" data-ars-gate="ladder"' + (arsUi.gateLadderChecked ? ' checked' : '') + ' />' +
+              '<span>3. Ladder / Access Policy Confirmed</span>' +
+            '</label>' +
+          '</div>' +
+        '</div>' +
+
+        // 2. BUILT-IN DIRECT QR CODE DECODER (QR-TO-LINK)
+        '<div class="ars-card ars-qr-card" id="ars-qr-dropzone">' +
+          '<div class="ars-section-head">' +
+            '<div>' +
+              '<strong>📷 Direct QR Code Decoder (QR-to-Link)</strong>' +
+              '<span class="muted" style="font-size:11px; margin-left:6px;">No phone or Messenger needed — press Ctrl+V anywhere or drop QR snip</span>' +
+            '</div>' +
+            '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+              '<label class="btn btn-secondary btn-xs" style="cursor:pointer; margin:0;">Upload QR Image<input id="ars-qr-file-input" type="file" accept="image/*" hidden /></label>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="ars-qr-webcam">🎥 Scan Webcam</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="ars-qr-zone">' +
+            '<div class="ars-qr-hint">' +
+              (arsUi.qrDecoding
+                ? '🔍 Decoding QR code locally…'
+                : 'Snip a permit QR code (<code>Win+Shift+S</code>) and press <strong>Ctrl+V</strong>, or drag-and-drop PNG/JPG here.') +
+            '</div>' +
+            (arsUi.qrStatusMsg ? '<div class="ars-qr-status">' + esc(arsUi.qrStatusMsg) + '</div>' : '') +
+            (qrOutputUrl
+              ? '<div class="ars-qr-result">' +
+                  '<div class="ars-qr-url tabular">' + esc(qrOutputUrl) + (arsUi.qrEngine ? (' <span class="muted">(' + esc(arsUi.qrEngine) + ')</span>') : '') + '</div>' +
+                  '<div class="ars-qr-actions">' +
+                    (isHttpQr ? '<a href="' + esc(qrOutputUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">Open Link in New Tab ↗</a>' : '') +
+                    '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-ob-copy" data-copy-val="' + esc(qrOutputUrl) + '">Copy URL</button>' +
+                    '<button type="button" class="btn btn-emerald btn-xs" data-action="ars-qr-save">Save to Job</button>' +
+                  '</div>' +
+                '</div>'
+              : '') +
+          '</div>' +
+        '</div>' +
+
+        // 3. GEMINI PORTAL NAVIGATION ASSISTANT (WHERE TO SCHEDULE)
+        '<div class="ars-card ars-gemini-card">' +
+          '<div class="ars-section-head">' +
+            '<div>' +
+              '<strong>✨ Gemini Portal Navigation Assistant</strong>' +
+              '<span class="muted" style="font-size:11px; margin-left:6px;">Where to Schedule · Step-by-Step Click Path</span>' +
+            '</div>' +
+            '<button type="button" class="btn btn-primary btn-xs" data-action="ars-ask-gemini"' + (arsUi.geminiLoading ? ' disabled' : '') + '>' + (arsUi.geminiLoading ? 'Asking Gemini…' : '✨ Ask Gemini: How to Schedule Here') + '</button>' +
+          '</div>' +
+          geminiStepsHtml +
+        '</div>';
 
       centerPaneHtml =
         '<section class="ars-center-pane" data-ars-active-job-id="' + esc(job.id) + '">' +
@@ -404,7 +585,7 @@
                 (job.permitNumber ? '<button type="button" class="btn btn-secondary btn-xs tabular" data-action="ws-fi-ob-copy" data-copy-val="' + esc(job.permitNumber) + '">Permit #' + esc(job.permitNumber) + ' ⧉</button>' : '') +
               '</div>' +
               '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
-                '<a href="https://ipermitpro.com" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">Open in IP ↗</a>' +
+                '<a href="https://ipermitpro.com" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">Open in IPP ↗</a>' +
                 '<a href="https://airtable.com/app2IR5bEsg3r9FHh" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">Airtable ↗</a>' +
               '</div>' +
             '</div>' +
@@ -445,6 +626,18 @@
                 '</div>'
               : '') +
 
+            // Previously Contacted Alert Banner
+            (jobWasContacted
+              ? '<div class="ars-alert-banner is-completed">' +
+                  '<strong>✓ Previously Contacted Contact:</strong> ' +
+                  'Status <strong>' + esc(job.lastDisposition || job.queueStatus || 'Completed') + '</strong>' +
+                  ' (Calls: <strong class="tabular">' + Number(job.numberOfCalls || 0) + '</strong>)' +
+                  (job.completedByName ? (' · by <strong>' + esc(job.completedByName) + '</strong>') : '') +
+                  (job.completedAt ? (' on <span class="tabular">' + esc(formatShortStamp(job.completedAt)) + '</span>') : '') +
+                  (job.callNote ? (' — <span class="muted">"' + esc(String(job.callNote).slice(0, 140)) + '"</span>') : '') +
+                '</div>'
+              : '') +
+
             // Conditional Alert Banners (Duplicate Account / Portal Outage)
             ((job.isDuplicateAccount || job.duplicateOf || job.priorFailedAccountId)
               ? '<div class="ars-alert-banner is-danger">' +
@@ -458,127 +651,21 @@
               : '') +
           '</div>' +
 
-          // 2. EMBEDDED AIRTABLE BLUE BOOK & CONTRACTOR NOTES (POSITIONED ABOVE PRE-CALL GATE)
-          '<div class="ars-card ars-bluebook-card">' +
-            '<div class="ars-section-head">' +
-              '<div>' +
-                '<strong>📘 Embedded Airtable Blue Book &amp; Contractor Notes</strong>' +
-                '<span class="muted" style="font-size:11px; margin-left:6px;">' + esc(site.sourceGuideline) + '</span>' +
-              '</div>' +
-              '<span class="ars-mini-badge ' + (blueBook.matchedAirtableRecord ? 'is-green' : 'is-indigo') + '">' + (blueBook.matchedAirtableRecord ? 'Live Airtable Synced' : 'Blue Book Matched') + '</span>' +
-            '</div>' +
-
-            // Automated Final Scheduling Portal Site Callout
-            '<div class="ars-portal-callout">' +
-              '<div class="ars-portal-callout-main">' +
-                '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:3px;">' +
-                  '<span class="ars-portal-kicker">FINAL SCHEDULING PORTAL SITE</span>' +
-                  '<span class="ars-method-badge">' + esc(site.schedulingMethod) + '</span>' +
-                '</div>' +
-                '<div class="ars-portal-name">' + esc(site.siteName) + '</div>' +
-                '<div class="ars-portal-url">' +
-                  (site.directScheduleUrl ? ('<code>' + esc(site.directScheduleUrl) + '</code>') : '<span class="muted">No direct URL in Blue Book — check QR permit or Ask Gemini</span>') +
-                  (site.fallbackContact ? (' <span class="muted">· Fallback: <strong>' + esc(site.fallbackContact) + '</strong></span>') : '') +
-                '</div>' +
-              '</div>' +
-              '<div class="ars-portal-callout-act">' +
-                (site.directScheduleUrl
-                  ? '<a href="' + esc(site.directScheduleUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Launch Final Scheduling Portal ↗</a>'
-                  : '<button type="button" class="btn btn-secondary btn-sm" data-action="ars-ask-gemini">Ask Gemini for Portal ✨</button>') +
-              '</div>' +
-            '</div>' +
-            secondaryPortalHtml +
-
-            // Jurisdiction Rules (2-Column Grid)
-            '<div class="ars-bb-grid">' +
-              '<div class="ars-bb-cell"><span class="ars-bb-lbl">Contractor Needed</span><strong>' + (blueBook.contractorRequired ? '⚠ YES — Contractor Tech On-Site' : 'No (Homeowner Access OK)') + '</strong></div>' +
-              '<div class="ars-bb-cell"><span class="ars-bb-lbl">Advance Notice</span><strong>' + esc(blueBook.advanceNoticeLabel) + '</strong></div>' +
-              '<div class="ars-bb-cell"><span class="ars-bb-lbl">Docs Required On-Site</span><strong>' + esc(blueBook.docsRequired) + '</strong></div>' +
-              '<div class="ars-bb-cell"><span class="ars-bb-lbl">Correction Photos Allowed</span><strong>' + (blueBook.correctionPhotosAccepted ? 'Yes' : 'No (Physical Final Required)') + '</strong></div>' +
-              (blueBook.specialRule
-                ? '<div class="ars-bb-cell is-full"><span class="ars-bb-lbl">Special Jurisdiction Rule</span><div>' + esc(blueBook.specialRule) + '</div></div>'
-                : '') +
-            '</div>' +
-
-            // Portal & Runner Login Box + Contractor Notes
-            '<div class="ars-runner-strip' + (runnerMismatch ? ' is-mismatch' : '') + '">' +
-              '<div class="ars-runner-item"><span class="ars-bb-lbl">Permit Runner</span><strong class="tabular">' + esc(blueBook.runnerOnPermit) + '</strong></div>' +
-              '<div class="ars-runner-item"><span class="ars-bb-lbl">Airtable Login</span><strong class="tabular">' + esc(blueBook.airtableLogin) + '</strong>' + (runnerMismatch ? ' <span class="ars-mini-badge is-amber">⚠ Login Mismatch</span>' : '') + '</div>' +
-              '<div class="ars-runner-item"><span class="ars-bb-lbl">Auth / Access Code</span>' +
-                (job.authCode
-                  ? '<button type="button" class="btn btn-secondary btn-xs tabular" data-action="ws-fi-ob-copy" data-copy-val="' + esc(job.authCode) + '">' + esc(job.authCode) + ' ⧉</button>'
-                  : '<span class="muted">None</span>') +
-              '</div>' +
-              '<div class="ars-runner-item"><span class="ars-bb-lbl">Ladder Policy</span><span class="ars-mini-badge ' + (blueBook.ladderProvidedByContractor ? 'is-amber' : 'is-green') + '">' + (blueBook.ladderProvidedByContractor ? 'Contractor Provides' : 'Homeowner Provides / None') + '</span></div>' +
-              '<div class="ars-runner-item"><span class="ars-bb-lbl">Callback #</span><button type="button" class="btn-ghost btn-xs tabular" data-action="ws-fi-ob-copy" data-copy-val="855-742-8171"><strong>855-742-8171</strong> ⧉</button></div>' +
-            '</div>' +
+          // 2. Center Pane Mode Tabs (Eliminates vertical scroll between Blue Book & Pre-Call Gate / QR / Gemini)
+          '<div class="ars-center-tabs" role="tablist">' +
+            '<button type="button" role="tab" aria-selected="' + (arsUi.centerTab === 'bluebook' ? 'true' : 'false') + '" class="ars-ctab' + (arsUi.centerTab === 'bluebook' ? ' active' : '') + '" data-action="ars-center-tab" data-tab="bluebook">' +
+              '📘 Embedded Airtable Blue Book &amp; Notes' +
+              '<span class="ars-mini-badge ' + (atSyncMeta.isLive ? 'is-green' : 'is-indigo') + '">' + (atSyncMeta.isLive ? 'Live' : 'Blue Book') + '</span>' +
+            '</button>' +
+            '<button type="button" role="tab" aria-selected="' + (arsUi.centerTab === 'tools' ? 'true' : 'false') + '" class="ars-ctab' + (arsUi.centerTab === 'tools' ? ' active' : '') + '" data-action="ars-center-tab" data-tab="tools">' +
+              '🚦 Pre-Call Gate, QR &amp; Gemini' +
+              '<span class="ars-mini-badge ' + (gateReadyToCall ? 'is-green' : 'is-amber') + '">' + (gateReadyToCall ? 'Ready ✓' : 'Verify Portal') + '</span>' +
+              (job.hasQrPermit ? '<span class="ars-mini-badge is-indigo">QR</span>' : '') +
+              (activeGuide && activeGuide.verified ? '<span class="ars-mini-badge is-green">✨ Verified</span>' : '') +
+            '</button>' +
           '</div>' +
 
-          // 3. PRE-CALL VERIFICATION GATE (POSITIONED BELOW BLUE BOOK & CONTRACTOR NOTES)
-          '<div class="ars-card ars-gate-card' + (gateReadyToCall ? ' is-ready' : '') + '">' +
-            '<div class="ars-section-head">' +
-              '<strong>🚦 Pre-Call Verification Gate</strong>' +
-              '<span class="ars-mini-badge ' + (gateReadyToCall ? 'is-green' : 'is-amber') + '">' + (gateReadyToCall ? '✓ Ready to Dial Homeowner' : 'Check Portal Dates Before Calling') + '</span>' +
-            '</div>' +
-            '<div class="ars-gate-checks">' +
-              '<label class="ars-gate-item' + (arsUi.gateBlueBook ? ' is-done' : '') + '">' +
-                '<input type="checkbox" data-ars-gate="bluebook"' + (arsUi.gateBlueBook ? ' checked' : '') + ' />' +
-                '<span>1. Blue Book &amp; Contractor Notes Checked</span>' +
-              '</label>' +
-              '<label class="ars-gate-item' + (arsUi.gatePortalChecked ? ' is-done' : '') + '">' +
-                '<input type="checkbox" data-ars-gate="portal"' + (arsUi.gatePortalChecked ? ' checked' : '') + ' />' +
-                '<span>2. Final Scheduling Portal Logged In &amp; Dates Verified</span>' +
-              '</label>' +
-              '<label class="ars-gate-item' + (arsUi.gateLadderChecked ? ' is-done' : '') + '">' +
-                '<input type="checkbox" data-ars-gate="ladder"' + (arsUi.gateLadderChecked ? ' checked' : '') + ' />' +
-                '<span>3. Ladder / Access Policy Confirmed</span>' +
-              '</label>' +
-            '</div>' +
-          '</div>' +
-
-          // 4. BUILT-IN DIRECT QR CODE DECODER (QR-TO-LINK)
-          '<div class="ars-card ars-qr-card" id="ars-qr-dropzone">' +
-            '<div class="ars-section-head">' +
-              '<div>' +
-                '<strong>📷 Direct QR Code Decoder (QR-to-Link)</strong>' +
-                '<span class="muted" style="font-size:11px; margin-left:6px;">No phone or Messenger needed — press Ctrl+V anywhere or drop QR snip</span>' +
-              '</div>' +
-              '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
-                '<label class="btn btn-secondary btn-xs" style="cursor:pointer; margin:0;">Upload QR Image<input id="ars-qr-file-input" type="file" accept="image/*" hidden /></label>' +
-                '<button type="button" class="btn btn-secondary btn-xs" data-action="ars-qr-webcam">🎥 Scan Webcam</button>' +
-              '</div>' +
-            '</div>' +
-            '<div class="ars-qr-zone">' +
-              '<div class="ars-qr-hint">' +
-                (arsUi.qrDecoding
-                  ? '🔍 Decoding QR code locally…'
-                  : 'Snip a permit QR code (<code>Win+Shift+S</code>) and press <strong>Ctrl+V</strong>, or drag-and-drop PNG/JPG here.') +
-              '</div>' +
-              (arsUi.qrStatusMsg ? '<div class="ars-qr-status">' + esc(arsUi.qrStatusMsg) + '</div>' : '') +
-              (qrOutputUrl
-                ? '<div class="ars-qr-result">' +
-                    '<div class="ars-qr-url tabular">' + esc(qrOutputUrl) + (arsUi.qrEngine ? (' <span class="muted">(' + esc(arsUi.qrEngine) + ')</span>') : '') + '</div>' +
-                    '<div class="ars-qr-actions">' +
-                      (isHttpQr ? '<a href="' + esc(qrOutputUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">Open Link in New Tab ↗</a>' : '') +
-                      '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-ob-copy" data-copy-val="' + esc(qrOutputUrl) + '">Copy URL</button>' +
-                      '<button type="button" class="btn btn-emerald btn-xs" data-action="ars-qr-save">Save to Job</button>' +
-                    '</div>' +
-                  '</div>'
-                : '') +
-            '</div>' +
-          '</div>' +
-
-          // 5. GEMINI PORTAL NAVIGATION ASSISTANT (WHERE TO SCHEDULE)
-          '<div class="ars-card ars-gemini-card">' +
-            '<div class="ars-section-head">' +
-              '<div>' +
-                '<strong>✨ Gemini Portal Navigation Assistant</strong>' +
-                '<span class="muted" style="font-size:11px; margin-left:6px;">Where to Schedule · Step-by-Step Click Path</span>' +
-              '</div>' +
-              '<button type="button" class="btn btn-primary btn-xs" data-action="ars-ask-gemini"' + (arsUi.geminiLoading ? ' disabled' : '') + '>' + (arsUi.geminiLoading ? 'Asking Gemini…' : '✨ Ask Gemini: How to Schedule Here') + '</button>' +
-            '</div>' +
-            geminiStepsHtml +
-          '</div>' +
+          (arsUi.centerTab === 'tools' ? gateToolsTabHtml : blueBookTabHtml) +
         '</section>';
     }
 
@@ -652,7 +739,7 @@
                 : '<span class="ars-mini-badge is-amber">Verify Portal First</span>') +
             '</div>' +
             '<div class="ars-phone-row">' +
-              '<a href="tel:' + esc(String(job.phone || '').replace(/[^\d+]/g, '')) + '" class="ars-phone-link tabular" data-action="ars-rc-ping">' + esc(job.phone || '(No Phone — Check IP)') + '</a>' +
+              '<a href="tel:' + esc(String(job.phone || '').replace(/[^\d+]/g, '')) + '" class="ars-phone-link tabular" data-action="ars-rc-ping">' + esc(job.phone || '(No Phone — Check IPP)') + '</a>' +
               '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-ob-copy" data-copy-val="' + esc(job.phone || '') + '">Copy</button>' +
               '<button type="button" class="btn ' + (arsUi.doubleDialCount >= 2 ? 'btn-emerald' : 'btn-secondary') + ' btn-xs tabular" data-action="ars-double-dial" title="Log Double-Dial attempt">Dial ' + (arsUi.doubleDialCount === 0 ? '1' : (arsUi.doubleDialCount === 1 ? '1 ✓ · Dial 2' : '2 ✓')) + '</button>' +
             '</div>' +
@@ -680,8 +767,8 @@
             '<input id="ars-custom-note" class="input" type="text" placeholder="Optional extra call detail..." value="' + esc(arsUi.customNote) + '" style="margin-top:6px; padding:5px 8px; font-size:11.5px;" />' +
             '<div class="ars-ip-note-wrap">' +
               '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">' +
-                '<span class="ars-bb-lbl">Auto-Generated IP Notation</span>' +
-                '<button type="button" class="btn-ghost btn-xs" data-action="ws-fi-ob-copy" data-copy-val="' + esc(liveNote) + '">Copy Note for IP</button>' +
+                '<span class="ars-bb-lbl">Auto-Generated IPP Notation</span>' +
+                '<button type="button" class="btn-ghost btn-xs" data-action="ws-fi-ob-copy" data-copy-val="' + esc(liveNote) + '">Copy Note for IPP</button>' +
               '</div>' +
               '<textarea id="ars-ip-note-box" class="ars-ip-note-area" rows="3" readonly>' + esc(liveNote) + '</textarea>' +
             '</div>' +
@@ -705,7 +792,7 @@
     var warnHtml = '';
     if (preview && preview.warnings && preview.warnings.length) {
       warnHtml =
-        '<div class="ars-alert-banner is-warn" style="margin-top:10px;">' +
+        '<div class="ars-alert-banner is-warn" style="margin-top:8px;">' +
           '<strong>⚠ Auto-Exclusion Guardrail Flagged ' + preview.warnings.length + ' Row(s):</strong>' +
           '<ul style="margin:4px 0 0 16px; padding:0; font-size:11.5px;">' +
             preview.warnings.slice(0, 8).map(function (w) {
@@ -715,12 +802,27 @@
         '</div>';
     }
     var summaryHtml = preview
-      ? '<div style="margin-top:8px; font-size:12px;">Parsed <strong>' + preview.rows.length + '</strong> row(s) — <strong>' + (preview.rows.length - preview.excludedCount) + '</strong> eligible for ARS Outbound (sorted 0-Call priority first, auto-resolved City/County &amp; Final Scheduling Portal).</div>'
+      ? '<div class="ars-alert-banner is-completed" style="margin-top:8px;">' +
+          '<strong>✓ Ready to Import' + (preview.sourceName ? (' (' + esc(preview.sourceName) + ')') : '') + ':</strong> ' +
+          'Parsed <strong>' + preview.rows.length + '</strong> row(s) — <strong>' + (preview.rows.length - preview.excludedCount) + '</strong> eligible for ARS Outbound (sorted 0-Call priority first, auto-resolved City/County &amp; Final Scheduling Portal).' +
+        '</div>'
       : '';
 
     return '<div style="display:flex; flex-direction:column; gap:10px;">' +
-      '<p class="muted" style="margin:0; font-size:12.5px;">Paste tab-separated (Excel/iPermit Pro Pendings) or CSV rows below. Columns supported: <code>Job #, Address, State, Date, Company, Job Type, Homeowner, Calls, Tags</code>.</p>' +
-      '<textarea id="ars-batch-textarea" class="input" rows="8" style="font-family:monospace; font-size:11.5px;" placeholder="Job #\tAddress\tState\tDate\tCompany\tJob Type\tHomeowner\tCalls\tTags&#10;2282001\t4728 NE Shore Dr, Lake Forest Park\tWA\t12/24/2026\tARS - Blue Flame\tFurnace Final\tJane Doe\t0\tCALL H/O">' + esc(arsUi.batchPasteText) + '</textarea>' +
+      '<div class="ars-import-upload-box">' +
+        '<div>' +
+          '<strong style="font-size:13px;">📂 Upload Excel (.xlsx / .xls) or CSV File from iPermit Pro Portal (IPP)</strong>' +
+          '<div class="muted" style="font-size:11.5px; margin-top:2px;">Supports full IPP Pendings exports (<code>Job #, Address, State, Date, Company, Job Type, Homeowner, Calls, Tags</code>).</div>' +
+        '</div>' +
+        '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px;">' +
+          '<label class="btn btn-primary btn-sm" style="cursor:pointer; margin:0;">📄 Choose .xlsx or .csv File<input id="ars-batch-file-input" type="file" accept=".xlsx,.xls,.csv,.tsv,.txt" hidden /></label>' +
+          (arsUi.batchFileName ? '<span class="ars-mini-badge is-green">Loaded: ' + esc(arsUi.batchFileName) + '</span>' : '<span class="muted" style="font-size:11.5px;">No file selected yet</span>') +
+        '</div>' +
+      '</div>' +
+      '<details' + (!arsUi.batchFileName ? ' open' : '') + '>' +
+        '<summary style="font-size:12px; font-weight:700; cursor:pointer; color:var(--text-secondary);">Or Paste Tab-Separated / CSV Rows from IPP</summary>' +
+        '<textarea id="ars-batch-textarea" class="input" rows="6" style="font-family:monospace; font-size:11.5px; margin-top:6px;" placeholder="Job #\tAddress\tState\tDate\tCompany\tJob Type\tHomeowner\tCalls\tTags&#10;2282001\t4728 NE Shore Dr, Lake Forest Park\tWA\t12/24/2026\tARS - Blue Flame\tFurnace Final\tJane Doe\t0\tCALL H/O">' + esc(arsUi.batchPasteText) + '</textarea>' +
+      '</details>' +
       '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
         '<button type="button" class="btn btn-secondary btn-sm" data-action="ars-batch-preview">🔍 Preview &amp; Check Exclusions</button>' +
         '<label style="font-size:12px; display:inline-flex; align-items:center; gap:5px; cursor:pointer;"><input id="ars-batch-include-excluded" type="checkbox" /><span>Override &amp; include Nevada / Riverside rows</span></label>' +
@@ -738,7 +840,20 @@
     render: renderArsFlightDeck,
     renderBatchImportModalHtml: renderBatchImportModalHtml,
     getState: function () { return arsUi; },
-    setFilter: function (f) { arsUi.filter = f || '0calls'; },
+    setFilter: function (f, state) {
+      arsUi.filter = f || '0calls';
+      if (state) {
+        var nextFiltered = getFilteredArsJobs(state);
+        var curStillIn = nextFiltered.some(function (j) { return j && j.id === arsUi.activeJobId; });
+        var curJob = (state.fiOutboundQueue || []).find(function (j) { return j && j.id === arsUi.activeJobId; });
+        if (!curStillIn || (f === 'all' && curJob && isPreviouslyContacted(curJob))) {
+          var pick = nextFiltered.find(function (j) { return !isPreviouslyContacted(j); }) || nextFiltered[0] || null;
+          arsUi.activeJobId = pick ? pick.id : '';
+          resetJobFormState(pick);
+        }
+      }
+    },
+    setCenterTab: function (tab) { arsUi.centerTab = tab === 'tools' ? 'tools' : 'bluebook'; },
     setSearch: function (q) { arsUi.search = String(q || ''); },
     toggleQueue: function () { arsUi.queueCollapsed = !arsUi.queueCollapsed; },
     selectJob: function (jobId, state) {
@@ -794,9 +909,10 @@
       if (patch.error !== undefined) arsUi.geminiError = String(patch.error || '');
       if (patch.guide !== undefined) arsUi.geminiTransientGuide = patch.guide || null;
     },
-    setBatchState: function (text, preview) {
+    setBatchState: function (text, preview, fileName) {
       if (text !== undefined) arsUi.batchPasteText = String(text || '');
       if (preview !== undefined) arsUi.batchPreview = preview;
+      if (fileName !== undefined) arsUi.batchFileName = String(fileName || '');
     },
     buildCurrentIpNote: buildCurrentIpNote,
     advanceAfterComplete: function (state, completedId) {
