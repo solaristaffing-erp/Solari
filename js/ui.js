@@ -721,7 +721,7 @@
             var expMins = (brkOverTop && brkOverTop.expectedMinutes) || Number(activeBrk.expectedMinutes) || 0;
             tcBreakTimer.hidden = false;
             tcBreakTimer.textContent = '⏱ ' + Solari.Time.formatDuration(brkElapsed, true) + (expMins ? (' / ' + expMins + 'm') : '');
-            tcBreakTimer.classList.toggle('overtime', expMins > 0 && brkElapsed > expMins * 60000);
+            tcBreakTimer.classList.toggle('overtime', isOverTop || (expMins > 0 && brkElapsed > expMins * 60000));
           }
         } else {
           var lStatus = openSh.loginStatus || 'Work';
@@ -1477,7 +1477,7 @@
           var expMin = (tickOver && tickOver.expectedMinutes) || Number(m.activeBreak.expectedMinutes) || 0;
           tcBreakTimer.hidden = false;
           tcBreakTimer.textContent = '⏱ ' + Solari.Time.formatDuration(brkMs, true) + (expMin ? (' / ' + expMin + 'm') : '');
-          tcBreakTimer.classList.toggle('overtime', expMin > 0 && brkMs > expMin * 60000);
+          tcBreakTimer.classList.toggle('overtime', isTickOver || (expMin > 0 && brkMs > expMin * 60000));
         } else {
           tcBreakTimer.hidden = true;
         }
