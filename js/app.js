@@ -4662,8 +4662,11 @@
       if (copyUrl) {
         try {
           if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(copyUrl);
-            Solari.UI.showToast('Copied ' + copyName + ' URL.');
+            Promise.resolve(navigator.clipboard.writeText(copyUrl)).then(function () {
+              Solari.UI.showToast('Copied ' + copyName + ' URL.');
+            }).catch(function () {
+              global.prompt('Copy URL for ' + copyName + ':', copyUrl);
+            });
           } else {
             global.prompt('Copy URL for ' + copyName + ':', copyUrl);
           }
@@ -8355,20 +8358,31 @@
         e.preventDefault();
         var editId = e.target.dataset.toolId || '';
         var ctClientEl = document.getElementById('ct-tool-client');
+        var ctClientCustomEl = document.getElementById('ct-tool-client-custom');
         var ctWfEl = document.getElementById('ct-tool-workflow');
+        var ctWfCustomEl = document.getElementById('ct-tool-workflow-custom');
         var ctNameEl = document.getElementById('ct-tool-name');
         var ctTagEl = document.getElementById('ct-tool-tag');
         var ctUrlEl = document.getElementById('ct-tool-url');
         var ctSopEl = document.getElementById('ct-tool-sop');
         var ctDescEl = document.getElementById('ct-tool-desc');
         var ctUsEl = document.getElementById('ct-tool-us-ip');
+        var clientValClean = ctClientEl ? ctClientEl.value : 'iPermit';
+        if (clientValClean === '__custom__') {
+          clientValClean = (ctClientCustomEl && ctClientCustomEl.value.trim()) || '';
+          if (!clientValClean) return Solari.UI.showToast('Please enter a custom client name.');
+        }
         var wfNameClean = ctWfEl ? ctWfEl.value.trim() : '';
+        if (wfNameClean === '__custom__') {
+          wfNameClean = (ctWfCustomEl && ctWfCustomEl.value.trim()) || '';
+          if (!wfNameClean) return Solari.UI.showToast('Please enter a custom workflow name.');
+        }
         var allProjsCt = Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : [];
         var matchedProjCt = allProjsCt.find(function (p) {
           return p && String(p.name || '').toLowerCase() === wfNameClean.toLowerCase();
         });
         var payloadCt = {
-          client: ctClientEl ? ctClientEl.value : 'iPermit',
+          client: clientValClean || 'iPermit',
           workflow: wfNameClean || 'Shared / Internal',
           workflowId: matchedProjCt ? matchedProjCt.id : (wfNameClean.toLowerCase().indexOf('shared') !== -1 ? 'solari-shared' : ''),
           name: ctNameEl ? ctNameEl.value : '',
@@ -8641,6 +8655,14 @@
       } else if (t.id === 'cr-filter-wf' && Solari.Views.ClientTools) {
         if (Solari.Views.ClientTools.setCrWorkflow) Solari.Views.ClientTools.setCrWorkflow(t.value);
         Solari.UI.renderAll();
+      } else if (t.id === 'ct-tool-client' || t.id === 'ct-tool-workflow') {
+        var ctCustomInput = document.getElementById(t.id + '-custom');
+        if (ctCustomInput) {
+          var isCustomOpt = t.value === '__custom__';
+          ctCustomInput.style.display = isCustomOpt ? 'block' : 'none';
+          ctCustomInput.required = isCustomOpt;
+          if (isCustomOpt) ctCustomInput.focus();
+        }
       } else if ((t.id === 'app-billable-cutoff' || t.id === 'app-billable-cadence') && Solari.Views.Approvals) {
         if (Solari.Views.Approvals.setBillableCutoff) Solari.Views.Approvals.setBillableCutoff(t.value);
         else Solari.Views.Approvals.setBillableCadence(t.value);
@@ -10001,6 +10023,8 @@
       if (
         !msg ||
         low.indexOf('resizeobserver') !== -1 ||
+        low.indexOf('aborterror') !== -1 ||
+        low.indexOf('play() request was interrupted') !== -1 ||
         low.indexOf('chrome-extension://') !== -1 ||
         low.indexOf('moz-extension://') !== -1 ||
         low === 'script error.'

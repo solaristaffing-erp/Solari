@@ -437,18 +437,30 @@
     }
     var curClient = (existing && existing.client) || (ctUi.client !== 'All' ? ctUi.client : 'iPermit');
     var curWf = (existing && existing.workflow) || (ctUi.workflow !== 'All' ? ctUi.workflow : 'Final Inspection');
+    if (curClient && clientOptions.indexOf(curClient) === -1) {
+      clientOptions.push(curClient);
+    }
+    if (curWf && !wfOptions.some(function (w) { return w.name === curWf; })) {
+      wfOptions.push({ id: '', name: curWf });
+    }
+    var clientSelectOpts = clientOptions.map(function (c) {
+      return '<option value="' + esc(c) + '"' + (c === curClient ? ' selected' : '') + '>' + esc(c) + '</option>';
+    }).join('') + '<option value="__custom__">+ Other / Custom Client…</option>';
+    var wfSelectOpts = wfOptions.map(function (w) {
+      return '<option value="' + esc(w.name) + '"' + (w.name === curWf ? ' selected' : '') + '>' + esc(w.name) + '</option>';
+    }).join('') + '<option value="__custom__">+ Other / Custom Workflow…</option>';
 
     return '<form id="form-client-tool" data-tool-id="' + esc(existing ? existing.id : '') + '" style="display:flex; flex-direction:column; gap:12px;">' +
       '<div class="grid-2">' +
         '<div class="form-group" style="margin:0;">' +
           '<label class="form-label" for="ct-tool-client">Client</label>' +
-          '<input id="ct-tool-client" class="input" list="ct-client-datalist" required value="' + esc(curClient) + '" />' +
-          '<datalist id="ct-client-datalist">' + clientOptions.map(function (c) { return '<option value="' + esc(c) + '">'; }).join('') + '</datalist>' +
+          '<select id="ct-tool-client" class="select" required>' + clientSelectOpts + '</select>' +
+          '<input id="ct-tool-client-custom" class="input" type="text" placeholder="Enter custom client name..." style="margin-top:6px; display:none;" />' +
         '</div>' +
         '<div class="form-group" style="margin:0;">' +
           '<label class="form-label" for="ct-tool-workflow">Workflow</label>' +
-          '<input id="ct-tool-workflow" class="input" list="ct-workflow-datalist" required value="' + esc(curWf) + '" />' +
-          '<datalist id="ct-workflow-datalist">' + wfOptions.map(function (w) { return '<option value="' + esc(w.name) + '">'; }).join('') + '</datalist>' +
+          '<select id="ct-tool-workflow" class="select" required>' + wfSelectOpts + '</select>' +
+          '<input id="ct-tool-workflow-custom" class="input" type="text" placeholder="Enter custom workflow name..." style="margin-top:6px; display:none;" />' +
         '</div>' +
       '</div>' +
       '<div class="grid-2">' +
