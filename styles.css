@@ -4061,28 +4061,50 @@ td {
    Active Break Timer, Notification Toggle Switch, Floating Mention Alert & Chat Polish
    ========================================================================== */
 .topbar .tc-widget.on-break {
-  border-color: rgba(251, 191, 36, 0.55);
-  background: rgba(245, 158, 11, 0.14);
+  border-color: var(--topbar-pill-border, var(--border));
+  background: var(--topbar-pill-bg, var(--surface-subtle));
+  box-shadow: none;
 }
 
 .topbar .tc-break-timer {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 2px 7px;
+  padding: 2px 5px;
   border-radius: 999px;
-  background: rgba(245, 158, 11, 0.22);
-  border: 1px solid rgba(251, 191, 36, 0.55);
-  color: #fde68a;
-  font-size: 11px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--topbar-text, var(--text));
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 
-.topbar .tc-break-timer.overtime {
-  background: rgba(244, 63, 94, 0.26);
-  border-color: rgba(251, 113, 133, 0.7);
-  color: #fecdd3;
+@keyframes solariOverbreakBlink {
+  0%, 100% {
+    background: #dc2626;
+    border-color: #ef4444;
+    color: #ffffff;
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55);
+    opacity: 1;
+  }
+  50% {
+    background: #991b1b;
+    border-color: #f87171;
+    color: #ffffff;
+    box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.18);
+    opacity: 0.82;
+  }
+}
+
+.topbar .tc-break-timer.overtime,
+.topbar .tc-widget.overbreak .tc-break-timer {
+  padding: 2px 8px;
+  background: #dc2626;
+  border-color: #ef4444;
+  color: #ffffff;
+  animation: solariOverbreakBlink 1.05s ease-in-out infinite;
 }
 
 .notif-toggle-pill {
@@ -8514,9 +8536,35 @@ body.view-emp-chat-locked .rc-embed-foot {
   border-radius: 9px;
 }
 
+.topbar .tc-widget.on-break {
+  background: var(--topbar-pill-bg);
+  border-color: var(--topbar-pill-border);
+  box-shadow: none;
+}
+
+.topbar .tc-widget.overbreak {
+  background: var(--topbar-pill-bg);
+  border-color: rgba(239, 68, 68, 0.7);
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.16);
+}
+
 .topbar .tc-timer {
   color: var(--topbar-text);
   font-weight: 700;
+}
+
+.topbar .tc-break-timer {
+  background: transparent;
+  border-color: transparent;
+  color: var(--topbar-text);
+}
+
+.topbar .tc-break-timer.overtime,
+.topbar .tc-widget.overbreak .tc-break-timer {
+  background: #dc2626;
+  border-color: #ef4444;
+  color: #ffffff;
+  animation: solariOverbreakBlink 1.05s ease-in-out infinite;
 }
 
 .topbar #topbar-tc-menu-btn {
