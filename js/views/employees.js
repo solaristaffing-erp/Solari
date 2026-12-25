@@ -1888,13 +1888,15 @@
               '</div>'
             : '') +
           '<div class="ats-card-footer">' +
-            (c.linkedEmployeeId
-              ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ats-view-linked-emp" data-emp-id="' + esc(c.linkedEmployeeId) + '">Profile →</button>'
-              : (c.stage === 'Hired' && canManage
-                  ? '<button type="button" class="btn btn-emerald btn-xs" data-action="ats-start-onboarding" data-cand-id="' + esc(c.id) + '">Start Onboarding →</button>'
-                  : (c.stage === 'Onboarding' && c.aiOnboarding && c.aiOnboarding.sessionId
-                      ? '<a href="ai-onboarding-studio.html?session=' + encodeURIComponent(c.aiOnboarding.sessionId) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">Studio ↗</a>'
-                      : '<span></span>'))) +
+            (c.aiOnboarding && c.aiOnboarding.sessionId && c.aiOnboarding.status === 'ready_for_verification'
+              ? '<a href="ai-onboarding-studio.html?session=' + encodeURIComponent(c.aiOnboarding.sessionId) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">🔍 Verify &amp; Activate ↗</a>'
+              : (c.linkedEmployeeId
+                  ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ats-view-linked-emp" data-emp-id="' + esc(c.linkedEmployeeId) + '">Profile →</button>'
+                  : (c.aiOnboarding && c.aiOnboarding.sessionId
+                      ? '<a href="ai-onboarding-studio.html?session=' + encodeURIComponent(c.aiOnboarding.sessionId) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">🎓 Studio ↗</a>'
+                      : (c.stage === 'Hired' && canManage
+                          ? '<button type="button" class="btn btn-emerald btn-xs" data-action="ats-start-onboarding" data-cand-id="' + esc(c.id) + '">Start Onboarding →</button>'
+                          : '<span></span>')))) +
             '<button type="button" class="ats-details-link" data-action="open-cand-details-modal" data-cand-id="' + esc(c.id) + '">Details ↗</button>' +
           '</div>' +
         '</div>' +
@@ -2006,6 +2008,35 @@
         '</div>'
       : '';
 
+    var pendingOnboardingVerifyCands = canManage ? activeCands.filter(function (c) {
+      if (!c || !c.aiOnboarding || !c.aiOnboarding.sessionId) return false;
+      return c.aiOnboarding.status === 'ready_for_verification' || c.aiOnboarding.reverificationStatus === 'pending_reverify';
+    }) : [];
+
+    var pendingOnboardingVerifyBannerHtml = pendingOnboardingVerifyCands.length
+      ? '<div class="card ats-interview-alert-banner" style="border-color:rgba(79,70,229,0.45); background:rgba(79,70,229,0.06);">' +
+          '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">' +
+            '<div>' +
+              '<div class="ats-interview-alert-title" style="color:#4338ca;">🎓 Recruiter / HR Action Needed: Onboarding Ready for Verification (' + pendingOnboardingVerifyCands.length + ')</div>' +
+              '<div class="ats-interview-alert-sub">New hires below finished all <strong>4/4 onboarding modules</strong> and are waiting for HR document verification &amp; ERP activation.</div>' +
+            '</div>' +
+          '</div>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:9px;">' +
+            pendingOnboardingVerifyCands.map(function (oc) {
+              var oReq = reqs.find(function (r) { return r && r.id === oc.reqId; });
+              var oOb = oc.aiOnboarding || {};
+              return '<div class="ats-interview-alert-chip" style="border-color:rgba(79,70,229,0.35);">' +
+                '<div>' +
+                  '<strong>' + esc(oc.name) + '</strong>' +
+                  '<span class="muted" style="font-size:11px;"> · ' + esc((oReq && oReq.title) || oOb.clientTrackName || 'Onboarding') + ' · 4/4 Complete</span>' +
+                '</div>' +
+                '<a href="ai-onboarding-studio.html?session=' + encodeURIComponent(oOb.sessionId) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">🔍 Verify &amp; Activate ↗</a>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+        '</div>'
+      : '';
+
     return '' +
       '<div class="page-header">' +
         '<div>' +
@@ -2023,6 +2054,7 @@
           : '') +
       '</div>' +
 
+      pendingOnboardingVerifyBannerHtml +
       pendingInterviewBannerHtml +
 
       '<div class="card" style="margin-bottom:14px; padding:12px 14px;">' +
