@@ -705,9 +705,6 @@
             '</div>' +
           '</div>' +
           '<div class="ops-wf-actions">' +
-            (isFi && isSupHub
-              ? '<button type="button" class="btn btn-secondary btn-sm ops-secondary-btn" data-action="ars-open-batch-import" title="Supervisor: Upload Excel (.xlsx) or CSV IPP batch into ARS Outbound queue">📥 Import IPP Batch</button>'
-              : '') +
             (isFi
               ? '<button type="button" class="btn btn-secondary btn-sm ops-secondary-btn" data-action="ws-mc-start-outbound">📞 ARS Outbound (' + esc(fmtComma(item.outboundCount)) + ')</button>'
               : '') +

@@ -237,7 +237,14 @@
       : { cities: [], contractors: [] };
     var atSyncMeta = (Solari.Views.Workspace && Solari.Views.Workspace.getFiAirtableSyncMeta)
       ? Solari.Views.Workspace.getFiAirtableSyncMeta()
-      : { isLive: false, loading: false, error: '', syncedClock: '', cityCount: codebook.cities.length, contractorCount: codebook.contractors.length };
+      : { isLive: false, loading: false, loaded: false, error: '', syncedClock: '', cityCount: codebook.cities.length, contractorCount: codebook.contractors.length };
+
+    // Always auto-trigger live Airtable sync on ARS Outbound load (matches Standard Final Inspection)
+    if (Solari.Store && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled() &&
+        !atSyncMeta.loaded && !atSyncMeta.loading &&
+        Solari.Views.Workspace && Solari.Views.Workspace.fetchLiveFiAirtable) {
+      Solari.Views.Workspace.fetchLiveFiAirtable(false, { silent: true });
+    }
 
     // Resolve Automated City/County & Final Scheduling Portal for Active Job
     var jur = null;
@@ -247,7 +254,7 @@
     if (job && Solari.ArsOutbound) {
       jur = job.jurisdictionOverride
         ? Object.assign({ confidence: 'Manual Override', overridden: true }, job.jurisdictionOverride)
-        : Solari.ArsOutbound.resolveJurisdictionFromAddress(job.streetAddress, job.assignedCity, job.state, job.zip, job.jobType);
+        : Solari.ArsOutbound.resolveJurisdictionFromAddress(job.streetAddress, job.assignedCity, job.state, job.zip, job.jobType, codebook.cities);
       blueBook = Solari.ArsOutbound.resolveFinalSchedulingPortal(jur, job, codebook);
       jurKey = String(blueBook.jurisdiction || jur.airtableLookupKey || '').trim().toLowerCase();
       var cachedGuide = (telemetry.geminiPortalGuideCache && telemetry.geminiPortalGuideCache[jurKey]) || null;
@@ -263,7 +270,7 @@
           '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-exit">&larr; Exit</button>' +
           '<div class="ars-brand-wrap">' +
             '<span class="ars-brand-title">Final Inspection — ARS Outbound</span>' +
-            '<span class="ars-rel-badge">v81-qa</span>' +
+            '<span class="ars-rel-badge">v82-qa</span>' +
           '</div>' +
           '<select id="ws-fi-subworkflow" class="select ars-wf-sel" aria-label="Final Inspection Mode">' +
             '<option value="standard">Standard Final Inspection</option>' +
@@ -454,6 +461,8 @@
               '<span class="muted" style="font-size:11px; margin-left:6px;">' + esc(site.sourceGuideline) + '</span>' +
             '</div>' +
             '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
+              (blueBook.vpnRequired ? '<span class="ars-mini-badge is-red">🔒 US VPN Required</span>' : '') +
+              (blueBook.recordUrl ? '<a href="' + esc(blueBook.recordUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs">↗ Airtable Record</a>' : '') +
               '<span id="ws-fi-at-sync-stamp" class="ars-mini-badge ' + (atSyncMeta.isLive ? 'is-green' : (atSyncMeta.error ? 'is-amber' : 'is-indigo')) + ' tabular" title="' + esc(atSyncMeta.error || atSyncStampTxt) + '">' + esc(atSyncStampTxt) + '</span>' +
               '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-at-sync"' + (atSyncMeta.loading ? ' disabled' : '') + ' title="Sync live Airtable Blue Book now">↻ Sync</button>' +
             '</div>' +
@@ -480,14 +489,22 @@
           '</div>' +
           secondaryPortalHtml +
 
+          // Live Airtable MUST DO & City Step / How to Schedule (matches Standard Final Inspection)
+          (blueBook.mustDo ? '<div class="fi-cb-mustdo" style="margin-bottom:8px;"><strong>MUST DO:</strong> ' + esc(blueBook.mustDo) + '</div>' : '') +
+          (blueBook.cityStep ? '<div class="fi-cb-substep" style="margin-bottom:6px;"><strong>City Step:</strong> ' + esc(blueBook.cityStep) + '</div>' : '') +
+          (blueBook.howToSchedule ? '<div class="fi-cb-prose" style="margin-bottom:6px;"><strong>How to Schedule:</strong> ' + esc(blueBook.howToSchedule) + '</div>' : '') +
+
           // Jurisdiction Rules (2-Column Grid)
           '<div class="ars-bb-grid">' +
             '<div class="ars-bb-cell"><span class="ars-bb-lbl">Contractor Needed</span><strong>' + (blueBook.contractorRequired ? '⚠ YES — Contractor Tech On-Site' : 'No (Homeowner Access OK)') + '</strong></div>' +
             '<div class="ars-bb-cell"><span class="ars-bb-lbl">Advance Notice</span><strong>' + esc(blueBook.advanceNoticeLabel) + '</strong></div>' +
             '<div class="ars-bb-cell"><span class="ars-bb-lbl">Docs Required On-Site</span><strong>' + esc(blueBook.docsRequired) + '</strong></div>' +
             '<div class="ars-bb-cell"><span class="ars-bb-lbl">Correction Photos Allowed</span><strong>' + (blueBook.correctionPhotosAccepted ? 'Yes' : 'No (Physical Final Required)') + '</strong></div>' +
+            (blueBook.ogRequired ? '<div class="ars-bb-cell"><span class="ars-bb-lbl">OG Permit / Plans</span><strong>' + esc(blueBook.ogRequired) + '</strong></div>' : '') +
+            (blueBook.bsOffice ? '<div class="ars-bb-cell"><span class="ars-bb-lbl">B&amp;S Main Office</span><strong>' + esc(blueBook.bsOffice) + '</strong></div>' : '') +
+            (blueBook.timeframeInstructions ? '<div class="ars-bb-cell is-full"><span class="ars-bb-lbl">Timeframe</span><div style="white-space:pre-wrap; font-size:11.5px;">' + esc(blueBook.timeframeInstructions) + '</div></div>' : '') +
             (blueBook.specialRule
-              ? '<div class="ars-bb-cell is-full"><span class="ars-bb-lbl">Special Jurisdiction Rule</span><div>' + esc(blueBook.specialRule) + '</div></div>'
+              ? '<div class="ars-bb-cell is-full"><span class="ars-bb-lbl">Special Jurisdiction Rule / Notes</span><div style="white-space:pre-wrap;">' + esc(blueBook.specialRule) + '</div></div>'
               : '') +
           '</div>' +
 
@@ -503,6 +520,29 @@
             '<div class="ars-runner-item"><span class="ars-bb-lbl">Ladder Policy</span><span class="ars-mini-badge ' + (blueBook.ladderProvidedByContractor ? 'is-amber' : 'is-green') + '">' + (blueBook.ladderProvidedByContractor ? 'Contractor Provides' : 'Homeowner Provides / None') + '</span></div>' +
             '<div class="ars-runner-item"><span class="ars-bb-lbl">Callback #</span><button type="button" class="btn-ghost btn-xs tabular" data-action="ws-fi-ob-copy" data-copy-val="855-742-8171"><strong>855-742-8171</strong> ⧉</button></div>' +
           '</div>' +
+
+          // Matched Live Airtable Portal Logins & Inspectors (matches Standard Final Inspection)
+          (((blueBook.matchingLogins && blueBook.matchingLogins.length) || (blueBook.matchingInspectors && blueBook.matchingInspectors.length))
+            ? '<div class="fi-login-row" style="margin-top:8px;">' +
+                (blueBook.matchingLogins || []).map(function (lg) {
+                  return '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px;">' +
+                    '<span>🔑 <strong>' + esc(lg.city) + '</strong>' + (lg.contractor ? ' (' + esc(lg.contractor) + ')' : '') + '</span>' +
+                    '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+                      (lg.recordUrl ? '<a href="' + esc(lg.recordUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs">↗ Airtable</a>' : '') +
+                      (lg.link ? '<a href="' + esc(lg.link) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">↗ Portal</a>' : '') +
+                      (lg.username ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-at-copy" data-copy-label="Username" data-copy-val="' + esc(lg.username) + '">Copy User</button>' : '') +
+                      (lg.password ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-at-copy" data-copy-label="Password" data-copy-val="' + esc(lg.password) + '">Copy Pass</button>' : '') +
+                    '</div>' +
+                  '</div>';
+                }).join('') +
+                (blueBook.matchingInspectors || []).map(function (ins) {
+                  return '<div style="font-size:12px; color:var(--text-secondary);">👷 Inspector: <strong>' + esc(ins.name) + '</strong>' +
+                    (ins.phone ? (' · <code>' + esc(ins.phone) + '</code>') : '') +
+                    (ins.email ? (' · ' + esc(ins.email)) : '') +
+                  '</div>';
+                }).join('') +
+              '</div>'
+            : '') +
 
           // Scraped IPP Metadata & Last Note (when present from IPP batch import / seed)
           ((job.permitStatus || job.hersStatus || job.permitExpiredDate || Number(job.fails || 0) > 0 || job.mailingStatus || job.inspAssignee || job.lastNote)

@@ -190,6 +190,21 @@
       portalOutageNotice: '',
       specialRule: 'Service Champions North ladder/tech jobs reassign to Jess & Jose.'
     },
+    'sacramento, ca': {
+      siteName: 'City of Sacramento — Accela Citizen Access',
+      schedulingMethod: 'Online Portal (Runner Login)',
+      directScheduleUrl: 'https://aca-prod.accela.com/SACRAMENTO/Default.aspx',
+      fallbackContact: '916-808-5318 / ezpermit@cityofsacramento.org',
+      sourceGuideline: 'Airtable Blue Book — Sacramento, CA',
+      contractorRequired: false,
+      advanceNoticeLabel: 'Up to 8 days in advance',
+      docsRequired: 'SMOKE FORM + Printed Permit',
+      correctionPhotosAccepted: false,
+      runnerOnPermit: 'ipermitpro',
+      airtableLogin: 'North City Guide',
+      portalOutageNotice: '',
+      specialRule: 'AS OF 1/12/26 — Check live Airtable City Step for Virtual HVAC/Plumbing vs. Accela Electrical scheduling rules.'
+    },
     'county of sacramento-downtown, ca': {
       siteName: 'Sacramento County Building Permits & Inspection (Accela)',
       schedulingMethod: 'Online Portal (Runner Login)',
@@ -454,17 +469,62 @@
     }
   ];
 
+  function extractFirstUrl(text) {
+    var s = String(text == null ? '' : text).trim();
+    if (!s) return '';
+    var mdMatch = s.match(/\[[^\]]*\]\((https?:\/\/[^\s)]+)\)/i);
+    if (mdMatch && mdMatch[1]) return mdMatch[1].replace(/[),.;]+$/, '');
+    var rawMatch = s.match(/https?:\/\/[^\s"'<>)\]]+/i);
+    if (rawMatch && rawMatch[0]) return rawMatch[0].replace(/[),.;]+$/, '');
+    return '';
+  }
+
+  function extractMarkdownLinkLabel(text) {
+    var s = String(text == null ? '' : text).trim();
+    var mdMatch = s.match(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/i);
+    return (mdMatch && mdMatch[1]) ? mdMatch[1].trim() : '';
+  }
+
+  function matchCityFromFullString(addr, cities) {
+    if (!addr || !Array.isArray(cities) || !cities.length) return null;
+    if (global.Solari && global.Solari.Views && global.Solari.Views.Workspace && global.Solari.Views.Workspace.findMatchedCityFromAddress) {
+      return global.Solari.Views.Workspace.findMatchedCityFromAddress(addr, cities);
+    }
+    var q = String(addr || '').trim().toLowerCase();
+    var stateHintMatch = q.match(/(?:^|[\s,])(ca|california|ma|massachusetts|tx|texas|fl|florida|nv|nevada|az|arizona|md|maryland|va|virginia|wa|washington|co|colorado|il|illinois|ct|connecticut|ok|oklahoma)\b/i);
+    var stateHint = stateHintMatch ? String(stateHintMatch[1] || '').toUpperCase().slice(0, 2) : '';
+    var best = null;
+    var bestScore = -1;
+    for (var i = 0; i < cities.length; i++) {
+      var c = cities[i];
+      if (!c || !c.city) continue;
+      var baseName = String(c.city).split(',')[0].replace(/\(.*?\)/g, '').trim().toLowerCase();
+      if (!baseName || baseName.length < 4 || q.indexOf(baseName) === -1) continue;
+      var score = baseName.length;
+      var cState = String(c.state || '').trim().toUpperCase();
+      var cityStrUp = String(c.city || '').toUpperCase();
+      if (stateHint && (cState === stateHint || cityStrUp.indexOf(', ' + stateHint) !== -1)) {
+        score += 100;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = c;
+      }
+    }
+    return best;
+  }
+
   /**
    * 1. Automated City/County & Jurisdiction Identifier from Homeowner Address
    */
-  function resolveJurisdictionFromAddress(address, cityHint, stateHint, zipHint, jobType) {
+  function resolveJurisdictionFromAddress(address, cityHint, stateHint, zipHint, jobType, cbCities) {
     var addr = String(address || '').trim();
     var cHint = String(cityHint || '').trim();
     var sHint = String(stateHint || '').trim().toUpperCase();
     var zHint = String(zipHint || '').trim();
 
     // Extract State + ZIP from address string if missing
-    var stZipMatch = addr.match(/,\s*([A-Z]{2})(?:\s+(\d{5})(?:-\d{4})?)?\b/i);
+    var stZipMatch = addr.match(/,\s*([A-Z]{2})(?:\s+(\d{5})(?:-\d{4})?)?\b/i) || addr.match(/\s+([A-Z]{2})\s+(\d{5})(?:-\d{4})?\b/i);
     if (!sHint && stZipMatch && stZipMatch[1]) sHint = stZipMatch[1].toUpperCase();
     if (!zHint && stZipMatch && stZipMatch[2]) zHint = stZipMatch[2];
     if (!zHint) {
@@ -474,6 +534,7 @@
 
     // Extract City from "Street, City, ST ZIP" if cityHint missing
     var extractedCity = cHint;
+    var matchedCityObj = null;
     if (!extractedCity && addr) {
       var parts = addr.split(',').map(function (p) { return p.trim(); }).filter(Boolean);
       if (parts.length >= 2) {
@@ -481,13 +542,35 @@
         if (cand && !/^\d/.test(cand) && cand.length > 2) extractedCity = cand;
       }
     }
+    // No-comma address fallback (e.g. "2311 N St Sacramento, CA 95816"): match against live Airtable cities first, then CITY_COUNTY_MAP
+    if (!extractedCity && addr) {
+      if (Array.isArray(cbCities) && cbCities.length) {
+        matchedCityObj = matchCityFromFullString(addr, cbCities);
+        if (matchedCityObj && matchedCityObj.city) {
+          extractedCity = String(matchedCityObj.city).split(',')[0].replace(/\(.*?\)/g, '').trim();
+        }
+      }
+      if (!extractedCity) {
+        var addrLow = addr.toLowerCase();
+        var mapKeys = Object.keys(CITY_COUNTY_MAP).sort(function (a, b) { return b.length - a.length; });
+        for (var mk = 0; mk < mapKeys.length; mk++) {
+          var key = mapKeys[mk];
+          var re = new RegExp('(?:^|[\\s,])' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=$|[\\s,])', 'i');
+          if (re.test(addrLow)) {
+            extractedCity = key.replace(/\b\w/g, function (ch) { return ch.toUpperCase(); });
+            break;
+          }
+        }
+      }
+    }
+
     var cityClean = String(extractedCity || '').replace(/^county of\s+/i, '').replace(/-downtown$/i, '').replace(/-riverside$/i, '').trim();
     var cityLower = cityClean.toLowerCase();
     var assignedLower = cHint.toLowerCase();
 
-    var county = '';
+    var county = (matchedCityObj && matchedCityObj.county) ? String(matchedCityObj.county).trim() : '';
     var jType = 'Incorporated City';
-    var confidence = 'Auto-Matched (Address/ZIP)';
+    var confidence = matchedCityObj ? 'Airtable Matched (Address)' : 'Auto-Matched (Address/ZIP)';
 
     if (/state of (california|sacramento)|mobile home|\bhcd\b/i.test(assignedLower)) {
       jType = 'State Agency (HCD)';
@@ -495,7 +578,7 @@
       sHint = sHint || 'CA';
     } else if (/^county of\b/i.test(assignedLower)) {
       jType = 'Unincorporated County';
-      county = cityClean ? (cityClean + ' County') : cHint;
+      county = county || (cityClean ? (cityClean + ' County') : cHint);
     }
 
     if (CITY_COUNTY_MAP[cityLower]) {
@@ -509,10 +592,10 @@
       var zHit = ZIP_PREFIX_COUNTY[zHint.slice(0, 3)];
       if (!county) county = zHit.county;
       if (!sHint) sHint = zHit.state;
-      confidence = 'ZIP Prefix Match';
+      if (!matchedCityObj) confidence = 'ZIP Prefix Match';
     } else if (!county) {
       county = sHint ? (sHint + ' County (Verify)') : 'Verify County';
-      confidence = 'Address Heuristic';
+      if (!matchedCityObj) confidence = 'Address Heuristic';
     }
 
     // WA L&I State Agency normalization for WA Electrical / Combo permits
@@ -542,7 +625,7 @@
   }
 
   /**
-   * 2. Automated Final Scheduling Portal Site Resolver (Airtable Blue Book + Curated Rules)
+   * 2. Automated Final Scheduling Portal Site Resolver (Live Airtable Blue Book + Curated Rules)
    */
   function resolveFinalSchedulingPortal(jurisdictionObj, job, codebook) {
     var j = jurisdictionObj || {};
@@ -551,61 +634,157 @@
     var cityOnly = String(j.city || '').trim().toLowerCase();
     var assignedLower = String((job && job.assignedCity) || '').trim().toLowerCase();
     var cbCities = (codebook && Array.isArray(codebook.cities)) ? codebook.cities : [];
+    var cbContractors = (codebook && Array.isArray(codebook.contractors)) ? codebook.contractors : [];
 
-    // 1. Try Live Airtable / Codebook City Guide match first
+    // 1. Try Live Airtable / Codebook City Guide match first (exact -> Standard FI address matcher -> substring)
     var matchedAt = null;
     for (var i = 0; i < cbCities.length; i++) {
       var rec = cbCities[i];
       if (!rec || !rec.city) continue;
-      var rc = String(rec.city).trim().toLowerCase();
-      if (rc === lookupKey || (cityOnly && rc.indexOf(cityOnly) !== -1 && (!j.state || rc.indexOf(j.state.toLowerCase()) !== -1 || String(rec.state || '').toLowerCase() === j.state.toLowerCase()))) {
+      if (String(rec.city).trim().toLowerCase() === lookupKey) {
         matchedAt = rec;
         break;
       }
     }
+    if (!matchedAt && cbCities.length) {
+      var combinedAddr = [
+        job && job.streetAddress,
+        job && job.assignedCity,
+        j.city && j.state ? (j.city + ', ' + j.state) : (j.city || '')
+      ].filter(Boolean).join(' ');
+      matchedAt = matchCityFromFullString(combinedAddr, cbCities);
+    }
+    if (!matchedAt && cityOnly) {
+      for (var k = 0; k < cbCities.length; k++) {
+        var rSub = cbCities[k];
+        if (!rSub || !rSub.city) continue;
+        var rc = String(rSub.city).trim().toLowerCase();
+        if (rc.indexOf(cityOnly) !== -1 && (!j.state || rc.indexOf(j.state.toLowerCase()) !== -1 || String(rSub.state || '').toLowerCase() === j.state.toLowerCase())) {
+          matchedAt = rSub;
+          break;
+        }
+      }
+    }
 
-    // 2. Match Curated Portal Intelligence
+    // 2. Match Live Airtable Portal Logins & Inspectors by city base name (mirrors Standard Final Inspection)
+    var baseMatch = String((matchedAt && matchedAt.city) || j.city || '').split(',')[0].replace(/\(.*?\)/g, '').trim().toLowerCase();
+    var allLogins = ((codebook && Array.isArray(codebook.portalLogins)) ? codebook.portalLogins : [])
+      .concat((codebook && Array.isArray(codebook.maPortalEntries)) ? codebook.maPortalEntries : []);
+    var matchingLogins = (baseMatch && baseMatch.length >= 3)
+      ? allLogins.filter(function (lg) {
+          return lg && String(lg.city || '').toLowerCase().indexOf(baseMatch) !== -1;
+        }).slice(0, 3)
+      : [];
+    var matchingInspectors = (baseMatch && baseMatch.length >= 3 && codebook && Array.isArray(codebook.inspectors))
+      ? codebook.inspectors.filter(function (ins) {
+          return ins && String(ins.city || '').toLowerCase().indexOf(baseMatch) !== -1;
+        }).slice(0, 2)
+      : [];
+
+    // 3. Match Live Airtable Contractor Guide by contractorId or company name
+    var matchedContractor = null;
+    var cidLow = String((job && job.contractorId) || '').trim().toLowerCase();
+    var coLow = String((job && job.company) || '').replace(/\s*\([^)]*\)\s*/g, '').trim().toLowerCase();
+    if (cbContractors.length && (cidLow || coLow)) {
+      for (var cIdx = 0; cIdx < cbContractors.length; cIdx++) {
+        var ct = cbContractors[cIdx];
+        if (!ct || !ct.contractor) continue;
+        var ctCode = String(ct.contractorCode || '').trim().toLowerCase();
+        var ctCodes = Array.isArray(ct.contractorCodes) ? ct.contractorCodes.map(function (x) { return String(x || '').toLowerCase(); }) : [];
+        var ctName = String(ct.contractor || '').toLowerCase();
+        if (cidLow && (ctCode === cidLow || ctCodes.indexOf(cidLow) !== -1)) {
+          matchedContractor = ct;
+          break;
+        }
+        if (coLow && coLow.length >= 4 && (ctName.indexOf(coLow) !== -1 || coLow.indexOf(ctName) !== -1)) {
+          matchedContractor = ct;
+        }
+      }
+    }
+
+    // 4. Match Curated Portal Intelligence
     var curated = CURATED_SCHEDULING_PORTALS[lookupKey] ||
       CURATED_SCHEDULING_PORTALS[assignedLower + (j.state ? (', ' + j.state.toLowerCase()) : '')] ||
       CURATED_SCHEDULING_PORTALS[cityOnly + (j.state ? (', ' + j.state.toLowerCase()) : '')] ||
       null;
     var secondaryPortal = secondaryKey ? (CURATED_SCHEDULING_PORTALS[secondaryKey] || null) : null;
 
-    // Extract first https URL from Airtable record if present
+    // 5. Extract direct scheduling URL across ALL live Airtable fields (including Markdown links)
     var atUrl = '';
+    var mdLabel = '';
     if (matchedAt) {
-      var rawUrlField = String(matchedAt.portalUrl || matchedAt.url || matchedAt.website || '').trim();
-      var urlMatch = (rawUrlField + ' ' + String(matchedAt.notes || '') + ' ' + String(matchedAt.inspectionInfo || '')).match(/https?:\/\/[^\s"'<>]+/i);
-      if (urlMatch) atUrl = urlMatch[0].replace(/[),.;]+$/, '');
+      var urlCandidates = [
+        matchedAt.portalUrl,
+        matchedAt.contact,
+        matchedAt.howToSchedule,
+        matchedAt.cityStep,
+        matchedAt.notes,
+        matchedAt.url,
+        matchedAt.website,
+        matchedAt.inspectionInfo
+      ];
+      for (var uIdx = 0; uIdx < urlCandidates.length; uIdx++) {
+        var candidate = urlCandidates[uIdx];
+        if (!candidate) continue;
+        var foundUrl = extractFirstUrl(candidate);
+        if (foundUrl) {
+          atUrl = foundUrl;
+          mdLabel = extractMarkdownLinkLabel(candidate);
+          break;
+        }
+      }
     }
+    var loginUrl = (matchingLogins[0] && extractFirstUrl(matchingLogins[0].link)) || '';
+    var timeframeUrl = (matchedAt && extractFirstUrl(matchedAt.timeframeInstructions)) || '';
+    var directUrl = atUrl || loginUrl || (curated && curated.directScheduleUrl) || timeframeUrl || (job && job.decodedQrUrl) || '';
 
-    var directUrl = atUrl || (curated && curated.directScheduleUrl) || (job && job.decodedQrUrl) || '';
-    var siteName = (curated && curated.siteName) ||
-      (matchedAt && matchedAt.city ? (matchedAt.city + ' — Final Inspection Scheduling') : ((j.city || 'Municipality') + ', ' + (j.state || '') + ' Permit Portal'));
+    var siteName = (matchedAt && matchedAt.city && mdLabel)
+      ? (matchedAt.city + ' — ' + mdLabel)
+      : ((curated && curated.siteName) ||
+         (matchedAt && matchedAt.city ? (matchedAt.city + ' — Final Inspection Portal') : ((j.city || 'Municipality') + ', ' + (j.state || '') + ' Permit Portal')));
 
     var method = (curated && curated.schedulingMethod) || 'Online Portal (Runner Login)';
-    if (matchedAt && matchedAt.channel && !curated) {
-      var ch = String(matchedAt.channel).toLowerCase();
+    if (matchedAt && (matchedAt.scheduleBy || matchedAt.channel)) {
+      var ch = String(matchedAt.scheduleBy || matchedAt.channel).toLowerCase();
       if (ch.indexOf('email') !== -1) method = 'Email / Planner Escalation';
       else if (ch.indexOf('phone') !== -1 || ch.indexOf('ivr') !== -1) method = 'Call Inspector / IVR';
       else if (ch.indexOf('voice') !== -1) method = 'Voicemail Scheduling';
       else if (ch.indexOf('form') !== -1) method = 'Online Request Form';
-      else method = 'Online Portal (Runner Login)';
+      else if (ch.indexOf('portal') !== -1) method = 'Online Portal (Runner Login)';
     }
 
     // Contractor Ladder & Callback policy
     var companyStr = String((job && job.company) || '');
     var reqStr = String((job && job.requirement) || '');
-    var ladderByContractor = /\b(contractor\s+ladder|contractor\s+provides|ladder:\s*yes)\b/i.test(reqStr + ' ' + String((matchedAt && matchedAt.ladderRule) || ''));
+    var ladderText = [reqStr, matchedAt && matchedAt.ladderRule, matchedContractor && matchedContractor.provideLadder].filter(Boolean).join(' ');
+    var ladderByContractor = /\b(contractor\s+ladder|contractor\s+provides|ladder:\s*yes|^\s*yes\b)/i.test(ladderText);
+
+    var reqDocsLive = (matchedAt && matchedAt.requiredDocs) ? String(matchedAt.requiredDocs).trim() : '';
+    var advLabel = (matchedAt && matchedAt.advanceLimitDays)
+      ? ('Up to ' + matchedAt.advanceLimitDays + ' days')
+      : ((curated && curated.advanceNoticeLabel) || '7 days recommended');
 
     return {
-      jurisdiction: j.airtableLookupKey || ((j.city || '') + (j.state ? (', ' + j.state) : '')),
+      jurisdiction: (matchedAt && matchedAt.city) || j.airtableLookupKey || ((j.city || '') + (j.state ? (', ' + j.state) : '')),
       matchedAirtableRecord: matchedAt,
+      recordUrl: (matchedAt && matchedAt.recordUrl) || '',
+      vpnRequired: Boolean(matchedAt && matchedAt.vpnRequired),
+      mustDo: (matchedAt && matchedAt.mustDo) ? String(matchedAt.mustDo).trim() : '',
+      cityStep: (matchedAt && matchedAt.cityStep) ? String(matchedAt.cityStep).trim() : '',
+      howToSchedule: (matchedAt && matchedAt.howToSchedule) ? String(matchedAt.howToSchedule).trim() : '',
+      timeframeInstructions: (matchedAt && (matchedAt.timeframeInstructions || matchedAt.timeframe)) ? String(matchedAt.timeframeInstructions || matchedAt.timeframe).trim() : '',
+      ogRequired: (matchedAt && matchedAt.ogRequired) ? String(matchedAt.ogRequired).trim() : '',
+      bsOffice: (matchedAt && matchedAt.bsOffice) ? String(matchedAt.bsOffice).trim() : '',
+      loginRef: (matchedAt && matchedAt.loginRef) ? String(matchedAt.loginRef).trim() : '',
+      loginCreds: (matchedAt && matchedAt.loginCreds) ? String(matchedAt.loginCreds).trim() : '',
+      matchingLogins: matchingLogins,
+      matchingInspectors: matchingInspectors,
+      matchedContractor: matchedContractor,
       finalSchedulingSite: {
         siteName: siteName,
         schedulingMethod: method,
         directScheduleUrl: directUrl,
-        fallbackContact: (curated && curated.fallbackContact) || (matchedAt && matchedAt.phone) || '',
+        fallbackContact: (matchedAt && (matchedAt.bsOffice || matchedAt.phone)) || (curated && curated.fallbackContact) || '',
         sourceGuideline: matchedAt ? ('Airtable Live Blue Book — ' + matchedAt.city) : ((curated && curated.sourceGuideline) || 'Auto-Resolved Jurisdiction Guide'),
         secondaryPortal: secondaryPortal ? {
           siteName: secondaryPortal.siteName,
@@ -614,15 +793,15 @@
           specialRule: secondaryPortal.specialRule
         } : null
       },
-      contractorRequired: Boolean((matchedAt && matchedAt.contractorOnsiteRequired) || (curated && curated.contractorRequired)),
+      contractorRequired: Boolean((matchedAt && (matchedAt.contractorOnsiteRequired || /yes/i.test(String(matchedAt.contractorOnsite || '')))) || (curated && curated.contractorRequired)),
       ladderProvidedByContractor: ladderByContractor,
-      advanceNoticeLabel: (curated && curated.advanceNoticeLabel) || (matchedAt && matchedAt.advanceLimitDays ? ('Up to ' + matchedAt.advanceLimitDays + ' days') : '7 days recommended'),
-      docsRequired: (curated && curated.docsRequired) || (/\b(electrical|combo)\b/i.test(String((job && job.jobType) || '')) ? 'Printed Electrical & Mechanical Permits' : 'Printed Permit PDF' + (job && job.hersStatus ? ' + CF3R HERS' : '')),
+      advanceNoticeLabel: advLabel,
+      docsRequired: reqDocsLive || (curated && curated.docsRequired) || (/\b(electrical|combo)\b/i.test(String((job && job.jobType) || '')) ? 'Printed Electrical & Mechanical Permits' : 'Printed Permit PDF' + (job && job.hersStatus ? ' + CF3R HERS' : '')),
       correctionPhotosAccepted: Boolean(curated && curated.correctionPhotosAccepted),
       runnerOnPermit: String((job && job.runnerOnPermit) || (curated && curated.runnerOnPermit) || (job && job.permitAssignee) || 'ipermitpro'),
-      airtableLogin: String((job && job.airtableLogin) || (curated && curated.airtableLogin) || 'ipermitpro'),
+      airtableLogin: String((job && job.airtableLogin) || (matchedAt && matchedAt.loginRef) || (curated && curated.airtableLogin) || 'ipermitpro'),
       portalOutageNotice: (curated && curated.portalOutageNotice) || '',
-      specialRule: (curated && curated.specialRule) || (matchedAt && matchedAt.notes ? String(matchedAt.notes).slice(0, 220) : ''),
+      specialRule: (matchedAt && matchedAt.notes) ? String(matchedAt.notes).slice(0, 260) : ((curated && curated.specialRule) || ''),
       callbackNumber: '855-742-8171',
       contractorName: companyStr || 'ARS'
     };
