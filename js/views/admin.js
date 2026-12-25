@@ -1262,7 +1262,7 @@
         '<form id="form-cc-schedule-push" style="display:flex; flex-direction:column; gap:10px;">' +
           '<div class="grid-3">' +
             '<div class="form-group" style="margin:0;"><label class="form-label" for="sp-title">Release Title</label><input id="sp-title" class="input" type="text" value="Clerk Production (pk_live_) Cutover" required /></div>' +
-            '<div class="form-group" style="margin:0;"><label class="form-label" for="sp-sha">Target Commit SHA (Optional)</label><input id="sp-sha" class="input tabular" type="text" placeholder="Leave blank to keep ' + esc((activeRel.sha || '').slice(0, 7)) + '" /></div>' +
+            '<div class="form-group" style="margin:0;"><label class="form-label" for="sp-sha">Target Commit SHA / Branch (Optional)</label><input id="sp-sha" class="input tabular" type="text" placeholder="7–40 char SHA or branch (blank = keep ' + esc((activeRel.sha || '').slice(0, 7)) + ')" /></div>' +
             '<div class="form-group" style="margin:0;"><label class="form-label" for="sp-when">Scheduled Date &amp; Time (Local)</label><input id="sp-when" class="input" type="datetime-local" value="' + esc(defSchedDt) + '" required /></div>' +
           '</div>' +
           '<div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center;">' +
@@ -1270,7 +1270,7 @@
             '<label style="display:flex; gap:7px; align-items:center; font-size:12px; color:var(--text-secondary);">Hard fallback cutoff (optional): <input id="sp-force-after" class="input" type="datetime-local" style="width:auto; padding:3px 7px;" /></label>' +
           '</div>' +
           '<div style="padding:11px 13px; border:1px solid var(--border); border-radius:9px; background:var(--surface-subtle);">' +
-            '<label style="display:flex; gap:8px; align-items:center; font-size:12.5px; font-weight:700; cursor:pointer;"><input type="checkbox" id="sp-clerk-enabled" checked /><span>🔑 Include Clerk Production (<code>pk_live_</code>) Re-Login Cutover</span></label>' +
+            '<label style="display:flex; gap:8px; align-items:center; font-size:12.5px; font-weight:700; cursor:pointer;"><input type="checkbox" id="sp-clerk-enabled" /><span>🔑 Include Clerk Production (<code>pk_live_</code>) Re-Login Cutover</span></label>' +
             '<div class="grid-2" style="gap:8px; margin-top:8px;">' +
               '<div class="form-group" style="margin:0;"><label class="form-label" for="sp-clerk-pk">Clerk Production Publishable Key</label><input id="sp-clerk-pk" class="input tabular" type="text" placeholder="pk_live_..." /></div>' +
               '<div class="form-group" style="margin:0;"><label class="form-label" for="sp-clerk-iss">Clerk Production Issuer URL</label><input id="sp-clerk-iss" class="input tabular" type="text" placeholder="https://clerk.solaristaffing.net" /></div>' +

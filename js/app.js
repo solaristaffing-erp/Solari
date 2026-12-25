@@ -2450,26 +2450,14 @@
   function handleAutoOnboardHiredCandidate(candId, preCreatedEmp) {
     var st = Solari.Store.getState();
     var cand = (st.candidates || []).find(function (c) { return c && c.id === candId; });
-    var emp = preCreatedEmp || (cand && cand.linkedEmployeeId
-      ? (st.employees || []).find(function (e) { return e && e.id === cand.linkedEmployeeId; })
-      : null);
-    if (!emp && cand && cand.stage === 'Hired' && Solari.Store.autoCreateEmployeeFromHiredCandidate) {
-      var autoRes = Solari.Store.autoCreateEmployeeFromHiredCandidate(cand.id);
-      if (autoRes && autoRes.ok && autoRes.employee) emp = autoRes.employee;
-    }
-    if (emp) {
-      Solari.UI.showToast('🎉 Hired! Auto-created user account: ' + emp.name + ' (' + (emp.employeeId || emp.id) + ')');
-      if (emp.email && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled() && Solari.Store.provisionClerkUser) {
-        Solari.Store.provisionClerkUser(emp).then(function (pRes) {
-          if (pRes && pRes.ok) {
-            Solari.UI.showToast('Clerk login provisioned for ' + emp.email);
-          }
-        }).catch(function () {});
-      }
+    if (cand && cand.linkedEmployeeId) {
+      Solari.UI.showToast('🎉 Candidate already linked to active ERP user profile.');
       Solari.UI.renderAll();
       return true;
     }
-    return linkAndRedirectHiredCandidate(candId);
+    Solari.UI.showToast('🎉 Marked Hired! Click "Start Onboarding →" to launch their 4-step AI Onboarding (ERP user is created automatically upon completion).');
+    Solari.UI.renderAll();
+    return true;
   }
 
   function linkAndRedirectHiredCandidate(candId) {
@@ -5395,6 +5383,72 @@
           refreshOpenCandidateDetailsModal(emCandId);
         });
       }
+    } else if (action === 'ats-start-onboarding') {
+      var stObCandId = target.dataset.candId;
+      if (stObCandId && Solari.Store.startCandidateOnboarding) {
+        target.disabled = true;
+        target.textContent = '⏳ Starting…';
+        Solari.Store.startCandidateOnboarding(stObCandId).then(function (res) {
+          target.disabled = false;
+          if (res && res.ok) {
+            Solari.UI.showToast('🎓 Moved to Onboarding!' + (res.emailSent ? ' Invite email sent via Cloudflare Email.' : ' Copy/send invite link from Details modal.'));
+          } else {
+            Solari.UI.showToast((res && res.error) || 'Could not start onboarding.');
+          }
+          Solari.UI.renderAll();
+          refreshOpenCandidateDetailsModal(stObCandId);
+        });
+      }
+    } else if (action === 'cand-generate-onboarding') {
+      var obCandId = target.dataset.candId;
+      if (obCandId && Solari.Store.createOnboardingSession) {
+        var obRole = (document.getElementById('cand-ob-role') || {}).value || 'Agent';
+        var obTrack = (document.getElementById('cand-ob-track') || {}).value || 'ipermit-general';
+        var obStart = (document.getElementById('cand-ob-start') || {}).value || '';
+        var obChs = (document.getElementById('cand-ob-channels') || {}).value || '';
+        target.disabled = true;
+        Solari.Store.createOnboardingSession(obCandId, {
+          roleTrack: obRole,
+          clientTrack: obTrack,
+          startDate: obStart,
+          rocketChatChannels: obChs
+        }).then(function (obRes) {
+          target.disabled = false;
+          if (obRes && obRes.ok) {
+            Solari.UI.showToast('AI Onboarding link generated (' + obRole + ' · ' + obTrack + ')!');
+          } else {
+            Solari.UI.showToast((obRes && obRes.error) || 'Failed to generate AI Onboarding link.');
+          }
+          refreshOpenCandidateDetailsModal(obCandId);
+        });
+      }
+    } else if (action === 'cand-copy-onboarding-link') {
+      var obCpCand = (Solari.Store.getState().candidates || []).find(function (c) { return c && c.id === target.dataset.candId; });
+      var obCpUrl = (obCpCand && obCpCand.aiOnboarding && obCpCand.aiOnboarding.inviteUrl) || ((document.getElementById('cand-ob-invite-url') || {}).value) || '';
+      if (obCpUrl) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          Promise.resolve(navigator.clipboard.writeText(obCpUrl)).then(function () {
+            Solari.UI.showToast('Copied AI Onboarding link to clipboard!');
+          }).catch(function () { global.prompt('Copy Onboarding Link:', obCpUrl); });
+        } else {
+          global.prompt('Copy Onboarding Link:', obCpUrl);
+        }
+      }
+    } else if (action === 'cand-email-onboarding-invite') {
+      var obEmId = target.dataset.candId;
+      if (obEmId && Solari.Store.sendOnboardingInviteEmail) {
+        target.disabled = true;
+        Solari.UI.showToast('Sending AI Onboarding invitation email...');
+        Solari.Store.sendOnboardingInviteEmail(obEmId).then(function (eRes) {
+          target.disabled = false;
+          if (eRes && eRes.emailSent) {
+            Solari.UI.showToast('AI Onboarding invitation sent via Cloudflare Email!');
+          } else {
+            Solari.UI.showToast('Onboarding invite email failed: ' + ((eRes && eRes.error) || 'Unable to send.'));
+          }
+          refreshOpenCandidateDetailsModal(obEmId);
+        });
+      }
     } else if (action === 'send-contract-google') {
       var gcCand = (Solari.Store.getState().candidates || []).find(function (c) { return c.id === target.dataset.candId; });
       if (gcCand && gcCand.contract) {
@@ -5430,7 +5484,21 @@
         ? viewEmp.requirementAttachments[Number(target.dataset.attIdx) || 0]
         : null;
       if (viewEmp && viewAtt) {
-        if (viewAtt.data) {
+        if (viewAtt.r2Key && Solari.Store.getSignedOnboardingDocUrl) {
+          Solari.UI.showToast('Opening secure document…');
+          Solari.Store.getSignedOnboardingDocUrl(viewAtt.r2Key).then(function (sRes) {
+            var targetUrl = (sRes && sRes.ok && sRes.url) ? sRes.url : (viewAtt.url || '');
+            if (targetUrl) {
+              global.open(targetUrl, '_blank', 'noopener,noreferrer');
+            } else {
+              Solari.UI.showToast('Could not open document: ' + ((sRes && sRes.error) || 'Access denied or missing file.'));
+            }
+          });
+        } else if (viewAtt.url && !viewAtt.data) {
+          global.open(viewAtt.url, '_blank', 'noopener,noreferrer');
+        } else if (viewAtt.signedName && viewAtt.acknowledgedAt && !viewAtt.data) {
+          global.alert('RA 10173 & WFH Policy Consent\n\nEmployee: ' + (viewEmp.name || '') + '\nSigned Legal Name: ' + viewAtt.signedName + '\nAcknowledged: ' + new Date(viewAtt.acknowledgedAt).toLocaleString() + (viewAtt.category ? ('\nCategory: ' + viewAtt.category) : ''));
+        } else if (viewAtt.data) {
           var dlLink = document.createElement('a');
           dlLink.href = viewAtt.data;
           dlLink.download = viewAtt.name || 'attachment';
@@ -6222,13 +6290,189 @@
     } else if (action === 'ws-mc-start-outbound') {
       Solari.Views.Workspace.startMission('ipermit-final-inspection');
       if (Solari.Views.Workspace.setFiSubWorkflow) Solari.Views.Workspace.setFiSubWorkflow('outbound');
-      Solari.UI.renderAll();
-      var obPortalUrl = Solari.Views.Workspace.getActivePortalUrl ? Solari.Views.Workspace.getActivePortalUrl() : '';
-      var obRightMode = Solari.Views.Workspace.getRightMode ? Solari.Views.Workspace.getRightMode() : 'docked';
-      if (obPortalUrl && obRightMode === 'docked') {
-        launchDockedPortal(obPortalUrl);
+      if (Solari.Views.Workspace.fetchLiveFiAirtable && Solari.Store && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled()) {
+        Solari.Views.Workspace.fetchLiveFiAirtable(false, { silent: true });
       }
-      Solari.UI.showToast('iPermit Final Inspection Outbound Call Queue opened (CA · 0 Calls).');
+      Solari.UI.renderAll();
+      Solari.UI.showToast('ARS Outbound — Final Inspection Flight Deck opened.');
+    } else if (action === 'ars-filter' && Solari.Views.ArsOutbound) {
+      Solari.Views.ArsOutbound.setFilter(target.dataset.filter || '0calls', Solari.Store.getState());
+      Solari.UI.renderAll();
+    } else if (action === 'ars-center-tab' && Solari.Views.ArsOutbound) {
+      Solari.Views.ArsOutbound.setCenterTab(target.dataset.tab || 'bluebook');
+      Solari.UI.renderAll();
+    } else if (action === 'ars-toggle-queue' && Solari.Views.ArsOutbound) {
+      Solari.Views.ArsOutbound.toggleQueue();
+      Solari.UI.renderAll();
+    } else if (action === 'ars-select-job' && Solari.Views.ArsOutbound) {
+      var arsSelId = target.dataset.jobId || '';
+      Solari.Views.ArsOutbound.selectJob(arsSelId, Solari.Store.getState());
+      Solari.Views.Workspace.resetAht(true);
+      Solari.UI.renderAll();
+    } else if (action === 'ars-outreach-tab' && Solari.Views.ArsOutbound) {
+      Solari.Views.ArsOutbound.setOutreachTab(target.dataset.tab || 'checklist');
+      Solari.UI.renderAll();
+    } else if (action === 'ars-pick-disp' && Solari.Views.ArsOutbound) {
+      Solari.Views.ArsOutbound.setSelectedDisp(target.dataset.disp || 'Scheduled');
+      Solari.UI.renderAll();
+    } else if (action === 'ars-double-dial' && Solari.Views.ArsOutbound) {
+      var dCnt = Solari.Views.ArsOutbound.bumpDoubleDial();
+      if (Solari.Store.pingArsRingCentral) Solari.Store.pingArsRingCentral();
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Logged RingCentral Dial #' + dCnt + ' — presence timer reset.');
+    } else if (action === 'ars-rc-ping') {
+      if (Solari.Store.pingArsRingCentral) Solari.Store.pingArsRingCentral();
+      Solari.UI.renderAll();
+      Solari.UI.showToast('RingCentral Active heartbeat reset (0m ago).');
+    } else if (action === 'ars-toggle-jur-override' && Solari.Views.ArsOutbound) {
+      Solari.Views.ArsOutbound.toggleJurOverride();
+      Solari.UI.renderAll();
+    } else if (action === 'ars-apply-jur-override' && Solari.Views.ArsOutbound) {
+      var ovSel = document.getElementById('ars-jur-override-sel');
+      var ovVal = ovSel ? String(ovSel.value || '').trim() : '';
+      var activeArsJob = Solari.Views.ArsOutbound.getActiveJobObj(Solari.Store.getState());
+      if (activeArsJob && Solari.Store.updateFiOutboundJobMeta) {
+        if (!ovVal) {
+          Solari.Store.updateFiOutboundJobMeta(activeArsJob.id, { jurisdictionOverride: null });
+        } else {
+          var partsOv = ovVal.split(',');
+          var cNameOv = (partsOv[0] || ovVal).trim().replace(/\b\w/g, function (ch) { return ch.toUpperCase(); });
+          var sNameOv = (partsOv[1] || activeArsJob.state || 'CA').trim().toUpperCase();
+          Solari.Store.updateFiOutboundJobMeta(activeArsJob.id, {
+            jurisdictionOverride: {
+              city: cNameOv,
+              county: cNameOv + ' (Override)',
+              state: sNameOv,
+              jurisdictionType: 'Manual Override',
+              airtableLookupKey: cNameOv + (sNameOv ? (', ' + sNameOv) : '')
+            }
+          });
+        }
+        Solari.Views.ArsOutbound.toggleJurOverride();
+        Solari.UI.renderAll();
+        Solari.UI.showToast(ovVal ? ('Jurisdiction overridden to ' + ovVal) : 'Restored automatic jurisdiction detection.');
+      }
+    } else if (action === 'ars-qr-save' && Solari.Views.ArsOutbound) {
+      var qrJob = Solari.Views.ArsOutbound.getActiveJobObj(Solari.Store.getState());
+      var qrVal = (Solari.Views.ArsOutbound.getState() || {}).qrLastValue || '';
+      if (qrJob && qrVal && Solari.Store.updateFiOutboundJobMeta) {
+        Solari.Store.updateFiOutboundJobMeta(qrJob.id, { decodedQrUrl: qrVal, hasQrPermit: true });
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Saved decoded QR URL to Job #' + qrJob.jobNumber + '.');
+      }
+    } else if (action === 'ars-qr-webcam' && Solari.Views.ArsOutbound && Solari.ArsOutbound) {
+      openArsQrWebcamModal();
+    } else if (action === 'ars-qr-webcam-stop') {
+      stopArsQrWebcam();
+      Solari.UI.closeModal();
+    } else if (action === 'ars-ask-gemini' && Solari.Views.ArsOutbound && Solari.ArsOutbound) {
+      var gemJob = Solari.Views.ArsOutbound.getActiveJobObj(Solari.Store.getState());
+      if (gemJob) {
+        var gemCb = Solari.Views.Workspace && Solari.Views.Workspace.getCombinedFiCodebook ? Solari.Views.Workspace.getCombinedFiCodebook() : { cities: [] };
+        var gemJur = gemJob.jurisdictionOverride || Solari.ArsOutbound.resolveJurisdictionFromAddress(gemJob.streetAddress, gemJob.assignedCity, gemJob.state, gemJob.zip, gemJob.jobType);
+        var gemBb = Solari.ArsOutbound.resolveFinalSchedulingPortal(gemJur, gemJob, gemCb);
+        Solari.Views.ArsOutbound.setGeminiState({ loading: true, error: '' });
+        Solari.UI.renderAll();
+        Solari.Store.askGeminiPortalNav({
+          city: gemJur.city,
+          county: gemJur.county,
+          state: gemJur.state,
+          finalSchedulingPortalUrl: (gemBb.finalSchedulingSite && gemBb.finalSchedulingSite.directScheduleUrl) || '',
+          permitType: gemJob.jobType || 'Final Inspection',
+          contractorId: gemJob.contractorId || gemJob.company || 'ARS',
+          blueBookNotes: [gemBb.specialRule, gemBb.portalOutageNotice, gemBb.docsRequired].filter(Boolean).join(' | ')
+        }).then(function (res) {
+          Solari.Views.ArsOutbound.setGeminiState({ loading: false, guide: res });
+          Solari.UI.renderAll();
+          Solari.UI.showToast('Portal navigation click-path ready for ' + gemJur.city + '.');
+        });
+      }
+    } else if (action === 'ars-gemini-verify' && Solari.Views.ArsOutbound) {
+      var vJurKey = target.dataset.jurKey || '';
+      var curGuide = (Solari.Views.ArsOutbound.getState() || {}).geminiTransientGuide;
+      if (vJurKey && curGuide && Solari.Store.saveArsGeminiPortalGuide) {
+        Solari.Store.saveArsGeminiPortalGuide(vJurKey, Object.assign({}, curGuide, { verified: true }));
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Path verified & cached for entire ARS Outbound team!');
+      }
+    } else if (action === 'ars-complete-next' && Solari.Views.ArsOutbound) {
+      var curArsJob = Solari.Views.ArsOutbound.getActiveJobObj(Solari.Store.getState());
+      if (!curArsJob) {
+        Solari.UI.showToast('Select an ARS Outbound job first.');
+        return;
+      }
+      var uiSt = Solari.Views.ArsOutbound.getState();
+      var noteGenerated = Solari.Views.ArsOutbound.buildCurrentIpNote(curArsJob);
+      var hSecArs = Solari.Views.Workspace.getAhtElapsedSec ? Solari.Views.Workspace.getAhtElapsedSec() : 0;
+      var compRes = Solari.Store.completeFiOutboundJob(curArsJob.id, {
+        disposition: uiSt.selectedDisp || 'Scheduled',
+        scheduledDate: uiSt.scheduledDate || '',
+        callNote: noteGenerated,
+        textlineSent: Boolean(uiSt.textlineSent),
+        tenantName: uiSt.tenantName,
+        tenantPhone: uiSt.tenantPhone,
+        verifiedEmail: uiSt.verifiedEmail,
+        decodedQrUrl: uiSt.qrLastValue,
+        handlingSec: hSecArs
+      });
+      if (compRes && compRes.ok) {
+        var nextArs = Solari.Views.ArsOutbound.advanceAfterComplete(Solari.Store.getState(), curArsJob.id);
+        Solari.Views.Workspace.resetAht(true);
+        Solari.UI.renderAll();
+        Solari.UI.showToast(
+          'Logged "' + compRes.job.queueStatus + '" for Job #' + compRes.job.jobNumber +
+          (compRes.hitCertifiedMail ? ' — ✉️ Flagged for Certified Mail!' : '') +
+          (nextArs ? (' · Loaded #' + nextArs.jobNumber) : ' · Filter queue clear!')
+        );
+      }
+    } else if (action === 'ars-open-batch-import' && Solari.Views.ArsOutbound) {
+      if (!Solari.Store.isSupervisorOrUp || !Solari.Store.isSupervisorOrUp()) {
+        Solari.UI.showToast('Only Supervisors and above can import IPP batches.');
+        return;
+      }
+      Solari.UI.openModal('Supervisor — Import IPP Batch (.xlsx / .csv / Paste)', Solari.Views.ArsOutbound.renderBatchImportModalHtml(), { wide: true });
+    } else if (action === 'ars-batch-preview' && Solari.Views.ArsOutbound && Solari.ArsOutbound) {
+      if (!Solari.Store.isSupervisorOrUp || !Solari.Store.isSupervisorOrUp()) {
+        Solari.UI.showToast('Only Supervisors and above can import IPP batches.');
+        return;
+      }
+      var ta = document.getElementById('ars-batch-textarea');
+      var rawBatch = ta ? ta.value : '';
+      if (rawBatch.trim()) {
+        var parsedBatch = Solari.ArsOutbound.parseIpBatchText(rawBatch, 'Pasted IPP Rows');
+        Solari.Views.ArsOutbound.setBatchState(rawBatch, parsedBatch, '');
+      }
+      Solari.UI.openModal('Supervisor — Import IPP Batch (.xlsx / .csv / Paste)', Solari.Views.ArsOutbound.renderBatchImportModalHtml(), { wide: true });
+    } else if (action === 'ars-batch-confirm' && Solari.Views.ArsOutbound && Solari.ArsOutbound) {
+      if (!Solari.Store.isSupervisorOrUp || !Solari.Store.isSupervisorOrUp()) {
+        Solari.UI.showToast('Only Supervisors and above can import IPP batches.');
+        return;
+      }
+      var taC = document.getElementById('ars-batch-textarea');
+      var rawBatchC = taC ? taC.value : ((Solari.Views.ArsOutbound.getState() || {}).batchPasteText || '');
+      var incExcl = Boolean((document.getElementById('ars-batch-include-excluded') || {}).checked);
+      var updEl = document.getElementById('ars-batch-update-existing');
+      var updExisting = updEl ? Boolean(updEl.checked) : true;
+      var existingPrev = (Solari.Views.ArsOutbound.getState() || {}).batchPreview;
+      var parsedC = (existingPrev && Array.isArray(existingPrev.rows) && existingPrev.rows.length && (!rawBatchC.trim() || (Solari.Views.ArsOutbound.getState() || {}).batchFileName))
+        ? existingPrev
+        : Solari.ArsOutbound.parseIpBatchText(rawBatchC, 'Pasted IPP Rows');
+      if (!parsedC || !parsedC.rows || !parsedC.rows.length) {
+        Solari.UI.showToast('Upload an .xlsx / .csv file or paste at least 1 job row from iPermit Pro Portal (IPP) first.');
+        return;
+      }
+      var batchImp = Solari.Store.importArsBatchRows(parsedC.rows, { includeExcluded: incExcl, updateExisting: updExisting });
+      Solari.Views.ArsOutbound.setBatchState('', null, '');
+      Solari.UI.closeModal();
+      var firstEligible = parsedC.rows.find(function (r) { return incExcl || !r.exclusionReason; }) || parsedC.rows[0];
+      if (firstEligible) {
+        Solari.Views.ArsOutbound.selectJob(firstEligible.id, Solari.Store.getState());
+      }
+      Solari.UI.renderAll();
+      Solari.UI.showToast(
+        'IPP Batch synced: ' + batchImp.added + ' added, ' + (batchImp.updated || 0) + ' updated · Skipped: ' +
+        batchImp.skippedExcluded + ' excluded (NV/Riverside), ' + batchImp.skippedDup + ' duplicate.'
+      );
     } else if (action === 'ws-mc-exit') {
       Solari.Views.Workspace.exitMission();
       Solari.UI.renderAll();
@@ -6446,7 +6690,7 @@
         obJobId = Solari.Views.Workspace.getFiObActiveJobId();
       }
       if (!obJobId) {
-        Solari.UI.showToast('Claim a California 0-call job before recording an outbound call.');
+        Solari.UI.showToast('Select or claim an ARS Outbound job before recording an outbound call.');
         return;
       }
       var obDispVal = target.dataset.disp || 'Scheduled';
@@ -7112,6 +7356,64 @@
     } else if (action === 'rep-wf-pill' && Solari.Views.Reporting) {
       Solari.Views.Reporting.selectWorkflow(target.dataset.wfId || 'All');
       Solari.UI.renderAll();
+    } else if (action === 'rep-fi-track' && Solari.Views.Reporting && Solari.Views.Reporting.setFiTrack) {
+      Solari.Views.Reporting.setFiTrack(target.dataset.track || 'all');
+      Solari.UI.renderAll();
+    } else if (action === 'rep-toggle-client-view' && Solari.Views.Reporting && Solari.Views.Reporting.toggleClientSafe) {
+      Solari.Views.Reporting.toggleClientSafe();
+      Solari.UI.renderAll();
+    } else if (action === 'rep-open-agent-drawer' && Solari.Views.Reporting && Solari.Views.Reporting.openAgentDrawer) {
+      Solari.Views.Reporting.openAgentDrawer(target.dataset.agentName || '', target.dataset.tab || 'all');
+      Solari.UI.renderAll();
+    } else if (action === 'rep-close-agent-drawer' && Solari.Views.Reporting && Solari.Views.Reporting.closeAgentDrawer) {
+      Solari.Views.Reporting.closeAgentDrawer();
+      Solari.UI.renderAll();
+    } else if (action === 'rep-drawer-tab' && Solari.Views.Reporting && Solari.Views.Reporting.setDrawerTab) {
+      Solari.Views.Reporting.setDrawerTab(target.dataset.tab || 'all');
+      Solari.UI.renderAll();
+    } else if (action === 'rep-export-agent-csv' && Solari.Views.Reporting && Solari.Views.Reporting.getAgentDrawerExportDataset) {
+      var agDs = Solari.Views.Reporting.getAgentDrawerExportDataset(Solari.Store.getState());
+      var escAg = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+      var agCsv = [agDs.headers.map(escAg).join(',')].concat(agDs.rows.map(function (r) { return r.map(escAg).join(','); })).join('\n');
+      var agBlob = new Blob([agCsv], { type: 'text/csv;charset=utf-8;' });
+      var agUrl = URL.createObjectURL(agBlob);
+      var agLink = document.createElement('a');
+      agLink.href = agUrl;
+      agLink.download = agDs.agentName.replace(/\s+/g, '_') + '_DrillDown.csv';
+      document.body.appendChild(agLink);
+      agLink.click();
+      document.body.removeChild(agLink);
+      URL.revokeObjectURL(agUrl);
+      Solari.UI.showToast('Exported ' + agDs.rows.length + ' drill-down row(s) for ' + agDs.agentName + '.');
+    } else if (action === 'rep-open-targets' && Solari.Views.Reporting && Solari.Views.Reporting.renderTargetSettingsModalHtml) {
+      Solari.UI.openModal('⚙ Reporting Target Settings', Solari.Views.Reporting.renderTargetSettingsModalHtml());
+    } else if (action === 'rep-save-targets' && Solari.Views.Reporting && Solari.Views.Reporting.saveTargets) {
+      var gv = function (id, fb) { var el = document.getElementById(id); var n = el ? parseFloat(el.value) : NaN; return isFinite(n) && n > 0 ? n : fb; };
+      Solari.Views.Reporting.saveTargets({
+        attendancePct: gv('rep-tgt-att', 95),
+        fiStandardPerHr: gv('rep-tgt-fi-hr', 6),
+        fiConvPct: gv('rep-tgt-fi-conv', 65),
+        arsDailyQuota: gv('rep-tgt-ars-quota', 25),
+        arsPerHr: gv('rep-tgt-ars-hr', 5),
+        invoicePerHr: gv('rep-tgt-inv-hr', 12),
+        invoiceCompletionPct: gv('rep-tgt-inv-comp', 92)
+      });
+      Solari.UI.closeModal();
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Updated Reporting targets — Ring cards & quadrants recalculated.');
+    } else if (action === 'rep-metric-guide') {
+      var mTitle = target.dataset.metricTitle || 'Metric Guide';
+      var mDesc = target.dataset.metricDesc || '';
+      var mFormula = target.dataset.metricFormula || '';
+      var escM = function (s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+      Solari.UI.openModal(
+        mTitle,
+        '<div style="display:flex; flex-direction:column; gap:10px;">' +
+          '<p style="margin:0; font-size:13px; color:var(--text-secondary);">' + escM(mDesc) + '</p>' +
+          '<div class="rep-oi-affected"><div class="rep-oi-affected-lbl">Platform Formula &amp; Target Rule</div><div style="font-size:12.5px; font-weight:700; color:var(--text);">' + escM(mFormula) + '</div></div>' +
+          '<div style="display:flex; justify-content:flex-end;"><button type="button" class="btn btn-primary btn-xs" data-action="close-modal">Got it</button></div>' +
+        '</div>'
+      );
     } else if (action === 'rep-granularity' && Solari.Views.Reporting) {
       Solari.Views.Reporting.setFilter('granularity', target.dataset.granularity || 'daily');
       Solari.UI.renderAll();
@@ -8548,6 +8850,11 @@
           manager: document.getElementById('eo-mgr') ? document.getElementById('eo-mgr').value : undefined,
           assignedClient: document.getElementById('eo-client') ? document.getElementById('eo-client').value : undefined,
           wiseAccount: document.getElementById('eo-wise') ? document.getElementById('eo-wise').value : undefined,
+          wiseAccountHolder: document.getElementById('eo-wise-holder') ? document.getElementById('eo-wise-holder').value : undefined,
+          phone: document.getElementById('eo-phone') ? document.getElementById('eo-phone').value : undefined,
+          address: document.getElementById('eo-address') ? document.getElementById('eo-address').value : undefined,
+          backupIspNote: document.getElementById('eo-backup-isp') ? document.getElementById('eo-backup-isp').value : undefined,
+          emergencyContact: document.getElementById('eo-emergency-contact') ? document.getElementById('eo-emergency-contact').value : undefined,
           assignedWorkflows: eoWorkflows
         });
         if (updatedOv) Solari.UI.showToast('Updated Employee Overview, Identity & Workflow Assignments.');
@@ -8922,6 +9229,18 @@
       } else if (t.id === 'cr-filter-wf' && Solari.Views.ClientTools) {
         if (Solari.Views.ClientTools.setCrWorkflow) Solari.Views.ClientTools.setCrWorkflow(t.value);
         Solari.UI.renderAll();
+      } else if (t.id === 'cand-ob-track') {
+        var chInp = document.getElementById('cand-ob-channels');
+        var chDefaults = {
+          'ipermit-final-inspection': '#general, #announcements, #attendance, #ipermit-ops, #finalinspection',
+          'ipermit-permitting': '#general, #announcements, #attendance, #ipermit-ops, #permitting',
+          'ipermit-invoicing': '#general, #announcements, #attendance, #ipermit-ops, #invoicing',
+          'ipermit-mailing': '#general, #announcements, #attendance, #ipermit-ops, #mailing',
+          'ipermit-supervisor': '#general, #announcements, #attendance, #ipermit-ops, #leaders',
+          'ipermit-general': '#general, #announcements, #attendance, #ipermit-ops',
+          'solari-general': '#general, #announcements, #attendance'
+        };
+        if (chInp && chDefaults[t.value]) chInp.value = chDefaults[t.value];
       } else if (t.id === 'ct-tool-client' || t.id === 'ct-tool-workflow') {
         var ctCustomInput = document.getElementById(t.id + '-custom');
         if (ctCustomInput) {
@@ -9039,8 +9358,50 @@
           Solari.UI.showToast('Imported ' + (impRes ? impRes.added : 0) + ' new invoicing row(s). Total: ' + (impRes ? impRes.total : 0));
         };
         reader.readAsText(csvFile);
+      } else if (t.dataset && t.dataset.arsGate && Solari.Views.ArsOutbound) {
+        Solari.Views.ArsOutbound.setGate(t.dataset.arsGate, t.checked);
+        Solari.UI.renderAll();
+      } else if (t.dataset && t.dataset.arsChk && Solari.Views.ArsOutbound) {
+        Solari.Views.ArsOutbound.setChecklistFlag(t.dataset.arsChk, t.checked);
+        Solari.UI.renderAll();
+      } else if (t.id === 'ars-sched-date' && Solari.Views.ArsOutbound) {
+        Solari.Views.ArsOutbound.setField('scheduledDate', t.value);
+        if (t.value) Solari.Views.ArsOutbound.setChecklistFlag('portalDate', true);
+        Solari.UI.renderAll();
+      } else if (t.id === 'ars-confirm-chan' && Solari.Views.ArsOutbound) {
+        Solari.Views.ArsOutbound.setField('confirmChannel', t.value);
+        Solari.UI.renderAll();
+      } else if (t.id === 'ars-qr-file-input' && t.files && t.files[0] && Solari.Views.ArsOutbound && Solari.ArsOutbound) {
+        var qrFile = t.files[0];
+        Solari.Views.ArsOutbound.setQrState({ decoding: true, statusMsg: 'Decoding uploaded image…' });
+        Solari.UI.renderAll();
+        Solari.ArsOutbound.decodeQrFromImageSource(qrFile).then(function (qrRes) {
+          if (qrRes && qrRes.ok) {
+            Solari.Views.ArsOutbound.setQrState({ decoding: false, lastValue: qrRes.value, engine: qrRes.engine, statusMsg: '✓ Decoded QR code successfully!' });
+            Solari.UI.showToast('Decoded QR URL: ' + qrRes.value);
+          } else {
+            Solari.Views.ArsOutbound.setQrState({ decoding: false, statusMsg: (qrRes && qrRes.error) || 'No QR detected.' });
+          }
+          Solari.UI.renderAll();
+        });
+      } else if (t.id === 'ars-batch-file-input' && t.files && t.files[0] && Solari.Views.ArsOutbound && Solari.ArsOutbound && Solari.ArsOutbound.parseIppBatchFile) {
+        if (!Solari.Store.isSupervisorOrUp || !Solari.Store.isSupervisorOrUp()) {
+          Solari.UI.showToast('Only Supervisors and above can import IPP batches.');
+          return;
+        }
+        var ippFile = t.files[0];
+        Solari.ArsOutbound.parseIppBatchFile(ippFile).then(function (parsedFileRes) {
+          Solari.Views.ArsOutbound.setBatchState('', parsedFileRes, ippFile.name);
+          Solari.UI.openModal('Supervisor — Import IPP Batch (.xlsx / .csv / Paste)', Solari.Views.ArsOutbound.renderBatchImportModalHtml(), { wide: true });
+          Solari.UI.showToast('Parsed ' + parsedFileRes.rows.length + ' row(s) from ' + ippFile.name + ' (Header Row ' + (parsedFileRes.headerRowIndex >= 0 ? (parsedFileRes.headerRowIndex + 1) : 'fallback') + ').');
+        }).catch(function (err) {
+          Solari.UI.showToast((err && err.message) || 'Could not parse uploaded file.');
+        });
       } else if (t.id === 'ws-fi-subworkflow' && Solari.Views.Workspace && Solari.Views.Workspace.setFiSubWorkflow) {
         Solari.Views.Workspace.setFiSubWorkflow(t.value);
+        if (t.value === 'outbound' && Solari.Views.Workspace.fetchLiveFiAirtable && Solari.Store && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled()) {
+          Solari.Views.Workspace.fetchLiveFiAirtable(false, { silent: true });
+        }
         Solari.UI.renderAll();
       } else if (t.id === 'ws-fi-ob-city' && Solari.Views.Workspace && Solari.Views.Workspace.setFiObCity) {
         Solari.Views.Workspace.setFiObCity(t.value);
@@ -9362,6 +9723,17 @@
           var detailModalBeforeHired = document.querySelector('#modal-backdrop [data-ats-detail-modal-cand-id]');
           if (detailModalBeforeHired) Solari.UI.closeModal();
           handleAutoOnboardHiredCandidate(t.dataset.candId, mvRes && mvRes.autoCreatedEmployee);
+        } else if (t.value === 'Onboarding') {
+          var obMoveCand = (Solari.Store.getState().candidates || []).find(function (c) { return c && c.id === t.dataset.candId; });
+          if (obMoveCand && (!obMoveCand.aiOnboarding || !obMoveCand.aiOnboarding.sessionId) && Solari.Store.startCandidateOnboarding) {
+            Solari.Store.startCandidateOnboarding(t.dataset.candId).then(function (obR) {
+              Solari.UI.showToast(obR && obR.ok ? ('Moved to Onboarding!' + (obR.emailSent ? ' Invite emailed.' : ' Link ready in Details.')) : 'Moved to Onboarding.');
+              refreshOpenCandidateDetailsModal(t.dataset.candId);
+            });
+          } else {
+            Solari.UI.showToast('Candidate moved to Onboarding.');
+            refreshOpenCandidateDetailsModal(t.dataset.candId);
+          }
         } else {
           Solari.UI.showToast('Candidate stage updated to ' + t.value);
           refreshOpenCandidateDetailsModal(t.dataset.candId);
@@ -9806,6 +10178,26 @@
           Solari.Views.Workspace.setInvSearch(v);
           Solari.UI.renderAll();
         });
+      } else if (t.id === 'ars-q-search' && Solari.Views.ArsOutbound) {
+        preserveInputFocus('ars-q-search', function (v) {
+          Solari.Views.ArsOutbound.setSearch(v);
+          Solari.UI.renderAll();
+        });
+      } else if (
+        (t.id === 'ars-tenant-name' || t.id === 'ars-tenant-phone' || t.id === 'ars-gate-code' || t.id === 'ars-verified-email' || t.id === 'ars-custom-note') &&
+        Solari.Views.ArsOutbound
+      ) {
+        var fieldKeyMap = {
+          'ars-tenant-name': 'tenantName',
+          'ars-tenant-phone': 'tenantPhone',
+          'ars-gate-code': 'gateCode',
+          'ars-verified-email': 'verifiedEmail',
+          'ars-custom-note': 'customNote'
+        };
+        Solari.Views.ArsOutbound.setField(fieldKeyMap[t.id], t.value);
+        var noteEl = document.getElementById('ars-ip-note-box');
+        var actArs = Solari.Views.ArsOutbound.getActiveJobObj(Solari.Store.getState());
+        if (noteEl && actArs) noteEl.value = Solari.Views.ArsOutbound.buildCurrentIpNote(actArs);
       } else if (t.id === 'ws-fi-ob-search' && Solari.Views.Workspace && Solari.Views.Workspace.setFiObSearch) {
         preserveInputFocus('ws-fi-ob-search', function (v) {
           Solari.Views.Workspace.setFiObSearch(v);
@@ -11831,6 +12223,163 @@
     buildBillablesInvoiceHtml: buildBillablesInvoiceHtml,
     renderPublicSigningPortal: renderPublicSigningPortal
   };
+
+  // Optional Webcam QR Scan fallback modal for ARS Outbound
+  var arsWebcamStream = null;
+  var arsWebcamTimer = null;
+
+  function stopArsQrWebcam() {
+    if (arsWebcamTimer) {
+      clearInterval(arsWebcamTimer);
+      arsWebcamTimer = null;
+    }
+    if (arsWebcamStream) {
+      try {
+        arsWebcamStream.getTracks().forEach(function (t) { t.stop(); });
+      } catch (_e) {}
+      arsWebcamStream = null;
+    }
+  }
+
+  function openArsQrWebcamModal() {
+    stopArsQrWebcam();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      Solari.UI.showToast('Webcam access is unavailable in this browser. Use Ctrl+V paste or Upload QR Image.');
+      return;
+    }
+    Solari.UI.openModal(
+      '🎥 Scan Permit QR via Webcam',
+      '<div style="display:flex; flex-direction:column; gap:10px;">' +
+        '<p class="muted" style="margin:0; font-size:12px;">Hold the permit QR code up to your camera. Decoding happens locally inside your browser.</p>' +
+        '<video id="ars-qr-webcam-video" class="ars-qr-cam-video" autoplay playsinline muted></video>' +
+        '<div id="ars-qr-webcam-status" class="muted" style="font-size:12px;">Starting camera…</div>' +
+        '<div style="display:flex; justify-content:flex-end; gap:8px;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="ars-qr-webcam-stop">Close Camera</button>' +
+        '</div>' +
+      '</div>'
+    );
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(function (stream) {
+      arsWebcamStream = stream;
+      var vid = document.getElementById('ars-qr-webcam-video');
+      var stEl = document.getElementById('ars-qr-webcam-status');
+      if (!vid) {
+        stopArsQrWebcam();
+        return;
+      }
+      vid.srcObject = stream;
+      if (stEl) stEl.textContent = 'Scanning frames for QR code…';
+      var canvas = document.createElement('canvas');
+      var scanning = false;
+      arsWebcamTimer = setInterval(function () {
+        if (!document.getElementById('ars-qr-webcam-video')) {
+          stopArsQrWebcam();
+          return;
+        }
+        if (scanning || !vid.videoWidth || !vid.videoHeight) return;
+        scanning = true;
+        canvas.width = vid.videoWidth;
+        canvas.height = vid.videoHeight;
+        var ctx = canvas.getContext('2d');
+        ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(function (blob) {
+          if (!blob) { scanning = false; return; }
+          Solari.ArsOutbound.decodeQrFromImageSource(blob).then(function (res) {
+            scanning = false;
+            if (res && res.ok && res.value) {
+              stopArsQrWebcam();
+              Solari.UI.closeModal();
+              Solari.Views.ArsOutbound.setQrState({
+                decoding: false,
+                lastValue: res.value,
+                engine: res.engine,
+                statusMsg: '✓ Decoded via Webcam (' + res.engine + ')'
+              });
+              Solari.UI.renderAll();
+              Solari.UI.showToast('QR Decoded: ' + res.value);
+            }
+          }).catch(function () { scanning = false; });
+        }, 'image/png');
+      }, 650);
+    }).catch(function (err) {
+      var stEl = document.getElementById('ars-qr-webcam-status');
+      if (stEl) stEl.textContent = 'Camera permission denied or unavailable: ' + ((err && err.message) || 'Unknown error');
+    });
+  }
+
+  // Global Ctrl+V clipboard paste & drag-and-drop QR Code decoder when ARS Outbound Flight Deck is open
+  function handleArsQrBlob(blob, sourceLabel) {
+    if (!blob || !Solari.Views.ArsOutbound || !Solari.ArsOutbound) return;
+    Solari.Views.ArsOutbound.setQrState({ decoding: true, statusMsg: 'Decoding QR from ' + sourceLabel + '…' });
+    Solari.UI.renderAll();
+    Solari.ArsOutbound.decodeQrFromImageSource(blob).then(function (qrRes) {
+      if (qrRes && qrRes.ok) {
+        Solari.Views.ArsOutbound.setQrState({
+          decoding: false,
+          lastValue: qrRes.value,
+          engine: qrRes.engine,
+          statusMsg: '✓ Decoded via ' + sourceLabel + ' (' + qrRes.engine + ')'
+        });
+        Solari.UI.showToast('QR Decoded: ' + qrRes.value);
+      } else {
+        Solari.Views.ArsOutbound.setQrState({
+          decoding: false,
+          statusMsg: (qrRes && qrRes.error) || 'No QR code found in pasted image.'
+        });
+      }
+      Solari.UI.renderAll();
+    });
+  }
+
+  document.addEventListener('paste', function (e) {
+    if (!document.getElementById('ars-outbound-root')) return;
+    var items = (e.clipboardData && e.clipboardData.items) ? e.clipboardData.items : [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].type && items[i].type.indexOf('image/') === 0) {
+        var imgBlob = items[i].getAsFile();
+        if (imgBlob) {
+          e.preventDefault();
+          handleArsQrBlob(imgBlob, 'Clipboard Paste');
+          return;
+        }
+      }
+    }
+  });
+
+  document.addEventListener('dragover', function (e) {
+    var dz = e.target && e.target.closest ? e.target.closest('#ars-qr-dropzone') : null;
+    if (dz) {
+      e.preventDefault();
+      dz.classList.add('is-dragover');
+    }
+  });
+
+  document.addEventListener('dragleave', function (e) {
+    var dz = e.target && e.target.closest ? e.target.closest('#ars-qr-dropzone') : null;
+    if (dz) dz.classList.remove('is-dragover');
+  });
+
+  document.addEventListener('drop', function (e) {
+    var dz = e.target && e.target.closest ? e.target.closest('#ars-qr-dropzone') : null;
+    if (!dz) return;
+    e.preventDefault();
+    dz.classList.remove('is-dragover');
+    var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file && file.type && file.type.indexOf('image/') === 0) {
+      handleArsQrBlob(file, 'Drag & Drop');
+    }
+  });
+
+  // Refresh RingCentral heartbeat elapsed badge every 60s when ARS Outbound is visible
+  setInterval(function () {
+    var rcBtn = document.getElementById('ars-rc-heartbeat');
+    if (!rcBtn || !Solari.Store || !Solari.Store.getArsOutboundTelemetry) return;
+    var tel = Solari.Store.getArsOutboundTelemetry();
+    var mins = Math.max(0, Math.floor((Date.now() - Number(tel.rcLastPingAt || Date.now())) / 60000));
+    var stale = mins >= 15;
+    rcBtn.className = 'ars-rc-pill ' + (stale ? 'is-stale' : 'is-live');
+    var txtEl = rcBtn.querySelector('.tabular');
+    if (txtEl) txtEl.textContent = stale ? 'Ping RingCentral — JJ Monitoring' : ('RC Active · ' + (mins === 0 ? 'just now' : (mins + 'm ago')));
+  }, 60000);
 
   document.addEventListener('DOMContentLoaded', init);
 })(window);

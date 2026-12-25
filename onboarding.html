@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Solari Staffing · New-Hire Onboarding Portal</title>
+  <link rel="icon" type="image/png" href="assets/favicon.png?v=20261221" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="ai-interview.css" />
+  <link rel="stylesheet" href="ai-onboarding.css" />
+  <script>
+    (function () {
+      var host = (window.location && window.location.hostname) || '';
+      var isQaHost = host === 'qa.solaristaffing.net';
+      var isProdHost = host === 'erp.solaristaffing.net';
+      window.SOLARI_ENV = isProdHost ? 'prod' : 'qa';
+      window.SOLARI_API_BASE_URL = isQaHost
+        ? window.location.origin
+        : (isProdHost ? 'https://api.solaristaffing.net' : '');
+      window.SOLARI_PUBLIC_ONBOARDING_PORTAL = true;
+    })();
+  </script>
+</head>
+<body class="room-body">
+  <div class="room-shell">
+    <header class="room-topbar">
+      <div class="room-topbar-left">
+        <div class="room-logo-pill">
+          <img src="assets/solari-logo.png" alt="Solari Staffing" class="room-logo-img" />
+        </div>
+        <div class="room-brand-copy">
+          <div class="room-brand-title">New-Hire Onboarding Portal</div>
+          <div class="room-brand-sub" id="ob-portal-sub">Solari Staffing · Day 0 Guided Orientation</div>
+        </div>
+      </div>
+      <div class="room-topbar-right">
+        <div id="ob-demo-position-wrap" hidden style="display:inline-flex; align-items:center; gap:6px;">
+          <label for="ob-demo-position-select" style="font-size:11px; font-weight:700; color:#e0e7ff; white-space:nowrap;">Signed Position:</label>
+          <select id="ob-demo-position-select" class="select" style="font-size:11.5px; padding:4px 8px; height:28px; width:auto; max-width:210px;"></select>
+        </div>
+        <span class="room-demo-pill" id="ob-demo-badge" hidden>PREVIEW DEMO MODE</span>
+        <span class="room-progress-pill tabular" id="ob-progress-pill">0 / 4 Complete</span>
+      </div>
+    </header>
+
+    <main class="room-main" id="ob-portal-root" style="max-width:1220px; width:100%;">
+      <div class="room-center-card">
+        <div class="room-spinner"></div>
+        <h2 style="margin:12px 0 6px; font-size:18px;">Loading your onboarding portal…</h2>
+        <p class="muted" style="margin:0; font-size:13px;">Preparing your Solari Staffing modules and progress.</p>
+      </div>
+    </main>
+
+    <footer class="room-footer">
+      <span>Solari Staffing · Guided New-Hire Onboarding (RA 10173 Data Privacy Protected)</span>
+      <span>Need assistance? Contact HR at <a href="mailto:jp@solaristaffing.com" style="color:inherit; font-weight:700;">jp@solaristaffing.com</a>.</span>
+    </footer>
+  </div>
+
+  <div class="toast-container" id="ob-portal-toast-container"></div>
+
+  <!-- Zero-login public Day-0 portal: intentionally does NOT load Clerk auth.js or store.js -->
+  <script src="js/ai-onboarding-seeds.js"></script>
+  <script src="js/onboarding-room.js"></script>
+</body>
+</html>

@@ -1,5 +1,5 @@
 /* Solari ERP & Team Chat Service Worker (PWA Offline Shell + Fast Updates) */
-var CACHE_NAME = 'solari-chat-pwa-v81';
+var CACHE_NAME = 'solari-chat-pwa-v82';
 var SHELL_ASSETS = [
   '/',
   '/chat',
@@ -8,6 +8,7 @@ var SHELL_ASSETS = [
   '/js/data/invoicing-seed.js',
   '/js/data/fi02-data.js',
   '/js/data/fi-outbound-seed.js',
+  '/js/data/fi-ars-outbound.js',
   '/js/data/reporting-workflows.js',
   '/js/time.js',
   '/js/store.js',
@@ -22,6 +23,7 @@ var SHELL_ASSETS = [
   '/js/views/employees.js',
   '/js/views/clients.js',
   '/js/views/admin.js',
+  '/js/views/fi-ars-outbound-view.js',
   '/js/views/workspace.js',
   '/js/views/permit-tools.js',
   '/js/views/fi-simulator-engine.js',
@@ -101,7 +103,15 @@ self.addEventListener('fetch', function (event) {
     url.pathname === '/ai-interview.css' ||
     url.pathname === '/js/ai-interview-studio.js' ||
     url.pathname === '/js/ai-interview-seeds.js' ||
-    url.pathname === '/js/interview-room.js'
+    url.pathname === '/js/interview-room.js' ||
+    url.pathname === '/ai-onboarding-studio.html' ||
+    url.pathname === '/onboarding.html' ||
+    url.pathname === '/ai-onboarding.css' ||
+    url.pathname === '/js/ai-onboarding-studio.js' ||
+    url.pathname === '/js/ai-onboarding-seeds.js' ||
+    url.pathname === '/js/onboarding-room.js' ||
+    url.pathname.indexOf('/assets/onboarding-audio/') === 0 ||
+    url.pathname.indexOf('/assets/onboarding-erp/') === 0
   ) {
     return;
   }

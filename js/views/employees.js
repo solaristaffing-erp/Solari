@@ -160,20 +160,60 @@
       var reqAtts = Array.isArray(emp.requirementAttachments) ? emp.requirementAttachments : [];
       var attPillsHtml = reqAtts.map(function (att, aIdx) {
         var isContractAtt = /contract|agreement/i.test(String(att.category || '') + ' ' + String(att.name || '')) || Boolean(att.candidateId || att.contractId);
+        var isConsentAtt = Boolean(att.signedName && att.acknowledgedAt);
+        var vSt = String(att.verifiedStatus || '').trim().toLowerCase();
+        var vTagHtml = vSt === 'approved'
+          ? ' <span style="color:#059669; font-weight:800;" title="Approved">✓</span>'
+          : (vSt === 'reupload_requested'
+              ? ' <span style="color:#dc2626; font-weight:700;">(Re-upload)</span>'
+              : (vSt === 'reverify_pending'
+                  ? ' <span style="color:#b45309; font-weight:700;">(Re-verify)</span>'
+                  : ''));
         var labelHtml = '';
         if (att.blobId || att.data) {
           labelHtml = '<button type="button" class="btn-ghost btn-xs" style="padding:0 2px; font-weight:700; text-decoration:underline; color:inherit; cursor:pointer;" data-action="open-blob-att" data-blob-id="' + esc(att.blobId || '') + '" data-file-name="' + esc(att.name || 'attachment') + '" data-fallback-url="' + esc(att.data || '') + '">📎 ' + esc(att.name) + ' ↗</button>';
-        } else if (isContractAtt || att.googleDocUrl || att.signingUrl) {
+        } else if (att.r2Key || att.url || isConsentAtt || isContractAtt || att.googleDocUrl || att.signingUrl) {
           labelHtml = '<button type="button" class="btn-ghost btn-xs" style="padding:0 2px; font-weight:700; text-decoration:underline; color:inherit; cursor:pointer;" data-action="emp-view-att" data-emp-id="' + esc(emp.id) + '" data-att-idx="' + aIdx + '">📎 ' + esc(att.name) + ' ↗</button>';
         } else {
           labelHtml = '📎 ' + esc(att.name);
         }
-        return '<span class="status-pill status-billable" style="font-size:11.5px; display:inline-flex; align-items:center; gap:6px;">' +
+        return '<span class="status-pill status-billable" style="font-size:11.5px; display:inline-flex; align-items:center; gap:5px;">' +
           labelHtml +
           (att.category ? ' <span style="opacity:0.75;">(' + esc(att.category) + ')</span>' : '') +
+          vTagHtml +
           (canEditEmp ? ' <button type="button" class="btn-ghost btn-xs danger-text" style="padding:0 3px;" data-action="emp-remove-att" data-emp-id="' + esc(emp.id) + '" data-att-idx="' + aIdx + '">×</button>' : '') +
         '</span>';
       }).join('');
+
+      var obReverifySt = String(emp.onboardingReverifyStatus || '').trim();
+      var obAiVer = emp.onboardingAiVerification || null;
+      var canReverifyOb = Boolean((Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp()) || canEditEmp || isAdmin);
+      var obStripHtml = (emp.onboardingSessionId || reqAtts.length > 0 || emp.policyAcknowledgedAt)
+        ? '<div class="card" style="margin-bottom:14px; background:var(--surface-subtle);">' +
+            '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
+              '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                '<h3 class="card-title" style="margin:0;">🎓 Onboarding &amp; Requirements Verification</h3>' +
+                (obReverifySt === 'reupload_requested'
+                  ? '<span class="status-pill status-late" style="font-size:10.5px;">⚠ Re-Upload Requested</span>'
+                  : (obReverifySt === 'pending_reverify'
+                      ? '<span class="status-pill status-break" style="font-size:10.5px;">🔄 Re-Verify Pending</span>'
+                      : (emp.onboardingSessionId ? '<span class="status-pill status-in" style="font-size:10.5px;">✓ Requirements Verified</span>' : ''))) +
+                (obAiVer
+                  ? '<span class="status-pill ' + (obAiVer.passed ? 'status-in' : 'status-late') + '" style="font-size:10.5px;" title="' + esc(obAiVer.summary || '') + '">🤖 AI: ' + (obAiVer.passed ? 'Passed' : 'Needs Review') + '</span>'
+                  : '') +
+              '</div>' +
+              (canReverifyOb && emp.onboardingSessionId
+                ? '<a href="ai-onboarding-studio.html?session=' + encodeURIComponent(emp.onboardingSessionId) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">🔄 Re-Verify Requirements in Studio ↗</a>'
+                : '') +
+            '</div>' +
+            (emp.policyAcknowledgedAt
+              ? '<div style="font-size:12px; color:var(--text-secondary); margin-bottom:8px;"><strong>RA 10173 &amp; WFH Policy Consent:</strong> <span class="status-pill status-in" style="font-size:10.5px;">✓ Signed by ' + esc(emp.policySignedName || emp.name) + ' · ' + esc(new Date(emp.policyAcknowledgedAt).toLocaleDateString()) + (emp.policyVersion ? (' (v' + esc(emp.policyVersion) + ')') : '') + '</span></div>'
+              : '') +
+            '<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">' +
+              (attPillsHtml || '<span style="font-size:12px; color:var(--text-muted);">No requirement attachments linked yet.</span>') +
+            '</div>' +
+          '</div>'
+        : '';
 
       bodyHtml =
         '<div class="card" style="margin-bottom:14px;">' +
@@ -190,16 +230,21 @@
           '<div class="info-grid-5" style="grid-template-columns:repeat(3, minmax(0, 1fr));">' +
             '<div><div class="info-cell-label">Employee ID</div><div class="info-cell-val tabular">' + esc(emp.employeeId || 'Unassigned') + '</div></div>' +
             '<div><div class="info-cell-label">Work Email</div><div class="info-cell-val">' + esc(emp.email) + '</div></div>' +
+            '<div><div class="info-cell-label">Active Phone</div><div class="info-cell-val tabular">' + esc(emp.phone || emp.activePhone || '—') + '</div></div>' +
             '<div><div class="info-cell-label">Reporting Manager</div><div class="info-cell-val">' + esc(emp.manager || '—') + '</div></div>' +
             '<div><div class="info-cell-label">Assigned Client</div><div class="info-cell-val">' + esc(emp.assignedClient || 'iPermit') + '</div></div>' +
-            '<div><div class="info-cell-label">Wise Account</div><div class="info-cell-val">' + esc(emp.wiseAccount || 'Not set') + '</div></div>' +
+            '<div><div class="info-cell-label">Wise Account</div><div class="info-cell-val">' + esc(emp.wiseAccount || 'Not set') + (emp.wiseAccountHolder ? ('<div class="muted" style="font-size:11px;">Holder: ' + esc(emp.wiseAccountHolder) + '</div>') : '') + '</div></div>' +
             '<div><div class="info-cell-label">Location / Country</div><div class="info-cell-val">' + esc(emp.location) + ' · ' + esc(emp.country || 'Philippines') + '</div></div>' +
             '<div><div class="info-cell-label">Department</div><div class="info-cell-val">' + esc(emp.department) + '</div></div>' +
             '<div><div class="info-cell-label">Role Profile</div><div class="info-cell-val">' + esc(emp.role) + '</div></div>' +
             '<div><div class="info-cell-label">Access Levels</div><div class="info-cell-val">' + esc((emp.roles || []).join(', ')) + '</div></div>' +
+            '<div><div class="info-cell-label">Emergency Contact</div><div class="info-cell-val">' + esc(emp.emergencyContact || '—') + '</div></div>' +
+            '<div><div class="info-cell-label">Backup ISP / Power</div><div class="info-cell-val">' + esc(emp.backupIspNote || '—') + '</div></div>' +
+            '<div style="grid-column:span 2;"><div class="info-cell-label">Complete Residential Address</div><div class="info-cell-val">' + esc(emp.address || '—') + '</div></div>' +
             '<div><div class="info-cell-label">Assigned Workflows</div><div class="info-cell-val">' + (assignedWfLabels.length ? esc(assignedWfLabels.join(', ')) : 'None assigned') + '</div></div>' +
           '</div>' +
         '</div>' +
+        obStripHtml +
         (canEditEmp || isAdmin
           ? '<form id="form-emp-overview" class="card" data-emp-id="' + esc(emp.id) + '" style="margin-bottom:14px;">' +
               '<div class="card-header"><h3 class="card-title">Edit Overview, Identity &amp; Workflow Assignments (Manager+)</h3></div>' +
@@ -211,6 +256,7 @@
                   '<label class="form-label" for="eo-empid">Employee ID</label>' +
                   '<input id="eo-empid" class="input tabular" type="text" value="' + esc(emp.employeeId) + '" />' +
                 '</div>' +
+                '<div class="form-group"><label class="form-label" for="eo-phone">Active Phone</label><input id="eo-phone" class="input tabular" type="text" value="' + esc(emp.phone || emp.activePhone || '') + '" placeholder="+639XXXXXXXXX" /></div>' +
                 '<div class="form-group"><label class="form-label" for="eo-role">Role Profile / Title</label><input id="eo-role" class="input" type="text" value="' + esc(emp.role || '') + '" /></div>' +
                 '<div class="form-group"><label class="form-label" for="eo-dept">Department</label><input id="eo-dept" class="input" type="text" value="' + esc(emp.department || '') + '" /></div>' +
                 '<div class="form-group"><label class="form-label" for="eo-loc">Location</label><input id="eo-loc" class="input" type="text" value="' + esc(emp.location || '') + '" /></div>' +
@@ -235,6 +281,22 @@
                   '<label class="form-label" for="eo-wise">Wise Account (Email / Tag)</label>' +
                   '<input id="eo-wise" class="input" type="text" value="' + esc(emp.wiseAccount || '') + '" placeholder="e.g., name@wise.com or @wisetag" />' +
                 '</div>' +
+                '<div class="form-group">' +
+                  '<label class="form-label" for="eo-wise-holder">Wise Account Holder</label>' +
+                  '<input id="eo-wise-holder" class="input" type="text" value="' + esc(emp.wiseAccountHolder || '') + '" placeholder="Full name on Wise account" />' +
+                '</div>' +
+                '<div class="form-group">' +
+                  '<label class="form-label" for="eo-emergency-contact">Emergency Contact</label>' +
+                  '<input id="eo-emergency-contact" class="input" type="text" value="' + esc(emp.emergencyContact || '') + '" placeholder="Name · Phone" />' +
+                '</div>' +
+                '<div class="form-group" style="grid-column:span 2;">' +
+                  '<label class="form-label" for="eo-address">Complete Residential Address</label>' +
+                  '<input id="eo-address" class="input" type="text" value="' + esc(emp.address || '') + '" placeholder="House/Unit, Street, Barangay, City, Province, Postal Code" />' +
+                '</div>' +
+                '<div class="form-group">' +
+                  '<label class="form-label" for="eo-backup-isp">Backup ISP / Power Plan</label>' +
+                  '<input id="eo-backup-isp" class="input" type="text" value="' + esc(emp.backupIspNote || '') + '" placeholder="e.g., Globe prepaid + UPS" />' +
+                '</div>' +
               '</div>' +
               '<div class="form-group" style="margin-top:10px;">' +
                 '<span class="form-label">Assigned Workflows (Multiple Choice)</span>' +
@@ -249,9 +311,7 @@
               '</div>' +
               '<div class="modal-actions" style="margin-top:12px;"><button type="submit" class="btn btn-primary btn-sm">Save Overview, Identity &amp; Assignments</button></div>' +
             '</form>'
-          : (reqAtts.length
-              ? '<div class="card" style="margin-bottom:14px;"><div class="card-header"><h3 class="card-title">Requirements Attachments</h3></div><div style="display:flex; flex-wrap:wrap; gap:8px;">' + attPillsHtml + '</div></div>'
-              : '')) +
+          : '') +
         ((canManageVpn || (isSelfEmp && emp.vpnClientId && emp.vpnEnabled !== false))
           ? (function () {
               var hasVpn = Boolean(emp.vpnClientId);
@@ -703,7 +763,9 @@
         '<div class="drawer-panel" role="dialog" aria-modal="true" aria-label="Employee Profile Drawer">' +
           '<div class="drawer-status-bar">' +
             '<div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">' +
-              '<div class="profile-avatar-lg" style="width:46px; height:46px; font-size:16px;">' + esc(emp.initials) + '</div>' +
+              (emp.avatarUrl
+                ? '<div class="profile-avatar-lg emp-has-photo" style="width:48px; height:48px; font-size:16px; overflow:hidden; position:relative;"><img src="' + esc(emp.avatarUrl) + '" alt="' + esc(emp.name) + '" class="emp-profile-avatar-img" onerror="this.style.display=\'none\'; if(this.nextSibling) this.nextSibling.style.display=\'grid\';" /><span style="display:none; width:100%; height:100%; place-items:center;">' + esc(emp.initials) + '</span></div>'
+                : '<div class="profile-avatar-lg" style="width:46px; height:46px; font-size:16px;">' + esc(emp.initials) + '</div>') +
               '<div>' +
                 '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
                   '<h2 style="margin:0; font-size:18px;">' + esc(emp.name) + '</h2>' +
@@ -910,7 +972,9 @@
     var rowsHtml = filtered.map(function (emp) {
       var onLeave = Solari.Time.isDateOnApprovedPto(state.ptoRequests, emp.id, Solari.Time.getDateKeyInZone(Solari.Time.now(), tz));
       return '<tr class="emp-row-clickable" data-action="emp-open-profile" data-emp-id="' + esc(emp.id) + '">' +
-        '<td><strong>' + esc(emp.firstName) + '</strong></td>' +
+        '<td><div style="display:flex; align-items:center; gap:8px;">' +
+          (emp.avatarUrl ? '<img src="' + esc(emp.avatarUrl) + '" alt="" class="emp-dir-avatar-img" onerror="this.style.display=\'none\';" />' : '') +
+          '<strong>' + esc(emp.firstName) + '</strong></div></td>' +
         '<td><strong>' + esc(emp.lastName) + '</strong></td>' +
         '<td class="tabular">' + esc(emp.employeeId) + '</td>' +
         '<td>' + esc(emp.email) + '</td>' +
@@ -1141,7 +1205,7 @@
       return '<div class="empty-state">Applicant record was not found or has been removed.</div>';
     }
     var req = reqs.find(function (r) { return r.id === c.reqId; });
-    var stages = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired'];
+    var stages = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired', 'Onboarding'];
     var canManage = Solari.Store.hasPermission('manage_recruitment') || Solari.Store.hasPermission('add_users') || (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp());
     var stageOpts = stages.map(function (stName) {
       return '<option value="' + esc(stName) + '"' + (stName === c.stage ? ' selected' : '') + '>' + esc(stName) + '</option>';
@@ -1386,7 +1450,79 @@
                 '</div>' +
               '</div>'
             : '<div style="font-size:11.5px; color:var(--text-muted); margin-top:6px;">Generate a tokenized AI interview link (<strong>1 attempt only</strong>, expires in <strong>24 hours</strong>; expired links prompt the interviewee to contact <strong>jp@solaristaffing.com</strong> for consideration).</div>') +
-        '</div>';
+        '</div>' +
+        (function () {
+          var ob = c.aiOnboarding || null;
+          var obSt = (ob && ob.status) || '';
+          var obDone = Number((ob && ob.completedCount) || 0);
+          var obStLabel = obSt === 'activated' ? 'Activated'
+            : (obSt === 'activated_rc_pending' ? 'Activated (Rocket.Chat Pending)'
+            : (obSt === 'ready_for_verification' ? 'Ready for Verification'
+            : (obSt === 'in_progress' ? ('In Progress (' + obDone + '/4)')
+            : (obSt === 'invited' ? 'Invited' : 'Not Invited'))));
+          var obStCls = obSt === 'activated' ? 'status-in'
+            : (obSt === 'ready_for_verification' ? 'status-billable'
+            : (obSt === 'in_progress' || obSt === 'activated_rc_pending' ? 'status-break' : 'status-out'));
+          var titleLow = String((req && req.title) || c.roleApplied || '').toLowerCase();
+          var defRole = (ob && ob.roleTrack) || (titleLow.indexOf('manager') !== -1 ? 'Manager' : (titleLow.indexOf('supervisor') !== -1 || titleLow.indexOf('lead') !== -1 ? 'Supervisor' : 'Agent'));
+          var wfLow = [c.client, c.workflow, req && req.client, req && req.assignedWorkflow, req && req.title].join(' ').toLowerCase();
+          var defTrack = (ob && ob.clientTrack) || (Solari.OnboardingSeeds && Solari.OnboardingSeeds.inferClientTrackForCandidate
+            ? Solari.OnboardingSeeds.inferClientTrackForCandidate(c, req)
+            : (wfLow.indexOf('final inspection') !== -1 ? 'ipermit-final-inspection' : (wfLow.indexOf('invoic') !== -1 ? 'ipermit-invoicing' : (wfLow.indexOf('mailing') !== -1 ? 'ipermit-mailing' : (wfLow.indexOf('permit') !== -1 && wfLow.indexOf('ipermit') !== -1 ? 'ipermit-permitting' : (wfLow.indexOf('ipermit') !== -1 ? 'ipermit-general' : 'solari-general'))))));
+          var defChMap = {
+            'ipermit-final-inspection': '#general, #announcements, #attendance, #ipermit-ops, #finalinspection',
+            'ipermit-permitting': '#general, #announcements, #attendance, #ipermit-ops, #permitting',
+            'ipermit-invoicing': '#general, #announcements, #attendance, #ipermit-ops, #invoicing',
+            'ipermit-mailing': '#general, #announcements, #attendance, #ipermit-ops, #mailing',
+            'ipermit-supervisor': '#general, #announcements, #attendance, #ipermit-ops, #leaders',
+            'ipermit-general': '#general, #announcements, #attendance, #ipermit-ops',
+            'solari-general': '#general, #announcements, #attendance'
+          };
+          var defChStr = (ob && Array.isArray(ob.rocketChatChannels) && ob.rocketChatChannels.length) ? ob.rocketChatChannels.join(', ') : (defChMap[defTrack] || '#general, #announcements, #attendance');
+          var defStart = (ob && ob.startDate) || c.trainingStartDate || '';
+          var obStudioHref = 'ai-onboarding-studio.html' + (ob && ob.sessionId ? ('?session=' + encodeURIComponent(ob.sessionId)) : '');
+          var roleOpts = ['Agent', 'Supervisor', 'Manager'].map(function (r) {
+            return '<option value="' + r + '"' + (defRole === r ? ' selected' : '') + '>' + r + '</option>';
+          }).join('');
+          var trackOpts = [
+            ['ipermit-final-inspection', 'iPermit — Final Inspections'],
+            ['ipermit-permitting', 'iPermit — Permitting'],
+            ['ipermit-invoicing', 'iPermit — Invoicing'],
+            ['ipermit-mailing', 'iPermit — Mailing & CF1R'],
+            ['ipermit-supervisor', 'iPermit — Supervisor / Team Lead'],
+            ['ipermit-general', 'iPermit — General Operations'],
+            ['solari-general', 'General Solari (Internal / Non-Client)']
+          ].map(function (p) {
+            return '<option value="' + p[0] + '"' + (defTrack === p[0] ? ' selected' : '') + '>' + esc(p[1]) + '</option>';
+          }).join('');
+          return '<div class="ats-ai-interview-box" style="margin-top:10px; padding:11px 13px; border:1px solid var(--border-strong, var(--border)); border-radius:9px; background:var(--surface-subtle);">' +
+            '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">' +
+              '<div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">' +
+                '<strong style="font-size:12.5px;">🎓 AI Onboarding (4 Modules · Docs · Auto-Provisioning)</strong>' +
+                '<span class="status-pill ' + obStCls + '" style="font-size:10.5px; padding:1px 7px;">' + esc(obStLabel) + '</span>' +
+                (ob && ob.emailSent ? '<span class="status-pill status-in" style="font-size:10px; padding:1px 6px;">✉️ Invite Emailed</span>' : '') +
+              '</div>' +
+              '<a href="' + esc(obStudioHref) + '" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs" style="font-weight:600;">Open in Onboarding Studio ↗</a>' +
+            '</div>' +
+            '<div class="grid-2" style="gap:8px; margin-bottom:8px;">' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="cand-ob-role" style="font-size:11px;">Role Track</label><select id="cand-ob-role" class="select" style="font-size:12px; padding:5px 8px;">' + roleOpts + '</select></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="cand-ob-track" style="font-size:11px;">Client Track</label><select id="cand-ob-track" class="select" style="font-size:12px; padding:5px 8px;">' + trackOpts + '</select></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="cand-ob-start" style="font-size:11px;">Target Start / Training Date</label><input id="cand-ob-start" type="date" class="input" style="font-size:12px; padding:5px 8px;" value="' + esc(defStart) + '" /></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="cand-ob-channels" style="font-size:11px;">Rocket.Chat Channels</label><input id="cand-ob-channels" type="text" class="input" style="font-size:12px; padding:5px 8px;" value="' + esc(defChStr) + '" /></div>' +
+            '</div>' +
+            '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+              (c.stage === 'Hired' && (!ob || !ob.inviteUrl)
+                ? '<button type="button" class="btn btn-emerald btn-xs" data-action="ats-start-onboarding" data-cand-id="' + esc(c.id) + '">🎓 Start Onboarding →</button>'
+                : '') +
+              '<button type="button" class="btn btn-primary btn-xs" data-action="cand-generate-onboarding" data-cand-id="' + esc(c.id) + '">' + (ob && ob.inviteUrl ? '↻ Regenerate Onboarding Link' : 'Generate Link Only') + '</button>' +
+              (ob && ob.inviteUrl
+                ? '<input type="text" class="input tabular" id="cand-ob-invite-url" readonly value="' + esc(ob.inviteUrl) + '" style="flex:1 1 220px; font-size:11.5px; padding:4px 8px; background:var(--surface, #fff);" />' +
+                  '<button type="button" class="btn btn-secondary btn-xs" data-action="cand-copy-onboarding-link" data-cand-id="' + esc(c.id) + '">📋 Copy Link</button>' +
+                  '<button type="button" class="btn btn-emerald btn-xs" data-action="cand-email-onboarding-invite" data-cand-id="' + esc(c.id) + '"' + (!c.email ? ' disabled title="Add candidate email first"' : '') + '>' + (ob.emailSent ? '✉️ Resend Onboarding Invite' : '✉️ Email Onboarding Invite') + '</button>'
+                : '') +
+            '</div>' +
+          '</div>';
+        })() + '';
       })() : '') +
       '<div class="modal-actions" style="margin-top:14px; flex-wrap:wrap; justify-content:space-between;">' +
         '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
@@ -1509,12 +1645,12 @@
   function renderRecruitment(state) {
     var reqs = state.requisitions || [];
     var cands = state.candidates || [];
-    var stages = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired'];
+    var stages = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired', 'Onboarding'];
     var reqStatusOrder = ['Open', 'On Hold', 'Canceled', 'Closed'];
     var canManage = Solari.Store.hasPermission('manage_recruitment') || Solari.Store.hasPermission('add_users') || (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp());
 
     function getReqEffectiveStatus(r) {
-      var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && c.stage === 'Hired'; }).length;
+      var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && (c.stage === 'Hired' || c.stage === 'Onboarding'); }).length;
       var totalOpenings = Math.max(1, Number(r.openings || 1));
       var remaining = Math.max(0, totalOpenings - hiredCount);
       var baseStatus = normalizeReqStatusUi(r.status);
@@ -1707,6 +1843,19 @@
           : (aiEffStatus === 'in_progress' ? 'status-break' : (aiEffStatus === 'expired' ? 'status-late' : 'status-billable'));
         aiPillHtml = '<span class="status-pill ' + aiCardCls + '" style="padding:1px 5px; font-size:9.5px;">' + esc(aiCardTxt) + '</span>';
       }
+      var obCardPillHtml = '';
+      if (c.aiOnboarding && c.aiOnboarding.sessionId) {
+        var obC = c.aiOnboarding;
+        var obCSt = obC.status || 'invited';
+        var obCCnt = Number(obC.completedCount || 0);
+        var obCTxt = obCSt === 'activated' ? '🎓 Active'
+          : (obCSt === 'activated_rc_pending' ? '🎓 Active (RC)'
+          : (obCSt === 'ready_for_verification' ? '🎓 Verify Docs'
+          : ('🎓 Onboarding: ' + obCCnt + '/4')));
+        var obCCls = obCSt === 'activated' ? 'status-in'
+          : (obCSt === 'ready_for_verification' ? 'status-billable' : 'status-break');
+        obCardPillHtml = '<span class="status-pill ' + obCCls + '" style="padding:1px 5px; font-size:9.5px;">' + esc(obCTxt) + '</span>';
+      }
 
       return '<div class="kanban-card ats-card" data-cand-client="' + esc(cClient) + '" data-cand-workflow="' + esc(cWf) + '">' +
         '<div class="ats-card-compact">' +
@@ -1723,7 +1872,7 @@
             (c.trainingStartDate ? '<span class="ats-wf-chip" style="background:#ecfdf5; border-color:#a7f3d0; color:#047857;">🎓 ' + esc(c.trainingStartDate) + '</span>' : '') +
           '</div>' +
           '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' +
-            aiPillHtml +
+            aiPillHtml + obCardPillHtml +
             (examStatus !== 'Not Requested' ? examBadge : '') + ctrBadge +
             (appStatus !== 'Active'
               ? '<span class="status-pill ' + appStatusCls + '" style="padding:1px 5px; font-size:9.5px;">Status: ' + esc(appStatus) + '</span>'
@@ -1739,9 +1888,15 @@
               '</div>'
             : '') +
           '<div class="ats-card-footer">' +
-            (c.linkedEmployeeId
-              ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ats-view-linked-emp" data-emp-id="' + esc(c.linkedEmployeeId) + '">Profile →</button>'
-              : '<span></span>') +
+            (c.aiOnboarding && c.aiOnboarding.sessionId && c.aiOnboarding.status === 'ready_for_verification'
+              ? '<a href="ai-onboarding-studio.html?session=' + encodeURIComponent(c.aiOnboarding.sessionId) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">🔍 Verify &amp; Activate ↗</a>'
+              : (c.linkedEmployeeId
+                  ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ats-view-linked-emp" data-emp-id="' + esc(c.linkedEmployeeId) + '">Profile →</button>'
+                  : (c.aiOnboarding && c.aiOnboarding.sessionId
+                      ? '<a href="ai-onboarding-studio.html?session=' + encodeURIComponent(c.aiOnboarding.sessionId) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">🎓 Studio ↗</a>'
+                      : (c.stage === 'Hired' && canManage
+                          ? '<button type="button" class="btn btn-emerald btn-xs" data-action="ats-start-onboarding" data-cand-id="' + esc(c.id) + '">Start Onboarding →</button>'
+                          : '<span></span>')))) +
             '<button type="button" class="ats-details-link" data-action="open-cand-details-modal" data-cand-id="' + esc(c.id) + '">Details ↗</button>' +
           '</div>' +
         '</div>' +
@@ -1853,6 +2008,35 @@
         '</div>'
       : '';
 
+    var pendingOnboardingVerifyCands = canManage ? activeCands.filter(function (c) {
+      if (!c || !c.aiOnboarding || !c.aiOnboarding.sessionId) return false;
+      return c.aiOnboarding.status === 'ready_for_verification' || c.aiOnboarding.reverificationStatus === 'pending_reverify';
+    }) : [];
+
+    var pendingOnboardingVerifyBannerHtml = pendingOnboardingVerifyCands.length
+      ? '<div class="card ats-interview-alert-banner" style="border-color:rgba(79,70,229,0.45); background:rgba(79,70,229,0.06);">' +
+          '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">' +
+            '<div>' +
+              '<div class="ats-interview-alert-title" style="color:#4338ca;">🎓 Recruiter / HR Action Needed: Onboarding Ready for Verification (' + pendingOnboardingVerifyCands.length + ')</div>' +
+              '<div class="ats-interview-alert-sub">New hires below finished all <strong>4/4 onboarding modules</strong> and are waiting for HR document verification &amp; ERP activation.</div>' +
+            '</div>' +
+          '</div>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:9px;">' +
+            pendingOnboardingVerifyCands.map(function (oc) {
+              var oReq = reqs.find(function (r) { return r && r.id === oc.reqId; });
+              var oOb = oc.aiOnboarding || {};
+              return '<div class="ats-interview-alert-chip" style="border-color:rgba(79,70,229,0.35);">' +
+                '<div>' +
+                  '<strong>' + esc(oc.name) + '</strong>' +
+                  '<span class="muted" style="font-size:11px;"> · ' + esc((oReq && oReq.title) || oOb.clientTrackName || 'Onboarding') + ' · 4/4 Complete</span>' +
+                '</div>' +
+                '<a href="ai-onboarding-studio.html?session=' + encodeURIComponent(oOb.sessionId) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">🔍 Verify &amp; Activate ↗</a>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+        '</div>'
+      : '';
+
     return '' +
       '<div class="page-header">' +
         '<div>' +
@@ -1862,6 +2046,7 @@
         (canManage
           ? '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
               '<a href="ai-interview-studio.html" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">🎥 AI Interview Studio ↗</a>' +
+              '<a href="ai-onboarding-studio.html" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">🎓 AI Onboarding Studio ↗</a>' +
               '<button type="button" class="btn btn-secondary btn-sm" data-action="open-contract-bridge-setup">⚙ Google Docs &amp; Email Setup</button>' +
               '<button type="button" class="btn btn-secondary btn-sm" data-action="open-req-modal">+ New Requisition</button>' +
               '<button type="button" class="btn btn-primary btn-sm" data-action="open-cand-modal">+ Add Candidate</button>' +
@@ -1869,6 +2054,7 @@
           : '') +
       '</div>' +
 
+      pendingOnboardingVerifyBannerHtml +
       pendingInterviewBannerHtml +
 
       '<div class="card" style="margin-bottom:14px; padding:12px 14px;">' +

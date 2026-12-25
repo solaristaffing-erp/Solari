@@ -384,8 +384,33 @@
       parsed.fiOutboundQueue = fiObSeed.map(function (r) { return Object.assign({}, r); });
     }
     parsed.fiOutboundQueue = (parsed.fiOutboundQueue || []).filter(function (r) {
-      return r && r.jobNumber && isCaliforniaAssignedCityRow(r.streetAddress, r.assignedCity);
+      return r && r.jobNumber && (r.isArsFeatured || r.isBatchImported || isCaliforniaAssignedCityRow(r.streetAddress, r.assignedCity));
     });
+    // Ensure featured ARS Outbound walkthrough jobs (Lake Forest Park WA, Seattle Rental, San Jose 3rd-Call) are available
+    if (!parsed.fiOutboundSeedCleared && Solari.ArsOutbound && Array.isArray(Solari.ArsOutbound.FEATURED_QA_JOBS)) {
+      var existingArsIds = {};
+      parsed.fiOutboundQueue.forEach(function (j) { if (j && j.jobNumber) existingArsIds[String(j.jobNumber)] = true; });
+      Solari.ArsOutbound.FEATURED_QA_JOBS.slice().reverse().forEach(function (fj) {
+        if (fj && fj.jobNumber && !existingArsIds[String(fj.jobNumber)]) {
+          parsed.fiOutboundQueue.unshift(Object.assign({}, fj));
+        }
+      });
+    }
+    if (!parsed.fiArsOutbound || typeof parsed.fiArsOutbound !== 'object' || Array.isArray(parsed.fiArsOutbound)) {
+      parsed.fiArsOutbound = {
+        dailyTarget: 25,
+        sessionDispositions: [],
+        rcLastPingAt: Date.now(),
+        geminiPortalGuideCache: {}
+      };
+    } else {
+      if (!Number(parsed.fiArsOutbound.dailyTarget)) parsed.fiArsOutbound.dailyTarget = 25;
+      if (!Array.isArray(parsed.fiArsOutbound.sessionDispositions)) parsed.fiArsOutbound.sessionDispositions = [];
+      if (!Number(parsed.fiArsOutbound.rcLastPingAt)) parsed.fiArsOutbound.rcLastPingAt = Date.now();
+      if (!parsed.fiArsOutbound.geminiPortalGuideCache || typeof parsed.fiArsOutbound.geminiPortalGuideCache !== 'object') {
+        parsed.fiArsOutbound.geminiPortalGuideCache = {};
+      }
+    }
     if (!parsed.workflowOverrides || typeof parsed.workflowOverrides !== 'object' || Array.isArray(parsed.workflowOverrides)) {
       parsed.workflowOverrides = {};
     }
@@ -3379,6 +3404,15 @@
     if (payload.manager !== undefined) emp.manager = String(payload.manager || '—').trim();
     if (payload.assignedClient !== undefined) emp.assignedClient = String(payload.assignedClient || getDefaultClientName()).trim();
     if (payload.wiseAccount !== undefined) emp.wiseAccount = String(payload.wiseAccount || '').trim();
+    if (payload.wiseAccountHolder !== undefined) emp.wiseAccountHolder = String(payload.wiseAccountHolder || '').trim();
+    if (payload.phone !== undefined) {
+      var cleanPhone = String(payload.phone || '').trim();
+      emp.phone = cleanPhone;
+      emp.activePhone = cleanPhone;
+    }
+    if (payload.address !== undefined) emp.address = String(payload.address || '').trim();
+    if (payload.backupIspNote !== undefined) emp.backupIspNote = String(payload.backupIspNote || '').trim();
+    if (payload.emergencyContact !== undefined) emp.emergencyContact = String(payload.emergencyContact || '').trim();
     if (Array.isArray(payload.assignedWorkflows)) emp.assignedWorkflows = payload.assignedWorkflows.slice();
     if (Array.isArray(payload.requirementAttachments)) emp.requirementAttachments = payload.requirementAttachments.slice();
     markFullSyncDirty();
@@ -4202,10 +4236,11 @@
     } else if (stage === 'Offer') {
       c.interviewStatus = 'Offer Extended (' + ((c.contract && c.contract.status) || 'Draft') + ')';
     } else if (stage === 'Hired') {
-      c.interviewStatus = 'Hired · All Requirements Verified';
-      if (!(opts && opts.skipAutoCreateUser)) {
-        autoCreatedEmpRes = autoCreateEmployeeFromHiredCandidate(c.id, { skipNotify: true });
-      }
+      c.interviewStatus = 'Hired · Ready for AI Onboarding';
+    } else if (stage === 'Onboarding') {
+      c.interviewStatus = (c.aiOnboarding && c.aiOnboarding.status === 'activated')
+        ? 'Activated · ERP User Active'
+        : 'Onboarding · Completing 4-Step Portal';
     } else {
       c.interviewStatus = 'Moved to ' + stage;
     }
@@ -4410,13 +4445,14 @@
         }
       }
       var trainDk = String(c.trainingStartDate || '').trim();
-      if (c.stage === 'Hired' && trainDk && /^\d{4}-\d{2}-\d{2}$/.test(trainDk)) {
+      var isHiredOrOb = c.stage === 'Hired' || c.stage === 'Onboarding';
+      if (isHiredOrOb && c.linkedEmployeeId && trainDk && /^\d{4}-\d{2}-\d{2}$/.test(trainDk)) {
         if (todayDk >= trainDk && !c.manuallyUnarchived) {
           c.archived = true;
           if (!c.archivedAt) c.archivedAt = nowMs();
           if (!c.archivedReason) c.archivedReason = 'Training Started (' + trainDk + ')';
         }
-      } else if (c.stage !== 'Hired' && c.archived) {
+      } else if (!isHiredOrOb && c.archived) {
         c.archived = false;
         delete c.archivedAt;
         delete c.archivedReason;
@@ -4674,8 +4710,7 @@
       cand.interviewStatus = 'Offer Extended (' + contract.status + ')';
     } else if (contract.status === 'Signed' && cand.stage === 'Offer' && cand.examApprovalStatus === 'Approved') {
       cand.stage = 'Hired';
-      cand.interviewStatus = 'Fully Executed (Contractor + CEO) & Exam Approved · Account Auto-Created';
-      autoCreateEmployeeFromHiredCandidate(cand.id, { skipNotify: true });
+      cand.interviewStatus = 'Hired · Ready for AI Onboarding (Contract Fully Executed)';
     } else if (contract.status === 'Pending CEO Signature') {
       cand.interviewStatus = 'Contractor Signed · Awaiting CEO Counter-Signature';
     }
@@ -4710,8 +4745,7 @@
     cand.contract.status = computeContractStatus(cand.contract);
     if (cand.contract.status === 'Signed' && cand.stage === 'Offer') {
       cand.stage = 'Hired';
-      cand.interviewStatus = 'Fully Executed Contract · Account Auto-Created';
-      autoCreateEmployeeFromHiredCandidate(cand.id, { skipNotify: true });
+      cand.interviewStatus = 'Hired · Ready for AI Onboarding (Contract Executed)';
     } else if (cand.contract.status === 'Pending CEO Signature') {
       cand.interviewStatus = 'Contractor Signed · Ready for Hired (CEO Counter-Signature Optional)';
     } else if (cand.contract.status === 'Pending Contractor Signature') {
@@ -5266,7 +5300,7 @@
       var prevHired = Number(r.hiredCount || 0);
       var prevRem = r.remainingOpenings !== undefined ? Number(r.remainingOpenings) : null;
       r.status = prevSt;
-      var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && c.stage === 'Hired'; }).length;
+      var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && (c.stage === 'Hired' || c.stage === 'Onboarding'); }).length;
       var totalOpenings = Math.max(1, Number(r.openings || 1));
       var remainingOpenings = Math.max(0, totalOpenings - hiredCount);
       r.hiredCount = hiredCount;
@@ -5416,7 +5450,7 @@
       if (r.status === 'Open') {
         r.manuallyReopened = true;
         r.autoClosedAt = null;
-        var hiredNow = (s.candidates || []).filter(function (c) { return c && c.reqId === r.id && c.stage === 'Hired'; }).length;
+        var hiredNow = (s.candidates || []).filter(function (c) { return c && c.reqId === r.id && (c.stage === 'Hired' || c.stage === 'Onboarding'); }).length;
         if (Math.max(1, Number(r.openings || 1)) <= hiredNow) {
           r.openings = hiredNow + 1;
         }
@@ -6877,7 +6911,8 @@
       target = s.fiOutboundQueue.find(function (j) { return j && j.id === jobId; }) || null;
     } else {
       target = s.fiOutboundQueue.find(function (j) {
-        if (!j || !isCaliforniaAssignedCityRow(j.streetAddress, j.assignedCity)) return false;
+        if (!j || !j.jobNumber) return false;
+        if (!j.isArsFeatured && !j.isBatchImported && !isCaliforniaAssignedCityRow(j.streetAddress, j.assignedCity)) return false;
         if (cityFilter && cityFilter !== 'All' && String(j.assignedCity || '').trim() !== cityFilter) return false;
         if (searchQ) {
           var hay = [j.jobNumber, j.homeowner, j.assignedCity, j.streetAddress, j.company, j.jobType, j.tagName].join(' ').toLowerCase();
@@ -6935,23 +6970,45 @@
   function completeFiOutboundJob(jobId, payload) {
     var s = getState();
     var target = (s.fiOutboundQueue || []).find(function (j) { return j && j.id === jobId; });
-    if (!target) return { ok: false, error: 'Outbound job not found.' };
+    if (!target) return { ok: false, error: 'ARS Outbound job not found.' };
     var p = payload || {};
     var actor = getActiveEmployee();
     var now = nowMs();
-    var disp = String(p.disposition || 'VM + Text Sent').trim() || 'VM + Text Sent';
-    var nextCalls = Math.max(1, (Number(target.numberOfCalls) || 0) + 1);
+    var disp = String(p.disposition || 'Voicemail Left').trim() || 'Voicemail Left';
+    var isUnsuccessfulCall = /^(Voicemail Left|No Voicemail Setup|Busy \/ Dropped|VM \+ Text Sent|No Answer)$/i.test(disp);
+    var shouldIncrementCall = disp !== 'Portal Blocked' && disp !== 'Scheduled by Other';
+    var nextCalls = shouldIncrementCall ? Math.max(1, (Number(target.numberOfCalls) || 0) + 1) : Number(target.numberOfCalls || 0);
+    var hitCertifiedMail = isUnsuccessfulCall && nextCalls >= 3;
+    var finalStatus = hitCertifiedMail ? 'Certified Mail' : disp;
     var noteStr = String(p.callNote || '').trim();
     var schedDate = String(p.scheduledDate || '').trim();
     var handlingSec = Math.max(0, Math.round(Number(p.handlingSec) || 0));
 
     target.numberOfCalls = nextCalls;
-    target.queueStatus = disp;
+    target.queueStatus = finalStatus;
     target.lastDisposition = disp;
     target.scheduledDate = schedDate || target.scheduledDate || '';
     if (schedDate && disp === 'Scheduled') target.schedDate = schedDate;
     target.callNote = noteStr;
     target.textlineSent = Boolean(p.textlineSent);
+    if (p.tenantName !== undefined || p.tenantPhone !== undefined) {
+      target.tenant = {
+        name: String(p.tenantName || (target.tenant && target.tenant.name) || '').trim(),
+        phone: String(p.tenantPhone || (target.tenant && target.tenant.phone) || '').trim()
+      };
+    }
+    if (p.decodedQrUrl) target.decodedQrUrl = String(p.decodedQrUrl).trim();
+    if (p.verifiedEmail) target.email = String(p.verifiedEmail).trim();
+    target.dispositionHistory = Array.isArray(target.dispositionHistory) ? target.dispositionHistory : [];
+    target.dispositionHistory.unshift({
+      at: now,
+      agentId: actor.id,
+      agentName: actor.name,
+      disposition: disp,
+      status: finalStatus,
+      callNumber: nextCalls,
+      note: noteStr
+    });
     target.handlingSec = handlingSec;
     target.completedById = actor.id;
     target.completedByName = actor.name;
@@ -6961,21 +7018,294 @@
     target.claimedAt = 0;
     markFiOutboundDirty(target);
 
+    // Record ARS Outbound telemetry (Daily Quota + Hourly Velocity + RingCentral ping)
+    s.fiArsOutbound = (s.fiArsOutbound && typeof s.fiArsOutbound === 'object')
+      ? s.fiArsOutbound
+      : { dailyTarget: 25, sessionDispositions: [], rcLastPingAt: now, geminiPortalGuideCache: {} };
+    s.fiArsOutbound.sessionDispositions = Array.isArray(s.fiArsOutbound.sessionDispositions) ? s.fiArsOutbound.sessionDispositions : [];
+    s.fiArsOutbound.sessionDispositions.push({
+      at: now,
+      jobNumber: target.jobNumber,
+      disposition: disp,
+      agentId: actor.id,
+      dateKey: Solari.Time.getDateKeyInZone(now, 'America/Los_Angeles')
+    });
+    if (s.fiArsOutbound.sessionDispositions.length > 500) {
+      s.fiArsOutbound.sessionDispositions = s.fiArsOutbound.sessionDispositions.slice(-500);
+    }
+    s.fiArsOutbound.rcLastPingAt = now;
+
     var logEntry = addWorkspaceLog({
       workflowId: 'ipermit-final-inspection',
+      subWorkflow: 'outbound',
+      fiTrack: 'ars-outbound',
       caseNumber: target.jobNumber,
       municipality: target.assignedCity + (target.homeowner ? (' · ' + target.homeowner) : ''),
-      status: disp,
+      status: finalStatus,
+      disposition: disp,
+      schedulingChannel: 'Phone Scheduling',
+      jobSource: 'iPermit Pro Queue',
+      inspectionType: target.jobType || 'Mechanical Final',
+      preferredDate: schedDate || '',
       handlingSec: handlingSec,
-      notes: '[Outbound CA · Calls: ' + nextCalls + '] ' + (schedDate ? ('Date: ' + schedDate + ' · ') : '') + (p.textlineSent ? 'Textline SMS ✓ · ' : '') + (noteStr || target.company || ''),
+      notes: '[ARS Outbound · Call #' + nextCalls + '] ' + (schedDate ? ('Date: ' + schedDate + ' · ') : '') + (p.textlineSent ? 'Textline SMS ✓ · ' : '') + (noteStr || target.company || ''),
       agentId: actor.id,
       agentName: actor.name
     });
 
-    emitAction('completeFiOutbound', target.jobNumber + ' -> ' + disp + ' (Calls: ' + nextCalls + ')');
+    emitAction('completeFiOutbound', target.jobNumber + ' -> ' + finalStatus + ' (Calls: ' + nextCalls + ')');
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
-    return { ok: true, job: target, logEntry: logEntry };
+    return { ok: true, job: target, logEntry: logEntry, hitCertifiedMail: hitCertifiedMail };
+  }
+
+  function updateFiOutboundJobMeta(jobId, patch) {
+    var s = getState();
+    var target = (s.fiOutboundQueue || []).find(function (j) { return j && j.id === jobId; });
+    if (!target || !patch || typeof patch !== 'object') return null;
+    if (patch.decodedQrUrl !== undefined) target.decodedQrUrl = String(patch.decodedQrUrl || '').trim();
+    if (patch.hasQrPermit !== undefined) target.hasQrPermit = Boolean(patch.hasQrPermit);
+    if (patch.jurisdictionOverride !== undefined) target.jurisdictionOverride = patch.jurisdictionOverride || null;
+    if (patch.tenant !== undefined && patch.tenant) {
+      target.tenant = {
+        name: String(patch.tenant.name || '').trim(),
+        phone: String(patch.tenant.phone || '').trim()
+      };
+    }
+    if (patch.phone !== undefined) target.phone = String(patch.phone || '').trim();
+    if (patch.email !== undefined) target.email = String(patch.email || '').trim();
+    if (patch.permitNumber !== undefined) target.permitNumber = String(patch.permitNumber || '').trim();
+    if (patch.authCode !== undefined) target.authCode = String(patch.authCode || '').trim();
+    markFiOutboundDirty(target);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return target;
+  }
+
+  function importArsBatchRows(parsedRows, opts) {
+    var s = getState();
+    s.fiOutboundQueue = Array.isArray(s.fiOutboundQueue) ? s.fiOutboundQueue : [];
+    var skipExcluded = !(opts && opts.includeExcluded);
+    var updateExisting = opts && opts.updateExisting !== undefined ? Boolean(opts.updateExisting) : true;
+    var existingByJob = {};
+    s.fiOutboundQueue.forEach(function (j) {
+      if (j && j.jobNumber) existingByJob[String(j.jobNumber).trim()] = j;
+    });
+    var added = 0;
+    var updated = 0;
+    var skippedDup = 0;
+    var skippedExcluded = 0;
+    var nowImp = nowMs();
+
+    var upsertFields = [
+      'homeowner', 'streetAddress', 'assignedCity', 'state', 'zip', 'cityType',
+      'phone', 'email', 'company', 'contractorId', 'jobType', 'permitsUploaded',
+      'permitNumber', 'authCode', 'duplicateOf', 'priorFailedAccountId',
+      'isDuplicateAccount', 'requirement', 'permitStatus', 'hersStatus',
+      'schedulingStatus', 'mailingStatus', 'inspectionStatus', 'permitAssignee',
+      'runnerOnPermit', 'airtableLogin', 'inspAssignee', 'fuAssignee', 'tagName',
+      'reminderDate', 'permitExpiredDate', 'schedDate', 'result', 'lastNoteDate',
+      'lastNote', 'decodedQrUrl', 'detectedJurisdiction'
+    ];
+
+    (parsedRows || []).forEach(function (r) {
+      if (!r || !r.jobNumber) return;
+      if (skipExcluded && r.exclusionReason) {
+        skippedExcluded++;
+        return;
+      }
+      var existing = existingByJob[r.jobNumber];
+      if (existing) {
+        if (!updateExisting) {
+          skippedDup++;
+          return;
+        }
+        upsertFields.forEach(function (k) {
+          var v = r[k];
+          if (v === undefined || v === null) return;
+          if (typeof v === 'string' && !v.trim()) return;
+          if (Array.isArray(v) && !v.length) return;
+          if (typeof v === 'boolean' && !v) return;
+          existing[k] = v;
+        });
+        if (r.hasQrPermit) existing.hasQrPermit = true;
+        if (r.tenant && (r.tenant.name || r.tenant.phone)) {
+          existing.tenant = {
+            name: r.tenant.name || (existing.tenant && existing.tenant.name) || '',
+            phone: r.tenant.phone || (existing.tenant && existing.tenant.phone) || ''
+          };
+        }
+        if (Number(r.fails || 0) > Number(existing.fails || 0)) existing.fails = Number(r.fails);
+        // Preserve agent call history & disposition progress; never downgrade call count
+        existing.numberOfCalls = Math.max(Number(existing.numberOfCalls || 0), Number(r.numberOfCalls || 0));
+        existing.isBatchImported = true;
+        existing.updatedAt = nowImp;
+        dirtyFiOutboundIds[existing.id] = nowImp;
+        updated++;
+        return;
+      }
+      var item = Object.assign({
+        id: 'fi-ob-' + String(r.jobNumber).replace(/[^a-zA-Z0-9_-]/g, ''),
+        duplicateOf: '',
+        cityType: 'Online',
+        requirement: 'Standard, ladder: no',
+        permitStatus: 'Issued',
+        hersStatus: '',
+        schedulingStatus: '',
+        mailingStatus: 'Emailed',
+        inspectionStatus: 'Pending',
+        reminderDate: '',
+        permitExpiredDate: '',
+        permitAssignee: '',
+        inspAssignee: '',
+        fuAssignee: '',
+        schedDate: '',
+        fails: 0,
+        result: '',
+        lastNoteDate: '',
+        lastNote: '',
+        scheduledDate: '',
+        callNote: '',
+        textlineSent: false,
+        claimedById: '',
+        claimedByName: '',
+        claimedAt: 0,
+        completedById: '',
+        completedByName: '',
+        completedAt: 0,
+        handlingSec: 0,
+        isBatchImported: true,
+        updatedAt: nowImp
+      }, r);
+      existingByJob[r.jobNumber] = item;
+      s.fiOutboundQueue.unshift(item);
+      dirtyFiOutboundIds[item.id] = nowImp;
+      added++;
+    });
+
+    if (added > 0 || updated > 0) {
+      s.fiOutboundSeedCleared = false;
+      emitAction('importArsBatch', added + ' added, ' + updated + ' updated in ARS Outbound');
+      notifyListeners();
+      if (isCloudSyncEnabled()) pushStateToCloud();
+    }
+    return {
+      ok: true,
+      added: added,
+      updated: updated,
+      skippedDup: skippedDup,
+      skippedExcluded: skippedExcluded,
+      total: s.fiOutboundQueue.length
+    };
+  }
+
+  function pingArsRingCentral() {
+    var s = getState();
+    s.fiArsOutbound = (s.fiArsOutbound && typeof s.fiArsOutbound === 'object')
+      ? s.fiArsOutbound
+      : { dailyTarget: 25, sessionDispositions: [], rcLastPingAt: Date.now(), geminiPortalGuideCache: {} };
+    s.fiArsOutbound.rcLastPingAt = Date.now();
+    notifyListeners();
+    return s.fiArsOutbound.rcLastPingAt;
+  }
+
+  function getArsOutboundTelemetry() {
+    var s = getState();
+    var cfg = (s.fiArsOutbound && typeof s.fiArsOutbound === 'object')
+      ? s.fiArsOutbound
+      : { dailyTarget: 25, sessionDispositions: [], rcLastPingAt: Date.now(), geminiPortalGuideCache: {} };
+    var now = nowMs();
+    var todayPt = Solari.Time.getDateKeyInZone(now, 'America/Los_Angeles');
+    var todayList = (cfg.sessionDispositions || []).filter(function (d) { return d && d.dateKey === todayPt; });
+    var dailyCount = todayList.length;
+    var lastHourCount = todayList.filter(function (d) { return (now - Number(d.at || 0)) <= 3600000; }).length;
+    var velocity = 0;
+    if (todayList.length >= 2) {
+      var firstTs = Number(todayList[0].at || now);
+      var spanHrs = Math.max(0.25, (now - firstTs) / 3600000);
+      velocity = Math.round((todayList.length / spanHrs) * 10) / 10;
+    } else if (lastHourCount > 0) {
+      velocity = lastHourCount;
+    }
+    var certMailCount = (s.fiOutboundQueue || []).filter(function (j) {
+      return j && (j.queueStatus === 'Certified Mail' || (Number(j.numberOfCalls || 0) >= 3 && j.queueStatus !== 'Scheduled' && j.queueStatus !== 'Scheduled by Other'));
+    }).length;
+    return {
+      dailyTarget: Number(cfg.dailyTarget || 25),
+      dailyCount: dailyCount,
+      velocityPerHr: velocity,
+      certMailCount: certMailCount,
+      rcLastPingAt: Number(cfg.rcLastPingAt || Date.now()),
+      geminiPortalGuideCache: cfg.geminiPortalGuideCache || {}
+    };
+  }
+
+  function saveArsGeminiPortalGuide(jurisdictionKey, guideObj) {
+    var key = String(jurisdictionKey || '').trim().toLowerCase();
+    if (!key || !guideObj) return false;
+    var s = getState();
+    s.fiArsOutbound = (s.fiArsOutbound && typeof s.fiArsOutbound === 'object')
+      ? s.fiArsOutbound
+      : { dailyTarget: 25, sessionDispositions: [], rcLastPingAt: Date.now(), geminiPortalGuideCache: {} };
+    s.fiArsOutbound.geminiPortalGuideCache = s.fiArsOutbound.geminiPortalGuideCache || {};
+    var actor = getActiveEmployee();
+    s.fiArsOutbound.geminiPortalGuideCache[key] = Object.assign({}, guideObj, {
+      lastUpdated: nowMs(),
+      verifiedBy: guideObj.verified ? (actor ? actor.name : 'QA Specialist') : (guideObj.verifiedBy || '')
+    });
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return true;
+  }
+
+  function askGeminiPortalNav(payload) {
+    var ctx = payload || {};
+    if (!isCloudSyncEnabled()) {
+      var fbOff = (Solari.ArsOutbound && Solari.ArsOutbound.buildFallbackPortalGuide)
+        ? Solari.ArsOutbound.buildFallbackPortalGuide(ctx)
+        : { usedGemini: false, steps: [], searchTips: [], caveats: [] };
+      return Promise.resolve(Object.assign({ ok: true }, fbOff));
+    }
+    // Reuse live Worker Gemini endpoint (/api/ai/fi-guidebook-scan) with portal navigation instructions
+    var promptProse = [
+      'TASK: Provide exact step-by-step municipal portal navigation instructions to schedule a Final Inspection.',
+      'Jurisdiction: ' + (ctx.city || '') + ', ' + (ctx.county || '') + ', ' + (ctx.state || ''),
+      'Final Scheduling Portal URL: ' + (ctx.finalSchedulingPortalUrl || 'Unknown'),
+      'Permit Type: ' + (ctx.permitType || 'Final Inspection'),
+      'Contractor ID: ' + (ctx.contractorId || 'ARS'),
+      'Blue Book Notes: ' + (ctx.blueBookNotes || 'Standard municipal portal scheduling'),
+      'Include: numbered click path, address stripping tips, parcel search fallback, runner login check, and Issued-vs-Receipt verification.'
+    ].join('\n');
+
+    return cloudFetchJson('/api/ai/fi-guidebook-scan', 'POST', {
+      city: ctx.city || '',
+      contractorCode: ctx.contractorId || '',
+      prose: promptProse,
+      mode: 'portal_nav',
+      portalUrl: ctx.finalSchedulingPortalUrl || '',
+      permitType: ctx.permitType || ''
+    }).then(function (res) {
+      var fb = (Solari.ArsOutbound && Solari.ArsOutbound.buildFallbackPortalGuide)
+        ? Solari.ArsOutbound.buildFallbackPortalGuide(ctx)
+        : { steps: [], searchTips: [], caveats: [] };
+      var aiAlerts = (res && Array.isArray(res.alerts)) ? res.alerts : [];
+      var aiSteps = aiAlerts.map(function (a) {
+        return (a.title ? (a.title + ': ') : '') + (a.excerpt || a.detail || '');
+      }).filter(Boolean);
+      return {
+        ok: true,
+        usedGemini: Boolean(res && res.usedGemini),
+        source: (res && res.usedGemini) ? 'Gemini AI + Blue Book' : 'Blue Book Playbook',
+        steps: aiSteps.length >= 2 ? aiSteps.concat(fb.steps.slice(0, 3)) : fb.steps,
+        searchTips: fb.searchTips,
+        caveats: fb.caveats
+      };
+    }).catch(function () {
+      var fbErr = (Solari.ArsOutbound && Solari.ArsOutbound.buildFallbackPortalGuide)
+        ? Solari.ArsOutbound.buildFallbackPortalGuide(ctx)
+        : { usedGemini: false, steps: [], searchTips: [], caveats: [] };
+      return Object.assign({ ok: true }, fbErr);
+    });
   }
 
   function requeueFiOutboundJob(jobId) {
@@ -9033,6 +9363,31 @@
         normalized.fiOutboundQueue.unshift(lOb);
       }
     });
+    // Merge ARS Outbound telemetry & team-verified Gemini portal guides so local edits survive remote polls
+    var curArs = (current.fiArsOutbound && typeof current.fiArsOutbound === 'object') ? current.fiArsOutbound : {};
+    var remArs = (normalized.fiArsOutbound && typeof normalized.fiArsOutbound === 'object') ? normalized.fiArsOutbound : {};
+    var mergedGuideCache = Object.assign({}, remArs.geminiPortalGuideCache || {}, curArs.geminiPortalGuideCache || {});
+    Object.keys(remArs.geminiPortalGuideCache || {}).forEach(function (k) {
+      var rG = remArs.geminiPortalGuideCache[k];
+      var lG = curArs.geminiPortalGuideCache && curArs.geminiPortalGuideCache[k];
+      if (rG && lG && (Number(rG.lastUpdated) || 0) > (Number(lG.lastUpdated) || 0)) {
+        mergedGuideCache[k] = rG;
+      }
+    });
+    var mergedDispMap = {};
+    (remArs.sessionDispositions || []).concat(curArs.sessionDispositions || []).forEach(function (d) {
+      if (!d || !d.at) return;
+      mergedDispMap[String(d.at) + '|' + String(d.jobNumber || '')] = d;
+    });
+    var mergedDisps = Object.keys(mergedDispMap).map(function (k) { return mergedDispMap[k]; })
+      .sort(function (a, b) { return Number(a.at || 0) - Number(b.at || 0); })
+      .slice(-500);
+    normalized.fiArsOutbound = {
+      dailyTarget: Number(remArs.dailyTarget || curArs.dailyTarget || 25),
+      sessionDispositions: mergedDisps,
+      rcLastPingAt: Math.max(Number(remArs.rcLastPingAt || 0), Number(curArs.rcLastPingAt || 0)) || Date.now(),
+      geminiPortalGuideCache: mergedGuideCache
+    };
     if (pendingDeletedWorkspaceLogIds.length) {
       normalized.workspaceLogs = (normalized.workspaceLogs || []).filter(function (w) {
         return w && pendingDeletedWorkspaceLogIds.indexOf(w.id) === -1;
@@ -9563,6 +9918,9 @@
       }
       if (Object.keys(obMap).length) {
         delta.fiOutboundQueue = (currentState.fiOutboundQueue || []).filter(function (j) { return j && obMap[j.id]; });
+      }
+      if (currentState.fiArsOutbound) {
+        delta.fiArsOutbound = currentState.fiArsOutbound;
       }
       if (Object.keys(wsMap).length) {
         delta.workspaceLogs = (currentState.workspaceLogs || []).filter(function (w) { return w && wsMap[w.id]; });
@@ -10536,6 +10894,287 @@
     });
   }
 
+  function buildSignedPositionSnapshot(c, req, opts) {
+    var o = opts || {};
+    var ctr = (c && c.contract) || {};
+    var r = req || {};
+    var posTitle = String(ctr.roleTitle || r.title || (c && c.roleApplied) || 'Operations Specialist').trim();
+    var titleLow = posTitle.toLowerCase();
+    var roleLevel = String(o.roleTrack || (/(manager|director)/.test(titleLow) ? 'Manager' : (/(supervisor|team lead|ops lead)/.test(titleLow) ? 'Supervisor' : 'Agent'))).trim();
+    var clientName = String(ctr.client || r.client || (c && c.client) || 'iPermit').trim();
+    var wfName = String(ctr.workflowName || r.assignedWorkflow || (c && c.workflow) || 'General').trim();
+    var stipendAmt = ctr.includeInternetStipend === false
+      ? 0
+      : Math.max(0, Number(ctr.internetStipendAmount !== undefined ? ctr.internetStipendAmount : (r.internetStipendAmount || 0)) || 0);
+    return {
+      positionTitle: posTitle,
+      roleLevel: roleLevel,
+      client: clientName,
+      workflow: wfName,
+      manager: String(r.hiringManager || ctr.reportingManager || 'Operations Lead').trim(),
+      shiftSchedule: String(ctr.shiftSchedule || r.shiftSchedule || (clientName.toLowerCase().indexOf('ipermit') !== -1 ? 'Mon–Fri · US Pacific Time (PT)' : 'Mon–Fri · Standard Shift')).trim(),
+      startDate: String(o.startDate || (c && c.trainingStartDate) || ctr.startDate || '').trim(),
+      monthlyCompensation: Math.max(0, Number(ctr.salaryOffered || r.salaryOffered || 0) || 0),
+      internetStipendAmount: stipendAmt,
+      department: String(r.department || 'Delivery').trim(),
+      location: String(r.location || 'Remote (PH)').trim()
+    };
+  }
+
+  function createOnboardingSession(candId, options) {
+    var opts = options || {};
+    var s = getState();
+    var c = (s.candidates || []).find(function (item) { return item && item.id === candId; });
+    if (!c) return Promise.resolve({ ok: false, error: 'Candidate not found.' });
+    var req = (s.requisitions || []).find(function (r) { return r && r.id === c.reqId; }) || null;
+    var signedPosition = opts.signedPosition || buildSignedPositionSnapshot(c, req, opts);
+    var roleTrack = String(opts.roleTrack || signedPosition.roleLevel || 'Agent').trim() || 'Agent';
+    var clientTrack = String(opts.clientTrack || (Solari.OnboardingSeeds && Solari.OnboardingSeeds.inferClientTrackForCandidate ? Solari.OnboardingSeeds.inferClientTrackForCandidate(c, req) : 'ipermit-general')).trim();
+    var startDate = String(opts.startDate || signedPosition.startDate || c.trainingStartDate || '').trim();
+    signedPosition.startDate = startDate;
+    var rawChannels = Array.isArray(opts.rocketChatChannels)
+      ? opts.rocketChatChannels
+      : String(opts.rocketChatChannels || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+    if (!rawChannels.length && Solari.OnboardingSeeds && Solari.OnboardingSeeds.getDefaultChannelsForTrack) {
+      rawChannels = Solari.OnboardingSeeds.getDefaultChannelsForTrack(clientTrack);
+    }
+    var origin = getAiInterviewOrigin();
+    var localTok = 'ob_' + generateSecureInviteToken();
+    var localSessId = 'onb_' + nowMs().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+    var localUrl = origin + '/onboarding.html?token=' + encodeURIComponent(localTok);
+    var nowIso = new Date(nowMs()).toISOString();
+    var actor = getActiveEmployee();
+
+    function applyOnboardingToCandidate(rec) {
+      var stNow = getState();
+      var candRef = (stNow.candidates || []).find(function (item) { return item && item.id === candId; });
+      if (!candRef) return;
+      candRef.aiOnboarding = Object.assign({
+        sessionId: localSessId,
+        inviteToken: localTok,
+        inviteUrl: localUrl,
+        roleTrack: roleTrack,
+        clientTrack: clientTrack,
+        clientTrackName: clientTrack,
+        startDate: startDate,
+        signedPosition: signedPosition,
+        rocketChatChannels: rawChannels,
+        status: 'invited',
+        completedCount: 0,
+        invitedAt: nowIso,
+        emailSent: false
+      }, rec || {});
+      if (startDate && !candRef.trainingStartDate) candRef.trainingStartDate = startDate;
+      candRef.updatedAt = nowMs();
+      markCandidateDirty(candRef);
+      stNow.auditTrail = stNow.auditTrail || [];
+      stNow.auditTrail.unshift({
+        id: uid('aud'),
+        employeeId: actor ? actor.id : '',
+        action: 'AI Onboarding Link Generated',
+        detail: candRef.name + ' (' + signedPosition.positionTitle + ' · ' + clientTrack + ') · Session ' + candRef.aiOnboarding.sessionId,
+        actor: actor ? actor.name : 'HR Admin',
+        at: nowMs()
+      });
+      save();
+      notifyListeners();
+      if (isCloudSyncEnabled()) pushStateToCloud();
+    }
+
+    if (isCloudSyncEnabled()) {
+      return cloudFetchJson('/api/onboarding/sessions', 'POST', {
+        candidateId: c.id,
+        candidateName: c.name || '',
+        candidateEmail: c.email || '',
+        roleTrack: roleTrack,
+        clientTrack: clientTrack,
+        startDate: startDate,
+        signedPosition: signedPosition,
+        rocketChatChannels: rawChannels,
+        origin: origin
+      }).then(function (res) {
+        if (res && res.ok && res.session) {
+          applyOnboardingToCandidate({
+            sessionId: res.session.id || localSessId,
+            inviteToken: res.session.token || localTok,
+            inviteUrl: res.session.inviteUrl || localUrl,
+            roleTrack: res.session.roleTrack || roleTrack,
+            clientTrack: res.session.clientTrack || clientTrack,
+            clientTrackName: res.session.clientTrackName || clientTrack,
+            startDate: res.session.startDate || startDate,
+            signedPosition: res.session.signedPosition || signedPosition,
+            rocketChatChannels: res.session.rocketChatChannels || rawChannels,
+            status: res.session.status || 'invited',
+            completedCount: Number(res.session.completedCount || 0),
+            invitedAt: res.session.createdAt || nowIso
+          });
+          return { ok: true, aiOnboarding: c.aiOnboarding, session: res.session, source: 'cloud' };
+        }
+        applyOnboardingToCandidate({});
+        return { ok: true, aiOnboarding: c.aiOnboarding, source: 'local-fallback', warning: (res && res.error) || '' };
+      }).catch(function () {
+        applyOnboardingToCandidate({});
+        return { ok: true, aiOnboarding: c.aiOnboarding, source: 'local-fallback' };
+      });
+    }
+    applyOnboardingToCandidate({});
+    return Promise.resolve({ ok: true, aiOnboarding: c.aiOnboarding, source: 'local' });
+  }
+
+  function startCandidateOnboarding(candId, options) {
+    var s = getState();
+    var c = (s.candidates || []).find(function (item) { return item && item.id === candId; });
+    if (!c) return Promise.resolve({ ok: false, error: 'Candidate not found.' });
+    var req = (s.requisitions || []).find(function (r) { return r && r.id === c.reqId; }) || null;
+    var signedPosition = buildSignedPositionSnapshot(c, req, options || {});
+    c.stage = 'Onboarding';
+    c.interviewStatus = 'Onboarding · Starting 4-Step Portal';
+    c.updatedAt = nowMs();
+    syncRequisitionOpenings(c.reqId);
+    markCandidateDirty(c);
+    notifyListeners();
+    return createOnboardingSession(candId, Object.assign({}, options || {}, { signedPosition: signedPosition })).then(function (sessRes) {
+      if (sessRes && sessRes.ok && c.email && isCloudSyncEnabled()) {
+        return sendOnboardingInviteEmail(candId).then(function (emRes) {
+          return Object.assign({}, sessRes, { emailSent: Boolean(emRes && emRes.emailSent), emailError: (emRes && emRes.error) || '' });
+        });
+      }
+      return sessRes;
+    });
+  }
+
+  function sendOnboardingInviteEmail(candId) {
+    var s = getState();
+    var c = (s.candidates || []).find(function (item) { return item && item.id === candId; });
+    if (!c) return Promise.resolve({ ok: false, error: 'Candidate not found.' });
+    if (!c.email) return Promise.resolve({ ok: false, error: 'Candidate does not have an email address on file.' });
+    if (!c.aiOnboarding || !c.aiOnboarding.sessionId) return Promise.resolve({ ok: false, error: 'Generate an Onboarding Link first.' });
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Email dispatch requires hosted QA/Prod Worker login.' });
+    return cloudFetchJson('/api/onboarding/sessions/' + encodeURIComponent(c.aiOnboarding.sessionId) + '/email-invite', 'POST', {}).then(function (res) {
+      if (res && res.emailSent) {
+        c.aiOnboarding.emailSent = true;
+        c.aiOnboarding.emailSentAt = res.sentAt || new Date(nowMs()).toISOString();
+        c.updatedAt = nowMs();
+        markCandidateDirty(c);
+        save();
+        notifyListeners();
+        if (isCloudSyncEnabled()) pushStateToCloud();
+      }
+      return res || { ok: false, emailSent: false, error: 'Email dispatch failed.' };
+    }).catch(function (err) {
+      return { ok: false, emailSent: false, error: (err && err.message) || 'Failed to email onboarding invite.' };
+    });
+  }
+
+  function getOnboardingTemplates() {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true });
+    return cloudFetchJson('/api/onboarding/templates', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load onboarding templates.' };
+    });
+  }
+
+  function saveOnboardingTemplate(trackId, data) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/onboarding/templates/' + encodeURIComponent(String(trackId || 'base')), 'PUT', data || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to save onboarding template.' };
+    });
+  }
+
+  function saveOnboardingSettings(settingsObj) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/onboarding/settings', 'PUT', settingsObj || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to save onboarding settings.' };
+    });
+  }
+
+  function getOnboardingSessions() {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, sessions: [] });
+    return cloudFetchJson('/api/onboarding/sessions', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load onboarding sessions.' };
+    });
+  }
+
+  function verifyOnboardingDoc(sessionId, payload) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/onboarding/sessions/' + encodeURIComponent(String(sessionId || '')) + '/verify-doc', 'POST', payload || {}).then(function (res) {
+      if (res && res.ok && res.syncedEmployee && typeof fetchCloudState === 'function') fetchCloudState({ full: true });
+      return res;
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to verify document.' };
+    });
+  }
+
+  function reverifyOnboardingSession(sessionId, payload) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/onboarding/sessions/' + encodeURIComponent(String(sessionId || '')) + '/reverify', 'POST', payload || {}).then(function (res) {
+      if (res && res.ok && (res.syncedEmployee || (payload && (payload.actionMode === 'sync_employee' || payload.actionMode === 'reopen'))) && typeof fetchCloudState === 'function') {
+        fetchCloudState({ full: true });
+      }
+      return res;
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to re-verify requirements.' };
+    });
+  }
+
+  function getSignedOnboardingDocUrl(r2Key) {
+    if (!r2Key) return Promise.resolve({ ok: false, error: 'Missing document key.' });
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/onboarding/docs/sign?key=' + encodeURIComponent(String(r2Key)), 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to sign document link.' };
+    });
+  }
+
+  function activateOnboardingSession(sessionId) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/onboarding/sessions/' + encodeURIComponent(String(sessionId || '')) + '/activate', 'POST', {}).then(function (res) {
+      if (res && res.ok && typeof fetchCloudState === 'function') fetchCloudState({ full: true });
+      return res;
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to activate new hire.' };
+    });
+  }
+
+  function retryOnboardingRocketChat(sessionId) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/onboarding/sessions/' + encodeURIComponent(String(sessionId || '')) + '/retry-rocketchat', 'POST', {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to retry Rocket.Chat provisioning.' };
+    });
+  }
+
+  function generateOnboardingTts(payload) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/onboarding/tts', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to generate Gemini TTS audio.' };
+    });
+  }
+
+  function uploadOnboardingMedia(file, meta) {
+    if (!file) return Promise.resolve({ ok: false, error: 'No media file selected.' });
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud upload requires hosted QA/Prod Worker login.' });
+    var apiBase = getApiBaseUrl();
+    if (!apiBase) return Promise.resolve({ ok: false, error: 'Cloud API base URL is not configured.' });
+    return getCloudAuthToken().then(function (tok) {
+      var headers = {};
+      if (tok && tok !== 'cf-access-cookie') headers.Authorization = 'Bearer ' + tok;
+      var fd = new FormData();
+      fd.append('file', file, file.name || 'media.mp3');
+      if (meta && meta.slotKey) fd.append('slotKey', String(meta.slotKey));
+      return fetch(apiBase.replace(/\/$/, '') + '/api/onboarding/media/upload-url', {
+        method: 'POST',
+        headers: headers,
+        credentials: 'include',
+        body: fd
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (data) {
+          if (!r.ok) return { ok: false, error: (data && data.error) || ('HTTP ' + r.status) };
+          return data;
+        });
+      });
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to upload onboarding media.' };
+    });
+  }
+
   function getAiInterviewTemplates() {
     if (!isCloudSyncEnabled()) {
       return Promise.resolve({ ok: false, offline: true, templates: [] });
@@ -11149,6 +11788,12 @@
     claimFiOutboundJob: claimFiOutboundJob,
     releaseFiOutboundJob: releaseFiOutboundJob,
     completeFiOutboundJob: completeFiOutboundJob,
+    updateFiOutboundJobMeta: updateFiOutboundJobMeta,
+    importArsBatchRows: importArsBatchRows,
+    pingArsRingCentral: pingArsRingCentral,
+    getArsOutboundTelemetry: getArsOutboundTelemetry,
+    saveArsGeminiPortalGuide: saveArsGeminiPortalGuide,
+    askGeminiPortalNav: askGeminiPortalNav,
     requeueFiOutboundJob: requeueFiOutboundJob,
     importFiOutboundRows: importFiOutboundRows,
     canUserAccessChannel: canUserAccessChannel,
@@ -11224,6 +11869,21 @@
     scoreAiInterviewSession: scoreAiInterviewSession,
     saveAiInterviewDecision: saveAiInterviewDecision,
     uploadAiInterviewAsset: uploadAiInterviewAsset,
+    createOnboardingSession: createOnboardingSession,
+    startCandidateOnboarding: startCandidateOnboarding,
+    buildSignedPositionSnapshot: buildSignedPositionSnapshot,
+    sendOnboardingInviteEmail: sendOnboardingInviteEmail,
+    getOnboardingTemplates: getOnboardingTemplates,
+    saveOnboardingTemplate: saveOnboardingTemplate,
+    saveOnboardingSettings: saveOnboardingSettings,
+    getOnboardingSessions: getOnboardingSessions,
+    verifyOnboardingDoc: verifyOnboardingDoc,
+    reverifyOnboardingSession: reverifyOnboardingSession,
+    getSignedOnboardingDocUrl: getSignedOnboardingDocUrl,
+    activateOnboardingSession: activateOnboardingSession,
+    retryOnboardingRocketChat: retryOnboardingRocketChat,
+    generateOnboardingTts: generateOnboardingTts,
+    uploadOnboardingMedia: uploadOnboardingMedia,
     runSyncIntegrityAudit: runSyncIntegrityAudit,
     clearSyncIntegrityMonitor: clearSyncIntegrityMonitor,
     fixCapturedBug: fixCapturedBug,

@@ -1236,8 +1236,8 @@
     var isFiFullBleed = Boolean(
       currentView === 'agent-workspace' &&
       Solari.Views.Workspace &&
-      Solari.Views.Workspace.isFiStandardActive &&
-      Solari.Views.Workspace.isFiStandardActive()
+      ((Solari.Views.Workspace.isFiFullBleedActive && Solari.Views.Workspace.isFiFullBleedActive()) ||
+       (Solari.Views.Workspace.isFiStandardActive && Solari.Views.Workspace.isFiStandardActive()))
     );
     main.classList.toggle('is-fi-fullbleed', isFiFullBleed);
 

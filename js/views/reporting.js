@@ -4,6 +4,29 @@
   var Solari = (global.Solari = global.Solari || {});
   var DEFAULT_REPORT_TZ = 'America/Los_Angeles';
 
+  var REP_TARGETS_KEY = 'solari_rep_targets_v1';
+  var DEFAULT_REP_TARGETS = {
+    attendancePct: 95,
+    fiStandardPerHr: 6.0,
+    fiConvPct: 65,
+    arsDailyQuota: 25,
+    arsPerHr: 5.0,
+    invoicePerHr: 12.0,
+    invoiceCompletionPct: 92
+  };
+  function loadRepTargets() {
+    try {
+      var raw = global.localStorage && global.localStorage.getItem(REP_TARGETS_KEY);
+      if (raw) return Object.assign({}, DEFAULT_REP_TARGETS, JSON.parse(raw));
+    } catch (e) {}
+    return Object.assign({}, DEFAULT_REP_TARGETS);
+  }
+  function persistRepTargets(t) {
+    try {
+      if (global.localStorage) global.localStorage.setItem(REP_TARGETS_KEY, JSON.stringify(t));
+    } catch (e) {}
+  }
+
   var repUi = {
     preset: 'all',
     customStart: '',
@@ -12,6 +35,7 @@
     shiftWindow: 'all',
     selectedClient: 'All',
     selectedWfId: 'All',
+    fiTrack: 'all', // 'all' (Overall FI) | 'standard' (FI Standard) | 'ars-outbound' (ARS Outbound)
     agent: 'All',
     granularity: 'daily',
     excludeOutliers: false,
@@ -32,7 +56,10 @@
     logSearch: '',
     logQuickTag: 'All',
     logPage: 1,
-    selectedTxIds: {}
+    selectedTxIds: {},
+    drawerAgentName: '',
+    drawerTab: 'all',
+    targets: loadRepTargets()
   };
 
   function getReportingWorkflowsHelper() {
@@ -302,9 +329,17 @@
         if (!fiSeenByJob[jk]) fiSeenByJob[jk] = [];
         fiSeenByJob[jk].push(completedAt);
       }
+      var isArsOutLog = Boolean(
+        wfId === 'ipermit-final-inspection' && (
+          l.fiTrack === 'ars-outbound' ||
+          l.subWorkflow === 'outbound' ||
+          /^\[(ARS Outbound|Outbound CA)/i.test(String(l.notes || '').trim())
+        )
+      );
       list.push({
         id: l.id,
-        sourceType: 'workflow',
+        sourceType: isArsOutLog ? 'fi-outbound' : 'workflow',
+        fiTrack: wfId === 'ipermit-final-inspection' ? (isArsOutLog ? 'ars-outbound' : 'standard') : '',
         instanceId: l.instanceId || l.id,
         refNumber: l.caseNumber || '—',
         secondaryRef: l.contactPhone || '',
@@ -355,7 +390,7 @@
       var hSec = Math.max(0, Number(q.handlingSec) || 0);
       var startedAt = Number(q.startedAt) || (completedAt - hSec * 1000);
       var iso = Solari.Time.getDateKeyInZone(completedAt, tz);
-      var empObj = (q.assignedTo && empById[q.assignedTo]) || (q.employeeId && empById[q.employeeId]) || (q.completedBy && empByName[String(q.completedBy).toLowerCase()]) || (q.assignedToName && empByName[String(q.assignedToName).toLowerCase()]) || null;
+      var empObj = (q.completedById && empById[q.completedById]) || (q.assignedTo && empById[q.assignedTo]) || (q.employeeId && empById[q.employeeId]) || (q.completedByName && empByName[String(q.completedByName).toLowerCase()]) || (q.completedBy && empByName[String(q.completedBy).toLowerCase()]) || (q.assignedToName && empByName[String(q.assignedToName).toLowerCase()]) || null;
       var fiNorm = rw
         ? rw.normalizeFinalInspectionRecord({
             disposition: q.lastDisposition || q.queueStatus || 'Follow-Up',
@@ -380,6 +415,7 @@
       list.push({
         id: 'fiq-' + (q.id || jobRef),
         sourceType: 'fi-outbound',
+        fiTrack: 'ars-outbound',
         instanceId: q.id || ('fiq-' + jobRef),
         refNumber: jobRef,
         secondaryRef: q.phone || q.contactPhone || '',
@@ -390,9 +426,9 @@
         clientName: 'iPermit',
         workflowId: 'ipermit-final-inspection',
         workflowName: 'Final Inspection',
-        company: q.municipality || q.city || q.contractor || '—',
-        employeeId: (empObj && empObj.id) || q.assignedTo || q.employeeId || '',
-        agentName: q.completedBy || q.assignedToName || (empObj && empObj.name) || 'Agent',
+        company: q.assignedCity || q.municipality || q.city || q.company || '—',
+        employeeId: q.completedById || (empObj && empObj.id) || q.assignedTo || q.employeeId || '',
+        agentName: q.completedByName || q.completedBy || q.assignedToName || (empObj && empObj.name) || 'Agent',
         agentEmail: (empObj && empObj.email) || '',
         status: fiNorm.coreStatus,
         coreStatus: fiNorm.coreStatus,
@@ -462,7 +498,8 @@
     return { start: '', end: '' };
   }
 
-  function getFilteredTransactions(state) {
+  function getFilteredTransactions(state, opts) {
+    var ignoreFiTrack = Boolean(opts && opts.ignoreFiTrack);
     var all = getUnifiedTransactions(state);
     var bounds = getDateBoundsForPreset(state);
     var scope = getReportingScope(state);
@@ -473,6 +510,9 @@
       if (!txMatchesEmployeeScope(tx, scope)) return false;
       if (repUi.selectedClient !== 'All' && tx.clientName !== repUi.selectedClient) return false;
       if (repUi.selectedWfId !== 'All' && tx.workflowId !== repUi.selectedWfId) return false;
+      if (!ignoreFiTrack && repUi.selectedWfId === 'ipermit-final-inspection' && repUi.fiTrack && repUi.fiTrack !== 'all') {
+        if ((tx.fiTrack || 'standard') !== repUi.fiTrack) return false;
+      }
       if (scope.canViewAll && !repUi.clientSafeMode && repUi.agent !== 'All' && tx.agentName !== repUi.agent) return false;
       var iso = repUi.dateBasis === 'trackerDate' ? tx.isoTrackerDate : tx.isoCompletedDate;
       if (bounds.start && iso && iso < bounds.start) return false;
@@ -482,6 +522,627 @@
       if (repUi.shiftWindow === 'night' && (tx.hourOfDay >= 6 && tx.hourOfDay < 22)) return false;
       return true;
     });
+  }
+
+  // =========================================================================
+  // OPERATIONAL INTELLIGENCE VISUAL ENGINE (Ring Cards, Action Cards, SVG Charts, Agent Drawer)
+  // =========================================================================
+  function oiRingSvg(pct, color) {
+    var clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+    var r = 21;
+    var circ = 2 * Math.PI * r;
+    var dash = (clamped / 100) * circ;
+    return '<svg class="rep-oi-ring-svg" viewBox="0 0 54 54" aria-hidden="true">' +
+      '<circle cx="27" cy="27" r="' + r + '" fill="none" stroke="var(--border)" stroke-width="5.5" />' +
+      '<circle cx="27" cy="27" r="' + r + '" fill="none" stroke="' + color + '" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="' + dash.toFixed(1) + ' ' + circ.toFixed(1) + '" transform="rotate(-90 27 27)" />' +
+    '</svg>';
+  }
+
+  function oiRagColor(rag) {
+    if (rag === 'green') return '#10b981';
+    if (rag === 'amber') return '#f59e0b';
+    if (rag === 'red') return '#ef4444';
+    if (rag === 'purple') return '#7c3aed';
+    return '#0ea5e9';
+  }
+
+  function renderOiRingCard(cfg) {
+    var col = cfg.ringColor || oiRagColor(cfg.rag);
+    var badgeCls = cfg.badgeCls || (cfg.rag === 'green' ? 'is-green' : (cfg.rag === 'amber' ? 'is-amber' : (cfg.rag === 'red' ? 'is-red' : 'is-blue')));
+    var rightHtml = cfg.rightStat
+      ? '<div class="rep-oi-ring-right"><div class="rep-oi-ring-rval tabular">' + esc(cfg.rightStat.val) + '</div><div class="rep-oi-ring-rsub">' + esc(cfg.rightStat.sub) + '</div></div>'
+      : '';
+    return '<div class="rep-oi-ring-card">' +
+      '<div>' +
+        '<div class="rep-oi-ring-top">' +
+          '<span class="rep-oi-ring-cat is-' + esc(cfg.catColor || cfg.rag || 'blue') + '">' + esc(cfg.category) + '</span>' +
+          '<span class="rep-oi-badge ' + badgeCls + '">' + esc(cfg.pillText) + '</span>' +
+        '</div>' +
+        '<div class="rep-oi-ring-mid">' +
+          oiRingSvg(cfg.pct, col) +
+          '<div style="min-width:0;">' +
+            '<div class="rep-oi-ring-val tabular">' + esc(cfg.value) + '</div>' +
+            '<div class="rep-oi-ring-sub">' + esc(cfg.sub) + '</div>' +
+          '</div>' +
+          rightHtml +
+        '</div>' +
+        '<div class="rep-oi-ring-detail">' + cfg.detailHtml + '</div>' +
+      '</div>' +
+      '<button type="button" class="rep-oi-ring-foot" data-action="rep-metric-guide" data-metric-title="' + esc(cfg.guideTitle || cfg.category) + '" data-metric-desc="' + esc(cfg.guideDesc || '') + '" data-metric-formula="' + esc(cfg.guideFormula || '') + '">' +
+        '<span>Understand this metric</span><span>&rarr;</span>' +
+      '</button>' +
+    '</div>';
+  }
+
+  function computeWorkforceAttendanceSnapshot(state, tz) {
+    var zone = tz || DEFAULT_REPORT_TZ;
+    var nowVal = Solari.Time.now();
+    var todayKey = Solari.Time.getDateKeyInZone(nowVal, zone);
+    var activeEmps = (state.employees || []).filter(function (e) {
+      return e && e.status !== 'Inactive' && e.status !== 'Offboarded';
+    });
+    var todayShifts = (state.shifts || []).filter(function (sh) {
+      return sh && sh.clockInMs && Solari.Time.getDateKeyInZone(sh.clockInMs, zone) === todayKey;
+    });
+    var presentIds = {};
+    var lateCount = 0;
+    var totalProdMs = 0;
+    todayShifts.forEach(function (sh) {
+      presentIds[sh.employeeId] = true;
+      if (sh.lateMinutes && Number(sh.lateMinutes) > 5) lateCount++;
+      var endMs = sh.clockOutMs || nowVal;
+      var breakMs = (sh.breaks || []).reduce(function (acc, b) {
+        return acc + Math.max(0, (b.endMs || nowVal) - (b.startMs || 0));
+      }, 0);
+      totalProdMs += Math.max(0, (endMs - sh.clockInMs) - breakMs);
+    });
+    var todayScheds = (state.schedules || []).filter(function (sc) {
+      return sc && sc.date === todayKey && !sc.isOff;
+    });
+    var scheduledCount = todayScheds.length || Math.max(Object.keys(presentIds).length, Math.min(activeEmps.length, 6));
+    var presentCount = Object.keys(presentIds).length;
+    var attPct = scheduledCount > 0 ? Math.min(100, (presentCount / scheduledCount) * 100) : 100;
+    var prodHrs = totalProdMs / 3600000;
+    return {
+      todayKey: todayKey,
+      scheduledCount: scheduledCount,
+      presentCount: presentCount,
+      absentCount: Math.max(0, scheduledCount - presentCount),
+      lateCount: lateCount,
+      attPct: attPct,
+      prodHrs: prodHrs
+    };
+  }
+
+  function renderOiStackedAgentSvg(rows, mode, clientSafe) {
+    var byAgent = {};
+    (rows || []).forEach(function (tx) {
+      var k = clientSafe ? (tx.workflowName || tx.company || 'Team') : (tx.agentName || 'Agent');
+      if (!byAgent[k]) byAgent[k] = { label: k, s1: 0, s2: 0, s3: 0, total: 0 };
+      byAgent[k].total++;
+      if (mode === 'fi-split') {
+        if ((tx.fiTrack || 'standard') === 'ars-outbound') byAgent[k].s2++;
+        else byAgent[k].s1++;
+      } else if (mode === 'fi-status') {
+        if (tx.coreStatus === 'Scheduled') byAgent[k].s1++;
+        else if (tx.coreStatus === 'Follow-Up' || tx.coreStatus === 'Future Dated') byAgent[k].s2++;
+        else byAgent[k].s3++;
+      } else {
+        if (isTxCompletedOrScheduled(tx)) byAgent[k].s1++;
+        else if (tx.needsReview) byAgent[k].s2++;
+        else byAgent[k].s3++;
+      }
+    });
+    var list = Object.keys(byAgent).map(function (k) { return byAgent[k]; })
+      .sort(function (a, b) { return b.total - a.total; })
+      .slice(0, 8);
+    if (!list.length) return '<div class="empty-state" style="padding:28px 10px;">No records in selected filter range.</div>';
+
+    var c1 = mode === 'fi-split' ? '#2563eb' : '#16a34a';
+    var c2 = mode === 'fi-split' ? '#0d9488' : '#d97706';
+    var c3 = '#dc2626';
+    var W = 540, H = 215, padL = 36, padR = 12, padT = 18, padB = 42;
+    var maxVal = Math.max(5, list.reduce(function (m, a) { return Math.max(m, a.total); }, 0)) * 1.18;
+    var step = (W - padL - padR) / list.length;
+    var bw = Math.min(44, Math.max(18, step - 16));
+    var svg = '<svg class="rep-oi-svg" viewBox="0 0 ' + W + ' ' + H + '">';
+    for (var i = 0; i <= 4; i++) {
+      var gy = padT + ((H - padT - padB) * i) / 4;
+      svg += '<line x1="' + padL + '" y1="' + gy + '" x2="' + (W - padR) + '" y2="' + gy + '" stroke="var(--border)" stroke-width="1" />';
+      svg += '<text x="' + (padL - 6) + '" y="' + (gy + 3) + '" text-anchor="end" font-size="9.5" fill="var(--text-muted)">' + Math.round(maxVal * (1 - i / 4)) + '</text>';
+    }
+    list.forEach(function (a, idx) {
+      var cx = padL + step * idx + step / 2;
+      var x = cx - bw / 2;
+      var yBot = H - padB;
+      var segs = [
+        { v: a.s1, c: c1 },
+        { v: a.s2, c: c2 },
+        { v: a.s3, c: c3 }
+      ];
+      var clickAttr = !clientSafe ? (' data-action="rep-open-agent-drawer" data-agent-name="' + esc(a.label) + '" style="cursor:pointer;"') : '';
+      segs.forEach(function (sg) {
+        if (!sg.v) return;
+        var bh = (sg.v / maxVal) * (H - padT - padB);
+        var y = yBot - bh;
+        svg += '<rect x="' + x + '" y="' + y + '" width="' + bw + '" height="' + Math.max(1, bh) + '" fill="' + sg.c + '" rx="2"' + clickAttr + '><title>' + esc(a.label) + ': ' + a.total + ' total</title></rect>';
+        yBot = y;
+      });
+      svg += '<text x="' + cx + '" y="' + (yBot - 5) + '" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--text)">' + a.total + '</text>';
+      var shortLbl = a.label.split(' ')[0].slice(0, 11);
+      svg += '<text x="' + cx + '" y="' + (H - padB + 16) + '" text-anchor="middle" font-size="10" fill="var(--text-secondary)"' + clickAttr + '>' + esc(shortLbl) + '</text>';
+    });
+    return svg + '</svg>';
+  }
+
+  function renderOiHourlySvg(rows, mode) {
+    var hrMap = {};
+    (rows || []).forEach(function (tx) {
+      var h = Number(tx.hourOfDay);
+      if (!Number.isFinite(h)) return;
+      if (!hrMap[h]) hrMap[h] = { h: h, v1: 0, v2: 0 };
+      if (mode === 'fi-split') {
+        if ((tx.fiTrack || 'standard') === 'ars-outbound') hrMap[h].v2++;
+        else hrMap[h].v1++;
+      } else {
+        hrMap[h].v1++;
+        if (isTxCompletedOrScheduled(tx)) hrMap[h].v2++;
+      }
+    });
+    var keys = Object.keys(hrMap).map(Number).sort(function (a, b) { return a - b; });
+    if (!keys.length) return '<div class="empty-state" style="padding:28px 10px;">No hourly activity in selected range.</div>';
+    var W = 440, H = 200, padL = 36, padR = 14, padT = 16, padB = 34;
+    var maxV = Math.max(4, keys.reduce(function (m, h) { return Math.max(m, hrMap[h].v1, hrMap[h].v2); }, 0)) * 1.2;
+    var step = keys.length > 1 ? (W - padL - padR) / (keys.length - 1) : 0;
+    var yOf = function (v) { return padT + (H - padT - padB) * (1 - v / maxV); };
+    var svg = '<svg class="rep-oi-svg" viewBox="0 0 ' + W + ' ' + H + '">';
+    for (var i = 0; i <= 4; i++) {
+      var y = padT + ((H - padT - padB) * i) / 4;
+      svg += '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--border)" />';
+      svg += '<text x="' + (padL - 6) + '" y="' + (y + 3) + '" text-anchor="end" font-size="9.5" fill="var(--text-muted)">' + Math.round(maxV * (1 - i / 4)) + '</text>';
+    }
+    var pts1 = keys.map(function (h, idx) { return (keys.length === 1 ? (W / 2) : (padL + idx * step)) + ',' + yOf(hrMap[h].v1); }).join(' ');
+    var pts2 = keys.map(function (h, idx) { return (keys.length === 1 ? (W / 2) : (padL + idx * step)) + ',' + yOf(hrMap[h].v2); }).join(' ');
+    if (keys.length > 1) {
+      svg += '<polyline fill="none" stroke="#2563eb" stroke-width="2.5" points="' + pts1 + '" />';
+      svg += '<polyline fill="none" stroke="#0d9488" stroke-width="2.5" points="' + pts2 + '" />';
+    }
+    keys.forEach(function (h, idx) {
+      var x = keys.length === 1 ? (W / 2) : (padL + idx * step);
+      svg += '<circle cx="' + x + '" cy="' + yOf(hrMap[h].v1) + '" r="3.8" fill="#2563eb"><title>' + formatHourLabel(h) + ': ' + hrMap[h].v1 + '</title></circle>';
+      svg += '<circle cx="' + x + '" cy="' + yOf(hrMap[h].v2) + '" r="3.8" fill="#0d9488"><title>' + formatHourLabel(h) + ': ' + hrMap[h].v2 + '</title></circle>';
+      if (keys.length <= 8 || idx % 2 === 0) {
+        svg += '<text x="' + x + '" y="' + (H - padB + 16) + '" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">' + esc(formatHourLabel(h)) + '</text>';
+      }
+    });
+    return svg + '</svg>';
+  }
+
+  function renderOiQuadrantSvg(rows, targetRate, targetConvPct, repTz, clientSafe) {
+    if (clientSafe) {
+      return '<div class="empty-state" style="padding:28px 10px;">Agent efficiency quadrant hidden in Client-Safe View.</div>';
+    }
+    var map = {};
+    (rows || []).forEach(function (tx) {
+      var ag = tx.agentName || 'Agent';
+      if (!map[ag]) map[ag] = [];
+      map[ag].push(tx);
+    });
+    var pts = Object.keys(map).map(function (ag) {
+      var list = map[ag];
+      var rate = computeAvgInvoicesPerHour(list, repTz);
+      var done = list.filter(isTxCompletedOrScheduled).length;
+      var conv = list.length ? (done / list.length) * 100 : 0;
+      return { name: ag, x: rate, y: conv, count: list.length };
+    });
+    if (!pts.length) return '<div class="empty-state" style="padding:28px 10px;">No agent activity in selected range.</div>';
+    var W = 400, H = 200, padL = 38, padR = 16, padT = 16, padB = 34;
+    var tx = Math.max(1, Number(targetRate) || 6);
+    var ty = Math.max(10, Math.min(98, Number(targetConvPct) || 70));
+    var maxX = Math.max(tx * 1.4, pts.reduce(function (m, p) { return Math.max(m, p.x * 1.15); }, 0));
+    var sx = function (v) { return padL + (v / maxX) * (W - padL - padR); };
+    var sy = function (v) { return padT + (1 - Math.max(0, Math.min(100, v)) / 100) * (H - padT - padB); };
+    var svg = '<svg class="rep-oi-svg" viewBox="0 0 ' + W + ' ' + H + '">';
+    svg += '<rect x="' + sx(tx) + '" y="' + padT + '" width="' + Math.max(0, W - padR - sx(tx)) + '" height="' + Math.max(0, sy(ty) - padT) + '" fill="rgba(16,185,129,0.10)" />';
+    svg += '<line x1="' + padL + '" y1="' + (H - padB) + '" x2="' + (W - padR) + '" y2="' + (H - padB) + '" stroke="var(--border-strong)" />';
+    svg += '<line x1="' + padL + '" y1="' + padT + '" x2="' + padL + '" y2="' + (H - padB) + '" stroke="var(--border-strong)" />';
+    svg += '<line x1="' + sx(tx) + '" y1="' + padT + '" x2="' + sx(tx) + '" y2="' + (H - padB) + '" stroke="#16a34a" stroke-dasharray="4 3" stroke-width="1.3" />';
+    svg += '<line x1="' + padL + '" y1="' + sy(ty) + '" x2="' + (W - padR) + '" y2="' + sy(ty) + '" stroke="#16a34a" stroke-dasharray="4 3" stroke-width="1.3" />';
+    svg += '<text x="' + (W - padR - 4) + '" y="' + (padT + 11) + '" text-anchor="end" font-size="9" font-weight="700" fill="#059669">Meets Both Targets</text>';
+    pts.forEach(function (p) {
+      var hit = p.x >= tx && p.y >= ty;
+      var col = hit ? '#16a34a' : (p.x >= tx * 0.8 || p.y >= ty * 0.85 ? '#d97706' : '#dc2626');
+      svg += '<circle cx="' + sx(p.x) + '" cy="' + sy(p.y) + '" r="6" fill="' + col + '" stroke="#fff" stroke-width="1.5" style="cursor:pointer;" data-action="rep-open-agent-drawer" data-agent-name="' + esc(p.name) + '"><title>' + esc(p.name) + ': ' + p.x + '/hr · ' + p.y.toFixed(0) + '% Conv (' + p.count + ' items)</title></circle>';
+      svg += '<text x="' + (sx(p.x) + 8) + '" y="' + (sy(p.y) + 3) + '" font-size="9.5" fill="var(--text-secondary)" style="cursor:pointer;" data-action="rep-open-agent-drawer" data-agent-name="' + esc(p.name) + '">' + esc(p.name.split(' ')[0]) + '</text>';
+    });
+    return svg + '</svg>';
+  }
+
+  function renderOiExecutiveSection(rows, state, ctx) {
+    var repTz = state.selectedTimezone || DEFAULT_REPORT_TZ;
+    var t = repUi.targets || DEFAULT_REP_TARGETS;
+    var att = computeWorkforceAttendanceSnapshot(state, repTz);
+    var arsTel = (Solari.Store && Solari.Store.getArsOutboundTelemetry)
+      ? Solari.Store.getArsOutboundTelemetry()
+      : { dailyTarget: t.arsDailyQuota || 25, dailyCount: 0, velocityPerHr: 0, certMailCount: 0, rcLastPingAt: Date.now() };
+    var total = rows.length;
+    var doneCnt = rows.filter(isTxCompletedOrScheduled).length;
+    var convPct = total ? (doneCnt / total) * 100 : 0;
+    var rateHr = computeAvgInvoicesPerHour(rows, repTz);
+    var aht = computeAhtStats(rows, repUi.excludeOutliers);
+    var clientSafe = Boolean(repUi.clientSafeMode);
+
+    var mode = (ctx && ctx.mode) || 'all'; // 'all' | 'invoice' | 'fi-all' | 'fi-standard' | 'fi-ars'
+    var rateTgt = mode === 'invoice' ? t.invoicePerHr : (mode === 'fi-ars' ? t.arsPerHr : t.fiStandardPerHr);
+    var convTgt = mode === 'invoice' ? t.invoiceCompletionPct : t.fiConvPct;
+
+    var attRag = att.attPct >= t.attendancePct ? 'green' : (att.attPct >= t.attendancePct - 10 ? 'amber' : 'red');
+    var ratePct = rateTgt > 0 ? Math.min(100, (rateHr / rateTgt) * 100) : 100;
+    var convRag = convPct >= convTgt ? 'green' : (convPct >= convTgt - 12 ? 'amber' : 'red');
+
+    // Card 2 & Card 4 adapt cleanly per workflow / FI track while staying 100% synced to real metrics
+    var card2;
+    if (mode === 'fi-ars') {
+      var qTgt = Number(t.arsDailyQuota || arsTel.dailyTarget || 25);
+      var qPct = Math.min(100, (arsTel.dailyCount / Math.max(1, qTgt)) * 100);
+      var qRag = qPct >= 100 ? 'green' : (qPct >= 60 ? 'blue' : 'amber');
+      card2 = renderOiRingCard({
+        category: 'ARS OUTBOUND QUOTA',
+        catColor: qRag,
+        pillText: arsTel.velocityPerHr.toFixed(1) + ' jobs/hr',
+        badgeCls: qRag === 'green' ? 'is-green' : 'is-blue',
+        pct: qPct,
+        rag: qRag,
+        value: arsTel.dailyCount + ' / ' + qTgt,
+        sub: total + ' ARS calls in filter',
+        detailHtml: 'Live workspace quota &bull; Target ' + qTgt + ' ARS/day &bull; ' + rateHr + ' calls/hr',
+        guideTitle: 'ARS Outbound Daily Quota & Velocity',
+        guideDesc: 'Live count of completed ARS Outbound calls synced directly from the ARS Outbound Flight Deck.',
+        guideFormula: 'Today Completed ARS Dispositions / Daily Target (' + qTgt + ' jobs) | Live Velocity: calls / elapsed session hrs'
+      });
+    } else if (mode === 'invoice') {
+      card2 = renderOiRingCard({
+        category: 'INVOICE THROUGHPUT',
+        catColor: 'blue',
+        pillText: rateHr + ' / hr',
+        badgeCls: 'is-blue',
+        pct: ratePct,
+        rag: 'blue',
+        value: String(total),
+        sub: doneCnt + ' Invoiced · Tgt ' + rateTgt + '/hr',
+        detailHtml: 'Synced from Invoicing Tracker &bull; Avg AHT ' + formatDurationSec(aht.avgSec),
+        guideTitle: 'Invoice Production Throughput',
+        guideDesc: 'Total invoices processed in the selected period and active-hour velocity.',
+        guideFormula: 'Total Invoiced & Touched Records / Active Hours | Target: ' + rateTgt + ' invoices/hr'
+      });
+    } else {
+      var stdC = (ctx && ctx.stdCount !== undefined) ? ctx.stdCount : rows.filter(function (r) { return (r.fiTrack || 'standard') === 'standard'; }).length;
+      var arsC = (ctx && ctx.arsCount !== undefined) ? ctx.arsCount : rows.filter(function (r) { return r.fiTrack === 'ars-outbound'; }).length;
+      card2 = renderOiRingCard({
+        category: mode === 'fi-standard' ? 'FI STANDARD VOLUME' : (mode === 'fi-all' ? 'FINAL INSPECTION VOLUME' : 'TOTAL OPERATIONS VOLUME'),
+        catColor: 'blue',
+        pillText: rateHr + ' / hr',
+        badgeCls: 'is-blue',
+        pct: ratePct,
+        rag: 'blue',
+        value: String(total),
+        sub: mode === 'fi-all' ? ('Std: ' + stdC + ' · ARS Outbound: ' + arsC) : ('Target ' + rateTgt + ' items/hr'),
+        detailHtml: mode === 'fi-all'
+          ? ('Live sync: FI Standard + ARS Outbound &bull; ARS Quota ' + arsTel.dailyCount + '/' + (t.arsDailyQuota || 25))
+          : ('Active-hour velocity &bull; Avg AHT ' + formatDurationSec(aht.avgSec) + ' (Med ' + formatDurationSec(aht.medianSec) + ')'),
+        guideTitle: 'Operations Throughput Volume',
+        guideDesc: 'Live production count synced from Operations Hub workspace logs, ARS Outbound queue, and Invoicing tracker.',
+        guideFormula: 'Qualifying Touched Records / Active Hours | Target: ' + rateTgt + '/hr'
+      });
+    }
+
+    var card4;
+    if (mode === 'invoice') {
+      var flaggedCnt = rows.filter(function (r) { return r.needsReview; }).length;
+      var holdCnt = rows.filter(function (r) { return r.status === 'On Hold'; }).length;
+      var cleanPct = total ? Math.max(0, 100 - ((flaggedCnt + holdCnt) / total) * 100) : 100;
+      var fRag = flaggedCnt + holdCnt === 0 ? 'green' : (flaggedCnt + holdCnt <= 3 ? 'amber' : 'red');
+      card4 = renderOiRingCard({
+        category: 'REVIEW FLAGS & SLA',
+        catColor: fRag,
+        pillText: flaggedCnt + ' Flagged',
+        badgeCls: fRag === 'green' ? 'is-green' : (fRag === 'amber' ? 'is-amber' : 'is-red'),
+        pct: cleanPct,
+        rag: fRag,
+        value: formatDurationSec(aht.avgSec),
+        sub: 'Avg AHT · Med ' + formatDurationSec(aht.medianSec),
+        detailHtml: flaggedCnt + ' Needs Review &bull; ' + holdCnt + ' On Hold &bull; ' + cleanPct.toFixed(1) + '% clean pass',
+        guideTitle: 'Invoice Review Flags & Handling SLA',
+        guideDesc: 'Tracks Fees-in-Ext / Flagged-for-Review items and On-Hold invoices requiring supervisor review.',
+        guideFormula: 'Clean Pass % = 1 - ((Flagged + On Hold) / Total) | Standard SLA <= 5m (300s)'
+      });
+    } else {
+      var nowVal = Solari.Time.now();
+      var aging48 = rows.filter(function (tx) {
+        return !tx.followUpResolved && !isNonActionableFiTouch(tx) &&
+          (tx.coreStatus === 'Follow-Up' || tx.coreStatus === 'Unresolved') &&
+          getFiAgingBucket(tx, nowVal) === '48h+';
+      }).length;
+      var rcMins = Math.max(0, Math.floor((Date.now() - Number(arsTel.rcLastPingAt || Date.now())) / 60000));
+      var rcStale = rcMins >= 15;
+      var watchCount = mode === 'fi-ars' ? arsTel.certMailCount : aging48;
+      var wRag = watchCount === 0 && (!rcStale || mode !== 'fi-ars') ? 'green' : (watchCount <= 2 ? 'amber' : 'red');
+      card4 = renderOiRingCard({
+        category: mode === 'fi-ars' ? 'CERT MAIL & RC TELEMETRY' : 'SLA AGING & TELEMETRY',
+        catColor: wRag,
+        pillText: mode === 'fi-ars' ? (rcStale ? 'RC Stale ' + rcMins + 'm' : 'RC Active') : (aging48 + ' >48h SLA'),
+        badgeCls: wRag === 'green' ? 'is-green' : (wRag === 'amber' ? 'is-amber' : 'is-red'),
+        pct: watchCount === 0 ? 100 : Math.max(25, 100 - watchCount * 15),
+        rag: wRag,
+        value: mode === 'fi-ars' ? String(arsTel.certMailCount) : formatDurationSec(aht.avgSec),
+        sub: mode === 'fi-ars' ? 'Cert Mail (3-Call Watch)' : ('Avg AHT · Med ' + formatDurationSec(aht.medianSec)),
+        detailHtml: mode === 'fi-ars'
+          ? ('RingCentral heartbeat: ' + (rcMins === 0 ? 'just now' : (rcMins + 'm ago')) + ' &bull; AHT ' + formatDurationSec(aht.avgSec))
+          : (aging48 + ' aging 48h+ &bull; ARS Cert Mail: ' + arsTel.certMailCount + ' &bull; RC ' + (rcStale ? 'Stale' : 'Live')),
+        guideTitle: mode === 'fi-ars' ? 'ARS Certified Mail & RingCentral Telemetry' : 'Final Inspection SLA Aging & Telemetry',
+        guideDesc: 'Monitors 48h+ open Follow-Up/Unresolved SLA breaches, 3rd-call Certified Mail escalations, and live RingCentral presence.',
+        guideFormula: 'Aging 48h+ = Open Follow-Up/Unresolved >= 48h | Cert Mail = ARS jobs with >= 3 unsuccessful calls'
+      });
+    }
+
+    var cards4Html = '<section class="rep-oi-grid-4">' +
+      renderOiRingCard({
+        category: 'ATTENDANCE & COVERAGE',
+        catColor: attRag,
+        pillText: att.absentCount === 0 ? 'Full coverage' : (att.absentCount + ' not clocked in'),
+        badgeCls: attRag === 'green' ? 'is-green' : (attRag === 'amber' ? 'is-amber' : 'is-red'),
+        pct: att.attPct,
+        rag: attRag,
+        value: att.attPct.toFixed(0) + '%',
+        sub: att.presentCount + '/' + att.scheduledCount + ' shifts today',
+        detailHtml: att.prodHrs.toFixed(1) + 'h net worked &bull; ' + att.lateCount + ' late (>5m) &bull; Tgt ' + t.attendancePct + '%',
+        guideTitle: 'Attendance & Shift Coverage',
+        guideDesc: 'Synced live from Solari Timeclock shifts vs. scheduled roster for today (' + att.todayKey + ').',
+        guideFormula: '(Clocked-In Today / Scheduled Headcount) x 100 | Target >= ' + t.attendancePct + '%'
+      }) +
+      card2 +
+      renderOiRingCard({
+        category: mode === 'invoice' ? 'INVOICE COMPLETION' : 'SCHEDULING CONVERSION',
+        catColor: convRag === 'green' ? 'purple' : convRag,
+        pillText: convPct >= convTgt ? 'On target' : 'Below ' + convTgt + '% tgt',
+        badgeCls: convRag === 'green' ? 'is-green' : (convRag === 'amber' ? 'is-amber' : 'is-red'),
+        pct: convPct,
+        rag: convRag === 'green' ? 'purple' : convRag,
+        value: convPct.toFixed(1) + '%',
+        sub: doneCnt + ' of ' + total + (mode === 'invoice' ? ' Invoiced' : ' Scheduled'),
+        detailHtml: 'Target >= ' + convTgt + '% &bull; ' + (total - doneCnt) + ' open / follow-up / hold',
+        guideTitle: mode === 'invoice' ? 'Invoice Completion Rate' : 'Final Inspection Scheduling Conversion',
+        guideDesc: 'Percentage of touched records successfully closed (Invoiced or Final Scheduled).',
+        guideFormula: '(Completed or Scheduled / Total Touched) x 100 | Target >= ' + convTgt + '%'
+      }) +
+      card4 +
+    '</section>';
+
+    // Dynamic Section 02 — Action Cards grounded in live platform exceptions
+    var byAgentStats = {};
+    rows.forEach(function (tx) {
+      var ag = tx.agentName || 'Agent';
+      if (!byAgentStats[ag]) byAgentStats[ag] = [];
+      byAgentStats[ag].push(tx);
+    });
+    var agentRank = Object.keys(byAgentStats).map(function (ag) {
+      var list = byAgentStats[ag];
+      var done = list.filter(isTxCompletedOrScheduled).length;
+      return {
+        name: ag,
+        count: list.length,
+        rate: computeAvgInvoicesPerHour(list, repTz),
+        conv: list.length ? (done / list.length) * 100 : 0
+      };
+    }).sort(function (a, b) { return b.count - a.count; });
+
+    var actionCards = [];
+    // Card A: Exceptions (Flagged Invoices, 48h+ Aging, or Cert Mail)
+    if (mode === 'invoice') {
+      var invFlags = rows.filter(function (r) { return r.needsReview || r.status === 'On Hold'; });
+      actionCards.push(
+        '<div class="rep-oi-action-card ' + (invFlags.length ? 'is-amber' : 'is-green') + '">' +
+          '<div class="rep-oi-action-top"><span class="rep-oi-action-tag">01 &bull; INVOICE EXCEPTIONS</span><span class="rep-oi-badge ' + (invFlags.length ? 'is-amber' : 'is-green') + '">' + invFlags.length + ' flagged</span></div>' +
+          '<h4>' + (invFlags.length ? 'Clear Flagged-for-Review &amp; On-Hold Invoices' : 'All Invoices Clean &amp; Ready for EOD Dispatch') + '</h4>' +
+          (invFlags.length
+            ? '<div class="rep-oi-affected"><div class="rep-oi-affected-lbl">Flagged Job IDs</div><div class="rep-oi-chips">' +
+                invFlags.slice(0, 5).map(function (r) { return '<button type="button" class="rep-oi-chip" data-action="rep-inspect-tx" data-tx-id="' + esc(r.id) + '">#' + esc(r.refNumber) + ' (' + esc(r.status) + ')</button>'; }).join('') +
+              '</div></div>'
+            : '') +
+          '<ul class="rep-oi-bullets"><li>Verify Fees-in-Ext &amp; review notes before sending the automated EOD report</li><li>Click any Job ID chip above to open the QA Inspector modal immediately</li></ul>' +
+        '</div>'
+      );
+    } else {
+      var certJobs = (state.fiOutboundQueue || []).filter(function (j) {
+        return j && (j.queueStatus === 'Certified Mail' || Number(j.numberOfCalls || 0) >= 3);
+      });
+      var blockedJobs = (state.fiOutboundQueue || []).filter(function (j) { return j && j.queueStatus === 'Portal Blocked'; });
+      var excCount = certJobs.length + blockedJobs.length;
+      actionCards.push(
+        '<div class="rep-oi-action-card ' + (excCount ? 'is-amber' : 'is-green') + '">' +
+          '<div class="rep-oi-action-top"><span class="rep-oi-action-tag">01 &bull; ARS &amp; SLA ESCALATIONS</span><span class="rep-oi-badge ' + (excCount ? 'is-amber' : 'is-green') + '">' + certJobs.length + ' Cert Mail · ' + blockedJobs.length + ' Blocked</span></div>' +
+          '<h4>' + (excCount ? 'Escalate 3-Call Certified Mail &amp; Portal Blockers' : 'Zero Certified Mail or Portal Outage Escalations') + '</h4>' +
+          (excCount
+            ? '<div class="rep-oi-affected"><div class="rep-oi-affected-lbl">Queue Items Needing Action</div><div class="rep-oi-chips">' +
+                certJobs.concat(blockedJobs).slice(0, 5).map(function (j) { return '<span class="rep-oi-chip">#' + esc(j.jobNumber) + ' · ' + esc(j.assignedCity || j.queueStatus) + '</span>'; }).join('') +
+              '</div></div>'
+            : '') +
+          '<ul class="rep-oi-bullets"><li>Trigger Certified Mail notice on any ARS Outbound contact reaching 3 unsuccessful calls</li><li>Check Lake Forest Park / municipal portal outage banners before redialing</li></ul>' +
+        '</div>'
+      );
+    }
+
+    // Card B: Coaching / Velocity Focus
+    var coachingList = !clientSafe ? agentRank.filter(function (a) { return a.conv < convTgt || a.rate < rateTgt * 0.85; }) : [];
+    actionCards.push(
+      '<div class="rep-oi-action-card">' +
+        '<div class="rep-oi-action-top"><span class="rep-oi-action-tag">02 &bull; PRODUCTIVITY &amp; COACHING</span><span class="rep-oi-badge ' + (coachingList.length ? 'is-blue' : 'is-green') + '">' + (clientSafe ? 'Team View' : (coachingList.length + ' focus')) + '</span></div>' +
+        '<h4>' + (coachingList.length ? 'Inspect Hourly Pace &amp; Conversion Drivers' : 'Team Velocity &amp; Conversion On Target') + '</h4>' +
+        (coachingList.length
+          ? '<div class="rep-oi-affected"><div class="rep-oi-affected-lbl">Click Agent for Drill-Down</div><div class="rep-oi-chips">' +
+              coachingList.slice(0, 4).map(function (a) { return '<button type="button" class="rep-oi-chip" data-action="rep-open-agent-drawer" data-agent-name="' + esc(a.name) + '">' + esc(a.name) + ' (' + a.conv.toFixed(0) + '%)</button>'; }).join('') +
+            '</div></div>'
+          : '') +
+        '<ul class="rep-oi-bullets"><li>Target pace: <strong>' + rateTgt + '/hr</strong> &bull; Conversion target: <strong>' + convTgt + '%</strong></li><li>Click any agent bar, chip, or table row to inspect record-level drill-down</li></ul>' +
+      '</div>'
+    );
+
+    // Card C: Highlights & Top Performers
+    var topAgents = !clientSafe ? agentRank.slice(0, 3) : [];
+    actionCards.push(
+      '<div class="rep-oi-action-card is-green">' +
+        '<div class="rep-oi-action-top"><span class="rep-oi-action-tag">03 &bull; HIGHLIGHTS &amp; TELEMETRY</span><span class="rep-oi-badge is-green">Live Synced</span></div>' +
+        '<h4>Top Output &amp; Cross-Module Telemetry Sync</h4>' +
+        (topAgents.length
+          ? '<div class="rep-oi-affected"><div class="rep-oi-affected-lbl">Leading Agents (Click to Inspect)</div><div class="rep-oi-chips">' +
+              topAgents.map(function (a) { return '<button type="button" class="rep-oi-chip" data-action="rep-open-agent-drawer" data-agent-name="' + esc(a.name) + '">' + esc(a.name) + ' (' + a.count + ')</button>'; }).join('') +
+            '</div></div>'
+          : '') +
+        '<ul class="rep-oi-bullets"><li>Live synced with Final Inspections Standard, ARS Outbound (' + arsTel.dailyCount + '/' + (t.arsDailyQuota || 25) + ' quota), and Invoicing Tracker</li><li>Use <strong>Target Settings</strong> in header to calibrate live RAG thresholds</li></ul>' +
+      '</div>'
+    );
+
+    var summaryPlain = 'Operations Summary (' + (ctx.title || 'Live') + ' · ' + repTz + '): ' +
+      att.presentCount + '/' + att.scheduledCount + ' shifts clocked in (' + att.attPct.toFixed(0) + '%), ' +
+      total + ' total touched (' + rateHr + '/hr), ' + doneCnt + ' completed/scheduled (' + convPct.toFixed(1) + '%), ' +
+      'Avg AHT ' + formatDurationSec(aht.avgSec) + ', ARS Outbound Daily Quota ' + arsTel.dailyCount + '/' + (t.arsDailyQuota || 25) + ' (' + arsTel.velocityPerHr.toFixed(1) + ' jobs/hr).';
+
+    var stackMode = mode === 'fi-all' ? 'fi-split' : (mode === 'invoice' ? 'invoice' : 'fi-status');
+    var stackLegend = stackMode === 'fi-split'
+      ? '<span class="rep-oi-leg-item"><span class="rep-oi-dot" style="background:#2563eb;"></span>FI Standard</span><span class="rep-oi-leg-item"><span class="rep-oi-dot" style="background:#0d9488;"></span>ARS Outbound</span>'
+      : (stackMode === 'fi-status'
+        ? '<span class="rep-oi-leg-item"><span class="rep-oi-dot" style="background:#16a34a;"></span>Scheduled</span><span class="rep-oi-leg-item"><span class="rep-oi-dot" style="background:#d97706;"></span>Follow-Up / Future</span><span class="rep-oi-leg-item"><span class="rep-oi-dot" style="background:#dc2626;"></span>Unresolved</span>'
+        : '<span class="rep-oi-leg-item"><span class="rep-oi-dot" style="background:#16a34a;"></span>Invoiced</span><span class="rep-oi-leg-item"><span class="rep-oi-dot" style="background:#d97706;"></span>Needs Review</span><span class="rep-oi-leg-item"><span class="rep-oi-dot" style="background:#dc2626;"></span>On Hold / Other</span>');
+
+    return '' +
+      '<div class="rep-oi-sec-hdr">' +
+        '<div>' +
+          '<div class="rep-oi-title-row"><span class="rep-oi-num-pill">01</span><h2>How is your team doing? (' + esc(ctx.title || 'Operations Overview') + ')</h2></div>' +
+          '<div class="rep-oi-sub">Live operational indicators synced from Solari Timeclock, Final Inspections, ARS Outbound &amp; Invoicing.</div>' +
+        '</div>' +
+        '<span class="rep-oi-live-pill"><span class="rep-oi-live-dot"></span>Live data &bull; ' + esc(repTz.replace('America/', '')) + '</span>' +
+      '</div>' +
+      cards4Html +
+      '<div class="rep-oi-sec-hdr">' +
+        '<div>' +
+          '<div class="rep-oi-title-row"><span class="rep-oi-num-pill">02</span><h2>What can you do today?</h2></div>' +
+          '<div class="rep-oi-sub">Actionable focus areas grounded in real-time exceptions, coaching signals, and live workspace telemetry.</div>' +
+        '</div>' +
+        '<span class="rep-oi-badge is-slate">3 live focus areas</span>' +
+      '</div>' +
+      '<section class="rep-oi-grid-3">' + actionCards.join('') + '</section>' +
+      '<section class="rep-oi-auto-summary">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">' +
+          '<strong>Automated Performance Summary (' + esc(ctx.title || 'Live') + ')</strong>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-ob-copy" data-copy-val="' + esc(summaryPlain) + '">📋 Copy Summary</button>' +
+        '</div>' +
+        '<p style="margin:0; font-size:12.5px;">' + esc(summaryPlain) + '</p>' +
+      '</section>' +
+      '<div class="rep-oi-sec-hdr">' +
+        '<div>' +
+          '<div class="rep-oi-title-row"><span class="rep-oi-num-pill">03</span><h2>Visual Analytics &amp; Agent Efficiency</h2></div>' +
+          '<div class="rep-oi-sub">Click any agent bar or quadrant dot to open the slide-over Agent Drill-Down Drawer.</div>' +
+        '</div>' +
+      '</div>' +
+      '<section class="grid-3" style="margin-bottom:14px;">' +
+        '<div class="card">' +
+          '<div class="card-header"><div><h2 class="card-title">' + (stackMode === 'fi-split' ? 'Agent Output: Standard vs. ARS Outbound' : 'Productivity Breakdown by Agent') + '</h2></div><span class="rep-oi-badge is-blue tabular">' + total + ' Total</span></div>' +
+          '<div class="rep-oi-legend">' + stackLegend + '</div>' +
+          renderOiStackedAgentSvg(rows, stackMode, clientSafe) +
+        '</div>' +
+        '<div class="card">' +
+          '<div class="card-header"><div><h2 class="card-title">Hourly Productivity Curve</h2></div><span class="rep-oi-badge is-slate">' + esc(repTz.replace('America/', '')) + '</span></div>' +
+          '<div class="rep-oi-legend">' +
+            (mode === 'fi-all'
+              ? '<span class="rep-oi-leg-item"><span class="rep-oi-dot" style="background:#2563eb;"></span>FI Standard</span><span class="rep-oi-leg-item"><span class="rep-oi-dot" style="background:#0d9488;"></span>ARS Outbound</span>'
+              : '<span class="rep-oi-leg-item"><span class="rep-oi-dot" style="background:#2563eb;"></span>Touched</span><span class="rep-oi-leg-item"><span class="rep-oi-dot" style="background:#0d9488;"></span>Completed / Sched.</span>') +
+          '</div>' +
+          renderOiHourlySvg(rows, mode === 'fi-all' ? 'fi-split' : 'volume') +
+        '</div>' +
+        '<div class="card">' +
+          '<div class="card-header"><div><h2 class="card-title">Agent Efficiency Quadrant</h2></div><span class="rep-oi-badge is-green">Tgt ' + rateTgt + '/hr · ' + convTgt + '%</span></div>' +
+          '<div style="font-size:11px; color:var(--text-muted); margin-bottom:6px;">X: Active Velocity (/hr) &bull; Y: Completion / Conversion (%)</div>' +
+          renderOiQuadrantSvg(rows, rateTgt, convTgt, repTz, clientSafe) +
+        '</div>' +
+      '</section>';
+  }
+
+  function renderAgentDrawerHtml(state) {
+    var agName = String(repUi.drawerAgentName || '').trim();
+    if (!agName) return '';
+    var allRows = getFilteredTransactions(state, { ignoreFiTrack: true }).filter(function (tx) {
+      return tx && String(tx.agentName || '').toLowerCase() === agName.toLowerCase();
+    });
+    var stdRows = allRows.filter(function (tx) { return tx.workflowId === 'ipermit-final-inspection' && (tx.fiTrack || 'standard') === 'standard'; });
+    var arsRows = allRows.filter(function (tx) { return tx.workflowId === 'ipermit-final-inspection' && tx.fiTrack === 'ars-outbound'; });
+    var invRows = allRows.filter(function (tx) { return tx.workflowId === 'ipermit-invoice'; });
+    var activeTab = repUi.drawerTab || 'all';
+    var viewRows = activeTab === 'standard' ? stdRows
+      : (activeTab === 'ars-outbound' ? arsRows
+      : (activeTab === 'invoicing' ? invRows : allRows));
+    var repTz = state.selectedTimezone || DEFAULT_REPORT_TZ;
+    var doneCnt = viewRows.filter(isTxCompletedOrScheduled).length;
+    var convPct = viewRows.length ? ((doneCnt / viewRows.length) * 100).toFixed(1) : '0.0';
+    var aht = computeAhtStats(viewRows, repUi.excludeOutliers);
+
+    return '<div class="rep-drawer-backdrop" data-action="rep-close-agent-drawer"></div>' +
+      '<aside class="rep-agent-drawer" role="dialog" aria-label="Agent Drill-Down">' +
+        '<div class="rep-drawer-hdr">' +
+          '<div>' +
+            '<h3 style="margin:0; font-size:17px;">' + esc(agName) + '</h3>' +
+            '<div class="muted" style="font-size:12px;">Record-Level Agent Drill-Down &bull; ' + allRows.length + ' total records in filter</div>' +
+          '</div>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-close-agent-drawer">✕ Close</button>' +
+        '</div>' +
+        '<div class="grid-3" style="gap:8px; margin-bottom:12px;">' +
+          '<div class="rep-kpi-card accent-navy" style="padding:10px;"><div class="rep-kpi-title">TOUCHED</div><div class="rep-kpi-num tabular" style="font-size:20px;">' + viewRows.length + '</div></div>' +
+          '<div class="rep-kpi-card accent-emerald" style="padding:10px;"><div class="rep-kpi-title">CONV / COMP</div><div class="rep-kpi-num tabular" style="font-size:20px; color:#059669;">' + convPct + '%</div></div>' +
+          '<div class="rep-kpi-card accent-slate" style="padding:10px;"><div class="rep-kpi-title">AVG AHT</div><div class="rep-kpi-num tabular" style="font-size:20px;">' + formatDurationSec(aht.avgSec) + '</div></div>' +
+        '</div>' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;">' +
+          '<div class="rep-oi-track-pills">' +
+            '<button type="button" class="rep-oi-track-btn' + (activeTab === 'all' ? ' active' : '') + '" data-action="rep-drawer-tab" data-tab="all">All (' + allRows.length + ')</button>' +
+            '<button type="button" class="rep-oi-track-btn' + (activeTab === 'standard' ? ' active' : '') + '" data-action="rep-drawer-tab" data-tab="standard">FI Standard (' + stdRows.length + ')</button>' +
+            '<button type="button" class="rep-oi-track-btn' + (activeTab === 'ars-outbound' ? ' active' : '') + '" data-action="rep-drawer-tab" data-tab="ars-outbound">ARS Outbound (' + arsRows.length + ')</button>' +
+            '<button type="button" class="rep-oi-track-btn' + (activeTab === 'invoicing' ? ' active' : '') + '" data-action="rep-drawer-tab" data-tab="invoicing">Invoice (' + invRows.length + ')</button>' +
+          '</div>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-export-agent-csv">⬇ Agent CSV</button>' +
+        '</div>' +
+        '<div class="table-wrap" style="max-height:calc(100vh - 280px); overflow-y:auto;"><table>' +
+          '<thead><tr><th>Job / Ref #</th><th>Track</th><th>Status / Disp</th><th>City / Co</th><th>AHT</th><th>Timestamp</th></tr></thead>' +
+          '<tbody>' + (viewRows.slice(0, 80).map(function (tx) {
+            var trLbl = tx.workflowId === 'ipermit-invoice' ? 'Invoice' : (tx.fiTrack === 'ars-outbound' ? 'ARS Outbound' : 'FI Standard');
+            return '<tr>' +
+              '<td class="tabular"><strong>' + esc(tx.refNumber) + '</strong></td>' +
+              '<td><span class="rep-oi-badge ' + (tx.fiTrack === 'ars-outbound' ? 'is-blue' : 'is-slate') + '">' + esc(trLbl) + '</span></td>' +
+              '<td>' + esc(tx.disposition || tx.status) + '</td>' +
+              '<td>' + esc(tx.company || '—') + '</td>' +
+              '<td class="tabular">' + formatDurationSec(tx.handlingSec) + '</td>' +
+              '<td class="tabular" style="font-size:11px; white-space:nowrap;">' + esc(formatStamp(tx.completedAt, repTz)) + '</td>' +
+            '</tr>';
+          }).join('') || '<tr><td colspan="6" class="empty-state">No records in this track.</td></tr>') + '</tbody>' +
+        '</table></div>' +
+      '</aside>';
+  }
+
+  function renderTargetSettingsModalHtml() {
+    var t = repUi.targets || DEFAULT_REP_TARGETS;
+    return '<div style="display:flex; flex-direction:column; gap:12px;">' +
+      '<p class="muted" style="margin:0; font-size:12px;">Updating any target immediately recalculates Ring Progress Cards, Quadrant Crosshairs, and RAG Badges across Final Inspections, ARS Outbound, and Invoicing.</p>' +
+      '<div class="grid-2" style="gap:10px;">' +
+        '<div class="form-group" style="margin:0;"><label class="form-label" for="rep-tgt-att">Attendance Rate Target (%)</label><input id="rep-tgt-att" class="input tabular" type="number" step="1" value="' + esc(t.attendancePct) + '" /></div>' +
+        '<div class="form-group" style="margin:0;"><label class="form-label" for="rep-tgt-fi-hr">FI Standard — Jobs / Hr</label><input id="rep-tgt-fi-hr" class="input tabular" type="number" step="0.5" value="' + esc(t.fiStandardPerHr) + '" /></div>' +
+        '<div class="form-group" style="margin:0;"><label class="form-label" for="rep-tgt-fi-conv">FI Scheduling Conversion Target (%)</label><input id="rep-tgt-fi-conv" class="input tabular" type="number" step="1" value="' + esc(t.fiConvPct) + '" /></div>' +
+        '<div class="form-group" style="margin:0;"><label class="form-label" for="rep-tgt-ars-quota">ARS Outbound — Daily Quota</label><input id="rep-tgt-ars-quota" class="input tabular" type="number" step="1" value="' + esc(t.arsDailyQuota) + '" /></div>' +
+        '<div class="form-group" style="margin:0;"><label class="form-label" for="rep-tgt-ars-hr">ARS Outbound — Calls / Hr</label><input id="rep-tgt-ars-hr" class="input tabular" type="number" step="0.5" value="' + esc(t.arsPerHr) + '" /></div>' +
+        '<div class="form-group" style="margin:0;"><label class="form-label" for="rep-tgt-inv-hr">Invoice — Jobs / Hr</label><input id="rep-tgt-inv-hr" class="input tabular" type="number" step="0.5" value="' + esc(t.invoicePerHr) + '" /></div>' +
+        '<div class="form-group" style="margin:0; grid-column:1/-1;"><label class="form-label" for="rep-tgt-inv-comp">Invoice Completion Target (%)</label><input id="rep-tgt-inv-comp" class="input tabular" type="number" step="1" value="' + esc(t.invoiceCompletionPct) + '" /></div>' +
+      '</div>' +
+      '<div style="display:flex; justify-content:flex-end; gap:8px; padding-top:8px; border-top:1px solid var(--border);">' +
+        '<button type="button" class="btn btn-secondary btn-sm" data-action="close-modal">Cancel</button>' +
+        '<button type="button" class="btn btn-primary btn-sm" data-action="rep-save-targets">Apply Targets</button>' +
+      '</div>' +
+    '</div>';
   }
 
   function computeAhtAvg(rows) {
@@ -878,7 +1539,13 @@
           '</div>' +
         '</div>';
 
+    var oiInvoiceHero = renderOiExecutiveSection(rows, state, {
+      mode: repUi.selectedWfId === 'ipermit-invoice' ? 'invoice' : 'all',
+      title: repUi.selectedWfId === 'ipermit-invoice' ? 'Invoicing Operations' : 'Workflow Operations'
+    });
+
     return '' +
+      oiInvoiceHero +
       '<div class="rep-kpi-5">' +
         '<div class="rep-kpi-card accent-navy">' +
           '<div class="rep-kpi-title">TOTAL PRODUCTION OUTPUTS</div>' +
@@ -1123,9 +1790,55 @@
       '</tr>';
     }).join('');
 
+    var allFiRowsForSplit = getFilteredTransactions(state, { ignoreFiTrack: true });
+    var stdRowsAll = allFiRowsForSplit.filter(function (r) { return (r.fiTrack || 'standard') === 'standard'; });
+    var arsRowsAll = allFiRowsForSplit.filter(function (r) { return r.fiTrack === 'ars-outbound'; });
+    var fiTrackMode = repUi.fiTrack === 'standard' ? 'fi-standard' : (repUi.fiTrack === 'ars-outbound' ? 'fi-ars' : 'fi-all');
+    var fiTrackTitle = repUi.fiTrack === 'standard'
+      ? 'Final Inspection — Standard'
+      : (repUi.fiTrack === 'ars-outbound' ? 'Final Inspection — ARS Outbound' : 'Overall Final Inspections (Standard + ARS Outbound)');
+    var oiFiHero = renderOiExecutiveSection(rows, state, {
+      mode: fiTrackMode,
+      title: fiTrackTitle,
+      stdCount: stdRowsAll.length,
+      arsCount: arsRowsAll.length
+    });
+
+    // Combined Overall Agent Reporting (always shows Standard vs ARS Outbound breakdown per agent)
+    var combinedAgentMap = {};
+    allFiRowsForSplit.forEach(function (tx) {
+      var ag = tx.agentName || 'Agent';
+      if (!combinedAgentMap[ag]) combinedAgentMap[ag] = { name: ag, std: 0, ars: 0, rows: [] };
+      if (tx.fiTrack === 'ars-outbound') combinedAgentMap[ag].ars++;
+      else combinedAgentMap[ag].std++;
+      combinedAgentMap[ag].rows.push(tx);
+    });
+    var combinedAgentRowsHtml = Object.keys(combinedAgentMap).map(function (k) { return combinedAgentMap[k]; }).sort(function (a, b) {
+      return b.rows.length - a.rows.length || a.name.localeCompare(b.name);
+    }).map(function (ag) {
+      var sc = ag.rows.filter(function (r) { return r.coreStatus === 'Scheduled'; }).length;
+      var fu = ag.rows.filter(function (r) { return r.coreStatus === 'Follow-Up'; }).length;
+      var un = ag.rows.filter(function (r) { return r.coreStatus === 'Unresolved'; }).length;
+      var st = computeAhtStats(ag.rows, repUi.excludeOutliers);
+      var cPct = ag.rows.length ? Math.round((sc / ag.rows.length) * 100) + '%' : '0%';
+      return '<tr class="rep-oi-clickable" data-action="rep-open-agent-drawer" data-agent-name="' + esc(ag.name) + '">' +
+        '<td><strong>' + esc(ag.name) + '</strong></td>' +
+        '<td class="tabular"><span class="rep-oi-badge is-blue">' + ag.std + '</span></td>' +
+        '<td class="tabular"><span class="rep-oi-badge is-teal">' + ag.ars + '</span></td>' +
+        '<td class="tabular"><strong>' + ag.rows.length + '</strong></td>' +
+        '<td class="tabular" style="color:#059669; font-weight:700;">' + sc + ' (' + cPct + ')</td>' +
+        '<td class="tabular">' + fu + ' / ' + un + '</td>' +
+        '<td class="tabular">' + formatDurationSec(st.avgSec) + ' / ' + formatDurationSec(st.medianSec) + '</td>' +
+      '</tr>';
+    }).join('');
+
     var recentRowsHtml = rows.slice(0, 50).map(function (tx) {
+      var trTag = tx.fiTrack === 'ars-outbound'
+        ? '<span class="rep-oi-badge is-teal">ARS Outbound</span>'
+        : '<span class="rep-oi-badge is-blue">FI Standard</span>';
       return '<tr>' +
         '<td class="tabular"><strong>' + esc(tx.refNumber) + '</strong></td>' +
+        '<td>' + trTag + '</td>' +
         '<td><span class="status-pill ' + fiStatusPillClass(tx.coreStatus) + '">' + esc(tx.coreStatus) + '</span></td>' +
         '<td style="max-width:210px;">' + esc(tx.disposition) + '</td>' +
         '<td>' + esc(tx.schedulingChannel || '—') + '</td>' +
@@ -1138,6 +1851,7 @@
     }).join('');
 
     return '' +
+      oiFiHero +
       '<div class="rep-kpi-7">' +
         '<div class="rep-kpi-card accent-navy">' +
           '<div class="rep-kpi-title">TOTAL TOUCHED</div>' +
@@ -1221,9 +1935,9 @@
               '<div class="table-wrap"><table><thead><tr><th>Scheduling Channel</th><th>Touched</th><th>Share %</th><th>Scheduled (Conv %)</th></tr></thead><tbody>' +
                 (channelRowsHtml || '<tr><td colspan="4" class="empty-state">No channel records.</td></tr>') +
               '</tbody></table></div>'
-            : '<div class="card-header"><div><h2 class="card-title">Final Inspection Specialist Performance</h2><div style="font-size:11.5px; color:var(--text-muted);">Touches, Scheduling Conversion, Follow-Up, Unresolved &amp; AHT / Median HT</div></div><span class="status-pill status-in tabular">' + Object.keys(agentMap).length + ' Agents</span></div>' +
-              '<div class="table-wrap" style="max-height:220px; overflow-y:auto;"><table><thead><tr><th>Agent</th><th>Touched</th><th>Scheduled</th><th>Follow-Up</th><th>Unres.</th><th>Avg / Med HT</th></tr></thead><tbody>' +
-                (agentRowsHtml || '<tr><td colspan="6" class="empty-state">No agent records.</td></tr>') +
+            : '<div class="card-header"><div><h2 class="card-title">Overall Final Inspection Agent Reporting (Standard + ARS Outbound)</h2><div style="font-size:11.5px; color:var(--text-muted);">Click any agent row for slide-over drill-down &bull; Retains combined agent totals across both tracks</div></div><span class="status-pill status-in tabular">' + Object.keys(combinedAgentMap).length + ' Agents</span></div>' +
+              '<div class="table-wrap" style="max-height:240px; overflow-y:auto;"><table><thead><tr><th>Agent</th><th>FI Std</th><th>ARS Out</th><th>Total</th><th>Scheduled</th><th>FU / Unres</th><th>Avg / Med HT</th></tr></thead><tbody>' +
+                (combinedAgentRowsHtml || '<tr><td colspan="7" class="empty-state">No agent records.</td></tr>') +
               '</tbody></table></div>' +
               '<div style="margin-top:12px; border-top:1px solid var(--border); padding-top:10px;">' +
                 '<div style="font-size:12px; font-weight:700; margin-bottom:6px;">Scheduling Channel Mix</div>' +
@@ -1237,8 +1951,8 @@
       '<div class="card">' +
         '<div class="card-header"><div><h2 class="card-title">Final Inspection Execution Details</h2><div style="font-size:11.5px; color:var(--text-muted);">Normalized Core Status, Disposition, Scheduling Channel, Inspection Type &amp; Target Date</div></div><span class="status-pill status-billable tabular">' + total + ' Records</span></div>' +
         '<div class="table-wrap"><table>' +
-          '<thead><tr><th>Job #</th><th>Core Status</th><th>Disposition</th><th>Channel</th><th>Inspection Type</th><th>Target Date</th>' + (clientSafe ? '' : '<th>Agent</th>') + '<th>AHT (s)</th><th>Inspect</th></tr></thead>' +
-          '<tbody>' + (recentRowsHtml || '<tr><td colspan="' + (clientSafe ? 8 : 9) + '" class="empty-state">No Final Inspection records match current filters.</td></tr>') + '</tbody>' +
+          '<thead><tr><th>Job #</th><th>Track</th><th>Core Status</th><th>Disposition</th><th>Channel</th><th>Inspection Type</th><th>Target Date</th>' + (clientSafe ? '' : '<th>Agent</th>') + '<th>AHT (s)</th><th>Inspect</th></tr></thead>' +
+          '<tbody>' + (recentRowsHtml || '<tr><td colspan="' + (clientSafe ? 9 : 10) + '" class="empty-state">No Final Inspection records match current filters.</td></tr>') + '</tbody>' +
         '</table></div>' +
       '</div>';
   }
@@ -1611,7 +2325,13 @@
       '</tr>';
     }).join('');
 
+    var oiAllHero = renderOiExecutiveSection(rows, state, {
+      mode: 'all',
+      title: 'Overall Operations (All Workflows)'
+    });
+
     return '' +
+      oiAllHero +
       '<div class="rep-kpi-5">' +
         '<div class="rep-kpi-card accent-navy">' +
           '<div class="rep-kpi-title">TOTAL PRODUCTION OUTPUTS</div>' +
@@ -2212,25 +2932,62 @@
         ? ('Auto-Send Active (On ' + (fiEodCfg.agentMatch ? esc(fiEodCfg.agentMatch) : 'FI Team') + ' Clock-Out · ' + esc(fiEodCfg.timezone || DEFAULT_REPORT_TZ) + ')')
         : ('Auto-Send Active (Weekdays ' + String(fiEodCfg.sendHour !== undefined ? fiEodCfg.sendHour : 17).padStart(2, '0') + ':00 · ' + esc(fiEodCfg.timezone || DEFAULT_REPORT_TZ) + ')'));
 
+    var fiAllUnfiltered = isFinalInspectionWorkflow ? getFilteredTransactions(state, { ignoreFiTrack: true }) : [];
+    var fiStdCnt = fiAllUnfiltered.filter(function (r) { return (r.fiTrack || 'standard') === 'standard'; }).length;
+    var fiArsCnt = fiAllUnfiltered.filter(function (r) { return r.fiTrack === 'ars-outbound'; }).length;
+    var arsTelBar = (Solari.Store && Solari.Store.getArsOutboundTelemetry)
+      ? Solari.Store.getArsOutboundTelemetry()
+      : { dailyTarget: 25, dailyCount: 0, velocityPerHr: 0, certMailCount: 0, rcLastPingAt: Date.now() };
+    var rcBarMins = Math.max(0, Math.floor((Date.now() - Number(arsTelBar.rcLastPingAt || Date.now())) / 60000));
+    var fiTrackBarHtml = isFinalInspectionWorkflow
+      ? '<div class="rep-oi-track-bar">' +
+          '<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">' +
+            '<strong style="font-size:12.5px; color:var(--text);">Final Inspection Track:</strong>' +
+            '<div class="rep-oi-track-pills" role="tablist" aria-label="Final Inspection Track Switcher">' +
+              '<button type="button" class="rep-oi-track-btn' + (repUi.fiTrack === 'all' ? ' active' : '') + '" data-action="rep-fi-track" data-track="all">📊 Overall Final Inspections <span class="tabular">(' + fiAllUnfiltered.length + ')</span></button>' +
+              '<button type="button" class="rep-oi-track-btn' + (repUi.fiTrack === 'standard' ? ' active' : '') + '" data-action="rep-fi-track" data-track="standard">📋 Final Inspection — Standard <span class="tabular">(' + fiStdCnt + ')</span></button>' +
+              '<button type="button" class="rep-oi-track-btn' + (repUi.fiTrack === 'ars-outbound' ? ' active' : '') + '" data-action="rep-fi-track" data-track="ars-outbound">📞 Final Inspection — ARS Outbound <span class="tabular">(' + fiArsCnt + ')</span></button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="rep-oi-tel-strip tabular">' +
+            '<span class="rep-oi-badge is-teal">ARS Quota: ' + arsTelBar.dailyCount + ' / ' + (repUi.targets.arsDailyQuota || arsTelBar.dailyTarget || 25) + '</span>' +
+            '<span class="rep-oi-badge is-blue">⚡ ' + Number(arsTelBar.velocityPerHr || 0).toFixed(1) + ' jobs/hr</span>' +
+            '<span class="rep-oi-badge ' + (arsTelBar.certMailCount > 0 ? 'is-red' : 'is-slate') + '">✉️ ' + arsTelBar.certMailCount + ' Cert Mail</span>' +
+            '<span class="rep-oi-badge ' + (rcBarMins >= 15 ? 'is-amber' : 'is-green') + '">RC ' + (rcBarMins >= 15 ? (rcBarMins + 'm stale') : 'Active') + '</span>' +
+          '</div>' +
+        '</div>'
+      : '';
+
     return '' +
-      '<div class="rep-header-bar">' +
-        '<div>' +
-          '<h1 class="page-title">Agent Production &amp; Workflow Analytics</h1>' +
-          '<p class="page-subtitle">Universal daily/weekly/monthly/yearly rollups, workflow-specific disposition pivots, hourly velocity matrix, and QA ledger.</p>' +
+      '<div class="rep-oi-topbar">' +
+        '<div class="rep-oi-brand">' +
+          '<h1>Operations Reporting Dashboard</h1>' +
+          '<div class="rep-oi-brand-sub">Executive Operational Intelligence &bull; Live Synced with Final Inspections (Standard &amp; ARS Outbound), Invoicing &amp; Timeclock</div>' +
         '</div>' +
-        '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="agent-workspace">&larr; Operations Hub</button>' +
-          (isInvoiceWorkflow ? '<button type="button" class="btn btn-primary btn-xs" data-action="rep-open-eod-modal" data-wf-id="ipermit-invoice">&#128231; EOD Report &amp; Auto-Email</button>' : '') +
-          (isFinalInspectionWorkflow ? '<button type="button" class="btn btn-primary btn-xs" data-action="rep-open-eod-modal" data-wf-id="ipermit-final-inspection">&#128231; FI EOD Report &amp; Auto-Email</button>' : '') +
-          '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-copy-digest">&#9993; Copy Client Digest</button>' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-export-csv">📄 CSV</button>' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-print-pdf">🖨️ Print / PDF</button>' +
-          '<button type="button" class="rep-export-xlsx" data-action="rep-export-xlsx">&darr; Export Workbook (.xlsx)</button>' +
-          (scope.canViewAll ? '<button type="button" class="btn btn-danger-outline btn-xs" data-action="rep-open-delete-modal">&#128465; Delete Data</button>' : '') +
+        '<div class="rep-oi-wf-tabs" role="tablist" aria-label="Reporting Workflow Selector">' +
+          wfSelectorTabs.map(function (t) {
+            var act = repUi.selectedWfId === t.id;
+            var cnt = wfCounts[t.id] || 0;
+            return '<button type="button" class="rep-oi-wf-tab' + (act ? ' active' : '') + '" data-action="rep-wf-pill" data-wf-id="' + esc(t.id) + '">' +
+              '<span>' + t.icon + ' ' + esc(t.label) + '</span>' +
+              '<span class="rep-oi-wf-cnt tabular">' + cnt + '</span>' +
+            '</button>';
+          }).join('') +
+        '</div>' +
+        '<div class="rep-oi-top-actions">' +
+          '<button type="button" class="rep-oi-btn" data-view-jump="agent-workspace">&larr; Ops Hub</button>' +
+          '<button type="button" class="rep-oi-btn' + (repUi.clientSafeMode ? ' is-light' : '') + '" data-action="rep-toggle-client-view">🖥 ' + (repUi.clientSafeMode ? 'Exit Client View' : 'Client View') + '</button>' +
+          '<button type="button" class="rep-oi-btn" data-action="rep-open-targets">⚙ Targets</button>' +
+          '<button type="button" class="rep-oi-btn" data-action="rep-export-csv">⬇ CSV</button>' +
+          '<button type="button" class="rep-oi-btn is-light" data-action="rep-export-xlsx">⬇ .xlsx</button>' +
+          (isInvoiceWorkflow ? '<button type="button" class="rep-oi-btn" data-action="rep-open-eod-modal" data-wf-id="ipermit-invoice">📧 EOD</button>' : '') +
+          (isFinalInspectionWorkflow ? '<button type="button" class="rep-oi-btn" data-action="rep-open-eod-modal" data-wf-id="ipermit-final-inspection">📧 FI EOD</button>' : '') +
+          '<button type="button" class="rep-oi-btn" data-action="rep-print-pdf">🖨 PDF</button>' +
+          (scope.canViewAll ? '<button type="button" class="rep-oi-btn" data-action="rep-open-delete-modal">🗑</button>' : '') +
         '</div>' +
       '</div>' +
 
-      wfBarHtml +
+      fiTrackBarHtml +
 
       (isInvoiceWorkflow && eodPreview
         ? '<div class="rep-eod-banner">' +
@@ -2334,7 +3091,8 @@
         '</div>' +
       '</div>' +
 
-      bodyHtml;
+      bodyHtml +
+      renderAgentDrawerHtml(state);
   }
 
   function buildEodReport(state, opts) {
@@ -3554,6 +4312,42 @@
       repUi.logPage = 1;
     },
     setSubTab: function (tab) { repUi.subTab = tab || 'overview'; },
+    setFiTrack: function (track) {
+      repUi.fiTrack = (track === 'standard' || track === 'ars-outbound') ? track : 'all';
+      repUi.logPage = 1;
+    },
+    openAgentDrawer: function (agentName, tab) {
+      repUi.drawerAgentName = String(agentName || '').trim();
+      repUi.drawerTab = tab || 'all';
+    },
+    closeAgentDrawer: function () { repUi.drawerAgentName = ''; },
+    setDrawerTab: function (tab) { repUi.drawerTab = tab || 'all'; },
+    toggleClientSafe: function () { repUi.clientSafeMode = !repUi.clientSafeMode; },
+    renderTargetSettingsModalHtml: renderTargetSettingsModalHtml,
+    saveTargets: function (patch) {
+      repUi.targets = Object.assign({}, DEFAULT_REP_TARGETS, repUi.targets || {}, patch || {});
+      persistRepTargets(repUi.targets);
+      return repUi.targets;
+    },
+    getAgentDrawerExportDataset: function (state) {
+      var agName = String(repUi.drawerAgentName || '').trim();
+      var repTz = (state && state.selectedTimezone) || DEFAULT_REPORT_TZ;
+      var list = getFilteredTransactions(state, { ignoreFiTrack: true }).filter(function (tx) {
+        if (!tx || String(tx.agentName || '').toLowerCase() !== agName.toLowerCase()) return false;
+        if (repUi.drawerTab === 'standard') return tx.workflowId === 'ipermit-final-inspection' && (tx.fiTrack || 'standard') === 'standard';
+        if (repUi.drawerTab === 'ars-outbound') return tx.workflowId === 'ipermit-final-inspection' && tx.fiTrack === 'ars-outbound';
+        if (repUi.drawerTab === 'invoicing') return tx.workflowId === 'ipermit-invoice';
+        return true;
+      });
+      return {
+        agentName: agName || 'Agent',
+        headers: ['Job / Ref #', 'Workflow', 'Track', 'Status', 'Disposition', 'City / Company', 'AHT (s)', 'Completed'],
+        rows: list.map(function (tx) {
+          var tr = tx.workflowId === 'ipermit-invoice' ? 'Invoicing' : (tx.fiTrack === 'ars-outbound' ? 'ARS Outbound' : 'FI Standard');
+          return [tx.refNumber, tx.workflowName, tr, tx.coreStatus || tx.status, tx.disposition || tx.status, tx.company || '', Number(tx.handlingSec || 0), formatStamp(tx.completedAt, repTz)];
+        })
+      };
+    },
     setPreset: function (preset) { repUi.preset = preset || 'all'; repUi.logPage = 1; },
     setFilter: function (key, val) {
       repUi[key] = val;
