@@ -32,7 +32,11 @@
     syncMonitor: null,
     syncMonitorLoading: false,
     syncMonitorError: '',
-    syncMonitorFilter: 'all'
+    syncMonitorFilter: 'all',
+    securityPosture: null,
+    scheduledPush: null,
+    secLoading: false,
+    secError: ''
   };
 
   function isSentinelBotNotification(n) {
@@ -996,13 +1000,157 @@
         '<button type="button" class="am-tab' + (activeTab === 'bot-alerts' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="bot-alerts">🤖 Bot Alerts (' + (activeUnreadCount > 0 ? (activeUnreadCount + ' unread · ') : '') + activeAlertsAll.length + ' active)</button>' +
         '<button type="button" class="am-tab' + (activeTab === 'timeclock-monitor' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="timeclock-monitor">⏱ Payroll &amp; Timeclock Monitor' + (tcIssueCount !== null ? (' (' + (tcIssueCount > 0 ? (tcIssueCount + ' issues') : '100% clean') + ')') : '') + '</button>' +
         '<button type="button" class="am-tab' + (activeTab === 'sync-monitor' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="sync-monitor">🛡️ Sync &amp; Bug Monitor' + (syncAlertCnt !== null ? (' (' + (syncAlertCnt > 0 ? (syncAlertCnt + ' captured') : 'Protected') + ')') : '') + '</button>' +
+        '<button type="button" class="am-tab' + (activeTab === 'security-deploy' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="security-deploy">🔒 Security &amp; Scheduled Push</button>' +
       '</div>' +
 
       (activeTab === 'bot-alerts'
         ? botAlertsTabHtml
         : (activeTab === 'timeclock-monitor'
             ? timeclockMonitorTabHtml
-            : (activeTab === 'sync-monitor' ? syncMonitorTabHtml : systemsTabHtml)));
+            : (activeTab === 'sync-monitor'
+                ? syncMonitorTabHtml
+                : (activeTab === 'security-deploy'
+                    ? renderSecurityAndDeployPanel(state)
+                    : systemsTabHtml))));
+  }
+
+  function renderSecurityAndDeployPanel(state) {
+    var sp = sysCtlUi.securityPosture || null;
+    var sch = sysCtlUi.scheduledPush || null;
+    var flags = (sp && sp.hardening) || {
+      strictInviteOnlySync: false,
+      enforceSuspendedGuard: true,
+      strictPiiRedaction: true,
+      blockQaOnProd: true,
+      strictJwtClaims: true
+    };
+    var checks = (sp && Array.isArray(sp.checks)) ? sp.checks : [];
+    var score = (sp && typeof sp.score === 'number') ? sp.score : null;
+    var scoreCls = score === null ? 'status-out' : (score >= 85 ? 'status-in' : (score >= 65 ? 'status-break' : 'status-late'));
+    var activeRel = (sch && sch.activeRelease) || (sp && sp.activeRelease) || {};
+    var schedJob = (sch && sch.scheduledJob) || null;
+    var openCount = (sch && typeof sch.openShiftCount === 'number') ? sch.openShiftCount : 0;
+    var openNames = (sch && Array.isArray(sch.openShiftAgents)) ? sch.openShiftAgents : [];
+    var clerkMode = (sp && sp.clerkMode) || 'pk_test_';
+    var isLiveClerk = String(clerkMode).indexOf('pk_live_') === 0;
+    var defSchedDt = '';
+    try {
+      var dNext = new Date(Date.now() + 4 * 3600 * 1000);
+      dNext.setMinutes(0, 0, 0);
+      var pad2 = function (n) { return String(n).padStart(2, '0'); };
+      defSchedDt = dNext.getFullYear() + '-' + pad2(dNext.getMonth() + 1) + '-' + pad2(dNext.getDate()) + 'T' + pad2(dNext.getHours()) + ':00';
+    } catch (_e) {}
+
+    return '' +
+      (sysCtlUi.secError ? '<div class="card" style="margin-bottom:12px; border-left:4px solid var(--rose);"><strong>Security Panel:</strong> ' + esc(sysCtlUi.secError) + '</div>' : '') +
+
+      '<div class="grid-2" style="gap:14px; margin-bottom:14px;">' +
+        '<div class="card">' +
+          '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
+            '<h3 class="card-title" style="margin:0;">🔒 Live Security Posture</h3>' +
+            '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+              '<span class="status-pill ' + scoreCls + ' tabular">' + (score !== null ? (score + '% Hardened') : (sysCtlUi.secLoading ? 'Loading…' : 'Check Now')) + '</span>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-sec-refresh"' + (sysCtlUi.secLoading ? ' disabled' : '') + '>↻ Audit</button>' +
+            '</div>' +
+          '</div>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; font-size:12px;">' +
+            '<span class="status-pill ' + (isLiveClerk ? 'status-in' : 'status-break') + '">Clerk: ' + (isLiveClerk ? 'pk_live_ Production' : 'pk_test_ Development') + '</span>' +
+            '<span class="status-pill ' + (sp && sp.workerEnv === 'prod' ? 'status-billable' : 'status-out') + '">SHA: <code>' + esc((activeRel.sha || '').slice(0, 7) || '—') + '</code></span>' +
+          '</div>' +
+          '<div style="display:flex; flex-direction:column; gap:6px; font-size:12px;">' +
+            (checks.length
+              ? checks.map(function (c) {
+                  var cls = c.status === 'pass' ? 'status-in' : (c.status === 'warn' ? 'status-break' : 'status-late');
+                  return '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 9px; border:1px solid var(--border); border-radius:8px;">' +
+                    '<div><strong>' + esc(c.label) + '</strong><div class="muted" style="font-size:11px;">' + esc(c.detail || '') + '</div></div>' +
+                    '<span class="status-pill ' + cls + '" style="font-size:10px; flex-shrink:0;">' + (c.status === 'pass' ? '✓ Pass' : (c.status === 'warn' ? '⚠ Warn' : '✕ Fix')) + '</span>' +
+                  '</div>';
+                }).join('')
+              : '<div class="muted">Click <strong>↻ Audit</strong> to load live security checks from the Worker.</div>') +
+          '</div>' +
+        '</div>' +
+
+        '<div style="display:flex; flex-direction:column; gap:14px;">' +
+          '<form id="form-cc-hardening" class="card">' +
+            '<div class="card-header"><h3 class="card-title" style="margin:0;">🛡️ Zero-Downtime Hardening Switches</h3></div>' +
+            '<div style="display:flex; flex-direction:column; gap:8px; font-size:12.5px;">' +
+              '<label style="display:flex; gap:8px; align-items:flex-start; cursor:pointer;"><input type="checkbox" id="cc-h-suspended"' + (flags.enforceSuspendedGuard !== false ? ' checked' : '') + ' style="margin-top:2px;" /><span><strong>Global Suspended / Terminated Block</strong><div class="muted" style="font-size:11px;">Block terminated, resigned &amp; suspended users on all API routes (not just timeclock).</div></span></label>' +
+              '<label style="display:flex; gap:8px; align-items:flex-start; cursor:pointer;"><input type="checkbox" id="cc-h-pii"' + (flags.strictPiiRedaction !== false ? ' checked' : '') + ' style="margin-top:2px;" /><span><strong>Strict RA 10173 Coworker PII Redaction</strong><div class="muted" style="font-size:11px;">Strip Wise, phone, address, emergency contacts &amp; coworkers\' payslips for non-HR roles.</div></span></label>' +
+              '<label style="display:flex; gap:8px; align-items:flex-start; cursor:pointer;"><input type="checkbox" id="cc-h-jwt"' + (flags.strictJwtClaims !== false ? ' checked' : '') + ' style="margin-top:2px;" /><span><strong>Strict JWT Claims Verification</strong><div class="muted" style="font-size:11px;">Require exact issuer, numeric expiry, and exact JWKS key ID match.</div></span></label>' +
+              '<label style="display:flex; gap:8px; align-items:flex-start; cursor:pointer;"><input type="checkbox" id="cc-h-blockqa"' + (flags.blockQaOnProd !== false ? ' checked' : '') + ' style="margin-top:2px;" /><span><strong>Block /qa &amp; /qa.html on Production</strong><div class="muted" style="font-size:11px;">Return 404 for QA pages on erp.solaristaffing.net (QA site stays online).</div></span></label>' +
+              '<label style="display:flex; gap:8px; align-items:flex-start; cursor:pointer;"><input type="checkbox" id="cc-h-inviteonly"' + (flags.strictInviteOnlySync ? ' checked' : '') + ' style="margin-top:2px;" /><span><strong>Strict Invite-Only Sync</strong><div class="muted" style="font-size:11px;">Reject unknown emails on /api/sync-user unless pre-created by HR.</div></span></label>' +
+            '</div>' +
+            '<div class="modal-actions" style="margin-top:12px;"><button type="submit" class="btn btn-primary btn-sm">💾 Save Hardening Settings</button></div>' +
+          '</form>' +
+
+          '<div class="card">' +
+            '<div class="card-header"><h3 class="card-title" style="margin:0;">🤖 Trigger Antigravity Hardening</h3></div>' +
+            '<div class="muted" style="font-size:12px; margin-bottom:10px;">Queues a scoped security hardening job via the Antigravity bridge (also available in <code>Solari-Command-Center.ps1</code> option <code>[H]</code>).</div>' +
+            '<div class="grid-2" style="gap:8px; margin-bottom:8px;">' +
+              '<select id="cc-hardening-scope" class="select">' +
+                '<option value="audit_only">Security Audit Only (Read-Only)</option>' +
+                '<option value="qa">Harden QA Environment</option>' +
+                '<option value="prod">Harden Production Environment</option>' +
+              '</select>' +
+              '<input id="cc-hardening-note" class="input" type="text" placeholder="Optional focus note (e.g. CSP, WAF rules)" />' +
+            '</div>' +
+            '<div style="display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap;">' +
+              '<span style="font-size:11.5px; color:var(--text-muted);">Bridge: ' + (sp && sp.bridgeOnline ? '<strong style="color:#059669;">● Online</strong>' : '<strong>○ Offline (queues until box wakes)</strong>') + '</span>' +
+              '<button type="button" class="btn btn-emerald btn-sm" data-action="sysctl-trigger-hardening">🤖 Trigger Antigravity Hardening</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="card">' +
+        '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
+          '<div>' +
+            '<h3 class="card-title" style="margin:0;">🕒 Shift-Aware Scheduled Production Push &amp; Clerk Re-Login Cutover</h3>' +
+            '<div class="muted" style="font-size:12px;">Deploys automatically via Cloudflare Cron (every 15 min) once your scheduled time arrives <strong>and 0 agents are clocked in</strong>. Works even when your PC is off.</div>' +
+          '</div>' +
+          '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+            '<span class="status-pill ' + (openCount === 0 ? 'status-in' : 'status-break') + ' tabular">' + (openCount === 0 ? '✓ 0 Agents Clocked In (Safe)' : ('⏳ ' + openCount + ' Agent(s) Clocked In')) + '</span>' +
+            (activeRel.prevSha ? '<button type="button" class="btn btn-danger btn-xs" data-action="sysctl-rollback-prod-push">↩ Rollback to ' + esc(String(activeRel.prevSha).slice(0, 7)) + '</button>' : '') +
+          '</div>' +
+        '</div>' +
+        (openCount > 0 && openNames.length
+          ? '<div style="font-size:12px; color:var(--text-secondary); margin-bottom:10px;">Active shifts: ' + esc(openNames.join(', ')) + '</div>'
+          : '') +
+        (schedJob && schedJob.status === 'scheduled'
+          ? '<div style="padding:12px 14px; border:1.5px solid #4f46e5; border-radius:10px; background:rgba(79,70,229,0.06); margin-bottom:14px; display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">' +
+              '<div style="font-size:12.5px;">' +
+                '<strong>⏰ Pending Scheduled Push: ' + esc(schedJob.title || 'Production Release') + '</strong>' +
+                '<div style="margin-top:4px;">Scheduled for: <strong>' + esc(schedJob.scheduledForIso ? new Date(schedJob.scheduledForIso).toLocaleString() : '—') + '</strong> · Target SHA: <code>' + esc((schedJob.targetSha || activeRel.sha || 'current').slice(0, 7)) + '</code> · Wait for 0 agents: <strong>' + (schedJob.waitForZeroAgents !== false ? 'YES' : 'NO') + '</strong></div>' +
+                (schedJob.clerkCutover && schedJob.clerkCutover.enabled ? '<div style="margin-top:3px; color:#b45309;">🔑 Includes Clerk <strong>pk_live_</strong> re-login cutover (<code>' + esc(schedJob.clerkCutover.expectedIss || '') + '</code>)</div>' : '') +
+                (schedJob.lastDeferredReason ? '<div style="margin-top:3px; color:#b45309;">Last check: ' + esc(schedJob.lastDeferredReason) + '</div>' : '') +
+              '</div>' +
+              '<button type="button" class="btn btn-danger btn-xs" data-action="sysctl-cancel-scheduled-push">✕ Cancel Scheduled Push</button>' +
+            '</div>'
+          : (schedJob && schedJob.status === 'completed'
+              ? '<div style="padding:10px 12px; border:1px solid #10b981; border-radius:9px; background:rgba(16,185,129,0.07); margin-bottom:14px; font-size:12px;"><strong>✓ Last Scheduled Push Completed:</strong> ' + esc(schedJob.title || '') + ' · ' + esc(schedJob.completedAt ? new Date(schedJob.completedAt).toLocaleString() : '') + ' · Active SHA: <code>' + esc((activeRel.sha || '').slice(0, 7)) + '</code></div>'
+              : '')) +
+
+        '<form id="form-cc-schedule-push" style="display:flex; flex-direction:column; gap:10px;">' +
+          '<div class="grid-3">' +
+            '<div class="form-group" style="margin:0;"><label class="form-label" for="sp-title">Release Title</label><input id="sp-title" class="input" type="text" value="Clerk Production (pk_live_) Cutover" required /></div>' +
+            '<div class="form-group" style="margin:0;"><label class="form-label" for="sp-sha">Target Commit SHA (Optional)</label><input id="sp-sha" class="input tabular" type="text" placeholder="Leave blank to keep ' + esc((activeRel.sha || '').slice(0, 7)) + '" /></div>' +
+            '<div class="form-group" style="margin:0;"><label class="form-label" for="sp-when">Scheduled Date &amp; Time (Local)</label><input id="sp-when" class="input" type="datetime-local" value="' + esc(defSchedDt) + '" required /></div>' +
+          '</div>' +
+          '<div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center;">' +
+            '<label style="display:flex; gap:7px; align-items:center; font-size:12.5px; cursor:pointer;"><input type="checkbox" id="sp-wait-zero" checked /><span><strong>Wait until 0 agents are clocked in</strong> (recommended — never interrupts live shifts)</span></label>' +
+            '<label style="display:flex; gap:7px; align-items:center; font-size:12px; color:var(--text-secondary);">Hard fallback cutoff (optional): <input id="sp-force-after" class="input" type="datetime-local" style="width:auto; padding:3px 7px;" /></label>' +
+          '</div>' +
+          '<div style="padding:11px 13px; border:1px solid var(--border); border-radius:9px; background:var(--surface-subtle);">' +
+            '<label style="display:flex; gap:8px; align-items:center; font-size:12.5px; font-weight:700; cursor:pointer;"><input type="checkbox" id="sp-clerk-enabled" checked /><span>🔑 Include Clerk Production (<code>pk_live_</code>) Re-Login Cutover</span></label>' +
+            '<div class="grid-2" style="gap:8px; margin-top:8px;">' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="sp-clerk-pk">Clerk Production Publishable Key</label><input id="sp-clerk-pk" class="input tabular" type="text" placeholder="pk_live_..." /></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="sp-clerk-iss">Clerk Production Issuer URL</label><input id="sp-clerk-iss" class="input tabular" type="text" placeholder="https://clerk.solaristaffing.net" /></div>' +
+            '</div>' +
+            '<div class="muted" style="font-size:11px; margin-top:5px;">Before switching, Cloudflare smoke-tests <code>&lt;issuer&gt;/.well-known/jwks.json</code>. Users will simply sign in once on the next shift after the cutover completes.</div>' +
+          '</div>' +
+          '<div class="modal-actions" style="margin-top:4px;"><button type="submit" class="btn btn-primary btn-sm">🕒 Schedule Production Push</button></div>' +
+        '</form>' +
+      '</div>';
   }
 
   function renderSyncMonitorPanel(state) {

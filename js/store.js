@@ -10769,6 +10769,55 @@
     });
   }
 
+  function getSecurityPosture() {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/system/security-posture', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load security posture.' };
+    });
+  }
+
+  function saveSecurityHardening(flags) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/system/security-hardening', 'PUT', flags || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to save hardening settings.' };
+    });
+  }
+
+  function triggerAntigravityHardening(payload) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/system/hardening/trigger-antigravity', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to trigger Antigravity hardening.' };
+    });
+  }
+
+  function getScheduledProdPush() {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/system/scheduled-push', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load scheduled push status.' };
+    });
+  }
+
+  function scheduleProdPush(payload) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/system/scheduled-push', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to schedule production push.' };
+    });
+  }
+
+  function cancelScheduledProdPush() {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/system/scheduled-push/cancel', 'POST', {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to cancel scheduled push.' };
+    });
+  }
+
+  function rollbackProdPush() {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/system/scheduled-push/rollback', 'POST', {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to rollback production release.' };
+    });
+  }
+
   var lastExecLogStamp = {};
   var execSessionOptOutMap = {};
 
@@ -11123,6 +11172,13 @@
     testResidentialProxy: testResidentialProxy,
     getRocketChatUpdaterStatus: getRocketChatUpdaterStatus,
     triggerRocketChatUpdate: triggerRocketChatUpdate,
+    getSecurityPosture: getSecurityPosture,
+    saveSecurityHardening: saveSecurityHardening,
+    triggerAntigravityHardening: triggerAntigravityHardening,
+    getScheduledProdPush: getScheduledProdPush,
+    scheduleProdPush: scheduleProdPush,
+    cancelScheduledProdPush: cancelScheduledProdPush,
+    rollbackProdPush: rollbackProdPush,
     runTimeclockMonitorAudit: runTimeclockMonitorAudit,
     runTimeclockMonitorRepair: runTimeclockMonitorRepair,
     toggleTimeclockMonitorAutoHeal: toggleTimeclockMonitorAutoHeal,

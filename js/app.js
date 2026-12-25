@@ -5809,7 +5809,9 @@
           ? 'bot-alerts'
           : (target.dataset.tab === 'timeclock-monitor'
               ? 'timeclock-monitor'
-              : (target.dataset.tab === 'sync-monitor' ? 'sync-monitor' : 'systems'));
+              : (target.dataset.tab === 'sync-monitor'
+                  ? 'sync-monitor'
+                  : (target.dataset.tab === 'security-deploy' ? 'security-deploy' : 'systems')));
         if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
           Solari.Views.Admin.setSystemControlState({ tab: nextSysTab });
         }
@@ -5824,7 +5826,36 @@
           if (!curSyMon.syncMonitor && !curSyMon.syncMonitorLoading) {
             refreshSyncIntegrityMonitor();
           }
+        } else if (nextSysTab === 'security-deploy') {
+          refreshSecurityAndScheduledPush();
         }
+      } else if (action === 'sysctl-sec-refresh') {
+        refreshSecurityAndScheduledPush();
+      } else if (action === 'sysctl-trigger-hardening') {
+        var hScope = (document.getElementById('cc-hardening-scope') || {}).value || 'audit_only';
+        var hNote = ((document.getElementById('cc-hardening-note') || {}).value || '').trim();
+        target.disabled = true;
+        Solari.Store.triggerAntigravityHardening({ scope: hScope, note: hNote }).then(function (res) {
+          target.disabled = false;
+          if (res && res.ok) {
+            Solari.UI.showToast('Antigravity hardening job queued (' + hScope + ').' + (res.bridgeOnline ? ' Local box picked it up!' : ' Waiting for local box.'));
+            refreshSecurityAndScheduledPush();
+          } else {
+            Solari.UI.showToast((res && res.error) || 'Failed to queue hardening job.');
+          }
+        });
+      } else if (action === 'sysctl-cancel-scheduled-push') {
+        if (!global.confirm('Cancel the pending scheduled Production push?')) return;
+        Solari.Store.cancelScheduledProdPush().then(function (res) {
+          Solari.UI.showToast(res && res.ok ? 'Scheduled Production push canceled.' : ((res && res.error) || 'Cancel failed.'));
+          refreshSecurityAndScheduledPush();
+        });
+      } else if (action === 'sysctl-rollback-prod-push') {
+        if (!global.confirm('ROLLBACK PRODUCTION?\n\nThis reverts the active release SHA immediately back to the previous release.')) return;
+        Solari.Store.rollbackProdPush().then(function (res) {
+          Solari.UI.showToast(res && res.ok ? ('Rolled back active release to ' + String((res.activeRelease && res.activeRelease.sha) || '').slice(0, 7) + '.') : ((res && res.error) || 'Rollback failed.'));
+          refreshSecurityAndScheduledPush();
+        });
       } else if (action === 'sysctl-syncmon-audit') {
         refreshSyncIntegrityMonitor();
       } else if (action === 'sysctl-syncmon-filter') {
@@ -7900,6 +7931,30 @@
     Solari.UI.openModal('⏱ Payroll & Timeclock Monitor Agent', bodyHtml, '');
   }
 
+  function refreshSecurityAndScheduledPush() {
+    if (!(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())) return;
+    if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+      Solari.Views.Admin.setSystemControlState({ secLoading: true, secError: '' });
+    }
+    Solari.UI.renderAll();
+    Promise.all([
+      Solari.Store.getSecurityPosture ? Solari.Store.getSecurityPosture() : Promise.resolve({ ok: false }),
+      Solari.Store.getScheduledProdPush ? Solari.Store.getScheduledProdPush() : Promise.resolve({ ok: false })
+    ]).then(function (arr) {
+      var spRes = arr[0];
+      var schRes = arr[1];
+      if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+        Solari.Views.Admin.setSystemControlState({
+          secLoading: false,
+          securityPosture: spRes && spRes.ok ? spRes : null,
+          scheduledPush: schRes && schRes.ok ? schRes : null,
+          secError: (!spRes || !spRes.ok) ? ((spRes && spRes.error) || '') : ''
+        });
+      }
+      Solari.UI.renderAll();
+    });
+  }
+
   function refreshSyncIntegrityMonitor() {
     if (!(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())) return;
     if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
@@ -8355,6 +8410,41 @@
           Solari.UI.showToast('Onboarded ' + emp.name + ' (' + emp.employeeId + ') & prepared access email.');
           openClerkProvisionModal(emp);
         }
+      } else if (e.target && e.target.id === 'form-cc-hardening') {
+        e.preventDefault();
+        var hPayload = {
+          enforceSuspendedGuard: Boolean((document.getElementById('cc-h-suspended') || {}).checked),
+          strictPiiRedaction: Boolean((document.getElementById('cc-h-pii') || {}).checked),
+          strictJwtClaims: Boolean((document.getElementById('cc-h-jwt') || {}).checked),
+          blockQaOnProd: Boolean((document.getElementById('cc-h-blockqa') || {}).checked),
+          strictInviteOnlySync: Boolean((document.getElementById('cc-h-inviteonly') || {}).checked)
+        };
+        Solari.Store.saveSecurityHardening(hPayload).then(function (res) {
+          Solari.UI.showToast(res && res.ok ? 'Saved live hardening switches.' : ((res && res.error) || 'Save failed.'));
+          refreshSecurityAndScheduledPush();
+        });
+      } else if (e.target && e.target.id === 'form-cc-schedule-push') {
+        e.preventDefault();
+        var whenRaw = (document.getElementById('sp-when') || {}).value || '';
+        var forceRaw = (document.getElementById('sp-force-after') || {}).value || '';
+        var clerkOn = Boolean((document.getElementById('sp-clerk-enabled') || {}).checked);
+        var clerkPk = ((document.getElementById('sp-clerk-pk') || {}).value || '').trim();
+        var clerkIss = ((document.getElementById('sp-clerk-iss') || {}).value || '').trim();
+        if (clerkOn && (!/^pk_live_/.test(clerkPk) || !/^https:\/\//.test(clerkIss))) {
+          return Solari.UI.showToast('Enter a valid pk_live_ publishable key and https:// issuer URL for Clerk cutover.');
+        }
+        var spPayload = {
+          title: ((document.getElementById('sp-title') || {}).value || 'Scheduled Production Push').trim(),
+          targetSha: ((document.getElementById('sp-sha') || {}).value || '').trim(),
+          scheduledForIso: whenRaw ? new Date(whenRaw).toISOString() : new Date().toISOString(),
+          waitForZeroAgents: Boolean((document.getElementById('sp-wait-zero') || {}).checked),
+          forceAfterIso: forceRaw ? new Date(forceRaw).toISOString() : '',
+          clerkCutover: clerkOn ? { enabled: true, publishableKey: clerkPk, expectedIss: clerkIss } : { enabled: false }
+        };
+        Solari.Store.scheduleProdPush(spPayload).then(function (res) {
+          Solari.UI.showToast(res && res.ok ? 'Scheduled Production push saved! Cron will deploy once 0 agents are clocked in.' : ((res && res.error) || 'Could not schedule push.'));
+          refreshSecurityAndScheduledPush();
+        });
       } else if (e.target && e.target.id === 'form-emp-overview') {
         e.preventDefault();
         var ovEmpId = e.target.dataset.empId;
