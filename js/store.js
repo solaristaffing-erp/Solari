@@ -10818,6 +10818,34 @@
     });
   }
 
+  function getReleaseKanban() {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/system/release-kanban', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load release kanban.' };
+    });
+  }
+
+  function saveReleaseKanbanCard(card) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/system/release-kanban/card', 'POST', card || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to save kanban card.' };
+    });
+  }
+
+  function deleteReleaseKanbanCard(cardId) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/system/release-kanban/delete', 'POST', { id: cardId || '' }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to delete kanban card.' };
+    });
+  }
+
+  function scheduleQaRolloutPush(payload) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/system/release-kanban/schedule-qa', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to schedule QA rollout push.' };
+    });
+  }
+
   var lastExecLogStamp = {};
   var execSessionOptOutMap = {};
 
@@ -11179,6 +11207,10 @@
     scheduleProdPush: scheduleProdPush,
     cancelScheduledProdPush: cancelScheduledProdPush,
     rollbackProdPush: rollbackProdPush,
+    getReleaseKanban: getReleaseKanban,
+    saveReleaseKanbanCard: saveReleaseKanbanCard,
+    deleteReleaseKanbanCard: deleteReleaseKanbanCard,
+    scheduleQaRolloutPush: scheduleQaRolloutPush,
     runTimeclockMonitorAudit: runTimeclockMonitorAudit,
     runTimeclockMonitorRepair: runTimeclockMonitorRepair,
     toggleTimeclockMonitorAutoHeal: toggleTimeclockMonitorAutoHeal,

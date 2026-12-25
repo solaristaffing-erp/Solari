@@ -5831,6 +5831,67 @@
         }
       } else if (action === 'sysctl-sec-refresh') {
         refreshSecurityAndScheduledPush();
+      } else if (action === 'sysctl-open-scheduled-push') {
+        if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+          Solari.Views.Admin.setSystemControlState({ tab: 'security-deploy' });
+        }
+        Solari.UI.renderAll();
+        refreshSecurityAndScheduledPush();
+        setTimeout(function () {
+          var cardEl = document.getElementById('cc-scheduled-push-card');
+          if (cardEl && cardEl.scrollIntoView) cardEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 80);
+      } else if (action === 'sysctl-prefill-qa-push') {
+        var qaShaFill = (target.dataset.qaSha || '').trim();
+        var spTitleEl = document.getElementById('sp-title');
+        var spShaEl = document.getElementById('sp-sha');
+        var spClerkEl = document.getElementById('sp-clerk-enabled');
+        var spCardEl = document.getElementById('cc-scheduled-push-card');
+        if (spTitleEl) spTitleEl.value = 'QA → Production Rollout' + (qaShaFill ? (' (' + qaShaFill.slice(0, 7) + ')') : '');
+        if (spShaEl) spShaEl.value = qaShaFill;
+        if (spClerkEl) spClerkEl.checked = false;
+        if (spCardEl && spCardEl.scrollIntoView) spCardEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        Solari.UI.showToast('Pre-filled QA → Prod scheduled push form below. Review time & click Schedule.');
+      } else if (action === 'sysctl-kanban-prefill-push') {
+        var kbTitleFill = (target.dataset.cardTitle || 'Scheduled Production Release').trim();
+        var kbShaFill = (target.dataset.cardSha || '').trim();
+        var kbNeedsRelogin = target.dataset.requiresRelogin === '1';
+        var elTitle = document.getElementById('sp-title');
+        var elSha = document.getElementById('sp-sha');
+        var elClerk = document.getElementById('sp-clerk-enabled');
+        var elCard = document.getElementById('cc-scheduled-push-card');
+        if (elTitle) elTitle.value = kbTitleFill;
+        if (elSha) elSha.value = kbShaFill;
+        if (elClerk) elClerk.checked = kbNeedsRelogin;
+        if (elCard && elCard.scrollIntoView) elCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        Solari.UI.showToast('Pre-filled scheduled push for "' + kbTitleFill + '".');
+      } else if (action === 'sysctl-kanban-move') {
+        var mvId = target.dataset.cardId || '';
+        var mvCol = target.dataset.targetCol || '';
+        if (!mvId || !mvCol) return;
+        target.disabled = true;
+        Solari.Store.saveReleaseKanbanCard({ id: mvId, column: mvCol }).then(function (res) {
+          target.disabled = false;
+          if (res && res.ok) {
+            Solari.UI.showToast('Moved card to ' + mvCol.replace(/_/g, ' ') + '.');
+            refreshSecurityAndScheduledPush();
+          } else {
+            Solari.UI.showToast((res && res.error) || 'Failed to move card.');
+          }
+        });
+      } else if (action === 'sysctl-kanban-delete') {
+        var delId = target.dataset.cardId || '';
+        if (!delId || !global.confirm('Delete this sprint/release Kanban card?')) return;
+        target.disabled = true;
+        Solari.Store.deleteReleaseKanbanCard(delId).then(function (res) {
+          target.disabled = false;
+          if (res && res.ok) {
+            Solari.UI.showToast('Deleted Kanban card.');
+            refreshSecurityAndScheduledPush();
+          } else {
+            Solari.UI.showToast((res && res.error) || 'Failed to delete card.');
+          }
+        });
       } else if (action === 'sysctl-trigger-hardening') {
         var hScope = (document.getElementById('cc-hardening-scope') || {}).value || 'audit_only';
         var hNote = ((document.getElementById('cc-hardening-note') || {}).value || '').trim();
@@ -7934,20 +7995,24 @@
   function refreshSecurityAndScheduledPush() {
     if (!(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())) return;
     if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
-      Solari.Views.Admin.setSystemControlState({ secLoading: true, secError: '' });
+      Solari.Views.Admin.setSystemControlState({ secLoading: true, kanbanLoading: true, secError: '' });
     }
     Solari.UI.renderAll();
     Promise.all([
       Solari.Store.getSecurityPosture ? Solari.Store.getSecurityPosture() : Promise.resolve({ ok: false }),
-      Solari.Store.getScheduledProdPush ? Solari.Store.getScheduledProdPush() : Promise.resolve({ ok: false })
+      Solari.Store.getScheduledProdPush ? Solari.Store.getScheduledProdPush() : Promise.resolve({ ok: false }),
+      Solari.Store.getReleaseKanban ? Solari.Store.getReleaseKanban() : Promise.resolve({ ok: false })
     ]).then(function (arr) {
       var spRes = arr[0];
       var schRes = arr[1];
+      var kbRes = arr[2];
       if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
         Solari.Views.Admin.setSystemControlState({
           secLoading: false,
+          kanbanLoading: false,
           securityPosture: spRes && spRes.ok ? spRes : null,
           scheduledPush: schRes && schRes.ok ? schRes : null,
+          releaseKanban: kbRes && kbRes.ok ? kbRes : null,
           secError: (!spRes || !spRes.ok) ? ((spRes && spRes.error) || '') : ''
         });
       }
@@ -8410,6 +8475,27 @@
           Solari.UI.showToast('Onboarded ' + emp.name + ' (' + emp.employeeId + ') & prepared access email.');
           openClerkProvisionModal(emp);
         }
+      } else if (e.target && e.target.id === 'form-cc-kanban-add') {
+        e.preventDefault();
+        var kbPayload = {
+          title: ((document.getElementById('kb-title') || {}).value || '').trim(),
+          column: (document.getElementById('kb-col') || {}).value || 'in_qa',
+          priority: (document.getElementById('kb-prio') || {}).value || 'P1',
+          sha: ((document.getElementById('kb-sha') || {}).value || '').trim(),
+          notes: ((document.getElementById('kb-notes') || {}).value || '').trim(),
+          category: ((document.getElementById('kb-cat') || {}).value || 'Release').trim(),
+          requiresWorkerSync: Boolean((document.getElementById('kb-worker-sync') || {}).checked),
+          requiresRelogin: Boolean((document.getElementById('kb-relogin') || {}).checked)
+        };
+        if (!kbPayload.title) return Solari.UI.showToast('Enter a card title.');
+        Solari.Store.saveReleaseKanbanCard(kbPayload).then(function (res) {
+          if (res && res.ok) {
+            Solari.UI.showToast('Added sprint card: ' + kbPayload.title);
+            refreshSecurityAndScheduledPush();
+          } else {
+            Solari.UI.showToast((res && res.error) || 'Failed to add card.');
+          }
+        });
       } else if (e.target && e.target.id === 'form-cc-hardening') {
         e.preventDefault();
         var hPayload = {

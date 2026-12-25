@@ -36,7 +36,9 @@
     securityPosture: null,
     scheduledPush: null,
     secLoading: false,
-    secError: ''
+    secError: '',
+    releaseKanban: null,
+    kanbanLoading: false
   };
 
   function isSentinelBotNotification(n) {
@@ -614,7 +616,9 @@
       ? 'bot-alerts'
       : (sysCtlUi.tab === 'timeclock-monitor'
           ? 'timeclock-monitor'
-          : (sysCtlUi.tab === 'sync-monitor' ? 'sync-monitor' : 'systems'));
+          : (sysCtlUi.tab === 'sync-monitor'
+              ? 'sync-monitor'
+              : (sysCtlUi.tab === 'security-deploy' ? 'security-deploy' : 'systems')));
 
     var systemsTabHtml = '' +
       '<div class="card" id="sysctl-killswitch-card" style="margin-bottom:16px; border:1px solid var(--border-strong);">' +
@@ -985,6 +989,12 @@
         '</div>' +
         '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
           '<span style="font-size:12px; color:var(--text-muted);">Updated: ' + esc(lastSyncLabel) + '</span>' +
+          (function () {
+            var pendingSp = sysCtlUi.scheduledPush && sysCtlUi.scheduledPush.scheduledJob && sysCtlUi.scheduledPush.scheduledJob.status === 'scheduled';
+            return '<button type="button" class="btn btn-emerald btn-sm" data-action="sysctl-open-scheduled-push" title="Open Sprint Kanban & Schedule Production Push">' +
+              (pendingSp ? '🕒 Push Scheduled ●' : '🕒 Schedule Prod Push') +
+            '</button>';
+          })() +
           '<button type="button" class="btn btn-primary btn-sm" data-action="sysctl-refresh"' + (sysCtlUi.loading ? ' disabled' : '') + '>' + (sysCtlUi.loading ? 'Refreshing…' : '🔄 Refresh All Systems') + '</button>' +
         '</div>' +
       '</div>' +
@@ -1000,7 +1010,7 @@
         '<button type="button" class="am-tab' + (activeTab === 'bot-alerts' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="bot-alerts">🤖 Bot Alerts (' + (activeUnreadCount > 0 ? (activeUnreadCount + ' unread · ') : '') + activeAlertsAll.length + ' active)</button>' +
         '<button type="button" class="am-tab' + (activeTab === 'timeclock-monitor' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="timeclock-monitor">⏱ Payroll &amp; Timeclock Monitor' + (tcIssueCount !== null ? (' (' + (tcIssueCount > 0 ? (tcIssueCount + ' issues') : '100% clean') + ')') : '') + '</button>' +
         '<button type="button" class="am-tab' + (activeTab === 'sync-monitor' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="sync-monitor">🛡️ Sync &amp; Bug Monitor' + (syncAlertCnt !== null ? (' (' + (syncAlertCnt > 0 ? (syncAlertCnt + ' captured') : 'Protected') + ')') : '') + '</button>' +
-        '<button type="button" class="am-tab' + (activeTab === 'security-deploy' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="security-deploy">🔒 Security &amp; Scheduled Push</button>' +
+        '<button type="button" class="am-tab' + (activeTab === 'security-deploy' ? ' active' : '') + '" data-action="sysctl-tab" data-tab="security-deploy">🚀 Release Kanban, Security &amp; Push</button>' +
       '</div>' +
 
       (activeTab === 'bot-alerts'
@@ -1017,6 +1027,13 @@
   function renderSecurityAndDeployPanel(state) {
     var sp = sysCtlUi.securityPosture || null;
     var sch = sysCtlUi.scheduledPush || null;
+    var kb = sysCtlUi.releaseKanban || null;
+    var kbCards = (kb && Array.isArray(kb.cards)) ? kb.cards : [];
+    var pendingQa = (kb && kb.pendingQa) || null;
+    var pendingCommits = (pendingQa && Array.isArray(pendingQa.commits)) ? pendingQa.commits : [];
+    var qaAhead = (pendingQa && typeof pendingQa.aheadCount === 'number') ? pendingQa.aheadCount : pendingCommits.length;
+    var qaHeadSha = (pendingQa && pendingQa.qaHeadSha) ? String(pendingQa.qaHeadSha) : '';
+    var prodShaForKb = (pendingQa && pendingQa.prodSha) ? String(pendingQa.prodSha) : ((sch && sch.activeRelease && sch.activeRelease.sha) || '');
     var flags = (sp && sp.hardening) || {
       strictInviteOnlySync: false,
       enforceSuspendedGuard: true,
@@ -1041,8 +1058,120 @@
       defSchedDt = dNext.getFullYear() + '-' + pad2(dNext.getMonth() + 1) + '-' + pad2(dNext.getDate()) + 'T' + pad2(dNext.getHours()) + ':00';
     } catch (_e) {}
 
+    var kbCols = [
+      { id: 'in_qa', label: '🧪 In QA / Testing', accent: '#6366f1' },
+      { id: 'ready_for_prod', label: '✅ Ready for Prod', accent: '#059669' },
+      { id: 'scheduled', label: '🕒 Scheduled for Prod', accent: '#d97706' },
+      { id: 'live_prod', label: '🚀 Live in Prod', accent: '#2563eb' }
+    ];
+    var colOrder = ['in_qa', 'ready_for_prod', 'scheduled', 'live_prod'];
+    var prioCls = function (p) {
+      var u = String(p || 'P1').toUpperCase();
+      return u === 'P0' ? 'status-late' : (u === 'P2' ? 'status-out' : 'status-break');
+    };
+    var kanbanColsHtml = kbCols.map(function (col, cIdx) {
+      var list = kbCards.filter(function (c) { return c && c.column === col.id; });
+      var prevCol = cIdx > 0 ? colOrder[cIdx - 1] : '';
+      var nextCol = cIdx < colOrder.length - 1 ? colOrder[cIdx + 1] : '';
+      var cardsHtml = list.length
+        ? list.map(function (card) {
+            var cardSha = card.sha ? String(card.sha).slice(0, 7) : '';
+            var canPush = col.id === 'ready_for_prod';
+            return '<div style="border:1px solid var(--border); border-left:3px solid ' + col.accent + '; border-radius:8px; padding:9px; background:var(--surface); display:flex; flex-direction:column; gap:5px;">' +
+              '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">' +
+                '<strong style="font-size:12.5px; line-height:1.3;">' + esc(card.title || 'Untitled') + '</strong>' +
+                '<button type="button" class="btn btn-ghost btn-xs" style="padding:0 5px; line-height:1.2; color:var(--text-muted);" data-action="sysctl-kanban-delete" data-card-id="' + esc(card.id) + '" title="Delete card">×</button>' +
+              '</div>' +
+              '<div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' +
+                '<span class="status-pill ' + prioCls(card.priority) + '" style="font-size:10px; padding:1px 6px;">' + esc(card.priority || 'P1') + '</span>' +
+                (card.category ? '<span class="status-pill status-out" style="font-size:10px; padding:1px 6px;">' + esc(card.category) + '</span>' : '') +
+                (card.requiresWorkerSync ? '<span class="status-pill status-billable" style="font-size:10px; padding:1px 6px;">⚙ Worker Sync</span>' : '') +
+                (card.requiresRelogin ? '<span class="status-pill status-late" style="font-size:10px; padding:1px 6px;">🔑 Re-Login</span>' : '') +
+                (cardSha ? '<code style="font-size:10px; background:var(--surface-subtle); padding:1px 5px; border-radius:4px;">' + esc(cardSha) + '</code>' : '') +
+              '</div>' +
+              (card.notes ? '<div class="muted" style="font-size:11px; line-height:1.35;">' + esc(card.notes) + '</div>' : '') +
+              '<div style="display:flex; justify-content:space-between; align-items:center; gap:4px; margin-top:2px; padding-top:4px; border-top:1px dashed var(--border);">' +
+                '<div style="display:flex; gap:4px;">' +
+                  (prevCol ? '<button type="button" class="btn btn-secondary btn-xs" style="padding:1px 7px;" data-action="sysctl-kanban-move" data-card-id="' + esc(card.id) + '" data-target-col="' + prevCol + '" title="Move Left">←</button>' : '') +
+                  (nextCol ? '<button type="button" class="btn btn-secondary btn-xs" style="padding:1px 7px;" data-action="sysctl-kanban-move" data-card-id="' + esc(card.id) + '" data-target-col="' + nextCol + '" title="Move Right">→</button>' : '') +
+                '</div>' +
+                (canPush
+                  ? '<button type="button" class="btn btn-emerald btn-xs" style="padding:2px 7px;" data-action="sysctl-kanban-prefill-push" data-card-id="' + esc(card.id) + '" data-card-title="' + esc(card.title || '') + '" data-card-sha="' + esc(card.sha || '') + '" data-requires-relogin="' + (card.requiresRelogin ? '1' : '0') + '">🕒 Push</button>'
+                  : (card.deployedAt ? '<span class="muted" style="font-size:10px;">Live ' + esc(new Date(card.deployedAt).toLocaleDateString()) + '</span>' : '')) +
+              '</div>' +
+            '</div>';
+          }).join('')
+        : '<div class="muted" style="font-size:11.5px; text-align:center; padding:12px 4px;">No items</div>';
+      return '<div style="background:var(--surface-subtle); border:1px solid var(--border); border-radius:10px; padding:10px; display:flex; flex-direction:column; gap:8px; min-width:0;">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; border-bottom:2px solid ' + col.accent + '; padding-bottom:6px;">' +
+          '<span style="font-size:12px; font-weight:700;">' + col.label + '</span>' +
+          '<span class="status-pill status-out tabular" style="font-size:10px; padding:1px 6px;">' + list.length + '</span>' +
+        '</div>' +
+        cardsHtml +
+      '</div>';
+    }).join('');
+
+    var pendingQaBannerHtml = '' +
+      '<div class="card" style="margin-bottom:14px; border-left:4px solid #6366f1;">' +
+        '<div class="card-header" style="flex-wrap:wrap; gap:10px; margin-bottom:8px;">' +
+          '<div>' +
+            '<h3 class="card-title" style="margin:0;">🧪 Pending QA → Production Rollout</h3>' +
+            '<div class="muted" style="font-size:12px;">' +
+              'Live Prod SHA: <code>' + esc((prodShaForKb || activeRel.sha || '—').slice(0, 7)) + '</code>' +
+              ' · GitHub <code>qa</code> HEAD: <code>' + esc((qaHeadSha || '—').slice(0, 7)) + '</code>' +
+              ' · <strong>' + qaAhead + ' commit(s) pending</strong>' +
+              (pendingQa && pendingQa.note ? (' · ' + esc(pendingQa.note)) : '') +
+            '</div>' +
+          '</div>' +
+          '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-sec-refresh"' + (sysCtlUi.secLoading ? ' disabled' : '') + '>↻ Sync QA Diff</button>' +
+            '<button type="button" class="btn btn-emerald btn-sm" data-action="sysctl-prefill-qa-push" data-qa-sha="' + esc(qaHeadSha) + '"' + (!qaHeadSha && !pendingCommits.length ? ' title="Pre-fill with current QA rollout"' : '') + '>🕒 Pre-Fill QA → Prod Push</button>' +
+          '</div>' +
+        '</div>' +
+        (pendingCommits.length
+          ? '<div style="display:flex; flex-direction:column; gap:4px; max-height:175px; overflow-y:auto; padding-right:4px;">' +
+              pendingCommits.slice(0, 12).map(function (cm) {
+                return '<div style="display:flex; gap:8px; align-items:baseline; font-size:12px; padding:4px 8px; border:1px solid var(--border); border-radius:6px; background:var(--surface-subtle);">' +
+                  '<code style="flex-shrink:0; font-size:11px; color:#4f46e5;">' + esc(String(cm.sha || '').slice(0, 7)) + '</code>' +
+                  '<span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + esc(cm.message || '') + '</span>' +
+                  (cm.date ? '<span class="muted tabular" style="flex-shrink:0; font-size:10.5px;">' + esc(String(cm.date).slice(0, 10)) + '</span>' : '') +
+                '</div>';
+              }).join('') +
+            '</div>'
+          : '<div class="muted" style="font-size:12px;">' + (sysCtlUi.secLoading || sysCtlUi.kanbanLoading ? 'Checking GitHub qa vs main…' : 'No pending QA commit list loaded yet — click <strong>↻ Sync QA Diff</strong>.') + '</div>') +
+      '</div>';
+
+    var kanbanBoardHtml = '' +
+      '<div class="card" style="margin-bottom:14px;">' +
+        '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
+          '<div>' +
+            '<h3 class="card-title" style="margin:0;">📋 Sprint / Release Kanban Board</h3>' +
+            '<div class="muted" style="font-size:12px;">Synced live with <code>Solari-Command-Center.ps1</code> option <code>[K]</code>. Move cards to <strong>Ready for Prod</strong>, then click <strong>🕒 Push</strong> to schedule shift-aware deployment.</div>' +
+          '</div>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-sec-refresh"' + (sysCtlUi.secLoading ? ' disabled' : '') + '>↻ Refresh Board</button>' +
+        '</div>' +
+        '<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; margin-bottom:12px;">' +
+          kanbanColsHtml +
+        '</div>' +
+        '<form id="form-cc-kanban-add" style="display:grid; grid-template-columns:2fr 1fr 0.7fr 1fr 1.5fr auto; gap:8px; align-items:end; padding-top:10px; border-top:1px solid var(--border);">' +
+          '<div class="form-group" style="margin:0;"><label class="form-label" for="kb-title" style="font-size:11px;">+ Add Sprint Card</label><input id="kb-title" class="input" type="text" placeholder="e.g., AI Onboarding v2.2 QA Rollout" required /></div>' +
+          '<div class="form-group" style="margin:0;"><label class="form-label" for="kb-col" style="font-size:11px;">Column</label><select id="kb-col" class="select"><option value="in_qa">In QA</option><option value="ready_for_prod">Ready for Prod</option><option value="scheduled">Scheduled</option><option value="live_prod">Live in Prod</option></select></div>' +
+          '<div class="form-group" style="margin:0;"><label class="form-label" for="kb-prio" style="font-size:11px;">Priority</label><select id="kb-prio" class="select"><option value="P0">P0</option><option value="P1" selected>P1</option><option value="P2">P2</option></select></div>' +
+          '<div class="form-group" style="margin:0;"><label class="form-label" for="kb-sha" style="font-size:11px;">Commit SHA</label><input id="kb-sha" class="input tabular" type="text" placeholder="optional" /></div>' +
+          '<div class="form-group" style="margin:0;"><label class="form-label" for="kb-notes" style="font-size:11px;">Notes</label><input id="kb-notes" class="input" type="text" placeholder="Short release note" /></div>' +
+          '<button type="submit" class="btn btn-primary btn-sm" style="height:36px;">+ Add</button>' +
+        '</form>' +
+        '<div style="display:flex; gap:14px; flex-wrap:wrap; margin-top:6px; font-size:11.5px;">' +
+          '<label style="display:flex; gap:5px; align-items:center; cursor:pointer;"><input type="checkbox" id="kb-worker-sync" /> ⚙ Requires Worker Sync</label>' +
+          '<label style="display:flex; gap:5px; align-items:center; cursor:pointer;"><input type="checkbox" id="kb-relogin" /> 🔑 Requires User Re-Login</label>' +
+          '<label style="display:flex; gap:5px; align-items:center;">Category: <input id="kb-cat" class="input" type="text" value="Release" style="width:110px; padding:2px 6px; font-size:11.5px;" /></label>' +
+        '</div>' +
+      '</div>';
+
     return '' +
       (sysCtlUi.secError ? '<div class="card" style="margin-bottom:12px; border-left:4px solid var(--rose);"><strong>Security Panel:</strong> ' + esc(sysCtlUi.secError) + '</div>' : '') +
+      pendingQaBannerHtml +
+      kanbanBoardHtml +
 
       '<div class="grid-2" style="gap:14px; margin-bottom:14px;">' +
         '<div class="card">' +
@@ -1102,7 +1231,7 @@
         '</div>' +
       '</div>' +
 
-      '<div class="card">' +
+      '<div class="card" id="cc-scheduled-push-card">' +
         '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
           '<div>' +
             '<h3 class="card-title" style="margin:0;">🕒 Shift-Aware Scheduled Production Push &amp; Clerk Re-Login Cutover</h3>' +
