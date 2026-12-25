@@ -720,7 +720,7 @@
               '<div class="ob-erp-nav-item">HR Hub · Team Chat</div>' +
             '</nav>' +
             '<div class="ob-erp-body">' +
-              (sl.image ? '<img src="' + esc(sl.image) + '" alt="' + esc(sl.title) + '" class="ob-erp-screen-img" onerror="this.style.display=\'none\';" />' : '') +
+              (sl.image && !/^\/?assets\/onboarding-erp\/slide\d+\.png$/i.test(sl.image) ? '<img src="' + esc(sl.image) + '" alt="' + esc(sl.title) + '" class="ob-erp-screen-img" onerror="this.style.display=\'none\';" />' : '') +
               renderErpMockupForSlide(sl.id) +
             '</div>' +
           '</div>' +

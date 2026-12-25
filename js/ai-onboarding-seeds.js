@@ -193,7 +193,7 @@
       id: 'home',
       pill: '1. Home',
       title: 'Home Dashboard · Multi-Timezone Clocks, Announcements & Leave Credits',
-      image: 'assets/onboarding-erp/slide1.png',
+      image: '',
       viewPath: 'Home',
       caption: 'Start every shift from Home: check PT / ET / CT / PHT clocks simultaneously, click "Select a Workflow & Clock In", review pinned Announcements, and track your PTO (3h/cycle) & Sick Leave (1.5h/cycle) accruals.',
       highlights: [
@@ -207,7 +207,7 @@
       id: 'timeclock',
       pill: '2. Timeclock',
       title: 'Topbar Live Timeclock & Status ▾ Menu',
-      image: 'assets/onboarding-erp/slide2.png',
+      image: '',
       viewPath: 'Topbar · Live Status',
       caption: 'Your live shift timer stays pinned in the topbar across every screen. Switch cleanly between Work, Training, Coaching, Huddle, Paid/Unpaid Breaks, and Clock Out — Sentinel highlights over-break timers in blinking red.',
       highlights: [
@@ -221,7 +221,7 @@
       id: 'workspace',
       pill: '3. Workspace',
       title: 'Agent Workspace & Client Hub',
-      image: 'assets/onboarding-erp/slide3.png',
+      image: '',
       viewPath: 'Agent Workspace → Operations Hub',
       caption: 'Access your assigned queue from Agent Workspace alongside Client Hub tools (FI02 Simulation, Quick Links, Workflow Resources, Reporting). In Final Inspection, follow the 3-step form, Live Airtable Guidebook alerts, and 4 QA checks.',
       highlights: [
@@ -235,7 +235,7 @@
       id: 'timesheets',
       pill: '4. Timesheets & OT',
       title: 'WFM → Timesheets, 40-Hour Lock & Apply OT',
-      image: 'assets/onboarding-erp/slide4.png',
+      image: '',
       viewPath: 'WFM → Timesheets',
       caption: 'Review your Mon–Sun weekly cycle and My Approved Timesheet Summary. Agent regular billable hours are capped at 40 hours/week; submit excess hours (>8h/day or >40h/week) using Apply OT, or withdraw anytime with Cancel OT Request.',
       highlights: [
@@ -249,7 +249,7 @@
       id: 'payroll',
       pill: '5. Payroll',
       title: 'Payroll Cut-Off, Deductions & Auto-Emailed Payslip',
-      image: 'assets/onboarding-erp/slide5.png',
+      image: '',
       viewPath: 'HR Hub → Payroll / Payslip',
       caption: 'Your first cut-off is prorated from your Training / Start Date. Est. Cut-off Payout includes approved regular & approved OT hours only, shows absence/tardiness adjustments clearly, and emails a downloadable PDF paystub upon Final Approval.',
       highlights: [
