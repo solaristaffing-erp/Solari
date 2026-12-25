@@ -1386,7 +1386,70 @@
                 '</div>' +
               '</div>'
             : '<div style="font-size:11.5px; color:var(--text-muted); margin-top:6px;">Generate a tokenized AI interview link (<strong>1 attempt only</strong>, expires in <strong>24 hours</strong>; expired links prompt the interviewee to contact <strong>jp@solaristaffing.com</strong> for consideration).</div>') +
-        '</div>';
+        '</div>' +
+        (function () {
+          var ob = c.aiOnboarding || null;
+          var obSt = (ob && ob.status) || '';
+          var obDone = Number((ob && ob.completedCount) || 0);
+          var obStLabel = obSt === 'activated' ? 'Activated'
+            : (obSt === 'activated_rc_pending' ? 'Activated (Rocket.Chat Pending)'
+            : (obSt === 'ready_for_verification' ? 'Ready for Verification'
+            : (obSt === 'in_progress' ? ('In Progress (' + obDone + '/4)')
+            : (obSt === 'invited' ? 'Invited' : 'Not Invited'))));
+          var obStCls = obSt === 'activated' ? 'status-in'
+            : (obSt === 'ready_for_verification' ? 'status-billable'
+            : (obSt === 'in_progress' || obSt === 'activated_rc_pending' ? 'status-break' : 'status-out'));
+          var titleLow = String((req && req.title) || c.roleApplied || '').toLowerCase();
+          var defRole = (ob && ob.roleTrack) || (titleLow.indexOf('manager') !== -1 ? 'Manager' : (titleLow.indexOf('supervisor') !== -1 || titleLow.indexOf('lead') !== -1 ? 'Supervisor' : 'Agent'));
+          var wfLow = [c.client, c.workflow, req && req.client, req && req.workflow, req && req.title].join(' ').toLowerCase();
+          var defTrack = (ob && ob.clientTrack) || (wfLow.indexOf('final inspection') !== -1 ? 'ipermit-final-inspection' : (wfLow.indexOf('invoic') !== -1 ? 'ipermit-invoicing' : (wfLow.indexOf('permit') !== -1 && wfLow.indexOf('ipermit') !== -1 ? 'ipermit-permitting' : (wfLow.indexOf('ipermit') !== -1 ? 'ipermit-general' : 'solari-general'))));
+          var defChMap = {
+            'ipermit-general': '#general, #announcements, #attendance, #ipermit-ops',
+            'ipermit-permitting': '#general, #announcements, #attendance, #ipermit-ops, #permitting',
+            'ipermit-final-inspection': '#general, #announcements, #attendance, #ipermit-ops, #finalinspection',
+            'ipermit-invoicing': '#general, #announcements, #attendance, #ipermit-ops, #invoicing',
+            'solari-general': '#general, #announcements, #attendance'
+          };
+          var defChStr = (ob && Array.isArray(ob.rocketChatChannels) && ob.rocketChatChannels.length) ? ob.rocketChatChannels.join(', ') : (defChMap[defTrack] || '#general, #announcements, #attendance');
+          var defStart = (ob && ob.startDate) || c.trainingStartDate || '';
+          var obStudioHref = 'ai-onboarding-studio.html' + (ob && ob.sessionId ? ('?session=' + encodeURIComponent(ob.sessionId)) : '');
+          var roleOpts = ['Agent', 'Supervisor', 'Manager'].map(function (r) {
+            return '<option value="' + r + '"' + (defRole === r ? ' selected' : '') + '>' + r + '</option>';
+          }).join('');
+          var trackOpts = [
+            ['ipermit-general', 'iPermit — General'],
+            ['ipermit-permitting', 'iPermit — Permitting'],
+            ['ipermit-final-inspection', 'iPermit — Final Inspections'],
+            ['ipermit-invoicing', 'iPermit — Invoicing'],
+            ['solari-general', 'General Solari (No Client Track)']
+          ].map(function (p) {
+            return '<option value="' + p[0] + '"' + (defTrack === p[0] ? ' selected' : '') + '>' + esc(p[1]) + '</option>';
+          }).join('');
+          return '<div class="ats-ai-interview-box" style="margin-top:10px; padding:11px 13px; border:1px solid var(--border-strong, var(--border)); border-radius:9px; background:var(--surface-subtle);">' +
+            '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">' +
+              '<div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">' +
+                '<strong style="font-size:12.5px;">🎓 AI Onboarding (4 Modules · Docs · Auto-Provisioning)</strong>' +
+                '<span class="status-pill ' + obStCls + '" style="font-size:10.5px; padding:1px 7px;">' + esc(obStLabel) + '</span>' +
+                (ob && ob.emailSent ? '<span class="status-pill status-in" style="font-size:10px; padding:1px 6px;">✉️ Invite Emailed</span>' : '') +
+              '</div>' +
+              '<a href="' + esc(obStudioHref) + '" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs" style="font-weight:600;">Open in Onboarding Studio ↗</a>' +
+            '</div>' +
+            '<div class="grid-2" style="gap:8px; margin-bottom:8px;">' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="cand-ob-role" style="font-size:11px;">Role Track</label><select id="cand-ob-role" class="select" style="font-size:12px; padding:5px 8px;">' + roleOpts + '</select></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="cand-ob-track" style="font-size:11px;">Client Track</label><select id="cand-ob-track" class="select" style="font-size:12px; padding:5px 8px;">' + trackOpts + '</select></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="cand-ob-start" style="font-size:11px;">Target Start / Training Date</label><input id="cand-ob-start" type="date" class="input" style="font-size:12px; padding:5px 8px;" value="' + esc(defStart) + '" /></div>' +
+              '<div class="form-group" style="margin:0;"><label class="form-label" for="cand-ob-channels" style="font-size:11px;">Rocket.Chat Channels</label><input id="cand-ob-channels" type="text" class="input" style="font-size:12px; padding:5px 8px;" value="' + esc(defChStr) + '" /></div>' +
+            '</div>' +
+            '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+              '<button type="button" class="btn btn-primary btn-xs" data-action="cand-generate-onboarding" data-cand-id="' + esc(c.id) + '">' + (ob && ob.inviteUrl ? '↻ Regenerate Onboarding Link' : '🎓 Generate Onboarding Link') + '</button>' +
+              (ob && ob.inviteUrl
+                ? '<input type="text" class="input tabular" id="cand-ob-invite-url" readonly value="' + esc(ob.inviteUrl) + '" style="flex:1 1 220px; font-size:11.5px; padding:4px 8px; background:var(--surface, #fff);" />' +
+                  '<button type="button" class="btn btn-secondary btn-xs" data-action="cand-copy-onboarding-link" data-cand-id="' + esc(c.id) + '">📋 Copy Link</button>' +
+                  '<button type="button" class="btn btn-emerald btn-xs" data-action="cand-email-onboarding-invite" data-cand-id="' + esc(c.id) + '"' + (!c.email ? ' disabled title="Add candidate email first"' : '') + '>' + (ob.emailSent ? '✉️ Resend Onboarding Invite' : '✉️ Email Onboarding Invite') + '</button>'
+                : '') +
+            '</div>' +
+          '</div>';
+        })() + '';
       })() : '') +
       '<div class="modal-actions" style="margin-top:14px; flex-wrap:wrap; justify-content:space-between;">' +
         '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
@@ -1707,6 +1770,19 @@
           : (aiEffStatus === 'in_progress' ? 'status-break' : (aiEffStatus === 'expired' ? 'status-late' : 'status-billable'));
         aiPillHtml = '<span class="status-pill ' + aiCardCls + '" style="padding:1px 5px; font-size:9.5px;">' + esc(aiCardTxt) + '</span>';
       }
+      var obCardPillHtml = '';
+      if (c.aiOnboarding && c.aiOnboarding.sessionId) {
+        var obC = c.aiOnboarding;
+        var obCSt = obC.status || 'invited';
+        var obCCnt = Number(obC.completedCount || 0);
+        var obCTxt = obCSt === 'activated' ? '🎓 Active'
+          : (obCSt === 'activated_rc_pending' ? '🎓 Active (RC)'
+          : (obCSt === 'ready_for_verification' ? '🎓 Verify Docs'
+          : ('🎓 Onboarding: ' + obCCnt + '/4')));
+        var obCCls = obCSt === 'activated' ? 'status-in'
+          : (obCSt === 'ready_for_verification' ? 'status-billable' : 'status-break');
+        obCardPillHtml = '<span class="status-pill ' + obCCls + '" style="padding:1px 5px; font-size:9.5px;">' + esc(obCTxt) + '</span>';
+      }
 
       return '<div class="kanban-card ats-card" data-cand-client="' + esc(cClient) + '" data-cand-workflow="' + esc(cWf) + '">' +
         '<div class="ats-card-compact">' +
@@ -1723,7 +1799,7 @@
             (c.trainingStartDate ? '<span class="ats-wf-chip" style="background:#ecfdf5; border-color:#a7f3d0; color:#047857;">🎓 ' + esc(c.trainingStartDate) + '</span>' : '') +
           '</div>' +
           '<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap; align-items:center;">' +
-            aiPillHtml +
+            aiPillHtml + obCardPillHtml +
             (examStatus !== 'Not Requested' ? examBadge : '') + ctrBadge +
             (appStatus !== 'Active'
               ? '<span class="status-pill ' + appStatusCls + '" style="padding:1px 5px; font-size:9.5px;">Status: ' + esc(appStatus) + '</span>'
@@ -1862,6 +1938,7 @@
         (canManage
           ? '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
               '<a href="ai-interview-studio.html" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">🎥 AI Interview Studio ↗</a>' +
+              '<a href="ai-onboarding-studio.html" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">🎓 AI Onboarding Studio ↗</a>' +
               '<button type="button" class="btn btn-secondary btn-sm" data-action="open-contract-bridge-setup">⚙ Google Docs &amp; Email Setup</button>' +
               '<button type="button" class="btn btn-secondary btn-sm" data-action="open-req-modal">+ New Requisition</button>' +
               '<button type="button" class="btn btn-primary btn-sm" data-action="open-cand-modal">+ Add Candidate</button>' +

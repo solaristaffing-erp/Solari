@@ -5304,6 +5304,56 @@
           refreshOpenCandidateDetailsModal(emCandId);
         });
       }
+    } else if (action === 'cand-generate-onboarding') {
+      var obCandId = target.dataset.candId;
+      if (obCandId && Solari.Store.createOnboardingSession) {
+        var obRole = (document.getElementById('cand-ob-role') || {}).value || 'Agent';
+        var obTrack = (document.getElementById('cand-ob-track') || {}).value || 'ipermit-general';
+        var obStart = (document.getElementById('cand-ob-start') || {}).value || '';
+        var obChs = (document.getElementById('cand-ob-channels') || {}).value || '';
+        target.disabled = true;
+        Solari.Store.createOnboardingSession(obCandId, {
+          roleTrack: obRole,
+          clientTrack: obTrack,
+          startDate: obStart,
+          rocketChatChannels: obChs
+        }).then(function (obRes) {
+          target.disabled = false;
+          if (obRes && obRes.ok) {
+            Solari.UI.showToast('AI Onboarding link generated (' + obRole + ' · ' + obTrack + ')!');
+          } else {
+            Solari.UI.showToast((obRes && obRes.error) || 'Failed to generate AI Onboarding link.');
+          }
+          refreshOpenCandidateDetailsModal(obCandId);
+        });
+      }
+    } else if (action === 'cand-copy-onboarding-link') {
+      var obCpCand = (Solari.Store.getState().candidates || []).find(function (c) { return c && c.id === target.dataset.candId; });
+      var obCpUrl = (obCpCand && obCpCand.aiOnboarding && obCpCand.aiOnboarding.inviteUrl) || ((document.getElementById('cand-ob-invite-url') || {}).value) || '';
+      if (obCpUrl) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          Promise.resolve(navigator.clipboard.writeText(obCpUrl)).then(function () {
+            Solari.UI.showToast('Copied AI Onboarding link to clipboard!');
+          }).catch(function () { global.prompt('Copy Onboarding Link:', obCpUrl); });
+        } else {
+          global.prompt('Copy Onboarding Link:', obCpUrl);
+        }
+      }
+    } else if (action === 'cand-email-onboarding-invite') {
+      var obEmId = target.dataset.candId;
+      if (obEmId && Solari.Store.sendOnboardingInviteEmail) {
+        target.disabled = true;
+        Solari.UI.showToast('Sending AI Onboarding invitation email...');
+        Solari.Store.sendOnboardingInviteEmail(obEmId).then(function (eRes) {
+          target.disabled = false;
+          if (eRes && eRes.emailSent) {
+            Solari.UI.showToast('AI Onboarding invitation sent via Cloudflare Email!');
+          } else {
+            Solari.UI.showToast('Onboarding invite email failed: ' + ((eRes && eRes.error) || 'Unable to send.'));
+          }
+          refreshOpenCandidateDetailsModal(obEmId);
+        });
+      }
     } else if (action === 'send-contract-google') {
       var gcCand = (Solari.Store.getState().candidates || []).find(function (c) { return c.id === target.dataset.candId; });
       if (gcCand && gcCand.contract) {
@@ -8889,6 +8939,16 @@
       } else if (t.id === 'cr-filter-wf' && Solari.Views.ClientTools) {
         if (Solari.Views.ClientTools.setCrWorkflow) Solari.Views.ClientTools.setCrWorkflow(t.value);
         Solari.UI.renderAll();
+      } else if (t.id === 'cand-ob-track') {
+        var chInp = document.getElementById('cand-ob-channels');
+        var chDefaults = {
+          'ipermit-general': '#general, #announcements, #attendance, #ipermit-ops',
+          'ipermit-permitting': '#general, #announcements, #attendance, #ipermit-ops, #permitting',
+          'ipermit-final-inspection': '#general, #announcements, #attendance, #ipermit-ops, #finalinspection',
+          'ipermit-invoicing': '#general, #announcements, #attendance, #ipermit-ops, #invoicing',
+          'solari-general': '#general, #announcements, #attendance'
+        };
+        if (chInp && chDefaults[t.value]) chInp.value = chDefaults[t.value];
       } else if (t.id === 'ct-tool-client' || t.id === 'ct-tool-workflow') {
         var ctCustomInput = document.getElementById(t.id + '-custom');
         if (ctCustomInput) {

@@ -1,0 +1,465 @@
+/* Solari Staffing — AI Onboarding Studio & Public New-Hire Portal Styles */
+
+.ob-page-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.95fr) minmax(300px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+@media (max-width: 980px) {
+  .ob-page-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ob-stepper {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 12px;
+}
+
+.ob-step-btn {
+  flex: 1 1 130px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border, #e2e8f0);
+  background: var(--surface-subtle, #f8fafc);
+  color: var(--text-secondary, #475569);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+  text-align: left;
+}
+
+.ob-step-btn:hover:not(:disabled) {
+  border-color: #6366f1;
+  color: var(--text, #0f172a);
+}
+
+.ob-step-btn.is-active {
+  background: #4f46e5;
+  border-color: #4f46e5;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.24);
+}
+
+.ob-step-btn.is-done:not(.is-active) {
+  background: rgba(16, 185, 129, 0.1);
+  border-color: rgba(16, 185, 129, 0.4);
+  color: #047857;
+}
+
+.ob-step-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ob-step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  background: rgba(15, 23, 42, 0.08);
+  flex-shrink: 0;
+}
+
+.ob-step-btn.is-active .ob-step-num {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.ob-step-btn.is-done:not(.is-active) .ob-step-num {
+  background: #10b981;
+  color: #fff;
+}
+
+/* Unified Media Player (Gemini AI Voice MP3 or Avatar MP4) */
+.ob-media-stage {
+  background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 60%, #312e81 100%);
+  color: #f8fafc;
+  border-radius: 14px;
+  padding: 18px 20px;
+  margin-bottom: 16px;
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+}
+
+.ob-media-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.ob-host-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.ob-host-orb {
+  width: 58px;
+  height: 58px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 30% 30%, #818cf8, #4f46e5 55%, #1e1b4b 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  color: #fff;
+  box-shadow: 0 0 0 4px rgba(129, 140, 248, 0.25);
+  flex-shrink: 0;
+  position: relative;
+}
+
+.ob-host-orb.is-speaking {
+  animation: obOrbPulse 1.3s ease-in-out infinite;
+}
+
+@keyframes obOrbPulse {
+  0%, 100% { box-shadow: 0 0 0 4px rgba(129, 140, 248, 0.3), 0 0 0 0 rgba(99, 102, 241, 0.5); }
+  50% { box-shadow: 0 0 0 8px rgba(129, 140, 248, 0.45), 0 0 22px 4px rgba(99, 102, 241, 0.65); }
+}
+
+.ob-waveform {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 18px;
+}
+
+.ob-waveform span {
+  width: 3px;
+  height: 5px;
+  border-radius: 2px;
+  background: #a5b4fc;
+  transition: height 0.2s ease;
+}
+
+.ob-media-stage.is-playing .ob-waveform span:nth-child(1) { animation: obWave 0.7s infinite 0.0s; }
+.ob-media-stage.is-playing .ob-waveform span:nth-child(2) { animation: obWave 0.7s infinite 0.15s; }
+.ob-media-stage.is-playing .ob-waveform span:nth-child(3) { animation: obWave 0.7s infinite 0.3s; }
+.ob-media-stage.is-playing .ob-waveform span:nth-child(4) { animation: obWave 0.7s infinite 0.45s; }
+.ob-media-stage.is-playing .ob-waveform span:nth-child(5) { animation: obWave 0.7s infinite 0.2s; }
+
+@keyframes obWave {
+  0%, 100% { height: 5px; }
+  50% { height: 18px; }
+}
+
+.ob-media-video {
+  width: 100%;
+  max-height: 360px;
+  border-radius: 10px;
+  background: #020617;
+  display: block;
+}
+
+.ob-audio-el {
+  width: 100%;
+  height: 38px;
+  margin-top: 8px;
+  border-radius: 8px;
+}
+
+.ob-transcript-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #e2e8f0;
+}
+
+/* Policy Cards & Sanctions Grid */
+.ob-policy-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.ob-policy-details {
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+  overflow: hidden;
+}
+
+.ob-policy-details summary {
+  padding: 11px 14px;
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--text, #0f172a);
+}
+
+.ob-policy-details summary::-webkit-details-marker { display: none; }
+
+.ob-policy-details summary::after {
+  content: '▾';
+  font-size: 12px;
+  color: var(--text-muted, #64748b);
+}
+
+.ob-policy-details[open] summary::after { content: '▴'; }
+
+.ob-policy-body {
+  padding: 0 14px 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary, #475569);
+  border-top: 1px dashed var(--border, #e2e8f0);
+  padding-top: 9px;
+}
+
+.ob-sanctions-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border, #e2e8f0);
+}
+
+.ob-sanctions-table th,
+.ob-sanctions-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border, #e2e8f0);
+  text-align: left;
+  vertical-align: top;
+}
+
+.ob-sanctions-table th {
+  background: var(--surface-subtle, #f8fafc);
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted, #64748b);
+}
+
+.ob-sanction-amber { border-left: 4px solid #f59e0b; background: rgba(245, 158, 11, 0.06); }
+.ob-sanction-orange { border-left: 4px solid #ea580c; background: rgba(234, 88, 12, 0.07); }
+.ob-sanction-red { border-left: 4px solid #dc2626; background: rgba(220, 38, 38, 0.08); }
+
+/* Quiz & Gate Box */
+.ob-gate-card {
+  background: var(--surface-subtle, #f8fafc);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 12px;
+  padding: 15px 16px;
+  margin-top: 14px;
+}
+
+.ob-quiz-q {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px dashed var(--border, #e2e8f0);
+}
+
+.ob-quiz-q:last-of-type { border-bottom: none; margin-bottom: 8px; }
+
+.ob-quiz-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  margin-top: 5px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #e2e8f0);
+  background: var(--surface, #fff);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.ob-quiz-opt:hover { border-color: #6366f1; }
+
+/* Requirements Upload Cards */
+.ob-req-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 680px) {
+  .ob-req-grid { grid-template-columns: 1fr; }
+}
+
+.ob-upload-box {
+  border: 1.5px dashed var(--border-strong, #cbd5e1);
+  border-radius: 11px;
+  padding: 13px;
+  background: var(--surface-subtle, #f8fafc);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ob-upload-box.is-ready {
+  border-style: solid;
+  border-color: #10b981;
+  background: rgba(16, 185, 129, 0.06);
+}
+
+.ob-photo-preview {
+  width: 72px;
+  height: 72px;
+  border-radius: 999px;
+  object-fit: cover;
+  border: 2px solid #4f46e5;
+  background: #e2e8f0;
+}
+
+/* Gemini Q&A Sidecar */
+.ob-ai-sidecar {
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 14px;
+  overflow: hidden;
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 110px);
+}
+
+.ob-ai-head {
+  padding: 12px 14px;
+  background: linear-gradient(90deg, #4f46e5, #6366f1);
+  color: #fff;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.ob-ai-messages {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  min-height: 220px;
+  max-height: 420px;
+  background: var(--surface-subtle, #f8fafc);
+}
+
+.ob-msg {
+  padding: 9px 11px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  max-width: 92%;
+}
+
+.ob-msg-ai {
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #e2e8f0);
+  color: var(--text, #0f172a);
+  align-self: flex-start;
+}
+
+.ob-msg-user {
+  background: #4f46e5;
+  color: #fff;
+  align-self: flex-end;
+}
+
+.ob-ai-form {
+  display: flex;
+  gap: 6px;
+  padding: 10px;
+  border-top: 1px solid var(--border, #e2e8f0);
+  background: var(--surface, #fff);
+}
+
+/* Studio Tabs & Cards */
+.ob-studio-tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.ob-studio-tab {
+  padding: 8px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--border, #e2e8f0);
+  background: var(--surface, #fff);
+  color: var(--text-secondary, #475569);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ob-studio-tab.is-active {
+  background: #4f46e5;
+  border-color: #4f46e5;
+  color: #fff;
+}
+
+.ob-media-slot-card {
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 11px;
+  padding: 13px;
+  background: var(--surface, #fff);
+  margin-bottom: 10px;
+}
+
+.ob-doc-thumb {
+  width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+  border-radius: 8px;
+  border: 1px solid var(--border, #e2e8f0);
+  background: #0f172a;
+}
+
+/* Dark mode polish */
+html[data-theme="dark"] .ob-stepper,
+html[data-theme="dark"] .ob-policy-details,
+html[data-theme="dark"] .ob-ai-sidecar,
+html[data-theme="dark"] .ob-msg-ai,
+html[data-theme="dark"] .ob-quiz-opt,
+html[data-theme="dark"] .ob-media-slot-card,
+html[data-theme="dark"] .ob-studio-tab:not(.is-active) {
+  background: var(--bg-card, #111827);
+  border-color: var(--border, #334155);
+  color: var(--text, #f1f5f9);
+}
+
+html[data-theme="dark"] .ob-gate-card,
+html[data-theme="dark"] .ob-upload-box:not(.is-ready),
+html[data-theme="dark"] .ob-ai-messages,
+html[data-theme="dark"] .ob-step-btn:not(.is-active):not(.is-done) {
+  background: #0f172a;
+  border-color: #334155;
+  color: #cbd5e1;
+}

@@ -10857,6 +10857,207 @@
     });
   }
 
+  function createOnboardingSession(candId, options) {
+    var opts = options || {};
+    var s = getState();
+    var c = (s.candidates || []).find(function (item) { return item && item.id === candId; });
+    if (!c) return Promise.resolve({ ok: false, error: 'Candidate not found.' });
+    var req = (s.requisitions || []).find(function (r) { return r && r.id === c.reqId; }) || null;
+    var roleTrack = String(opts.roleTrack || 'Agent').trim() || 'Agent';
+    var clientTrack = String(opts.clientTrack || 'ipermit-general').trim() || 'ipermit-general';
+    var startDate = String(opts.startDate || c.trainingStartDate || '').trim();
+    var rawChannels = Array.isArray(opts.rocketChatChannels)
+      ? opts.rocketChatChannels
+      : String(opts.rocketChatChannels || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+    var origin = getAiInterviewOrigin();
+    var localTok = 'ob_' + generateSecureInviteToken();
+    var localSessId = 'onb_' + nowMs().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+    var localUrl = origin + '/onboarding.html?token=' + encodeURIComponent(localTok);
+    var nowIso = new Date(nowMs()).toISOString();
+    var actor = getActiveEmployee();
+
+    function applyOnboardingToCandidate(rec) {
+      var stNow = getState();
+      var candRef = (stNow.candidates || []).find(function (item) { return item && item.id === candId; });
+      if (!candRef) return;
+      candRef.aiOnboarding = Object.assign({
+        sessionId: localSessId,
+        inviteToken: localTok,
+        inviteUrl: localUrl,
+        roleTrack: roleTrack,
+        clientTrack: clientTrack,
+        clientTrackName: clientTrack,
+        startDate: startDate,
+        rocketChatChannels: rawChannels,
+        status: 'invited',
+        completedCount: 0,
+        invitedAt: nowIso,
+        emailSent: false
+      }, rec || {});
+      if (startDate && !candRef.trainingStartDate) candRef.trainingStartDate = startDate;
+      candRef.updatedAt = nowMs();
+      markCandidateDirty(candRef);
+      stNow.auditTrail = stNow.auditTrail || [];
+      stNow.auditTrail.unshift({
+        id: uid('aud'),
+        employeeId: actor ? actor.id : '',
+        action: 'AI Onboarding Link Generated',
+        detail: candRef.name + ' (' + roleTrack + ' · ' + clientTrack + ') · Session ' + candRef.aiOnboarding.sessionId,
+        actor: actor ? actor.name : 'HR Admin',
+        at: nowMs()
+      });
+      save();
+      notifyListeners();
+      if (isCloudSyncEnabled()) pushStateToCloud();
+    }
+
+    if (isCloudSyncEnabled()) {
+      return cloudFetchJson('/api/onboarding/sessions', 'POST', {
+        candidateId: c.id,
+        candidateName: c.name || '',
+        candidateEmail: c.email || '',
+        roleTrack: roleTrack,
+        clientTrack: clientTrack,
+        startDate: startDate,
+        rocketChatChannels: rawChannels,
+        origin: origin
+      }).then(function (res) {
+        if (res && res.ok && res.session) {
+          applyOnboardingToCandidate({
+            sessionId: res.session.id || localSessId,
+            inviteToken: res.session.token || localTok,
+            inviteUrl: res.session.inviteUrl || localUrl,
+            roleTrack: res.session.roleTrack || roleTrack,
+            clientTrack: res.session.clientTrack || clientTrack,
+            clientTrackName: res.session.clientTrackName || clientTrack,
+            startDate: res.session.startDate || startDate,
+            rocketChatChannels: res.session.rocketChatChannels || rawChannels,
+            status: res.session.status || 'invited',
+            completedCount: Number(res.session.completedCount || 0),
+            invitedAt: res.session.createdAt || nowIso
+          });
+          return { ok: true, aiOnboarding: c.aiOnboarding, session: res.session, source: 'cloud' };
+        }
+        applyOnboardingToCandidate({});
+        return { ok: true, aiOnboarding: c.aiOnboarding, source: 'local-fallback', warning: (res && res.error) || '' };
+      }).catch(function () {
+        applyOnboardingToCandidate({});
+        return { ok: true, aiOnboarding: c.aiOnboarding, source: 'local-fallback' };
+      });
+    }
+    applyOnboardingToCandidate({});
+    return Promise.resolve({ ok: true, aiOnboarding: c.aiOnboarding, source: 'local' });
+  }
+
+  function sendOnboardingInviteEmail(candId) {
+    var s = getState();
+    var c = (s.candidates || []).find(function (item) { return item && item.id === candId; });
+    if (!c) return Promise.resolve({ ok: false, error: 'Candidate not found.' });
+    if (!c.email) return Promise.resolve({ ok: false, error: 'Candidate does not have an email address on file.' });
+    if (!c.aiOnboarding || !c.aiOnboarding.sessionId) return Promise.resolve({ ok: false, error: 'Generate an Onboarding Link first.' });
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Email dispatch requires hosted QA/Prod Worker login.' });
+    return cloudFetchJson('/api/onboarding/sessions/' + encodeURIComponent(c.aiOnboarding.sessionId) + '/email-invite', 'POST', {}).then(function (res) {
+      if (res && res.emailSent) {
+        c.aiOnboarding.emailSent = true;
+        c.aiOnboarding.emailSentAt = res.sentAt || new Date(nowMs()).toISOString();
+        c.updatedAt = nowMs();
+        markCandidateDirty(c);
+        save();
+        notifyListeners();
+        if (isCloudSyncEnabled()) pushStateToCloud();
+      }
+      return res || { ok: false, emailSent: false, error: 'Email dispatch failed.' };
+    }).catch(function (err) {
+      return { ok: false, emailSent: false, error: (err && err.message) || 'Failed to email onboarding invite.' };
+    });
+  }
+
+  function getOnboardingTemplates() {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true });
+    return cloudFetchJson('/api/onboarding/templates', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load onboarding templates.' };
+    });
+  }
+
+  function saveOnboardingTemplate(trackId, data) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/onboarding/templates/' + encodeURIComponent(String(trackId || 'base')), 'PUT', data || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to save onboarding template.' };
+    });
+  }
+
+  function saveOnboardingSettings(settingsObj) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/onboarding/settings', 'PUT', settingsObj || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to save onboarding settings.' };
+    });
+  }
+
+  function getOnboardingSessions() {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, sessions: [] });
+    return cloudFetchJson('/api/onboarding/sessions', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load onboarding sessions.' };
+    });
+  }
+
+  function verifyOnboardingDoc(sessionId, payload) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/onboarding/sessions/' + encodeURIComponent(String(sessionId || '')) + '/verify-doc', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to verify document.' };
+    });
+  }
+
+  function activateOnboardingSession(sessionId) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/onboarding/sessions/' + encodeURIComponent(String(sessionId || '')) + '/activate', 'POST', {}).then(function (res) {
+      if (res && res.ok && typeof fetchCloudState === 'function') fetchCloudState({ full: true });
+      return res;
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to activate new hire.' };
+    });
+  }
+
+  function retryOnboardingRocketChat(sessionId) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/onboarding/sessions/' + encodeURIComponent(String(sessionId || '')) + '/retry-rocketchat', 'POST', {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to retry Rocket.Chat provisioning.' };
+    });
+  }
+
+  function generateOnboardingTts(payload) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/onboarding/tts', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to generate Gemini TTS audio.' };
+    });
+  }
+
+  function uploadOnboardingMedia(file, meta) {
+    if (!file) return Promise.resolve({ ok: false, error: 'No media file selected.' });
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud upload requires hosted QA/Prod Worker login.' });
+    var apiBase = getApiBaseUrl();
+    if (!apiBase) return Promise.resolve({ ok: false, error: 'Cloud API base URL is not configured.' });
+    return getCloudAuthToken().then(function (tok) {
+      var headers = {};
+      if (tok && tok !== 'cf-access-cookie') headers.Authorization = 'Bearer ' + tok;
+      var fd = new FormData();
+      fd.append('file', file, file.name || 'media.mp3');
+      if (meta && meta.slotKey) fd.append('slotKey', String(meta.slotKey));
+      return fetch(apiBase.replace(/\/$/, '') + '/api/onboarding/media/upload-url', {
+        method: 'POST',
+        headers: headers,
+        credentials: 'include',
+        body: fd
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (data) {
+          if (!r.ok) return { ok: false, error: (data && data.error) || ('HTTP ' + r.status) };
+          return data;
+        });
+      });
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to upload onboarding media.' };
+    });
+  }
+
   function getAiInterviewTemplates() {
     if (!isCloudSyncEnabled()) {
       return Promise.resolve({ ok: false, offline: true, templates: [] });
@@ -11463,6 +11664,17 @@
     scoreAiInterviewSession: scoreAiInterviewSession,
     saveAiInterviewDecision: saveAiInterviewDecision,
     uploadAiInterviewAsset: uploadAiInterviewAsset,
+    createOnboardingSession: createOnboardingSession,
+    sendOnboardingInviteEmail: sendOnboardingInviteEmail,
+    getOnboardingTemplates: getOnboardingTemplates,
+    saveOnboardingTemplate: saveOnboardingTemplate,
+    saveOnboardingSettings: saveOnboardingSettings,
+    getOnboardingSessions: getOnboardingSessions,
+    verifyOnboardingDoc: verifyOnboardingDoc,
+    activateOnboardingSession: activateOnboardingSession,
+    retryOnboardingRocketChat: retryOnboardingRocketChat,
+    generateOnboardingTts: generateOnboardingTts,
+    uploadOnboardingMedia: uploadOnboardingMedia,
     runSyncIntegrityAudit: runSyncIntegrityAudit,
     clearSyncIntegrityMonitor: clearSyncIntegrityMonitor,
     fixCapturedBug: fixCapturedBug,
