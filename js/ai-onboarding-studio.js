@@ -34,6 +34,8 @@
     showAdvancedJson: false,
     showAddTrackForm: false,
     loading: false,
+    cloudSessionsLoaded: false,
+    loadError: '',
     busyKey: '',
     accessDenied: false
   };
@@ -107,23 +109,29 @@
       }
       if (sRes && sRes.ok && Array.isArray(sRes.sessions)) {
         ui.sessions = sRes.sessions;
-      } else if (Solari.Store && Solari.Store.getState) {
-        var cands = (Solari.Store.getState().candidates || []).filter(function (c) { return c && c.aiOnboarding && c.aiOnboarding.sessionId; });
-        ui.sessions = cands.map(function (c) {
-          return Object.assign({
-            id: c.aiOnboarding.sessionId,
-            candidateName: c.name,
-            candidateEmail: c.email,
-            roleTrack: c.aiOnboarding.roleTrack || 'Agent',
-            clientTrack: c.aiOnboarding.clientTrack || 'ipermit-general',
-            clientTrackName: c.aiOnboarding.clientTrackName || c.aiOnboarding.clientTrack || 'iPermit',
-            startDate: c.aiOnboarding.startDate || c.trainingStartDate || '',
-            signedPosition: c.aiOnboarding.signedPosition || null,
-            status: c.aiOnboarding.status || 'invited',
-            completedCount: c.aiOnboarding.completedCount || 0,
-            inviteUrl: c.aiOnboarding.inviteUrl || ''
+        ui.cloudSessionsLoaded = true;
+        ui.loadError = '';
+      } else {
+        ui.cloudSessionsLoaded = false;
+        ui.loadError = (sRes && sRes.error) || 'Cloud onboarding session data is not loaded yet.';
+        if (Solari.Store && Solari.Store.getState) {
+          var cands = (Solari.Store.getState().candidates || []).filter(function (c) { return c && c.aiOnboarding && c.aiOnboarding.sessionId; });
+          ui.sessions = cands.map(function (c) {
+            return Object.assign({
+              id: c.aiOnboarding.sessionId,
+              candidateName: c.name,
+              candidateEmail: c.email,
+              roleTrack: c.aiOnboarding.roleTrack || 'Agent',
+              clientTrack: c.aiOnboarding.clientTrack || 'ipermit-general',
+              clientTrackName: c.aiOnboarding.clientTrackName || c.aiOnboarding.clientTrack || 'iPermit',
+              startDate: c.aiOnboarding.startDate || c.trainingStartDate || '',
+              signedPosition: c.aiOnboarding.signedPosition || null,
+              status: c.aiOnboarding.status || 'invited',
+              completedCount: c.aiOnboarding.completedCount || 0,
+              inviteUrl: c.aiOnboarding.inviteUrl || ''
+            });
           });
-        });
+        }
       }
       render();
       if (ui.selectedSessionId) {
@@ -471,7 +479,15 @@
       '</div>';
     }
 
+    var cloudWarnHtml = (!ui.cloudSessionsLoaded && ui.loadError)
+      ? '<div style="border:1.5px solid #f59e0b; background:rgba(245,158,11,0.1); color:#92400e; border-radius:9px; padding:9px 12px; font-size:12px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
+          '<span><strong>⚠ Live Cloud Session Not Loaded:</strong> ' + esc(ui.loadError) + ' — showing summary fallback only (uploaded ID/2x2 previews &amp; form details require cloud connection).</span>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-obs-action="refresh">↻ Retry Cloud Load</button>' +
+        '</div>'
+      : '';
+
     var bodyHtml = '<div style="display:flex; flex-direction:column; gap:14px;">' +
+      cloudWarnHtml +
       '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 12px; border-radius:9px; background:var(--surface-subtle);">' +
         '<div><strong>' + esc(sess.candidateName) + '</strong> · ' + esc(sess.candidateEmail || '') + '<div class="muted" style="font-size:11.5px;">' + esc(sp.positionTitle || sess.clientTrackName || sess.clientTrack) + ' · ' + esc(sp.client || sess.roleTrack || '') + (sess.startDate ? (' · Start: ' + esc(sess.startDate)) : '') + '</div></div>' +
         statusBadge(sess.status, sess.completedCount) +
@@ -588,7 +604,14 @@
       : (ui.tab === 'modules' ? renderModulesTab()
       : (ui.tab === 'settings' ? renderSettingsTab() : renderPreviewTab()));
 
-    root.innerHTML = tabsHtml + bodyHtml;
+    var studioWarnHtml = (!ui.cloudSessionsLoaded && ui.loadError && !ui.loading)
+      ? '<div style="border:1.5px solid #f59e0b; background:rgba(245,158,11,0.1); color:#92400e; border-radius:9px; padding:10px 14px; margin-bottom:12px; font-size:12.5px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">' +
+          '<span><strong>⚠ Live Onboarding API Disconnected:</strong> ' + esc(ui.loadError) + ' — showing cached summary data only.</span>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-obs-action="refresh">↻ Retry Cloud Load</button>' +
+        '</div>'
+      : '';
+
+    root.innerHTML = tabsHtml + studioWarnHtml + bodyHtml;
   }
 
   function syncStructuredPoliciesFromDom() {
@@ -944,21 +967,27 @@
       loadAll();
     }
 
-    if (global.SOLARI_REQUIRE_AUTH && Solari.Auth && Solari.Auth.boot) {
-      Solari.Auth.boot({
-        onAuthenticated: function () {
-          var signoutBtn = document.getElementById('btn-studio-signout');
-          if (signoutBtn) {
-            signoutBtn.hidden = false;
-            signoutBtn.onclick = function () { if (Solari.Auth.signOut) Solari.Auth.signOut(); };
-          }
-          if (Solari.Store && Solari.Store.fetchCloudState) {
-            Solari.Store.fetchCloudState().then(initAfterAuth).catch(initAfterAuth);
-          } else {
+    if (global.SOLARI_REQUIRE_AUTH && Solari.Auth && typeof Solari.Auth.init === 'function') {
+      var autoRetriedCloud = false;
+      if (Solari.Store && typeof Solari.Store.subscribe === 'function') {
+        Solari.Store.subscribe(function () {
+          if (!autoRetriedCloud && !ui.cloudSessionsLoaded && !ui.loading && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled()) {
+            autoRetriedCloud = true;
             initAfterAuth();
           }
+        });
+      }
+      Solari.Auth.init().then(function () {
+        var signoutBtn = document.getElementById('btn-studio-signout');
+        if (signoutBtn) {
+          signoutBtn.hidden = false;
+          signoutBtn.onclick = function () { if (Solari.Auth.signOut) Solari.Auth.signOut(); };
         }
-      });
+        var fetchProm = (Solari.Store && typeof Solari.Store.fetchCloudState === 'function' && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled())
+          ? Solari.Store.fetchCloudState()
+          : Promise.resolve(null);
+        Promise.resolve(fetchProm).then(initAfterAuth).catch(initAfterAuth);
+      }).catch(initAfterAuth);
     } else {
       initAfterAuth();
     }
