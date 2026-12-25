@@ -7258,6 +7258,17 @@
     return true;
   }
 
+  function normalizePortalGuideKey(city, state) {
+    var c = String(city || '').replace(/\(.*?\)/g, '').trim();
+    var s = String(state || '').trim();
+    if (!c) return '';
+    // If city already includes a comma (e.g. "Beverly Hills, CA"), keep it normalized
+    if (c.indexOf(',') !== -1) {
+      return c.toLowerCase().replace(/\s+/g, ' ').replace(/\s*,\s*/g, ', ');
+    }
+    return (c + (s ? (', ' + s) : '')).toLowerCase().replace(/\s+/g, ' ');
+  }
+
   function askGeminiPortalNav(payload) {
     var ctx = payload || {};
     if (!isCloudSyncEnabled()) {
@@ -7266,20 +7277,30 @@
         : { usedGemini: false, steps: [], searchTips: [], caveats: [] };
       return Promise.resolve(Object.assign({ ok: true }, fbOff));
     }
-    // Reuse live Worker Gemini endpoint (/api/ai/fi-guidebook-scan) with portal navigation instructions
+    // Reuse live Worker Gemini endpoint (/api/ai/fi-guidebook-scan) with mode:'portal_nav'
+    var noteParts = [];
+    if (ctx.mustDo) noteParts.push('MUST DO: ' + ctx.mustDo);
+    if (ctx.cityStep) noteParts.push('City Step: ' + ctx.cityStep);
+    if (ctx.contractorStep) noteParts.push('Contractor Step: ' + ctx.contractorStep);
+    if (ctx.howToSchedule) noteParts.push('How to Schedule: ' + ctx.howToSchedule);
+    if (ctx.blueBookNotes) noteParts.push('Blue Book Notes: ' + ctx.blueBookNotes);
+    if (ctx.contractorNotes) noteParts.push('Contractor Guide Notes: ' + ctx.contractorNotes);
+    if (ctx.schedulingMethod) noteParts.push('Scheduling Channel: ' + ctx.schedulingMethod);
     var promptProse = [
       'TASK: Provide exact step-by-step municipal portal navigation instructions to schedule a Final Inspection.',
-      'Jurisdiction: ' + (ctx.city || '') + ', ' + (ctx.county || '') + ', ' + (ctx.state || ''),
+      'Jurisdiction: ' + [ctx.city || '', ctx.county || '', ctx.state || ''].filter(Boolean).join(', '),
       'Final Scheduling Portal URL: ' + (ctx.finalSchedulingPortalUrl || 'Unknown'),
-      'Permit Type: ' + (ctx.permitType || 'Final Inspection'),
-      'Contractor ID: ' + (ctx.contractorId || 'ARS'),
-      'Blue Book Notes: ' + (ctx.blueBookNotes || 'Standard municipal portal scheduling'),
+      'Permit / Inspection Type: ' + (ctx.permitType || 'Final Inspection'),
+      'Contractor ID: ' + (ctx.contractorId || 'Standard'),
+      noteParts.length ? noteParts.join('\n') : 'Standard municipal portal scheduling',
       'Include: numbered click path, address stripping tips, parcel search fallback, runner login check, and Issued-vs-Receipt verification.'
     ].join('\n');
 
     return cloudFetchJson('/api/ai/fi-guidebook-scan', 'POST', {
       city: ctx.city || '',
+      state: ctx.state || '',
       contractorCode: ctx.contractorId || '',
+      inspectionType: ctx.permitType || 'Final Inspection',
       prose: promptProse,
       mode: 'portal_nav',
       portalUrl: ctx.finalSchedulingPortalUrl || '',
@@ -7288,9 +7309,23 @@
       var fb = (Solari.ArsOutbound && Solari.ArsOutbound.buildFallbackPortalGuide)
         ? Solari.ArsOutbound.buildFallbackPortalGuide(ctx)
         : { steps: [], searchTips: [], caveats: [] };
+      var directSteps = (res && Array.isArray(res.steps)) ? res.steps.filter(Boolean) : [];
+      var directTips = (res && Array.isArray(res.searchTips)) ? res.searchTips.filter(Boolean) : [];
+      var directCaveats = (res && Array.isArray(res.caveats)) ? res.caveats.filter(Boolean) : [];
+      if (directSteps.length) {
+        return {
+          ok: true,
+          usedGemini: Boolean(res && res.usedGemini),
+          model: (res && res.model) || '',
+          source: (res && res.usedGemini) ? 'Gemini AI + Airtable Guidebook' : 'Blue Book Playbook',
+          steps: directSteps,
+          searchTips: directTips.length ? directTips : fb.searchTips,
+          caveats: directCaveats.length ? directCaveats : fb.caveats
+        };
+      }
       var aiAlerts = (res && Array.isArray(res.alerts)) ? res.alerts : [];
       var aiSteps = aiAlerts.map(function (a) {
-        return (a.title ? (a.title + ': ') : '') + (a.excerpt || a.detail || '');
+        return (a.title ? (a.title + ': ') : '') + (a.excerpt || a.detail || a.requiredAction || '');
       }).filter(Boolean);
       return {
         ok: true,
@@ -11793,6 +11828,7 @@
     pingArsRingCentral: pingArsRingCentral,
     getArsOutboundTelemetry: getArsOutboundTelemetry,
     saveArsGeminiPortalGuide: saveArsGeminiPortalGuide,
+    normalizePortalGuideKey: normalizePortalGuideKey,
     askGeminiPortalNav: askGeminiPortalNav,
     requeueFiOutboundJob: requeueFiOutboundJob,
     importFiOutboundRows: importFiOutboundRows,

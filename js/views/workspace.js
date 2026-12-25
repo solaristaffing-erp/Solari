@@ -80,6 +80,9 @@
     fiGuidebookCollapsed: false,
     fiGuidebookAiCache: {},
     fiGuidebookAiLoadingKey: '',
+    fiGeminiLoadingKey: '',
+    fiGeminiTransientGuides: {},
+    fiGeminiOpenKeys: {},
     fiLastSavedBanner: null,
     fiContractorMatches: [],
     fiContractorSearchLoading: false,
@@ -1614,6 +1617,64 @@
       var portalHref = c.portalUrl || '';
       var mustDoTxt = c.mustDo || '';
       var airtableRecLink = c.recordUrl || 'https://airtable.com/app2IR5bEsg3r9FHh/tblv0k58UhysHhnBa/viwJEuf1f8UnMMFKn';
+      var guideCacheMap = (state && state.fiArsOutbound && state.fiArsOutbound.geminiPortalGuideCache) || {};
+      var cCityRaw = String(c.city || '');
+      var cBaseCity = cCityRaw.split(',')[0].replace(/\(.*?\)/g, '').trim();
+      var cGuideKey = (Solari.Store && Solari.Store.normalizePortalGuideKey)
+        ? Solari.Store.normalizePortalGuideKey(cCityRaw, c.state || '')
+        : cCityRaw.trim().toLowerCase();
+      var cBaseKey = cBaseCity.toLowerCase();
+      var cachedCityGuide = guideCacheMap[cGuideKey] || guideCacheMap[cBaseKey] || null;
+      if (!cachedCityGuide && cBaseKey) {
+        var foundGk = Object.keys(guideCacheMap).find(function (k) { return k === cBaseKey || k.indexOf(cBaseKey + ',') === 0; });
+        if (foundGk) cachedCityGuide = guideCacheMap[foundGk];
+      }
+      var transientCityGuide = (wsUi.fiGeminiTransientGuides && (wsUi.fiGeminiTransientGuides[cGuideKey] || wsUi.fiGeminiTransientGuides[cBaseKey])) || null;
+      var activeCityGuide = transientCityGuide || cachedCityGuide || null;
+      var isGemLoading = Boolean(wsUi.fiGeminiLoadingKey && (wsUi.fiGeminiLoadingKey === cGuideKey || wsUi.fiGeminiLoadingKey === cBaseKey));
+      var isGemOpen = Boolean(wsUi.fiGeminiOpenKeys && (wsUi.fiGeminiOpenKeys[cGuideKey] || wsUi.fiGeminiOpenKeys[cBaseKey]));
+      var showCityGemini = Boolean(isGemLoading || isGemOpen || (isHighlight && cachedCityGuide && cachedCityGuide.verified));
+      var cityGeminiHtml = '';
+      if (showCityGemini) {
+        var gemBodyHtml = '';
+        if (isGemLoading) {
+          gemBodyHtml = '<div class="ars-gemini-loading">✨ Gemini is building step-by-step scheduling instructions for ' + esc(cCityRaw) + '…</div>';
+        } else if (activeCityGuide && Array.isArray(activeCityGuide.steps) && activeCityGuide.steps.length) {
+          gemBodyHtml =
+            '<div class="ars-gemini-body">' +
+              '<div class="ars-gemini-meta">' +
+                '<div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center;">' +
+                  '<span class="ars-mini-badge is-indigo">' + esc(activeCityGuide.source || (activeCityGuide.usedGemini ? '✨ Gemini AI + Airtable Guidebook' : 'Blue Book Playbook')) + '</span>' +
+                  (activeCityGuide.verified
+                    ? '<span class="ars-mini-badge is-green">✓ Team Verified' + (activeCityGuide.verifiedBy ? (' · ' + esc(activeCityGuide.verifiedBy)) : '') + '</span>'
+                    : '<button type="button" class="btn btn-emerald btn-xs" data-action="ws-fi-gemini-verify" data-jur-key="' + esc(cGuideKey) + '">✓ Verify &amp; Save Path for Team</button>') +
+                '</div>' +
+                '<div style="display:flex; gap:4px; align-items:center;">' +
+                  '<button type="button" class="btn btn-ghost btn-xs" data-action="ws-fi-ask-gemini" data-city="' + esc(cCityRaw) + '" data-jur-key="' + esc(cGuideKey) + '" title="Regenerate steps with Gemini">↻</button>' +
+                  '<button type="button" class="btn btn-ghost btn-xs" data-action="ws-fi-gemini-close" data-jur-key="' + esc(cGuideKey) + '" title="Hide scheduling steps">×</button>' +
+                '</div>' +
+              '</div>' +
+              '<ol class="ars-gemini-steps">' +
+                activeCityGuide.steps.map(function (st) { return '<li>' + esc(st) + '</li>'; }).join('') +
+              '</ol>' +
+              (Array.isArray(activeCityGuide.searchTips) && activeCityGuide.searchTips.length
+                ? '<div class="ars-gemini-tips"><strong>Troubleshooting Fallbacks:</strong><ul>' +
+                    activeCityGuide.searchTips.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') +
+                  '</ul></div>'
+                : '') +
+              (Array.isArray(activeCityGuide.caveats) && activeCityGuide.caveats.length
+                ? '<div class="ars-gemini-caveats">' +
+                    activeCityGuide.caveats.map(function (cv) { return '<div>⚠ ' + esc(cv) + '</div>'; }).join('') +
+                  '</div>'
+                : '') +
+            '</div>';
+        }
+        if (gemBodyHtml) {
+          cityGeminiHtml = '<div style="margin-top:8px; padding:9px 10px; border:1px solid var(--border); border-left:3px solid #6366f1; border-radius:8px; background:var(--surface);">' +
+            gemBodyHtml +
+          '</div>';
+        }
+      }
       var kvHtml = [
         kvCell('Phone / IVR', c.phone ? (c.phone + (c.ivrCode ? (' (IVR: ' + c.ivrCode + ')') : '')) : '', true),
         kvCell('Request Cut Off', c.cutoff),
@@ -1641,6 +1702,7 @@
           '<div class="fi-cb-card-actions">' +
             '<a href="' + esc(airtableRecLink) + '" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs" title="Open record in Airtable (Read-Only)">↗ Airtable</a>' +
             (portalHref ? '<a href="' + esc(portalHref) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">↗ Portal</a>' : '') +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-ask-gemini" data-city="' + esc(cCityRaw) + '" data-jur-key="' + esc(cGuideKey) + '"' + (isGemLoading ? ' disabled' : '') + ' title="Get step-by-step Gemini scheduling instructions (shared with ARS Outbound)">' + (isGemLoading ? '✨ Loading…' : (cachedCityGuide && cachedCityGuide.verified ? '✨ Steps ✓' : '✨ How to Schedule')) + '</button>' +
             '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-cb-apply" data-city="' + esc(c.city) + '" data-vpn="' + (c.vpnRequired ? '1' : '0') + '" data-portal="' + esc(portalHref) + '">Apply Rules</button>' +
           '</div>' +
         '</div>' +
@@ -1652,6 +1714,7 @@
         (c.howToSchedule ? '<div class="fi-cb-prose"><strong>How to Schedule:</strong> ' + highlightGuidebookProseHtml(c.howToSchedule) + '</div>' : '') +
         (c.notes ? '<div class="fi-cb-prose"><strong>Notes:</strong> ' + highlightGuidebookProseHtml(c.notes) + '</div>' : '') +
         ((c.loginRef || c.loginCreds) ? '<div class="fi-cb-prose muted"><strong>Login Info:</strong> ' + esc([c.loginRef, c.loginCreds].filter(Boolean).join(' · ')) + '</div>' : '') +
+        cityGeminiHtml +
       '</div>';
 
       if (isHighlight) {
@@ -3507,6 +3570,73 @@
     getFilteredFiOutboundQueue: getFilteredFiOutboundQueue,
     parseArsCsvText: parseArsCsvText,
     getCombinedFiCodebook: getCombinedFiCodebook,
+    setFiGeminiState: function (key, opts) {
+      var k = String(key || '').trim().toLowerCase();
+      if (!k) return;
+      var o = opts || {};
+      if (o.loading === true) {
+        wsUi.fiGeminiLoadingKey = k;
+        wsUi.fiGeminiOpenKeys = wsUi.fiGeminiOpenKeys || {};
+        wsUi.fiGeminiOpenKeys[k] = true;
+      } else if (o.loading === false && wsUi.fiGeminiLoadingKey === k) {
+        wsUi.fiGeminiLoadingKey = '';
+      }
+      if (o.guide) {
+        wsUi.fiGeminiTransientGuides = wsUi.fiGeminiTransientGuides || {};
+        wsUi.fiGeminiTransientGuides[k] = o.guide;
+        wsUi.fiGeminiOpenKeys = wsUi.fiGeminiOpenKeys || {};
+        wsUi.fiGeminiOpenKeys[k] = true;
+      }
+      if (o.open === false && wsUi.fiGeminiOpenKeys) {
+        delete wsUi.fiGeminiOpenKeys[k];
+      } else if (o.open === true) {
+        wsUi.fiGeminiOpenKeys = wsUi.fiGeminiOpenKeys || {};
+        wsUi.fiGeminiOpenKeys[k] = true;
+      }
+    },
+    getFiGeminiTransientGuide: function (key) {
+      var k = String(key || '').trim().toLowerCase();
+      if (!k) return null;
+      return (wsUi.fiGeminiTransientGuides && wsUi.fiGeminiTransientGuides[k]) || null;
+    },
+    getFiCityGuideContext: function (cityName) {
+      var cbAll = getCombinedFiCodebook();
+      var target = String(cityName || '').trim().toLowerCase();
+      var baseTgt = target.split(',')[0].replace(/\(.*?\)/g, '').trim();
+      var cityObj = (cbAll.cities || []).find(function (cc) {
+        return cc && String(cc.city || '').trim().toLowerCase() === target;
+      }) || (cbAll.cities || []).find(function (cc) {
+        return cc && baseTgt && String(cc.city || '').split(',')[0].replace(/\(.*?\)/g, '').trim().toLowerCase() === baseTgt;
+      }) || null;
+      var contractorCode = String(wsUi.fiDraftContractorCode || '').trim();
+      var matchedCts = (Array.isArray(wsUi.fiContractorMatches) && wsUi.fiContractorMatches.length)
+        ? wsUi.fiContractorMatches
+        : ((cbAll.contractors || []).filter(function (ct) {
+            return contractorCode && ct && String(ct.contractorCode || '').trim().toLowerCase() === contractorCode.toLowerCase();
+          }));
+      var ctTop = matchedCts[0] || null;
+      var ctNotes = ctTop
+        ? [ctTop.hotTip, ctTop.rule, ctTop.notes, ctTop.onsiteAvailability ? ('Onsite: ' + ctTop.onsiteAvailability) : '', ctTop.provideLadder ? ('Ladder: ' + ctTop.provideLadder) : ''].filter(Boolean).join(' | ')
+        : '';
+      var cityNotes = cityObj
+        ? [cityObj.notes, cityObj.cutoff ? ('Cutoff: ' + cityObj.cutoff) : '', cityObj.hours ? ('Hours: ' + cityObj.hours) : '', cityObj.ogRequired ? ('OG: ' + cityObj.ogRequired) : '', cityObj.requiredDocs ? ('Docs: ' + cityObj.requiredDocs) : ''].filter(Boolean).join(' | ')
+        : '';
+      return {
+        city: (cityObj && cityObj.city) || cityName || '',
+        county: (cityObj && cityObj.county) || '',
+        state: (cityObj && cityObj.state) || '',
+        finalSchedulingPortalUrl: (cityObj && cityObj.portalUrl) || '',
+        permitType: wsUi.fiDraftInspectionType || 'Final Inspection',
+        contractorId: (ctTop && (ctTop.contractorCode || ctTop.contractor)) || contractorCode || '',
+        mustDo: (cityObj && cityObj.mustDo) || '',
+        cityStep: (cityObj && cityObj.cityStep) || '',
+        contractorStep: (cityObj && cityObj.contractorStep) || '',
+        howToSchedule: (cityObj && cityObj.howToSchedule) || '',
+        schedulingMethod: (cityObj && (cityObj.scheduleBy || cityObj.channel)) || '',
+        blueBookNotes: cityNotes,
+        contractorNotes: ctNotes
+      };
+    },
     findMatchedCityFromAddress: findMatchedCityFromAddress,
     buildFiComplianceSignals: buildFiComplianceSignals,
     fetchLiveFiAirtable: fetchLiveFiAirtable,

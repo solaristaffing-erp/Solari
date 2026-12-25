@@ -7203,6 +7203,36 @@
         Solari.Views.Workspace.setFiCodebookFilter(target.dataset.filter || 'all');
         Solari.UI.renderAll();
       }
+    } else if (action === 'ws-fi-ask-gemini' && Solari.Views.Workspace && Solari.Store.askGeminiPortalNav) {
+      var fiGemCity = target.dataset.city || '';
+      var fiGemKey = (target.dataset.jurKey || fiGemCity || '').trim().toLowerCase();
+      if (fiGemKey) {
+        var fiGemCtx = Solari.Views.Workspace.getFiCityGuideContext
+          ? Solari.Views.Workspace.getFiCityGuideContext(fiGemCity)
+          : { city: fiGemCity };
+        Solari.Views.Workspace.setFiGeminiState(fiGemKey, { loading: true, open: true });
+        Solari.UI.renderAll();
+        Solari.Store.askGeminiPortalNav(fiGemCtx).then(function (res) {
+          Solari.Views.Workspace.setFiGeminiState(fiGemKey, { loading: false, guide: res, open: true });
+          Solari.UI.renderAll();
+          Solari.UI.showToast('Scheduling click-path ready for ' + (fiGemCity || fiGemKey) + '.');
+        });
+      }
+    } else if (action === 'ws-fi-gemini-verify' && Solari.Views.Workspace && Solari.Store.saveArsGeminiPortalGuide) {
+      var fiVerKey = (target.dataset.jurKey || '').trim().toLowerCase();
+      var fiStMap = (Solari.Store.getState().fiArsOutbound && Solari.Store.getState().fiArsOutbound.geminiPortalGuideCache) || {};
+      var fiVerGuide = (Solari.Views.Workspace.getFiGeminiTransientGuide && Solari.Views.Workspace.getFiGeminiTransientGuide(fiVerKey)) || fiStMap[fiVerKey] || null;
+      if (fiVerKey && fiVerGuide) {
+        Solari.Store.saveArsGeminiPortalGuide(fiVerKey, Object.assign({}, fiVerGuide, { verified: true }));
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Scheduling path verified & shared across Final Inspection & ARS Outbound!');
+      }
+    } else if (action === 'ws-fi-gemini-close' && Solari.Views.Workspace) {
+      var fiClsKey = (target.dataset.jurKey || '').trim().toLowerCase();
+      if (fiClsKey && Solari.Views.Workspace.setFiGeminiState) {
+        Solari.Views.Workspace.setFiGeminiState(fiClsKey, { open: false });
+        Solari.UI.renderAll();
+      }
     } else if (action === 'ws-fi-cb-apply') {
       var cbCity = target.dataset.city || '';
       var cbVpn = target.dataset.vpn === '1';
