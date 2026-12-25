@@ -1,5 +1,5 @@
 /* Solari ERP & Team Chat Service Worker (PWA Offline Shell + Fast Updates) */
-var CACHE_NAME = 'solari-chat-pwa-v83-qa';
+var CACHE_NAME = 'solari-chat-pwa-v84-qa';
 var SHELL_ASSETS = [
   '/',
   '/chat',
@@ -110,7 +110,8 @@ self.addEventListener('fetch', function (event) {
     url.pathname === '/js/ai-onboarding-studio.js' ||
     url.pathname === '/js/ai-onboarding-seeds.js' ||
     url.pathname === '/js/onboarding-room.js' ||
-    url.pathname.indexOf('/assets/onboarding-audio/') === 0
+    url.pathname.indexOf('/assets/onboarding-audio/') === 0 ||
+    url.pathname.indexOf('/assets/onboarding-erp/') === 0
   ) {
     return;
   }

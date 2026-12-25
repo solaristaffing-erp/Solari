@@ -4199,10 +4199,11 @@
     } else if (stage === 'Offer') {
       c.interviewStatus = 'Offer Extended (' + ((c.contract && c.contract.status) || 'Draft') + ')';
     } else if (stage === 'Hired') {
-      c.interviewStatus = 'Hired · All Requirements Verified';
-      if (!(opts && opts.skipAutoCreateUser)) {
-        autoCreatedEmpRes = autoCreateEmployeeFromHiredCandidate(c.id, { skipNotify: true });
-      }
+      c.interviewStatus = 'Hired · Ready for AI Onboarding';
+    } else if (stage === 'Onboarding') {
+      c.interviewStatus = (c.aiOnboarding && c.aiOnboarding.status === 'activated')
+        ? 'Activated · ERP User Active'
+        : 'Onboarding · Completing 4-Step Portal';
     } else {
       c.interviewStatus = 'Moved to ' + stage;
     }
@@ -4407,13 +4408,14 @@
         }
       }
       var trainDk = String(c.trainingStartDate || '').trim();
-      if (c.stage === 'Hired' && trainDk && /^\d{4}-\d{2}-\d{2}$/.test(trainDk)) {
+      var isHiredOrOb = c.stage === 'Hired' || c.stage === 'Onboarding';
+      if (isHiredOrOb && c.linkedEmployeeId && trainDk && /^\d{4}-\d{2}-\d{2}$/.test(trainDk)) {
         if (todayDk >= trainDk && !c.manuallyUnarchived) {
           c.archived = true;
           if (!c.archivedAt) c.archivedAt = nowMs();
           if (!c.archivedReason) c.archivedReason = 'Training Started (' + trainDk + ')';
         }
-      } else if (c.stage !== 'Hired' && c.archived) {
+      } else if (!isHiredOrOb && c.archived) {
         c.archived = false;
         delete c.archivedAt;
         delete c.archivedReason;
@@ -4671,8 +4673,7 @@
       cand.interviewStatus = 'Offer Extended (' + contract.status + ')';
     } else if (contract.status === 'Signed' && cand.stage === 'Offer' && cand.examApprovalStatus === 'Approved') {
       cand.stage = 'Hired';
-      cand.interviewStatus = 'Fully Executed (Contractor + CEO) & Exam Approved · Account Auto-Created';
-      autoCreateEmployeeFromHiredCandidate(cand.id, { skipNotify: true });
+      cand.interviewStatus = 'Hired · Ready for AI Onboarding (Contract Fully Executed)';
     } else if (contract.status === 'Pending CEO Signature') {
       cand.interviewStatus = 'Contractor Signed · Awaiting CEO Counter-Signature';
     }
@@ -4707,8 +4708,7 @@
     cand.contract.status = computeContractStatus(cand.contract);
     if (cand.contract.status === 'Signed' && cand.stage === 'Offer') {
       cand.stage = 'Hired';
-      cand.interviewStatus = 'Fully Executed Contract · Account Auto-Created';
-      autoCreateEmployeeFromHiredCandidate(cand.id, { skipNotify: true });
+      cand.interviewStatus = 'Hired · Ready for AI Onboarding (Contract Executed)';
     } else if (cand.contract.status === 'Pending CEO Signature') {
       cand.interviewStatus = 'Contractor Signed · Ready for Hired (CEO Counter-Signature Optional)';
     } else if (cand.contract.status === 'Pending Contractor Signature') {
@@ -5263,7 +5263,7 @@
       var prevHired = Number(r.hiredCount || 0);
       var prevRem = r.remainingOpenings !== undefined ? Number(r.remainingOpenings) : null;
       r.status = prevSt;
-      var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && c.stage === 'Hired'; }).length;
+      var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && (c.stage === 'Hired' || c.stage === 'Onboarding'); }).length;
       var totalOpenings = Math.max(1, Number(r.openings || 1));
       var remainingOpenings = Math.max(0, totalOpenings - hiredCount);
       r.hiredCount = hiredCount;
@@ -5413,7 +5413,7 @@
       if (r.status === 'Open') {
         r.manuallyReopened = true;
         r.autoClosedAt = null;
-        var hiredNow = (s.candidates || []).filter(function (c) { return c && c.reqId === r.id && c.stage === 'Hired'; }).length;
+        var hiredNow = (s.candidates || []).filter(function (c) { return c && c.reqId === r.id && (c.stage === 'Hired' || c.stage === 'Onboarding'); }).length;
         if (Math.max(1, Number(r.openings || 1)) <= hiredNow) {
           r.openings = hiredNow + 1;
         }
@@ -10857,18 +10857,50 @@
     });
   }
 
+  function buildSignedPositionSnapshot(c, req, opts) {
+    var o = opts || {};
+    var ctr = (c && c.contract) || {};
+    var r = req || {};
+    var posTitle = String(ctr.roleTitle || r.title || (c && c.roleApplied) || 'Operations Specialist').trim();
+    var titleLow = posTitle.toLowerCase();
+    var roleLevel = String(o.roleTrack || (/(manager|director)/.test(titleLow) ? 'Manager' : (/(supervisor|team lead|ops lead)/.test(titleLow) ? 'Supervisor' : 'Agent'))).trim();
+    var clientName = String(ctr.client || r.client || (c && c.client) || 'iPermit').trim();
+    var wfName = String(ctr.workflowName || r.assignedWorkflow || (c && c.workflow) || 'General').trim();
+    var stipendAmt = ctr.includeInternetStipend === false
+      ? 0
+      : Math.max(0, Number(ctr.internetStipendAmount !== undefined ? ctr.internetStipendAmount : (r.internetStipendAmount || 0)) || 0);
+    return {
+      positionTitle: posTitle,
+      roleLevel: roleLevel,
+      client: clientName,
+      workflow: wfName,
+      manager: String(r.hiringManager || ctr.reportingManager || 'Operations Lead').trim(),
+      shiftSchedule: String(ctr.shiftSchedule || r.shiftSchedule || (clientName.toLowerCase().indexOf('ipermit') !== -1 ? 'Mon–Fri · US Pacific Time (PT)' : 'Mon–Fri · Standard Shift')).trim(),
+      startDate: String(o.startDate || (c && c.trainingStartDate) || ctr.startDate || '').trim(),
+      monthlyCompensation: Math.max(0, Number(ctr.salaryOffered || r.salaryOffered || 0) || 0),
+      internetStipendAmount: stipendAmt,
+      department: String(r.department || 'Delivery').trim(),
+      location: String(r.location || 'Remote (PH)').trim()
+    };
+  }
+
   function createOnboardingSession(candId, options) {
     var opts = options || {};
     var s = getState();
     var c = (s.candidates || []).find(function (item) { return item && item.id === candId; });
     if (!c) return Promise.resolve({ ok: false, error: 'Candidate not found.' });
     var req = (s.requisitions || []).find(function (r) { return r && r.id === c.reqId; }) || null;
-    var roleTrack = String(opts.roleTrack || 'Agent').trim() || 'Agent';
-    var clientTrack = String(opts.clientTrack || 'ipermit-general').trim() || 'ipermit-general';
-    var startDate = String(opts.startDate || c.trainingStartDate || '').trim();
+    var signedPosition = opts.signedPosition || buildSignedPositionSnapshot(c, req, opts);
+    var roleTrack = String(opts.roleTrack || signedPosition.roleLevel || 'Agent').trim() || 'Agent';
+    var clientTrack = String(opts.clientTrack || (Solari.OnboardingSeeds && Solari.OnboardingSeeds.inferClientTrackForCandidate ? Solari.OnboardingSeeds.inferClientTrackForCandidate(c, req) : 'ipermit-general')).trim();
+    var startDate = String(opts.startDate || signedPosition.startDate || c.trainingStartDate || '').trim();
+    signedPosition.startDate = startDate;
     var rawChannels = Array.isArray(opts.rocketChatChannels)
       ? opts.rocketChatChannels
       : String(opts.rocketChatChannels || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+    if (!rawChannels.length && Solari.OnboardingSeeds && Solari.OnboardingSeeds.getDefaultChannelsForTrack) {
+      rawChannels = Solari.OnboardingSeeds.getDefaultChannelsForTrack(clientTrack);
+    }
     var origin = getAiInterviewOrigin();
     var localTok = 'ob_' + generateSecureInviteToken();
     var localSessId = 'onb_' + nowMs().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
@@ -10888,6 +10920,7 @@
         clientTrack: clientTrack,
         clientTrackName: clientTrack,
         startDate: startDate,
+        signedPosition: signedPosition,
         rocketChatChannels: rawChannels,
         status: 'invited',
         completedCount: 0,
@@ -10902,7 +10935,7 @@
         id: uid('aud'),
         employeeId: actor ? actor.id : '',
         action: 'AI Onboarding Link Generated',
-        detail: candRef.name + ' (' + roleTrack + ' · ' + clientTrack + ') · Session ' + candRef.aiOnboarding.sessionId,
+        detail: candRef.name + ' (' + signedPosition.positionTitle + ' · ' + clientTrack + ') · Session ' + candRef.aiOnboarding.sessionId,
         actor: actor ? actor.name : 'HR Admin',
         at: nowMs()
       });
@@ -10919,6 +10952,7 @@
         roleTrack: roleTrack,
         clientTrack: clientTrack,
         startDate: startDate,
+        signedPosition: signedPosition,
         rocketChatChannels: rawChannels,
         origin: origin
       }).then(function (res) {
@@ -10931,6 +10965,7 @@
             clientTrack: res.session.clientTrack || clientTrack,
             clientTrackName: res.session.clientTrackName || clientTrack,
             startDate: res.session.startDate || startDate,
+            signedPosition: res.session.signedPosition || signedPosition,
             rocketChatChannels: res.session.rocketChatChannels || rawChannels,
             status: res.session.status || 'invited',
             completedCount: Number(res.session.completedCount || 0),
@@ -10947,6 +10982,28 @@
     }
     applyOnboardingToCandidate({});
     return Promise.resolve({ ok: true, aiOnboarding: c.aiOnboarding, source: 'local' });
+  }
+
+  function startCandidateOnboarding(candId, options) {
+    var s = getState();
+    var c = (s.candidates || []).find(function (item) { return item && item.id === candId; });
+    if (!c) return Promise.resolve({ ok: false, error: 'Candidate not found.' });
+    var req = (s.requisitions || []).find(function (r) { return r && r.id === c.reqId; }) || null;
+    var signedPosition = buildSignedPositionSnapshot(c, req, options || {});
+    c.stage = 'Onboarding';
+    c.interviewStatus = 'Onboarding · Starting 4-Step Portal';
+    c.updatedAt = nowMs();
+    syncRequisitionOpenings(c.reqId);
+    markCandidateDirty(c);
+    notifyListeners();
+    return createOnboardingSession(candId, Object.assign({}, options || {}, { signedPosition: signedPosition })).then(function (sessRes) {
+      if (sessRes && sessRes.ok && c.email && isCloudSyncEnabled()) {
+        return sendOnboardingInviteEmail(candId).then(function (emRes) {
+          return Object.assign({}, sessRes, { emailSent: Boolean(emRes && emRes.emailSent), emailError: (emRes && emRes.error) || '' });
+        });
+      }
+      return sessRes;
+    });
   }
 
   function sendOnboardingInviteEmail(candId) {
@@ -11665,6 +11722,8 @@
     saveAiInterviewDecision: saveAiInterviewDecision,
     uploadAiInterviewAsset: uploadAiInterviewAsset,
     createOnboardingSession: createOnboardingSession,
+    startCandidateOnboarding: startCandidateOnboarding,
+    buildSignedPositionSnapshot: buildSignedPositionSnapshot,
     sendOnboardingInviteEmail: sendOnboardingInviteEmail,
     getOnboardingTemplates: getOnboardingTemplates,
     saveOnboardingTemplate: saveOnboardingTemplate,

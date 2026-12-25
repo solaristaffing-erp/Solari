@@ -1141,7 +1141,7 @@
       return '<div class="empty-state">Applicant record was not found or has been removed.</div>';
     }
     var req = reqs.find(function (r) { return r.id === c.reqId; });
-    var stages = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired'];
+    var stages = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired', 'Onboarding'];
     var canManage = Solari.Store.hasPermission('manage_recruitment') || Solari.Store.hasPermission('add_users') || (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp());
     var stageOpts = stages.map(function (stName) {
       return '<option value="' + esc(stName) + '"' + (stName === c.stage ? ' selected' : '') + '>' + esc(stName) + '</option>';
@@ -1401,13 +1401,17 @@
             : (obSt === 'in_progress' || obSt === 'activated_rc_pending' ? 'status-break' : 'status-out'));
           var titleLow = String((req && req.title) || c.roleApplied || '').toLowerCase();
           var defRole = (ob && ob.roleTrack) || (titleLow.indexOf('manager') !== -1 ? 'Manager' : (titleLow.indexOf('supervisor') !== -1 || titleLow.indexOf('lead') !== -1 ? 'Supervisor' : 'Agent'));
-          var wfLow = [c.client, c.workflow, req && req.client, req && req.workflow, req && req.title].join(' ').toLowerCase();
-          var defTrack = (ob && ob.clientTrack) || (wfLow.indexOf('final inspection') !== -1 ? 'ipermit-final-inspection' : (wfLow.indexOf('invoic') !== -1 ? 'ipermit-invoicing' : (wfLow.indexOf('permit') !== -1 && wfLow.indexOf('ipermit') !== -1 ? 'ipermit-permitting' : (wfLow.indexOf('ipermit') !== -1 ? 'ipermit-general' : 'solari-general'))));
+          var wfLow = [c.client, c.workflow, req && req.client, req && req.assignedWorkflow, req && req.title].join(' ').toLowerCase();
+          var defTrack = (ob && ob.clientTrack) || (Solari.OnboardingSeeds && Solari.OnboardingSeeds.inferClientTrackForCandidate
+            ? Solari.OnboardingSeeds.inferClientTrackForCandidate(c, req)
+            : (wfLow.indexOf('final inspection') !== -1 ? 'ipermit-final-inspection' : (wfLow.indexOf('invoic') !== -1 ? 'ipermit-invoicing' : (wfLow.indexOf('mailing') !== -1 ? 'ipermit-mailing' : (wfLow.indexOf('permit') !== -1 && wfLow.indexOf('ipermit') !== -1 ? 'ipermit-permitting' : (wfLow.indexOf('ipermit') !== -1 ? 'ipermit-general' : 'solari-general'))))));
           var defChMap = {
-            'ipermit-general': '#general, #announcements, #attendance, #ipermit-ops',
-            'ipermit-permitting': '#general, #announcements, #attendance, #ipermit-ops, #permitting',
             'ipermit-final-inspection': '#general, #announcements, #attendance, #ipermit-ops, #finalinspection',
+            'ipermit-permitting': '#general, #announcements, #attendance, #ipermit-ops, #permitting',
             'ipermit-invoicing': '#general, #announcements, #attendance, #ipermit-ops, #invoicing',
+            'ipermit-mailing': '#general, #announcements, #attendance, #ipermit-ops, #mailing',
+            'ipermit-supervisor': '#general, #announcements, #attendance, #ipermit-ops, #leaders',
+            'ipermit-general': '#general, #announcements, #attendance, #ipermit-ops',
             'solari-general': '#general, #announcements, #attendance'
           };
           var defChStr = (ob && Array.isArray(ob.rocketChatChannels) && ob.rocketChatChannels.length) ? ob.rocketChatChannels.join(', ') : (defChMap[defTrack] || '#general, #announcements, #attendance');
@@ -1417,11 +1421,13 @@
             return '<option value="' + r + '"' + (defRole === r ? ' selected' : '') + '>' + r + '</option>';
           }).join('');
           var trackOpts = [
-            ['ipermit-general', 'iPermit — General'],
-            ['ipermit-permitting', 'iPermit — Permitting'],
             ['ipermit-final-inspection', 'iPermit — Final Inspections'],
+            ['ipermit-permitting', 'iPermit — Permitting'],
             ['ipermit-invoicing', 'iPermit — Invoicing'],
-            ['solari-general', 'General Solari (No Client Track)']
+            ['ipermit-mailing', 'iPermit — Mailing & CF1R'],
+            ['ipermit-supervisor', 'iPermit — Supervisor / Team Lead'],
+            ['ipermit-general', 'iPermit — General Operations'],
+            ['solari-general', 'General Solari (Internal / Non-Client)']
           ].map(function (p) {
             return '<option value="' + p[0] + '"' + (defTrack === p[0] ? ' selected' : '') + '>' + esc(p[1]) + '</option>';
           }).join('');
@@ -1441,7 +1447,10 @@
               '<div class="form-group" style="margin:0;"><label class="form-label" for="cand-ob-channels" style="font-size:11px;">Rocket.Chat Channels</label><input id="cand-ob-channels" type="text" class="input" style="font-size:12px; padding:5px 8px;" value="' + esc(defChStr) + '" /></div>' +
             '</div>' +
             '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
-              '<button type="button" class="btn btn-primary btn-xs" data-action="cand-generate-onboarding" data-cand-id="' + esc(c.id) + '">' + (ob && ob.inviteUrl ? '↻ Regenerate Onboarding Link' : '🎓 Generate Onboarding Link') + '</button>' +
+              (c.stage === 'Hired' && (!ob || !ob.inviteUrl)
+                ? '<button type="button" class="btn btn-emerald btn-xs" data-action="ats-start-onboarding" data-cand-id="' + esc(c.id) + '">🎓 Start Onboarding →</button>'
+                : '') +
+              '<button type="button" class="btn btn-primary btn-xs" data-action="cand-generate-onboarding" data-cand-id="' + esc(c.id) + '">' + (ob && ob.inviteUrl ? '↻ Regenerate Onboarding Link' : 'Generate Link Only') + '</button>' +
               (ob && ob.inviteUrl
                 ? '<input type="text" class="input tabular" id="cand-ob-invite-url" readonly value="' + esc(ob.inviteUrl) + '" style="flex:1 1 220px; font-size:11.5px; padding:4px 8px; background:var(--surface, #fff);" />' +
                   '<button type="button" class="btn btn-secondary btn-xs" data-action="cand-copy-onboarding-link" data-cand-id="' + esc(c.id) + '">📋 Copy Link</button>' +
@@ -1572,12 +1581,12 @@
   function renderRecruitment(state) {
     var reqs = state.requisitions || [];
     var cands = state.candidates || [];
-    var stages = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired'];
+    var stages = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired', 'Onboarding'];
     var reqStatusOrder = ['Open', 'On Hold', 'Canceled', 'Closed'];
     var canManage = Solari.Store.hasPermission('manage_recruitment') || Solari.Store.hasPermission('add_users') || (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp());
 
     function getReqEffectiveStatus(r) {
-      var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && c.stage === 'Hired'; }).length;
+      var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && (c.stage === 'Hired' || c.stage === 'Onboarding'); }).length;
       var totalOpenings = Math.max(1, Number(r.openings || 1));
       var remaining = Math.max(0, totalOpenings - hiredCount);
       var baseStatus = normalizeReqStatusUi(r.status);
@@ -1817,7 +1826,11 @@
           '<div class="ats-card-footer">' +
             (c.linkedEmployeeId
               ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ats-view-linked-emp" data-emp-id="' + esc(c.linkedEmployeeId) + '">Profile →</button>'
-              : '<span></span>') +
+              : (c.stage === 'Hired' && canManage
+                  ? '<button type="button" class="btn btn-emerald btn-xs" data-action="ats-start-onboarding" data-cand-id="' + esc(c.id) + '">Start Onboarding →</button>'
+                  : (c.stage === 'Onboarding' && c.aiOnboarding && c.aiOnboarding.sessionId
+                      ? '<a href="ai-onboarding-studio.html?session=' + encodeURIComponent(c.aiOnboarding.sessionId) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">Studio ↗</a>'
+                      : '<span></span>'))) +
             '<button type="button" class="ats-details-link" data-action="open-cand-details-modal" data-cand-id="' + esc(c.id) + '">Details ↗</button>' +
           '</div>' +
         '</div>' +

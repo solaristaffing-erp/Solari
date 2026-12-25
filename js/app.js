@@ -2371,26 +2371,14 @@
   function handleAutoOnboardHiredCandidate(candId, preCreatedEmp) {
     var st = Solari.Store.getState();
     var cand = (st.candidates || []).find(function (c) { return c && c.id === candId; });
-    var emp = preCreatedEmp || (cand && cand.linkedEmployeeId
-      ? (st.employees || []).find(function (e) { return e && e.id === cand.linkedEmployeeId; })
-      : null);
-    if (!emp && cand && cand.stage === 'Hired' && Solari.Store.autoCreateEmployeeFromHiredCandidate) {
-      var autoRes = Solari.Store.autoCreateEmployeeFromHiredCandidate(cand.id);
-      if (autoRes && autoRes.ok && autoRes.employee) emp = autoRes.employee;
-    }
-    if (emp) {
-      Solari.UI.showToast('🎉 Hired! Auto-created user account: ' + emp.name + ' (' + (emp.employeeId || emp.id) + ')');
-      if (emp.email && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled() && Solari.Store.provisionClerkUser) {
-        Solari.Store.provisionClerkUser(emp).then(function (pRes) {
-          if (pRes && pRes.ok) {
-            Solari.UI.showToast('Clerk login provisioned for ' + emp.email);
-          }
-        }).catch(function () {});
-      }
+    if (cand && cand.linkedEmployeeId) {
+      Solari.UI.showToast('🎉 Candidate already linked to active ERP user profile.');
       Solari.UI.renderAll();
       return true;
     }
-    return linkAndRedirectHiredCandidate(candId);
+    Solari.UI.showToast('🎉 Marked Hired! Click "Start Onboarding →" to launch their 4-step AI Onboarding (ERP user is created automatically upon completion).');
+    Solari.UI.renderAll();
+    return true;
   }
 
   function linkAndRedirectHiredCandidate(candId) {
@@ -5302,6 +5290,22 @@
             Solari.UI.showToast('Invite email failed: ' + ((eRes && eRes.error) || 'Unable to send.'));
           }
           refreshOpenCandidateDetailsModal(emCandId);
+        });
+      }
+    } else if (action === 'ats-start-onboarding') {
+      var stObCandId = target.dataset.candId;
+      if (stObCandId && Solari.Store.startCandidateOnboarding) {
+        target.disabled = true;
+        target.textContent = '⏳ Starting…';
+        Solari.Store.startCandidateOnboarding(stObCandId).then(function (res) {
+          target.disabled = false;
+          if (res && res.ok) {
+            Solari.UI.showToast('🎓 Moved to Onboarding!' + (res.emailSent ? ' Invite email sent via Cloudflare Email.' : ' Copy/send invite link from Details modal.'));
+          } else {
+            Solari.UI.showToast((res && res.error) || 'Could not start onboarding.');
+          }
+          Solari.UI.renderAll();
+          refreshOpenCandidateDetailsModal(stObCandId);
         });
       }
     } else if (action === 'cand-generate-onboarding') {
@@ -8942,10 +8946,12 @@
       } else if (t.id === 'cand-ob-track') {
         var chInp = document.getElementById('cand-ob-channels');
         var chDefaults = {
-          'ipermit-general': '#general, #announcements, #attendance, #ipermit-ops',
-          'ipermit-permitting': '#general, #announcements, #attendance, #ipermit-ops, #permitting',
           'ipermit-final-inspection': '#general, #announcements, #attendance, #ipermit-ops, #finalinspection',
+          'ipermit-permitting': '#general, #announcements, #attendance, #ipermit-ops, #permitting',
           'ipermit-invoicing': '#general, #announcements, #attendance, #ipermit-ops, #invoicing',
+          'ipermit-mailing': '#general, #announcements, #attendance, #ipermit-ops, #mailing',
+          'ipermit-supervisor': '#general, #announcements, #attendance, #ipermit-ops, #leaders',
+          'ipermit-general': '#general, #announcements, #attendance, #ipermit-ops',
           'solari-general': '#general, #announcements, #attendance'
         };
         if (chInp && chDefaults[t.value]) chInp.value = chDefaults[t.value];
@@ -9431,6 +9437,17 @@
           var detailModalBeforeHired = document.querySelector('#modal-backdrop [data-ats-detail-modal-cand-id]');
           if (detailModalBeforeHired) Solari.UI.closeModal();
           handleAutoOnboardHiredCandidate(t.dataset.candId, mvRes && mvRes.autoCreatedEmployee);
+        } else if (t.value === 'Onboarding') {
+          var obMoveCand = (Solari.Store.getState().candidates || []).find(function (c) { return c && c.id === t.dataset.candId; });
+          if (obMoveCand && (!obMoveCand.aiOnboarding || !obMoveCand.aiOnboarding.sessionId) && Solari.Store.startCandidateOnboarding) {
+            Solari.Store.startCandidateOnboarding(t.dataset.candId).then(function (obR) {
+              Solari.UI.showToast(obR && obR.ok ? ('Moved to Onboarding!' + (obR.emailSent ? ' Invite emailed.' : ' Link ready in Details.')) : 'Moved to Onboarding.');
+              refreshOpenCandidateDetailsModal(t.dataset.candId);
+            });
+          } else {
+            Solari.UI.showToast('Candidate moved to Onboarding.');
+            refreshOpenCandidateDetailsModal(t.dataset.candId);
+          }
         } else {
           Solari.UI.showToast('Candidate stage updated to ' + t.value);
           refreshOpenCandidateDetailsModal(t.dataset.candId);
