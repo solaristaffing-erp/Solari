@@ -666,6 +666,15 @@
         '<td><button type="button" class="btn btn-danger btn-xs" data-action="delete-custom-holiday" data-hol-id="' + escH(h.id) + '">Remove</button></td>' +
       '</tr>';
     }).join('');
+    var holYear = Number(todayKey.slice(0, 4)) || new Date().getUTCFullYear();
+    var usMap = (Solari.Time.getUsHolidaysMap && Solari.Time.getUsHolidaysMap(holYear)) || {};
+    var usHolidayRows = Object.keys(usMap).sort().map(function (dk) {
+      return '<tr>' +
+        '<td class="tabular"><strong>' + escH(dk) + '</strong></td>' +
+        '<td>' + escH(usMap[dk]) + '</td>' +
+        '<td style="text-align:right;"><button type="button" class="btn btn-secondary btn-xs" data-action="open-holiday-exempt-sched" data-date-key="' + escH(dk) + '">+ Exempt Agent Shift</button></td>' +
+      '</tr>';
+    }).join('');
     Solari.UI.openModal(
       'Manage Holidays (Blocks Scheduling)',
       '<div style="display:flex; flex-direction:column; gap:14px;">' +
@@ -679,9 +688,15 @@
           '<div style="display:flex; justify-content:flex-end;"><button type="submit" class="btn btn-primary btn-sm">+ Record Holiday</button></div>' +
         '</form>' +
         '<div>' +
+          '<div class="field-label" style="margin-bottom:6px;">US Federal Holidays (' + holYear + ') — Quick Agent Exemption</div>' +
+          '<div class="table-wrap" style="max-height:200px; overflow-y:auto;"><table><thead><tr><th>Date</th><th>US Holiday</th><th style="text-align:right;">Exemption</th></tr></thead><tbody>' +
+            (usHolidayRows || '<tr><td colspan="3" class="empty-state">No US federal holidays found.</td></tr>') +
+          '</tbody></table></div>' +
+        '</div>' +
+        '<div>' +
           '<div class="field-label" style="margin-bottom:6px;">Custom Recorded Holidays (' + (state.customHolidays || []).length + ' + US Federal Holidays)</div>' +
-          '<div class="table-wrap" style="max-height:220px; overflow-y:auto;"><table><thead><tr><th>Date</th><th>Holiday</th><th>Type</th><th>Added By</th><th>Action</th></tr></thead><tbody>' +
-            (customList || '<tr><td colspan="5" class="empty-state">No custom holidays recorded yet. US Federal Holidays are blocked automatically.</td></tr>') +
+          '<div class="table-wrap" style="max-height:180px; overflow-y:auto;"><table><thead><tr><th>Date</th><th>Holiday</th><th>Type</th><th>Added By</th><th>Action</th></tr></thead><tbody>' +
+            (customList || '<tr><td colspan="5" class="empty-state">No custom holidays recorded yet. US Federal Holidays are blocked automatically unless exempted per agent.</td></tr>') +
           '</tbody></table></div>' +
         '</div>' +
         '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="hol-close">Done</button></div>' +
@@ -1045,12 +1060,15 @@
     });
   }
 
-  function openScheduleModal(editSchedId, defaultEmpId, defaultDateKey) {
+  function openScheduleModal(editSchedId, defaultEmpId, defaultDateKey, modalOpts) {
     var state = Solari.Store.getState();
+    var opts = modalOpts || {};
     var existing = editSchedId ? (state.schedules || []).find(function (s) { return s.id === editSchedId; }) : null;
     if (existing && !Solari.Store.isManagerOrUp()) {
       return Solari.UI.showToast('Only Managers and up can edit schedules.');
     }
+    var canExemptHol = Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp();
+    var preCheckExempt = Boolean((existing && existing.holidayExempt) || opts.holidayExempt);
     var todayKey = defaultDateKey || Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
     var activeSchedEmps = (state.employees || []).filter(function (e) {
       if (!e) return false;
@@ -1100,6 +1118,16 @@
           '<div class="form-group"><label class="form-label" for="sc-target-hrs">Required Target Hours</label><input id="sc-target-hrs" class="input tabular" type="number" min="1" step="0.5" value="' + (existing ? (existing.targetHours || 8) : 8) + '" /></div>' +
           '<div class="form-group"><label class="form-label" for="sc-target-unit">Target Cadence</label><select id="sc-target-unit" class="select"><option value="day"' + (existing && String(existing.targetUnit || '').indexOf('week') !== -1 ? '' : ' selected') + '>Hours / Day</option><option value="week"' + (existing && String(existing.targetUnit || '').indexOf('week') !== -1 ? ' selected' : '') + '>Hours / Week</option></select></div>' +
         '</div>' +
+        '<div id="sc-holiday-box" hidden style="padding:10px 12px; border:1.5px solid #f59e0b; border-radius:9px; background:rgba(245,158,11,0.1); font-size:12.5px;">' +
+          '<div style="font-weight:700; color:#b45309; margin-bottom:4px;">★ US / Recorded Holiday Detected: <span id="sc-holiday-list"></span></div>' +
+          (canExemptHol
+            ? '<label style="display:flex; align-items:flex-start; gap:8px; cursor:pointer; font-weight:600; margin-top:4px;">' +
+                '<input id="sc-holiday-exempt" type="checkbox"' + (preCheckExempt ? ' checked' : '') + ' style="margin-top:2px;" />' +
+                '<span>Exempt &amp; schedule agent to work on this holiday</span>' +
+              '</label>' +
+              '<div style="font-size:11px; color:var(--text-secondary); margin-top:4px;">Unchecked = holiday dates are automatically skipped/blocked. Checked = agent is scheduled with a <strong>★ Holiday Exempt</strong> badge.</div>'
+            : '<div style="font-size:11.5px; color:var(--text-secondary);">Contact a Supervisor or Manager to request a Holiday Exemption.</div>') +
+        '</div>' +
         '<div class="form-group"><label class="form-label" for="sc-wf">Workflow</label><select id="sc-wf" class="select">' + wfOpts + '</select></div>' +
         '<div id="sc-mode-hint" style="font-size:12px; color:var(--text-muted);">' + (existing ? 'Update this schedule item.' : 'Adds a schedule entry on the selected date (General timezone by default).') + '</div>' +
         '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="sc-cancel">Cancel</button><button type="submit" class="btn btn-primary">' + (existing ? 'Save Changes' : 'Save Schedule') + '</button></div>' +
@@ -1112,6 +1140,44 @@
     var targetHrsEl = document.getElementById('sc-target-hrs');
     var targetUnitEl = document.getElementById('sc-target-unit');
     var modeHintEl = document.getElementById('sc-mode-hint');
+    var scDateEl = document.getElementById('sc-date');
+    var scHolidayBox = document.getElementById('sc-holiday-box');
+    var scHolidayList = document.getElementById('sc-holiday-list');
+    var scHolidayExemptChk = document.getElementById('sc-holiday-exempt');
+
+    function refreshHolidaySuggestion() {
+      if (!scHolidayBox || !scHolidayList || !scDateEl) return;
+      var baseDk = scDateEl.value;
+      if (!baseDk || !Solari.Store.getHolidayForDate) {
+        scHolidayBox.hidden = true;
+        return;
+      }
+      var modeNow = existing ? 'daily' : schedMode;
+      var maxDays = modeNow === 'daily' ? 1 : (modeNow === 'weekly' ? 5 : 20);
+      var found = [];
+      var cursor = 0;
+      var checked = 0;
+      while (checked < maxDays && cursor < 40) {
+        var dk = Solari.Time.shiftDateKey(baseDk, cursor);
+        cursor++;
+        if (modeNow !== 'daily' && Solari.Time.isWeekendDateKey(dk)) continue;
+        var h = Solari.Store.getHolidayForDate(dk);
+        if (h) found.push(dk + ' · ' + h.name);
+        checked++;
+      }
+      if (found.length) {
+        scHolidayList.textContent = found.join(', ');
+        scHolidayBox.hidden = false;
+      } else {
+        scHolidayBox.hidden = true;
+        if (scHolidayExemptChk && !opts.holidayExempt) scHolidayExemptChk.checked = false;
+      }
+    }
+    refreshHolidaySuggestion();
+    if (scDateEl) {
+      scDateEl.addEventListener('change', refreshHolidaySuggestion);
+      scDateEl.addEventListener('input', refreshHolidaySuggestion);
+    }
 
     document.querySelectorAll('#sc-mode-tabs [data-sc-mode]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -1130,6 +1196,7 @@
         } else {
           modeHintEl.textContent = 'Populates Mon–Fri weekday shifts across a 30-day monthly horizon.';
         }
+        refreshHolidaySuggestion();
       });
     });
 
@@ -1142,6 +1209,7 @@
     document.getElementById('form-assign-sched').addEventListener('submit', function (e) {
       e.preventDefault();
       var tzVal = document.getElementById('sc-tz') ? document.getElementById('sc-tz').value : 'General';
+      var allowHolidayVal = Boolean(scHolidayExemptChk && scHolidayExemptChk.checked);
       if (existing) {
         var upd = Solari.Store.updateScheduleShift(existing.id, {
           employeeId: document.getElementById('sc-emp').value,
@@ -1152,10 +1220,15 @@
           start: document.getElementById('sc-start').value,
           end: document.getElementById('sc-end').value,
           timezone: tzVal || 'General',
-          workflow: document.getElementById('sc-wf').value
+          workflow: document.getElementById('sc-wf').value,
+          allowHoliday: allowHolidayVal
         });
+        if (upd && upd.blockedByHoliday) {
+          refreshHolidaySuggestion();
+          return Solari.UI.showToast(upd.error + ' Check "Exempt & schedule agent" above to override.');
+        }
         Solari.UI.closeModal();
-        Solari.UI.showToast(upd.ok ? 'Schedule updated.' : upd.error);
+        Solari.UI.showToast(upd.ok ? ('Schedule updated' + (upd.schedule && upd.schedule.holidayExempt ? ' (★ Holiday Exempt).' : '.')) : upd.error);
         return;
       }
       var created = Solari.Store.addScheduleBatch({
@@ -1168,12 +1241,18 @@
         start: document.getElementById('sc-start').value,
         end: document.getElementById('sc-end').value,
         timezone: tzVal || 'General',
-        workflow: document.getElementById('sc-wf').value
+        workflow: document.getElementById('sc-wf').value,
+        allowHoliday: allowHolidayVal
       });
-      Solari.UI.closeModal();
       var blockedList = created && created.blockedHolidayDates ? created.blockedHolidayDates : [];
+      var exemptList = created && created.exemptedHolidayDates ? created.exemptedHolidayDates : [];
       if (created.length === 0 && blockedList.length) {
-        Solari.UI.showToast('Schedule blocked: ' + blockedList[0].dateKey + ' is a recorded holiday (' + blockedList[0].name + ').');
+        refreshHolidaySuggestion();
+        return Solari.UI.showToast('Schedule blocked: ' + blockedList[0].dateKey + ' is a holiday (' + blockedList[0].name + '). Check "Exempt & schedule agent" to override.');
+      }
+      Solari.UI.closeModal();
+      if (exemptList.length) {
+        Solari.UI.showToast('Added ' + created.length + ' schedule(s) (★ Holiday Exempt: ' + exemptList.map(function (b) { return b.dateKey; }).join(', ') + ').');
       } else if (blockedList.length) {
         Solari.UI.showToast('Added ' + created.length + ' schedule(s). Skipped ' + blockedList.length + ' holiday date(s): ' + blockedList.map(function (b) { return b.dateKey; }).join(', ') + '.');
       } else {
@@ -4785,7 +4864,19 @@
     } else if (action === 'wfm-sched-paste') {
       var copiedId = Solari.Views.WFM && Solari.Views.WFM.getCopiedScheduleId ? Solari.Views.WFM.getCopiedScheduleId() : '';
       var pasteRes = Solari.Store.copyPasteScheduleEntry(copiedId, target.dataset.dateKey, target.dataset.empId || '');
-      Solari.UI.showToast(pasteRes.ok ? ('Pasted shift onto ' + target.dataset.dateKey + '.') : pasteRes.error);
+      if (pasteRes && pasteRes.blockedByHoliday && Solari.Store.isSupervisorOrUp()) {
+        var phName = (pasteRes.holiday && pasteRes.holiday.name) || 'Holiday';
+        if (global.confirm(target.dataset.dateKey + ' is a recorded holiday (' + phName + ').\n\nApply Holiday Exemption and paste shift anyway?')) {
+          pasteRes = Solari.Store.copyPasteScheduleEntry(copiedId, target.dataset.dateKey, target.dataset.empId || '', { allowHoliday: true });
+          Solari.UI.showToast(pasteRes.ok ? ('Pasted shift onto ' + target.dataset.dateKey + ' (★ Holiday Exempt).') : pasteRes.error);
+        } else {
+          Solari.UI.showToast('Paste canceled (holiday kept blocked).');
+        }
+      } else {
+        Solari.UI.showToast(pasteRes.ok ? ('Pasted shift onto ' + target.dataset.dateKey + '.') : pasteRes.error);
+      }
+    } else if (action === 'open-holiday-exempt-sched') {
+      openScheduleModal(null, target.dataset.empId || '', target.dataset.dateKey || '', { holidayExempt: true });
     } else if (action === 'wfm-sched-clear-copy') {
       if (Solari.Views.WFM && Solari.Views.WFM.setCopiedScheduleId) {
         Solari.Views.WFM.setCopiedScheduleId('');
@@ -9830,7 +9921,17 @@
         var droppedId = draggingSchedId || (e.dataTransfer ? e.dataTransfer.getData('text/plain') : '');
         if (!droppedId) return;
         var mv = Solari.Store.rescheduleShiftEntry(droppedId, zone.dataset.dropDate, zone.dataset.dropEmp || '');
-        Solari.UI.showToast(mv && mv.ok ? ('Moved schedule to ' + zone.dataset.dropDate + '.') : ((mv && mv.error) || 'Move failed.'));
+        if (mv && mv.blockedByHoliday && Solari.Store.isSupervisorOrUp()) {
+          var mhName = (mv.holiday && mv.holiday.name) || 'Holiday';
+          if (global.confirm(zone.dataset.dropDate + ' is a recorded holiday (' + mhName + ').\n\nApply Holiday Exemption and move shift anyway?')) {
+            mv = Solari.Store.rescheduleShiftEntry(droppedId, zone.dataset.dropDate, zone.dataset.dropEmp || '', { allowHoliday: true });
+            Solari.UI.showToast(mv && mv.ok ? ('Moved schedule to ' + zone.dataset.dropDate + ' (★ Holiday Exempt).') : ((mv && mv.error) || 'Move failed.'));
+          } else {
+            Solari.UI.showToast('Move canceled (holiday kept blocked).');
+          }
+        } else {
+          Solari.UI.showToast(mv && mv.ok ? ('Moved schedule to ' + zone.dataset.dropDate + '.') : ((mv && mv.error) || 'Move failed.'));
+        }
       });
     }
 

@@ -3168,7 +3168,8 @@
 
   function addScheduleShift(payload) {
     var hol = getHolidayForDate(payload && payload.dateKey);
-    if (hol) {
+    var allowHol = Boolean(payload && (payload.allowHoliday || payload.holidayExempt)) && isSupervisorOrUp();
+    if (hol && !allowHol) {
       return {
         ok: false,
         blockedByHoliday: true,
@@ -3190,10 +3191,12 @@
       mode: payload.mode || 'daily',
       timezone: payload.timezone || 'General',
       workflow: payload.workflow || 'iPermit · Permit Application',
-      kind: payload.kind || 'Shift'
+      kind: payload.kind || 'Shift',
+      holidayExempt: Boolean(hol && allowHol),
+      holidayName: (hol && allowHol) ? hol.name : ''
     };
     s.schedules.unshift(item);
-    emitAction('addSchedule', item.employeeId + ' (' + item.dateKey + ')');
+    emitAction('addSchedule', item.employeeId + ' (' + item.dateKey + (item.holidayExempt ? ' · Holiday Exempt' : '') + ')');
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return item;
@@ -3203,8 +3206,10 @@
     var mode = payload.mode || 'daily';
     var baseKey = payload.dateKey;
     var count = mode === 'daily' ? 1 : (mode === 'weekly' ? 5 : 20);
+    var allowHol = Boolean(payload && (payload.allowHoliday || payload.holidayExempt)) && isSupervisorOrUp();
     var created = [];
     var blockedDates = [];
+    var exemptedDates = [];
     var cursor = 0;
     var added = 0;
     while (added < count && cursor < 40) {
@@ -3212,7 +3217,7 @@
       cursor++;
       if (mode !== 'daily' && Solari.Time.isWeekendDateKey(dk)) continue;
       var hol = getHolidayForDate(dk);
-      if (hol) {
+      if (hol && !allowHol) {
         blockedDates.push({ dateKey: dk, name: hol.name });
         if (mode === 'daily') break;
         continue;
@@ -3231,14 +3236,20 @@
         mode: mode,
         timezone: payload.timezone || 'General',
         workflow: payload.workflow || 'iPermit · Permit Application',
-        kind: payload.kind || 'Shift'
+        kind: payload.kind || 'Shift',
+        holidayExempt: Boolean(hol && allowHol),
+        holidayName: (hol && allowHol) ? hol.name : ''
       };
+      if (hol && allowHol) {
+        exemptedDates.push({ dateKey: dk, name: hol.name });
+      }
       s.schedules.unshift(item);
       created.push(item);
       added++;
     }
     created.blockedHolidayDates = blockedDates;
-    emitAction('addScheduleBatch', mode + ' · ' + created.length + ' shifts');
+    created.exemptedHolidayDates = exemptedDates;
+    emitAction('addScheduleBatch', mode + ' · ' + created.length + ' shifts' + (exemptedDates.length ? (' · ' + exemptedDates.length + ' holiday exempt') : ''));
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return created;
@@ -3248,17 +3259,28 @@
     if (!isManagerOrUp()) {
       return { ok: false, error: 'Only Managers and up can edit schedules.' };
     }
+    var allowHol = Boolean(patch && (patch.allowHoliday || patch.holidayExempt)) && isSupervisorOrUp();
+    var hol = null;
     if (patch && patch.dateKey) {
-      var hol = getHolidayForDate(patch.dateKey);
-      if (hol) {
-        return { ok: false, blockedByHoliday: true, error: 'Schedule blocked: ' + patch.dateKey + ' is a recorded holiday (' + hol.name + ').' };
+      hol = getHolidayForDate(patch.dateKey);
+      if (hol && !allowHol) {
+        return { ok: false, blockedByHoliday: true, holiday: hol, error: 'Schedule blocked: ' + patch.dateKey + ' is a recorded holiday (' + hol.name + ').' };
       }
     }
     var s = getState();
     var item = (s.schedules || []).find(function (sc) { return sc.id === scheduleId; });
     if (!item) return { ok: false, error: 'Schedule entry not found.' };
     if (patch.employeeId) item.employeeId = patch.employeeId;
-    if (patch.dateKey) item.dateKey = patch.dateKey;
+    if (patch.dateKey) {
+      item.dateKey = patch.dateKey;
+      if (hol && allowHol) {
+        item.holidayExempt = true;
+        item.holidayName = hol.name;
+      } else {
+        item.holidayExempt = false;
+        item.holidayName = '';
+      }
+    }
     if (typeof patch.flexible === 'boolean') item.flexible = patch.flexible;
     if (patch.targetHours !== undefined) item.targetHours = Number(patch.targetHours) || item.targetHours || 8;
     if (patch.targetUnit !== undefined) item.targetUnit = patch.targetUnit;
@@ -3267,38 +3289,42 @@
     if (patch.timezone !== undefined) item.timezone = patch.timezone || 'General';
     if (patch.workflow !== undefined) item.workflow = patch.workflow;
     if (patch.kind !== undefined) item.kind = patch.kind;
-    emitAction('updateSchedule', item.id + ' (' + item.dateKey + ')');
+    emitAction('updateSchedule', item.id + ' (' + item.dateKey + (item.holidayExempt ? ' · Holiday Exempt' : '') + ')');
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return { ok: true, schedule: item };
   }
 
-  function rescheduleShiftEntry(scheduleId, targetDateKey, targetEmpId) {
+  function rescheduleShiftEntry(scheduleId, targetDateKey, targetEmpId, options) {
     if (!isSupervisorOrUp()) {
       return { ok: false, error: 'Only Supervisors and up can move scheduled shifts.' };
     }
+    var allowHol = Boolean(options && options.allowHoliday && isSupervisorOrUp());
     var hol = getHolidayForDate(targetDateKey);
-    if (hol) {
-      return { ok: false, blockedByHoliday: true, error: 'Schedule blocked: ' + targetDateKey + ' is a recorded holiday (' + hol.name + ').' };
+    if (hol && !allowHol) {
+      return { ok: false, blockedByHoliday: true, holiday: hol, error: 'Schedule blocked: ' + targetDateKey + ' is a recorded holiday (' + hol.name + ').' };
     }
     var s = getState();
     var item = (s.schedules || []).find(function (sc) { return sc.id === scheduleId; });
     if (!item || !targetDateKey) return { ok: false, error: 'Schedule entry or target date missing.' };
     item.dateKey = targetDateKey;
+    item.holidayExempt = Boolean(hol && allowHol);
+    item.holidayName = (hol && allowHol) ? hol.name : '';
     if (targetEmpId) item.employeeId = targetEmpId;
-    emitAction('rescheduleShift', item.id + ' -> ' + targetDateKey);
+    emitAction('rescheduleShift', item.id + ' -> ' + targetDateKey + (item.holidayExempt ? ' · Holiday Exempt' : ''));
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return { ok: true, schedule: item };
   }
 
-  function copyPasteScheduleEntry(sourceScheduleId, targetDateKey, targetEmpId) {
+  function copyPasteScheduleEntry(sourceScheduleId, targetDateKey, targetEmpId, options) {
     if (!isSupervisorOrUp()) {
       return { ok: false, error: 'Only Supervisors and up can paste scheduled shifts.' };
     }
+    var allowHol = Boolean(options && options.allowHoliday && isSupervisorOrUp());
     var hol = getHolidayForDate(targetDateKey);
-    if (hol) {
-      return { ok: false, blockedByHoliday: true, error: 'Schedule blocked: ' + targetDateKey + ' is a recorded holiday (' + hol.name + ').' };
+    if (hol && !allowHol) {
+      return { ok: false, blockedByHoliday: true, holiday: hol, error: 'Schedule blocked: ' + targetDateKey + ' is a recorded holiday (' + hol.name + ').' };
     }
     var s = getState();
     var src = (s.schedules || []).find(function (sc) { return sc.id === sourceScheduleId; });
@@ -3315,7 +3341,9 @@
       mode: src.mode || 'daily',
       timezone: src.timezone || 'General',
       workflow: src.workflow || 'iPermit · Permit Application',
-      kind: src.kind || 'Shift'
+      kind: src.kind || 'Shift',
+      holidayExempt: Boolean(hol && allowHol),
+      holidayName: (hol && allowHol) ? hol.name : ''
     };
     s.schedules = s.schedules || [];
     s.schedules.unshift(clone);

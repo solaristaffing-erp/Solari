@@ -799,7 +799,9 @@
       curD = shiftDateKey(curD, 1);
       g++;
     }
-    var schedDates = Object.keys(schedByDate).filter(function (dk) { return !holidaysMap[dk]; }).sort();
+    var schedDates = Object.keys(schedByDate).filter(function (dk) {
+      return !holidaysMap[dk] || Boolean(schedByDate[dk] && schedByDate[dk].holidayExempt);
+    }).sort();
     var totalCutoffExpectedDays = Math.max(1, fullCutoffWorkdayList.length || countWeekdaysInRange(startKey, endKey));
 
     // When explicit schedules exist for this cut-off, evaluate attendance/absences strictly against

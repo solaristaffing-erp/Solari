@@ -477,8 +477,9 @@
               var lbl = it.flexible ? ('Flex · ' + (it.targetHours || 8) + ' hrs/' + (String(it.targetUnit || '').indexOf('week') !== -1 ? 'wk' : 'day')) : (it.start + '–' + it.end);
               dayItems.push('<div class="cal-chip cal-' + st.color + (canAddSched ? ' sched-dnd-card' : '') + '"' +
                 (canAddSched ? ' draggable="true" data-sched-id="' + esc(it.id) + '"' : '') +
-                ' title="' + esc(st.label) + (canAddSched ? ' (Drag to reschedule)' : '') + '">' +
+                ' title="' + esc(st.label + (it.holidayExempt ? ' · Holiday Exempt' : '')) + (canAddSched ? ' (Drag to reschedule)' : '') + '">' +
                 '<strong>' + esc(emp.name.split(' ')[0]) + '</strong> ' + esc(lbl) +
+                (it.holidayExempt ? ' <span class="status-pill status-break" style="font-size:9px; padding:0 4px;">★ Exempt</span>' : '') +
                 (canAddSched ? ' <button type="button" class="cal-mini-action" data-action="wfm-sched-copy" data-sched-id="' + esc(it.id) + '" title="Copy shift">Copy</button>' : '') +
               '</div>');
             });
@@ -486,13 +487,16 @@
             dayItems.push('<div class="cal-chip cal-pto">' + esc(emp.name.split(' ')[0]) + ' PTO</div>');
           }
         });
-        var pasteBtnHtml = (canAddSched && copiedSched && !holidayName)
-          ? '<button type="button" class="cal-mini-action" style="margin-top:4px;" data-action="wfm-sched-paste" data-date-key="' + esc(dk) + '">+ Paste</button>'
+        var pasteBtnHtml = (canAddSched && copiedSched)
+          ? '<button type="button" class="cal-mini-action" style="margin-top:4px;" data-action="wfm-sched-paste" data-date-key="' + esc(dk) + '">' + (holidayName ? '+ Paste (Exempt)' : '+ Paste') + '</button>'
           : '';
-        return '<div class="sched-month-cell' + (!holidayName ? ' sched-drop-zone' : '') + ' cal-' + dominantColor + (dk === todayKey ? ' is-today' : '') + '" data-drop-date="' + esc(dk) + '">' +
+        var holExemptBtnMonth = (canAddSched && holidayName)
+          ? '<button type="button" class="cal-mini-action" style="margin-top:3px; border-color:#d97706; color:#b45309; font-weight:700;" data-action="open-holiday-exempt-sched" data-date-key="' + esc(dk) + '" title="Schedule an agent to work on this US/recorded holiday">+ Holiday Exempt</button>'
+          : '';
+        return '<div class="sched-month-cell' + ((!holidayName || canAddSched) ? ' sched-drop-zone' : '') + ' cal-' + dominantColor + (dk === todayKey ? ' is-today' : '') + '" data-drop-date="' + esc(dk) + '">' +
           '<div class="sched-month-num tabular">' + Number(dk.slice(8)) + (dk === todayKey ? ' · Today' : '') + '</div>' +
-          (holidayName ? '<span class="cal-holiday-pill" title="Holiday — scheduling blocked">🚫 ' + esc(holidayName) + '</span>' : '') +
-          '<div class="sched-month-items">' + (dayItems.join('') || (holidayName ? '<span style="font-size:10.5px; color:var(--text-muted);">Holiday · Blocked</span>' : '<span style="font-size:11px; color:var(--text-muted);">No shift</span>')) + pasteBtnHtml + '</div>' +
+          (holidayName ? '<span class="cal-holiday-pill" title="Holiday — default blocked; Supervisors+ may add Holiday Exempt shift">🚫 ' + esc(holidayName) + '</span>' : '') +
+          '<div class="sched-month-items">' + (dayItems.join('') || (holidayName ? '<span style="font-size:10.5px; color:var(--text-muted);">' + (canAddSched ? 'Holiday · Off' : 'Holiday · Blocked') + '</span>' : '<span style="font-size:11px; color:var(--text-muted);">No shift</span>')) + holExemptBtnMonth + pasteBtnHtml + '</div>' +
         '</div>';
       }).join('');
 
@@ -527,12 +531,15 @@
           var items = (state.schedules || []).filter(function (s) {
             return s.employeeId === emp.id && s.dateKey === dk;
           });
-          var pasteBtnCell = (canAddSched && copiedSched && !holidayName)
-            ? '<div style="margin-top:4px;"><button type="button" class="cal-mini-action" data-action="wfm-sched-paste" data-date-key="' + esc(dk) + '" data-emp-id="' + esc(emp.id) + '">+ Paste Shift</button></div>'
+          var pasteBtnCell = (canAddSched && copiedSched)
+            ? '<div style="margin-top:4px;"><button type="button" class="cal-mini-action" data-action="wfm-sched-paste" data-date-key="' + esc(dk) + '" data-emp-id="' + esc(emp.id) + '">' + (holidayName ? '+ Paste (Exempt)' : '+ Paste Shift') + '</button></div>'
+            : '';
+          var holExemptBtnCell = (canAddSched && holidayName)
+            ? '<div style="margin-top:4px;"><button type="button" class="cal-mini-action" style="border-color:#d97706; color:#b45309; font-weight:700;" data-action="open-holiday-exempt-sched" data-date-key="' + esc(dk) + '" data-emp-id="' + esc(emp.id) + '" title="Exempt this holiday and schedule agent to work">+ Holiday Exempt</button></div>'
             : '';
           if (items.length) {
-            return '<td class="sched-cell' + (!holidayName ? ' sched-drop-zone' : '') + '" data-drop-date="' + esc(dk) + '" data-drop-emp="' + esc(emp.id) + '">' +
-              (holidayName ? '<span class="cal-holiday-pill" title="Holiday — scheduling blocked">🚫 ' + esc(holidayName) + '</span>' : '') +
+            return '<td class="sched-cell' + ((!holidayName || canAddSched) ? ' sched-drop-zone' : '') + '" data-drop-date="' + esc(dk) + '" data-drop-emp="' + esc(emp.id) + '">' +
+              (holidayName ? '<span class="cal-holiday-pill" title="Holiday — default blocked; Supervisors+ may add Holiday Exempt shift">🚫 ' + esc(holidayName) + '</span>' : '') +
               items.map(function (it) {
               var st = Solari.Time.computeScheduleCellStatus(emp, it, dk, state.shifts, state.ptoRequests, todayKey, now, tz);
               var timeLabel = it.flexible
@@ -541,8 +548,10 @@
               var canSwapThis = (emp.id === activeEmp.id || canAddSched) && dk >= todayKey;
               return '<div class="cal-shift-card cal-' + st.color + (canAddSched ? ' sched-dnd-card' : '') + '"' +
                 (canAddSched ? ' draggable="true" data-sched-id="' + esc(it.id) + '"' : '') +
-                ' title="' + esc(st.label) + (canAddSched ? ' (Drag & Drop supported)' : '') + '">' +
-                '<div><strong>' + timeLabel + '</strong> <span style="font-size:10px; opacity:0.85;">(' + esc(st.label) + ')</span></div>' +
+                ' title="' + esc(st.label + (it.holidayExempt ? ' · Holiday Exempt' : '')) + (canAddSched ? ' (Drag & Drop supported)' : '') + '">' +
+                '<div><strong>' + timeLabel + '</strong> <span style="font-size:10px; opacity:0.85;">(' + esc(st.label) + ')</span>' +
+                  (it.holidayExempt ? ' <span class="status-pill status-break" style="font-size:9.5px; padding:1px 5px; margin-left:2px;">★ Holiday Exempt</span>' : '') +
+                '</div>' +
                 '<div style="font-size:11px;">' + esc(String(it.workflow || '').split('·').pop().trim()) + ' · <span style="opacity:0.75;">' + esc(it.timezone || 'General') + '</span></div>' +
                 ((canSwapThis || canEditSched || canAddSched)
                   ? '<div class="cal-shift-actions" style="flex-wrap:wrap;">' +
@@ -556,9 +565,10 @@
             }).join('') + pasteBtnCell + '</td>';
           }
           var emptySt = Solari.Time.computeScheduleCellStatus(emp, null, dk, state.shifts, state.ptoRequests, todayKey, now, tz);
-          return '<td class="sched-cell' + (!holidayName ? ' sched-drop-zone' : '') + ' cal-' + emptySt.color + '" data-drop-date="' + esc(dk) + '" data-drop-emp="' + esc(emp.id) + '">' +
-            (holidayName ? '<span class="cal-holiday-pill" title="Holiday — scheduling blocked">🚫 ' + esc(holidayName) + '</span>' : '') +
-            '<span class="tabular" style="font-size:11px; color:var(--text-muted);">' + esc(holidayName ? 'Holiday · Blocked' : emptySt.label) + '</span>' +
+          return '<td class="sched-cell' + ((!holidayName || canAddSched) ? ' sched-drop-zone' : '') + ' cal-' + emptySt.color + '" data-drop-date="' + esc(dk) + '" data-drop-emp="' + esc(emp.id) + '">' +
+            (holidayName ? '<span class="cal-holiday-pill" title="Holiday — default blocked; Supervisors+ may add Holiday Exempt shift">🚫 ' + esc(holidayName) + '</span>' : '') +
+            '<span class="tabular" style="font-size:11px; color:var(--text-muted);">' + esc(holidayName ? (canAddSched ? 'Holiday · Off' : 'Holiday · Blocked') : emptySt.label) + '</span>' +
+            holExemptBtnCell +
             pasteBtnCell +
           '</td>';
         }).join('');
