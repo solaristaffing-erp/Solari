@@ -160,20 +160,60 @@
       var reqAtts = Array.isArray(emp.requirementAttachments) ? emp.requirementAttachments : [];
       var attPillsHtml = reqAtts.map(function (att, aIdx) {
         var isContractAtt = /contract|agreement/i.test(String(att.category || '') + ' ' + String(att.name || '')) || Boolean(att.candidateId || att.contractId);
+        var isConsentAtt = Boolean(att.signedName && att.acknowledgedAt);
+        var vSt = String(att.verifiedStatus || '').trim().toLowerCase();
+        var vTagHtml = vSt === 'approved'
+          ? ' <span style="color:#059669; font-weight:800;" title="Approved">✓</span>'
+          : (vSt === 'reupload_requested'
+              ? ' <span style="color:#dc2626; font-weight:700;">(Re-upload)</span>'
+              : (vSt === 'reverify_pending'
+                  ? ' <span style="color:#b45309; font-weight:700;">(Re-verify)</span>'
+                  : ''));
         var labelHtml = '';
         if (att.blobId || att.data) {
           labelHtml = '<button type="button" class="btn-ghost btn-xs" style="padding:0 2px; font-weight:700; text-decoration:underline; color:inherit; cursor:pointer;" data-action="open-blob-att" data-blob-id="' + esc(att.blobId || '') + '" data-file-name="' + esc(att.name || 'attachment') + '" data-fallback-url="' + esc(att.data || '') + '">📎 ' + esc(att.name) + ' ↗</button>';
-        } else if (isContractAtt || att.googleDocUrl || att.signingUrl) {
+        } else if (att.r2Key || att.url || isConsentAtt || isContractAtt || att.googleDocUrl || att.signingUrl) {
           labelHtml = '<button type="button" class="btn-ghost btn-xs" style="padding:0 2px; font-weight:700; text-decoration:underline; color:inherit; cursor:pointer;" data-action="emp-view-att" data-emp-id="' + esc(emp.id) + '" data-att-idx="' + aIdx + '">📎 ' + esc(att.name) + ' ↗</button>';
         } else {
           labelHtml = '📎 ' + esc(att.name);
         }
-        return '<span class="status-pill status-billable" style="font-size:11.5px; display:inline-flex; align-items:center; gap:6px;">' +
+        return '<span class="status-pill status-billable" style="font-size:11.5px; display:inline-flex; align-items:center; gap:5px;">' +
           labelHtml +
           (att.category ? ' <span style="opacity:0.75;">(' + esc(att.category) + ')</span>' : '') +
+          vTagHtml +
           (canEditEmp ? ' <button type="button" class="btn-ghost btn-xs danger-text" style="padding:0 3px;" data-action="emp-remove-att" data-emp-id="' + esc(emp.id) + '" data-att-idx="' + aIdx + '">×</button>' : '') +
         '</span>';
       }).join('');
+
+      var obReverifySt = String(emp.onboardingReverifyStatus || '').trim();
+      var obAiVer = emp.onboardingAiVerification || null;
+      var canReverifyOb = Boolean((Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp()) || canEditEmp || isAdmin);
+      var obStripHtml = (emp.onboardingSessionId || reqAtts.length > 0 || emp.policyAcknowledgedAt)
+        ? '<div class="card" style="margin-bottom:14px; background:var(--surface-subtle);">' +
+            '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
+              '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                '<h3 class="card-title" style="margin:0;">🎓 Onboarding &amp; Requirements Verification</h3>' +
+                (obReverifySt === 'reupload_requested'
+                  ? '<span class="status-pill status-late" style="font-size:10.5px;">⚠ Re-Upload Requested</span>'
+                  : (obReverifySt === 'pending_reverify'
+                      ? '<span class="status-pill status-break" style="font-size:10.5px;">🔄 Re-Verify Pending</span>'
+                      : (emp.onboardingSessionId ? '<span class="status-pill status-in" style="font-size:10.5px;">✓ Requirements Verified</span>' : ''))) +
+                (obAiVer
+                  ? '<span class="status-pill ' + (obAiVer.passed ? 'status-in' : 'status-late') + '" style="font-size:10.5px;" title="' + esc(obAiVer.summary || '') + '">🤖 AI: ' + (obAiVer.passed ? 'Passed' : 'Needs Review') + '</span>'
+                  : '') +
+              '</div>' +
+              (canReverifyOb && emp.onboardingSessionId
+                ? '<a href="ai-onboarding-studio.html?session=' + encodeURIComponent(emp.onboardingSessionId) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">🔄 Re-Verify Requirements in Studio ↗</a>'
+                : '') +
+            '</div>' +
+            (emp.policyAcknowledgedAt
+              ? '<div style="font-size:12px; color:var(--text-secondary); margin-bottom:8px;"><strong>RA 10173 &amp; WFH Policy Consent:</strong> <span class="status-pill status-in" style="font-size:10.5px;">✓ Signed by ' + esc(emp.policySignedName || emp.name) + ' · ' + esc(new Date(emp.policyAcknowledgedAt).toLocaleDateString()) + (emp.policyVersion ? (' (v' + esc(emp.policyVersion) + ')') : '') + '</span></div>'
+              : '') +
+            '<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">' +
+              (attPillsHtml || '<span style="font-size:12px; color:var(--text-muted);">No requirement attachments linked yet.</span>') +
+            '</div>' +
+          '</div>'
+        : '';
 
       bodyHtml =
         '<div class="card" style="margin-bottom:14px;">' +
@@ -190,16 +230,21 @@
           '<div class="info-grid-5" style="grid-template-columns:repeat(3, minmax(0, 1fr));">' +
             '<div><div class="info-cell-label">Employee ID</div><div class="info-cell-val tabular">' + esc(emp.employeeId || 'Unassigned') + '</div></div>' +
             '<div><div class="info-cell-label">Work Email</div><div class="info-cell-val">' + esc(emp.email) + '</div></div>' +
+            '<div><div class="info-cell-label">Active Phone</div><div class="info-cell-val tabular">' + esc(emp.phone || emp.activePhone || '—') + '</div></div>' +
             '<div><div class="info-cell-label">Reporting Manager</div><div class="info-cell-val">' + esc(emp.manager || '—') + '</div></div>' +
             '<div><div class="info-cell-label">Assigned Client</div><div class="info-cell-val">' + esc(emp.assignedClient || 'iPermit') + '</div></div>' +
-            '<div><div class="info-cell-label">Wise Account</div><div class="info-cell-val">' + esc(emp.wiseAccount || 'Not set') + '</div></div>' +
+            '<div><div class="info-cell-label">Wise Account</div><div class="info-cell-val">' + esc(emp.wiseAccount || 'Not set') + (emp.wiseAccountHolder ? ('<div class="muted" style="font-size:11px;">Holder: ' + esc(emp.wiseAccountHolder) + '</div>') : '') + '</div></div>' +
             '<div><div class="info-cell-label">Location / Country</div><div class="info-cell-val">' + esc(emp.location) + ' · ' + esc(emp.country || 'Philippines') + '</div></div>' +
             '<div><div class="info-cell-label">Department</div><div class="info-cell-val">' + esc(emp.department) + '</div></div>' +
             '<div><div class="info-cell-label">Role Profile</div><div class="info-cell-val">' + esc(emp.role) + '</div></div>' +
             '<div><div class="info-cell-label">Access Levels</div><div class="info-cell-val">' + esc((emp.roles || []).join(', ')) + '</div></div>' +
+            '<div><div class="info-cell-label">Emergency Contact</div><div class="info-cell-val">' + esc(emp.emergencyContact || '—') + '</div></div>' +
+            '<div><div class="info-cell-label">Backup ISP / Power</div><div class="info-cell-val">' + esc(emp.backupIspNote || '—') + '</div></div>' +
+            '<div style="grid-column:span 2;"><div class="info-cell-label">Complete Residential Address</div><div class="info-cell-val">' + esc(emp.address || '—') + '</div></div>' +
             '<div><div class="info-cell-label">Assigned Workflows</div><div class="info-cell-val">' + (assignedWfLabels.length ? esc(assignedWfLabels.join(', ')) : 'None assigned') + '</div></div>' +
           '</div>' +
         '</div>' +
+        obStripHtml +
         (canEditEmp || isAdmin
           ? '<form id="form-emp-overview" class="card" data-emp-id="' + esc(emp.id) + '" style="margin-bottom:14px;">' +
               '<div class="card-header"><h3 class="card-title">Edit Overview, Identity &amp; Workflow Assignments (Manager+)</h3></div>' +
@@ -211,6 +256,7 @@
                   '<label class="form-label" for="eo-empid">Employee ID</label>' +
                   '<input id="eo-empid" class="input tabular" type="text" value="' + esc(emp.employeeId) + '" />' +
                 '</div>' +
+                '<div class="form-group"><label class="form-label" for="eo-phone">Active Phone</label><input id="eo-phone" class="input tabular" type="text" value="' + esc(emp.phone || emp.activePhone || '') + '" placeholder="+639XXXXXXXXX" /></div>' +
                 '<div class="form-group"><label class="form-label" for="eo-role">Role Profile / Title</label><input id="eo-role" class="input" type="text" value="' + esc(emp.role || '') + '" /></div>' +
                 '<div class="form-group"><label class="form-label" for="eo-dept">Department</label><input id="eo-dept" class="input" type="text" value="' + esc(emp.department || '') + '" /></div>' +
                 '<div class="form-group"><label class="form-label" for="eo-loc">Location</label><input id="eo-loc" class="input" type="text" value="' + esc(emp.location || '') + '" /></div>' +
@@ -235,6 +281,22 @@
                   '<label class="form-label" for="eo-wise">Wise Account (Email / Tag)</label>' +
                   '<input id="eo-wise" class="input" type="text" value="' + esc(emp.wiseAccount || '') + '" placeholder="e.g., name@wise.com or @wisetag" />' +
                 '</div>' +
+                '<div class="form-group">' +
+                  '<label class="form-label" for="eo-wise-holder">Wise Account Holder</label>' +
+                  '<input id="eo-wise-holder" class="input" type="text" value="' + esc(emp.wiseAccountHolder || '') + '" placeholder="Full name on Wise account" />' +
+                '</div>' +
+                '<div class="form-group">' +
+                  '<label class="form-label" for="eo-emergency-contact">Emergency Contact</label>' +
+                  '<input id="eo-emergency-contact" class="input" type="text" value="' + esc(emp.emergencyContact || '') + '" placeholder="Name · Phone" />' +
+                '</div>' +
+                '<div class="form-group" style="grid-column:span 2;">' +
+                  '<label class="form-label" for="eo-address">Complete Residential Address</label>' +
+                  '<input id="eo-address" class="input" type="text" value="' + esc(emp.address || '') + '" placeholder="House/Unit, Street, Barangay, City, Province, Postal Code" />' +
+                '</div>' +
+                '<div class="form-group">' +
+                  '<label class="form-label" for="eo-backup-isp">Backup ISP / Power Plan</label>' +
+                  '<input id="eo-backup-isp" class="input" type="text" value="' + esc(emp.backupIspNote || '') + '" placeholder="e.g., Globe prepaid + UPS" />' +
+                '</div>' +
               '</div>' +
               '<div class="form-group" style="margin-top:10px;">' +
                 '<span class="form-label">Assigned Workflows (Multiple Choice)</span>' +
@@ -249,9 +311,7 @@
               '</div>' +
               '<div class="modal-actions" style="margin-top:12px;"><button type="submit" class="btn btn-primary btn-sm">Save Overview, Identity &amp; Assignments</button></div>' +
             '</form>'
-          : (reqAtts.length
-              ? '<div class="card" style="margin-bottom:14px;"><div class="card-header"><h3 class="card-title">Requirements Attachments</h3></div><div style="display:flex; flex-wrap:wrap; gap:8px;">' + attPillsHtml + '</div></div>'
-              : '')) +
+          : '') +
         ((canManageVpn || (isSelfEmp && emp.vpnClientId && emp.vpnEnabled !== false))
           ? (function () {
               var hasVpn = Boolean(emp.vpnClientId);
@@ -703,7 +763,9 @@
         '<div class="drawer-panel" role="dialog" aria-modal="true" aria-label="Employee Profile Drawer">' +
           '<div class="drawer-status-bar">' +
             '<div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">' +
-              '<div class="profile-avatar-lg" style="width:46px; height:46px; font-size:16px;">' + esc(emp.initials) + '</div>' +
+              (emp.avatarUrl
+                ? '<div class="profile-avatar-lg emp-has-photo" style="width:48px; height:48px; font-size:16px; overflow:hidden; position:relative;"><img src="' + esc(emp.avatarUrl) + '" alt="' + esc(emp.name) + '" class="emp-profile-avatar-img" onerror="this.style.display=\'none\'; if(this.nextSibling) this.nextSibling.style.display=\'grid\';" /><span style="display:none; width:100%; height:100%; place-items:center;">' + esc(emp.initials) + '</span></div>'
+                : '<div class="profile-avatar-lg" style="width:46px; height:46px; font-size:16px;">' + esc(emp.initials) + '</div>') +
               '<div>' +
                 '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
                   '<h2 style="margin:0; font-size:18px;">' + esc(emp.name) + '</h2>' +
@@ -910,7 +972,9 @@
     var rowsHtml = filtered.map(function (emp) {
       var onLeave = Solari.Time.isDateOnApprovedPto(state.ptoRequests, emp.id, Solari.Time.getDateKeyInZone(Solari.Time.now(), tz));
       return '<tr class="emp-row-clickable" data-action="emp-open-profile" data-emp-id="' + esc(emp.id) + '">' +
-        '<td><strong>' + esc(emp.firstName) + '</strong></td>' +
+        '<td><div style="display:flex; align-items:center; gap:8px;">' +
+          (emp.avatarUrl ? '<img src="' + esc(emp.avatarUrl) + '" alt="" class="emp-dir-avatar-img" onerror="this.style.display=\'none\';" />' : '') +
+          '<strong>' + esc(emp.firstName) + '</strong></div></td>' +
         '<td><strong>' + esc(emp.lastName) + '</strong></td>' +
         '<td class="tabular">' + esc(emp.employeeId) + '</td>' +
         '<td>' + esc(emp.email) + '</td>' +

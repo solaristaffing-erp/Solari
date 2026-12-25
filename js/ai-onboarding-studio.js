@@ -160,15 +160,17 @@
         ? ('ERP ✓ · RC ' + (prov.rocketchat && prov.rocketchat.status === 'provisioned' ? '✓' : 'Pending'))
         : 'Not Activated';
       var sp = s.signedPosition || {};
+      var isActivated = s.status === 'activated' || s.status === 'activated_rc_pending';
+      var needsReverifyBadge = s.reverificationStatus === 'pending_reverify' || s.reverificationStatus === 'reupload_requested';
       return '<tr>' +
         '<td><strong>' + esc(s.candidateName) + '</strong><div class="muted" style="font-size:11.5px;">' + esc(s.candidateEmail || 'No email') + '</div></td>' +
         '<td><div><strong>' + esc(sp.positionTitle || s.clientTrackName || s.clientTrack) + '</strong></div><div class="muted" style="font-size:11px;">' + esc((sp.client || s.roleTrack || 'Solari') + (s.startDate ? (' · Start ' + s.startDate) : '')) + '</div></td>' +
         '<td class="tabular"><strong>' + Number(s.completedCount || 0) + ' / 4</strong></td>' +
-        '<td>' + statusBadge(s.status, s.completedCount) + '</td>' +
+        '<td>' + statusBadge(s.status, s.completedCount) + (needsReverifyBadge ? ' <span class="status-pill status-break" style="font-size:10px; margin-top:2px;">🔄 Re-Verify</span>' : '') + '</td>' +
         '<td>' + (anyReup ? '<span class="status-pill status-late" style="font-size:10.5px;">⚠ Re-upload Req</span>' : (reqReady ? '<span class="status-pill status-in" style="font-size:10.5px;">5/5 Submitted</span>' : '<span class="status-pill status-out" style="font-size:10.5px;">Incomplete</span>')) + '</td>' +
         '<td style="font-size:11.5px;">' + esc(provTxt) + '</td>' +
         '<td style="text-align:right; white-space:nowrap;">' +
-          '<button type="button" class="btn btn-primary btn-xs" data-obs-action="open-review" data-sid="' + esc(s.id) + '">Review &amp; Activate</button> ' +
+          '<button type="button" class="btn btn-primary btn-xs" data-obs-action="open-review" data-sid="' + esc(s.id) + '">' + (isActivated ? '🔄 Review / Re-Verify' : 'Review &amp; Activate') + '</button> ' +
           (s.inviteUrl ? '<button type="button" class="btn btn-secondary btn-xs" data-obs-action="copy-url" data-url="' + esc(s.inviteUrl) + '">📋 Link</button>' : '') +
         '</td>' +
       '</tr>';
@@ -404,10 +406,53 @@
     var rcPending = prov.rocketchat && prov.rocketchat.status === 'pending_retry';
     var idApproved = req.idWithAddressStatus === 'approved';
     var photoApproved = req.photo2x2Status === 'approved';
+    var isActivated = sess.status === 'activated' || sess.status === 'activated_rc_pending' || Boolean(sess.linkedEmployeeId);
+    var hasAnyUploadedDoc = Boolean(docs.idWithAddressUrl || docs.photo2x2Url || req.idWithAddressKey || req.photo2x2Key);
+    var aiVer = req.aiVerification || null;
     var canActivate = Number(sess.completedCount || 0) >= 4 && idApproved && photoApproved;
     var actBlocker = Number(sess.completedCount || 0) < 4
       ? ('Requires 4/4 completed modules (currently ' + Number(sess.completedCount || 0) + '/4)')
       : (!idApproved || !photoApproved ? 'Approve both Valid ID & 2x2 Photo first' : '');
+    var aiVerHtml = '';
+    if (aiVer && Array.isArray(aiVer.checks) && aiVer.checks.length) {
+      var avCls = aiVer.passed ? (aiVer.overallStatus === 'verified_with_warnings' ? 'is-warn' : 'is-pass') : 'is-fail';
+      var avBadge = aiVer.passed
+        ? (aiVer.overallStatus === 'verified_with_warnings'
+            ? '<span class="status-pill status-break" style="font-size:10px;">⚠ Warnings</span>'
+            : '<span class="status-pill status-in" style="font-size:10px;">✓ Passed</span>')
+        : '<span class="status-pill status-late" style="font-size:10px;">✕ Needs Fix</span>';
+      aiVerHtml = '<div class="ob-ai-verify-panel ' + avCls + '">' +
+        '<div class="ob-ai-verify-head">' +
+          '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;"><strong style="font-size:12.5px;">🤖 AI Requirement Verification</strong>' + avBadge + '</div>' +
+          '<span class="muted" style="font-size:10.5px;">' + esc(aiVer.verifiedAt ? new Date(aiVer.verifiedAt).toLocaleString() : '') + (aiVer.model ? (' · ' + esc(aiVer.model)) : '') + '</span>' +
+        '</div>' +
+        (aiVer.summary ? '<div style="font-size:11.5px; color:var(--text-secondary);">' + esc(aiVer.summary) + '</div>' : '') +
+        '<div class="ob-ai-check-grid">' +
+          aiVer.checks.map(function (ch) {
+            var cs = ch.status === 'fail' ? 'fail' : (ch.status === 'warn' ? 'warn' : 'pass');
+            var cp = cs === 'fail' ? '✕ Fix' : (cs === 'warn' ? '⚠ Warn' : '✓ Pass');
+            return '<div class="ob-ai-check-row is-' + cs + '" style="padding:6px 9px;">' +
+              '<div><strong>' + esc(ch.label || ch.key) + '</strong> <span class="muted">— ' + esc(ch.detail || '') + '</span></div>' +
+              '<span class="status-pill ' + (cs === 'fail' ? 'status-late' : (cs === 'warn' ? 'status-break' : 'status-in')) + '" style="font-size:9.5px; flex-shrink:0;">' + cp + '</span>' +
+            '</div>';
+          }).join('') +
+        '</div>' +
+      '</div>';
+    }
+    var reverifyBarHtml = (hasAnyUploadedDoc || isActivated || sess.status === 'ready_for_verification')
+      ? '<div class="ob-reverify-bar">' +
+          '<div style="font-size:12px;">' +
+            '<strong>HR Requirement Re-Verification</strong>' +
+            (sess.reverificationStatus ? (' <span class="status-pill ' + (sess.reverificationStatus === 'verified' ? 'status-in' : 'status-break') + '" style="font-size:10px; margin-left:4px;">' + esc(sess.reverificationStatus.replace(/_/g, ' ')) + '</span>') : '') +
+            '<div class="muted" style="font-size:11px;">Run AI check or reopen doc approval even after onboarding is completed or activated.</div>' +
+          '</div>' +
+          '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+            '<button type="button" class="btn btn-primary btn-xs" data-obs-action="reverify-ai" data-sid="' + esc(sess.id) + '"' + (ui.busyKey === ('rv_ai_' + sess.id) ? ' disabled' : '') + '>' + (ui.busyKey === ('rv_ai_' + sess.id) ? '⏳ AI Checking…' : '🤖 Re-Verify with AI') + '</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-obs-action="reverify-reopen" data-sid="' + esc(sess.id) + '">🔄 Re-Open Verification</button>' +
+            (isActivated ? '<button type="button" class="btn btn-emerald btn-xs" data-obs-action="reverify-sync" data-sid="' + esc(sess.id) + '">↻ Sync to Employee Profile</button>' : '') +
+          '</div>' +
+        '</div>'
+      : '';
 
     function inlineReupPanel(kind) {
       if (ui.reuploadKind !== kind) return '';
@@ -443,30 +488,33 @@
           '</div>'
         : '') +
 
+      reverifyBarHtml +
+      aiVerHtml +
+
       '<div class="grid-2">' +
         '<div style="border:1px solid var(--border); border-radius:10px; padding:10px;">' +
-          '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;"><strong style="font-size:12.5px;">Valid ID with Address</strong><span class="status-pill ' + (idApproved ? 'status-in' : (req.idWithAddressStatus === 'reupload_requested' ? 'status-late' : 'status-out')) + '" style="font-size:10px;">' + esc(req.idWithAddressStatus || 'pending') + '</span></div>' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;"><strong style="font-size:12.5px;">Valid ID with Address</strong><span class="status-pill ' + (idApproved ? 'status-in' : (req.idWithAddressStatus === 'reupload_requested' ? 'status-late' : (req.idWithAddressStatus === 'reverify_pending' ? 'status-break' : 'status-out'))) + '" style="font-size:10px;">' + esc(req.idWithAddressStatus || 'pending') + '</span></div>' +
           (docs.idWithAddressUrl
             ? (/\.pdf/i.test(req.idWithAddressName || '')
                 ? '<a href="' + esc(docs.idWithAddressUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">📄 Open Uploaded PDF ↗</a>'
                 : '<a href="' + esc(docs.idWithAddressUrl) + '" target="_blank" rel="noopener noreferrer"><img src="' + esc(docs.idWithAddressUrl) + '" class="ob-doc-thumb" alt="Government ID" /></a>')
             : '<div class="muted" style="font-size:12px;">Not uploaded yet.</div>') +
-          (docs.idWithAddressUrl
+          ((docs.idWithAddressUrl || req.idWithAddressKey)
             ? '<div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">' +
-                '<button type="button" class="btn btn-emerald btn-xs" data-obs-action="verify-doc" data-sid="' + esc(sess.id) + '" data-kind="id_with_address" data-decision="approved">✓ Approve ID</button>' +
+                '<button type="button" class="btn btn-emerald btn-xs" data-obs-action="verify-doc" data-sid="' + esc(sess.id) + '" data-kind="id_with_address" data-decision="approved">' + (idApproved ? '✓ Re-Approve ID' : '✓ Approve ID') + '</button>' +
                 '<button type="button" class="btn btn-danger btn-xs" data-obs-action="open-reup" data-kind="id_with_address">↺ Request Re-upload</button>' +
               '</div>' + inlineReupPanel('id_with_address')
             : '') +
         '</div>' +
 
         '<div style="border:1px solid var(--border); border-radius:10px; padding:10px;">' +
-          '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;"><strong style="font-size:12.5px;">2x2 ID Picture</strong><span class="status-pill ' + (photoApproved ? 'status-in' : (req.photo2x2Status === 'reupload_requested' ? 'status-late' : 'status-out')) + '" style="font-size:10px;">' + esc(req.photo2x2Status || 'pending') + '</span></div>' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;"><strong style="font-size:12.5px;">2x2 ID Picture</strong><span class="status-pill ' + (photoApproved ? 'status-in' : (req.photo2x2Status === 'reupload_requested' ? 'status-late' : (req.photo2x2Status === 'reverify_pending' ? 'status-break' : 'status-out'))) + '" style="font-size:10px;">' + esc(req.photo2x2Status || 'pending') + '</span></div>' +
           (docs.photo2x2Url
             ? '<a href="' + esc(docs.photo2x2Url) + '" target="_blank" rel="noopener noreferrer"><img src="' + esc(docs.photo2x2Url) + '" class="ob-doc-thumb" alt="2x2 Photo" /></a>'
             : '<div class="muted" style="font-size:12px;">Not uploaded yet.</div>') +
-          (docs.photo2x2Url
+          ((docs.photo2x2Url || req.photo2x2Key)
             ? '<div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">' +
-                '<button type="button" class="btn btn-emerald btn-xs" data-obs-action="verify-doc" data-sid="' + esc(sess.id) + '" data-kind="photo_2x2" data-decision="approved">✓ Approve 2x2</button>' +
+                '<button type="button" class="btn btn-emerald btn-xs" data-obs-action="verify-doc" data-sid="' + esc(sess.id) + '" data-kind="photo_2x2" data-decision="approved">' + (photoApproved ? '✓ Re-Approve 2x2' : '✓ Approve 2x2') + '</button>' +
                 '<button type="button" class="btn btn-danger btn-xs" data-obs-action="open-reup" data-kind="photo_2x2">↺ Request Re-upload</button>' +
               '</div>' + inlineReupPanel('photo_2x2')
             : '') +
@@ -668,7 +716,35 @@
         var kind = btn.dataset.kind;
         var dec = btn.dataset.decision;
         Solari.Store.verifyOnboardingDoc(sid, { kind: kind, decision: dec, note: '' }).then(function (res) {
-          showToast(res && res.ok ? 'Document approved!' : ('Action failed: ' + ((res && res.error) || 'Error')));
+          showToast(res && res.ok ? (res.syncedEmployee ? 'Document approved & synced to Employee Profile!' : 'Document approved!') : ('Action failed: ' + ((res && res.error) || 'Error')));
+          loadAll();
+        });
+      } else if (act === 'reverify-ai') {
+        var rvSid = btn.dataset.sid;
+        ui.busyKey = 'rv_ai_' + rvSid;
+        var curSess = ui.sessions.find(function (x) { return x && x.id === rvSid; });
+        if (curSess) openReviewModal(curSess);
+        Solari.Store.reverifyOnboardingSession(rvSid, { actionMode: 'ai_recheck' }).then(function (res) {
+          ui.busyKey = '';
+          if (res && res.ok) {
+            showToast(res.verification && res.verification.passed ? 'AI Re-Verification passed!' : 'AI Re-Verification flagged items to review.');
+          } else {
+            showToast('AI Re-Verify failed: ' + ((res && res.error) || 'Error'));
+          }
+          loadAll();
+        });
+      } else if (act === 'reverify-reopen') {
+        var roSid = btn.dataset.sid;
+        btn.disabled = true;
+        Solari.Store.reverifyOnboardingSession(roSid, { actionMode: 'reopen' }).then(function (res) {
+          showToast(res && res.ok ? 'Verification reopened — you can re-approve or request re-upload.' : ('Failed: ' + ((res && res.error) || 'Error')));
+          loadAll();
+        });
+      } else if (act === 'reverify-sync') {
+        var sySid = btn.dataset.sid;
+        btn.disabled = true;
+        Solari.Store.reverifyOnboardingSession(sySid, { actionMode: 'sync_employee' }).then(function (res) {
+          showToast(res && res.ok ? 'Synced updated requirements & avatar to Employee Profile!' : ('Sync failed: ' + ((res && res.error) || 'Error')));
           loadAll();
         });
       } else if (act === 'prompt-activate') {
@@ -733,7 +809,7 @@
           voice: ui.settings.defaultVoice || 'Alnilam',
           script: 'Welcome to ' + tName + '.',
           channels: ['#general', '#announcements', '#attendance'],
-          kpis: ['QA Accuracy >= 97%'],
+          kpis: [],
           expectations: ['Follow approved SOPs and escalate blockers early.'],
           tools: [{ icon: '🎯', name: 'Solari Operations Hub', purpose: 'Daily queue & timekeeping' }]
         });

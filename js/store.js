@@ -3376,6 +3376,15 @@
     if (payload.manager !== undefined) emp.manager = String(payload.manager || '—').trim();
     if (payload.assignedClient !== undefined) emp.assignedClient = String(payload.assignedClient || getDefaultClientName()).trim();
     if (payload.wiseAccount !== undefined) emp.wiseAccount = String(payload.wiseAccount || '').trim();
+    if (payload.wiseAccountHolder !== undefined) emp.wiseAccountHolder = String(payload.wiseAccountHolder || '').trim();
+    if (payload.phone !== undefined) {
+      var cleanPhone = String(payload.phone || '').trim();
+      emp.phone = cleanPhone;
+      emp.activePhone = cleanPhone;
+    }
+    if (payload.address !== undefined) emp.address = String(payload.address || '').trim();
+    if (payload.backupIspNote !== undefined) emp.backupIspNote = String(payload.backupIspNote || '').trim();
+    if (payload.emergencyContact !== undefined) emp.emergencyContact = String(payload.emergencyContact || '').trim();
     if (Array.isArray(payload.assignedWorkflows)) emp.assignedWorkflows = payload.assignedWorkflows.slice();
     if (Array.isArray(payload.requirementAttachments)) emp.requirementAttachments = payload.requirementAttachments.slice();
     markFullSyncDirty();
@@ -11059,8 +11068,31 @@
 
   function verifyOnboardingDoc(sessionId, payload) {
     if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
-    return cloudFetchJson('/api/onboarding/sessions/' + encodeURIComponent(String(sessionId || '')) + '/verify-doc', 'POST', payload || {}).catch(function (err) {
+    return cloudFetchJson('/api/onboarding/sessions/' + encodeURIComponent(String(sessionId || '')) + '/verify-doc', 'POST', payload || {}).then(function (res) {
+      if (res && res.ok && res.syncedEmployee && typeof fetchCloudState === 'function') fetchCloudState({ full: true });
+      return res;
+    }).catch(function (err) {
       return { ok: false, error: (err && err.message) || 'Failed to verify document.' };
+    });
+  }
+
+  function reverifyOnboardingSession(sessionId, payload) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/onboarding/sessions/' + encodeURIComponent(String(sessionId || '')) + '/reverify', 'POST', payload || {}).then(function (res) {
+      if (res && res.ok && (res.syncedEmployee || (payload && (payload.actionMode === 'sync_employee' || payload.actionMode === 'reopen'))) && typeof fetchCloudState === 'function') {
+        fetchCloudState({ full: true });
+      }
+      return res;
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to re-verify requirements.' };
+    });
+  }
+
+  function getSignedOnboardingDocUrl(r2Key) {
+    if (!r2Key) return Promise.resolve({ ok: false, error: 'Missing document key.' });
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/onboarding/docs/sign?key=' + encodeURIComponent(String(r2Key)), 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to sign document link.' };
     });
   }
 
@@ -11730,6 +11762,8 @@
     saveOnboardingSettings: saveOnboardingSettings,
     getOnboardingSessions: getOnboardingSessions,
     verifyOnboardingDoc: verifyOnboardingDoc,
+    reverifyOnboardingSession: reverifyOnboardingSession,
+    getSignedOnboardingDocUrl: getSignedOnboardingDocUrl,
     activateOnboardingSession: activateOnboardingSession,
     retryOnboardingRocketChat: retryOnboardingRocketChat,
     generateOnboardingTts: generateOnboardingTts,

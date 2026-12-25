@@ -14,17 +14,12 @@
       voice: 'Alnilam',
       script: 'Welcome to your iPermit Final Inspections track. You will work inside the Operations Hub 3-step workflow, verify every Airtable City and Contractor Guidebook alert (such as Split System tech on-site and ladder rules), and complete all 4 QA checks before closing each job.',
       channels: ['#general', '#announcements', '#attendance', '#ipermit-ops', '#finalinspection'],
-      kpis: [
-        'QA Accuracy >= 97% (zero missed guidebook rules)',
-        '24–48h Voicemail / Callback SLA compliance',
-        'Phone-to-Close AHT & daily target tracking (Jobs/Hr)',
-        'Clean EOD summary submitted before clock-out'
-      ],
+      kpis: [],
       expectations: [
         'Follow the 3-step Final Inspection Operations Hub workflow (1. H/O Info, 2. Inspection & Tags, 3. Summary & Copy) and start the Live SLA timer as soon as a Phone # is entered.',
         'Always review Live Airtable Guidebook Alerts (Split System contractor on-site, ladder bookings, advance-notice windows, account holds) before saving.',
         'Complete all 4 mandatory QA checkboxes (Proof Uploaded First, 3-Item Call Log, 6-Item Ext Notes, H/O Notified Last) on every scheduled job.',
-        'Use accurate dispositions (Scheduled, Follow-Up, Future Dated, Unresolved, No Details Provided) and escalate city portal blockers within 15–30 minutes.'
+        'Use accurate dispositions (Scheduled, Follow-Up, Future Dated, Unresolved, No Details Provided) and escalate city portal blockers promptly with complete facts.'
       ],
       tools: [
         { icon: '🎯', name: 'Operations Hub (Final Inspection)', purpose: '3-step scheduling workflow, Live SLA & Guidebook Scanner' },
@@ -45,12 +40,7 @@
       voice: 'Alnilam',
       script: 'Welcome to your iPermit Permitting track. Your focus is verifying city licensing, CF1R, LOA, and site plan completeness before filing accurately inside municipal portals via Solari WireGuard US VPN.',
       channels: ['#general', '#announcements', '#attendance', '#ipermit-ops', '#permitting'],
-      kpis: [
-        'First-pass submission accuracy >= 98%',
-        'Same-day proof capture uploaded to iPermit Pro',
-        '15–30 min escalation SLA on missing licenses or portal blocks',
-        'Clean EOD submission summary before clock-out'
-      ],
+      kpis: [],
       expectations: [
         'Verify CSLB, Workers Comp, city business license, CF1R/LOA, and site plans before submitting in any municipal portal.',
         'Always connect to Solari WireGuard US VPN before opening US-gated city portals (eTRAKiT, Accela, Village Beverly Hills).',
@@ -76,12 +66,7 @@
       voice: 'Alnilam',
       script: 'Welcome to your iPermit Invoicing track. You ensure every QuickBooks invoice number, permit fee receipt, and Zoho billing record reconciles cleanly within same-day SLA and posts accurately to the daily EOD report.',
       channels: ['#general', '#announcements', '#attendance', '#ipermit-ops', '#invoicing'],
-      kpis: [
-        'Same-day billing reconciliation SLA',
-        '5-minute AHT complexity target (avg Invoices/Hr)',
-        'QA billing accuracy >= 99% (zero fee mismatches)',
-        'Auto-verified EOD report dispatched on clock-out'
-      ],
+      kpis: [],
       expectations: [
         'Cross-check every QB Invoice #, customer company name, municipal permit fee receipt, and Fees-in-Ext flag before marking Invoiced.',
         'Maintain a steady processing pace while adhering strictly to the 5-minute AHT SLA complexity guideline.',
@@ -107,17 +92,12 @@
       voice: 'Alnilam',
       script: 'Welcome to your iPermit Mailing and CF1R track. You handle HVAC CHEERS CF1R processing, Non-HVAC manual routing, and complete homeowner mailing packet dispatches with precision.',
       channels: ['#general', '#announcements', '#attendance', '#ipermit-ops', '#mailing'],
-      kpis: [
-        'Complete CF1R + CIF + Master Packet accuracy >= 98%',
-        'Clean tracking of Digital Email vs. Physical Mailout (PaperCut)',
-        'Accurate OTC (Waiting for OG) vs. Online / Digital tagging',
-        'Daily EOD log completed before clock-out'
-      ],
+      kpis: [],
       expectations: [
         'Distinguish clearly between HVAC CF1R (CHEERS), Non-HVAC Manual CF1R, and Mailing Packet Dispatch sub-workflows.',
         'Apply excluded/skipped filters accurately (Wall Furnace Only, Mobile Home, Cisco Mechanical Filter, Commercial requiring mgmt approval).',
         'For OTC permits awaiting original signatures, mark Waiting for OG and document skip reasons clearly so the office attaches the OG.',
-        'Escalate CHEERS login errors, PaperCut printer holds, or missing equipment model numbers within 15–30 minutes.'
+        'Escalate CHEERS login errors, PaperCut printer holds, or missing equipment model numbers promptly with Job # and screenshot.'
       ],
       tools: [
         { icon: '✉️', name: 'Operations Hub (Mailing)', purpose: 'CF1R & Mailing Packet tracking and EOD logging' },
@@ -138,12 +118,7 @@
       voice: 'Alnilam',
       script: 'Welcome to your iPermit Supervisor and Team Lead track. You lead daily SLA adherence, coach agents from live QA and reporting metrics, approve timecards and OT requests accurately, and serve as our frontline escalation owner.',
       channels: ['#general', '#announcements', '#attendance', '#ipermit-ops', '#leaders', '#finalinspection', '#permitting', '#invoicing'],
-      kpis: [
-        'Team QA average >= 97% & zero unaddressed Level 2/3 flags',
-        'Timely approval of Timesheets, OT Requests & Leave filings before cut-off',
-        'Same-shift resolution / escalation of agent blockers & client feedback',
-        'Accurate shift attendance, outage coverage & EOD reporting'
-      ],
+      kpis: [],
       expectations: [
         'Monitor live team presence, over-break blinking alerts, and outage notices in #attendance and WFM Timeclock Live Status.',
         'Review Schedule Drill-Down, Approve/Delete OT requests responsibly, and clear pending timecards ahead of every semi-monthly payroll cut-off.',
@@ -169,12 +144,7 @@
       voice: 'Alnilam',
       script: 'Welcome to the final module. Here is what sets top-performing Solari VAs apart when supporting our US client iPermit: US Pacific Time discipline, SOP and Airtable codebook accuracy, early escalation, and clean daily EOD summaries.',
       channels: ['#general', '#announcements', '#attendance', '#ipermit-ops'],
-      kpis: [
-        'QA Accuracy >= 97%',
-        '5–10 min Rocket.Chat responsiveness SLA',
-        '15–30 min blocker escalation SLA',
-        'Daily EOD log submitted before clock-out'
-      ],
+      kpis: [],
       expectations: [
         'US Pacific Time (PT) discipline and crisp, polite, proactive US-client communication across email, calls, and notes.',
         '100% SOP & Airtable Codebook accuracy — never guess addresses, inspection dates, contractor notes, or confirmation numbers.',
@@ -200,16 +170,11 @@
       voice: 'Alnilam',
       script: 'Welcome to Solari Staffing! As part of our core internal team, your reliability, RA 10173 data privacy discipline, proactive Rocket.Chat communication, and accurate Solari ERP records keep every client operation running smoothly.',
       channels: ['#general', '#announcements', '#attendance'],
-      kpis: [
-        'Shift adherence & timely Solari ERP timekeeping',
-        '5–10 min Rocket.Chat responsiveness during active shift',
-        '100% RA 10173 confidentiality & clean-desk compliance',
-        'Clear daily EOD updates before clock-out'
-      ],
+      kpis: [],
       expectations: [
         'Maintain strict US/PH shift adherence, accurate Solari ERP timekeeping (non-billable internal workflows), and proactive Rocket.Chat availability.',
         'Follow documented SOPs, protect confidential employee and client data under RA 10173, and never share PII with unauthorized AI tools.',
-        'Escalate operational blockers early with clear facts within 15–30 minutes instead of stalling silently.',
+        'Escalate operational blockers early with clear facts instead of stalling silently.',
         'Deliver clean daily EOD summaries and keep backup internet/power plans ready.'
       ],
       tools: [
@@ -313,7 +278,7 @@
         url: 'assets/onboarding-audio/mod1_company_policy.mp3',
         mediaType: 'audio/mpeg',
         voice: 'Alnilam',
-        script: 'At Solari Staffing, our remote professionals power US business operations every single day. Review all 7 WFH policies below — including our 10-minute outage protocol, DST time-zone alignment, RA 10173 device & AI safety rules, 5–10 minute chat SLA, PTO/SL accrual rules, and the Level 1–3 Sanctions Grid where AWOL is 2+ consecutive no-call/no-show shifts.'
+        script: 'At Solari Staffing, our remote professionals power US business operations every single day. Review all 7 WFH policies below — including our 10-minute outage protocol, DST time-zone alignment, RA 10173 device & AI safety rules, proactive Rocket.Chat communication, PTO/SL accrual rules, and the Level 1–3 Sanctions Grid where AWOL is 2+ consecutive no-call/no-show shifts.'
       },
       mod2_requirements_intro: {
         key: 'mod2_requirements_intro',
@@ -345,12 +310,12 @@
       { id: 'outage', title: '2. Power, Internet Redundancy & 10-Min Outage Protocol', summary: 'Maintain a backup ISP (e.g., mobile hotspot/prepaid fiber) and backup power plan (UPS/power station). If a power or internet outage hits during shift: (1) notify #attendance AND your Supervisor within 10 minutes, (2) switch your Solari ERP status OFF "Work" immediately, and (3) give at least 2 hours advance notice for planned emergencies.' },
       { id: 'dst', title: '3. Shift Adherence, US Time Zones (DST) & Holiday Alignment', summary: 'Solari operates on US client schedules (Pacific Time / Eastern Time). Shifts adjust automatically with US Daylight Saving Time (DST) transitions and follow the US client holiday calendar posted in Solari ERP. Clock in on time, take scheduled breaks accurately, and verify your PT/PHT dual clocks on the Home Dashboard daily.' },
       { id: 'security', title: '4. Device Security, Clean Desk & AI Safety (RA 10173)', summary: 'Strictly uphold the Philippine Data Privacy Act of 2012 (Republic Act No. 10173). Use a dedicated Work Chrome Profile, keep Solari WireGuard US VPN enabled for gated portals, lock your screen whenever stepping away (clean desk policy), NEVER save client files to personal drives/phones, and NEVER paste client PII, addresses, phone numbers, or login details into unauthorized public AI tools.' },
-      { id: 'comms', title: '5. Proactive Communication SLA & "No Silent Stalling"', summary: 'Keep Rocket.Chat active and unmuted during shift hours: acknowledge messages within 5–10 minutes. Never stall silently on a blocker or portal issue — escalate clearly with facts (Job #, error screenshot, city/portal) within 15–30 minutes. Submit your daily workflow / EOD summary before clocking out.' },
+      { id: 'comms', title: '5. Proactive Communication & "No Silent Stalling"', summary: 'Keep Rocket.Chat active and unmuted during shift hours and acknowledge team messages promptly. Never stall silently on a blocker or portal issue — escalate clearly with facts (Job #, error screenshot, city/portal) as soon as blocked. Submit your daily workflow / EOD summary before clocking out.' },
       { id: 'pto', title: '6. PTO & Sick Leave Accrual Policy', summary: 'Aligned with your Solari ERP Home & HR credits: Paid Time Off (PTO) accrues 3 hours per pay cycle up to a 56-hour maximum balance and requires at least 14 days advance notice for approval. Sick Leave (SL) accrues 1.5 hours per pay cycle up to a 40-hour maximum balance with immediate notice before shift. Both PTO and SL are non-carryover and non-cashout.' },
       { id: 'exclusivity', title: '7. Shift Exclusivity, Timekeeping Integrity & Non-Solicitation', summary: '100% of your focus during paid Solari hours belongs exclusively to your assigned role — no moonlighting, second jobs, or side client work on shift. Zero tolerance for time-clock fraud, buddy punching, or mouse jigglers/auto-clickers, and never solicit direct work or bypass Solari with any active or former client. AWOL is defined as 2+ consecutive no-call/no-show shifts.' }
     ],
     sanctionsGrid: [
-      { level: 'Level 1 — Minor', color: 'amber', examples: 'Isolated tardiness, missed EOD log, minor SOP documentation slip, brief >10 min Rocket.Chat reply delay.', action: 'Documented Coaching & Verbal Warning with immediate corrective action plan.' },
+      { level: 'Level 1 — Minor', color: 'amber', examples: 'Isolated tardiness, missed EOD log, minor SOP documentation slip, delayed or unresponsive Rocket.Chat communication during shift.', action: 'Documented Coaching & Verbal Warning with immediate corrective action plan.' },
       { level: 'Level 2 — Moderate', color: 'orange', examples: 'Repeated tardiness or absences, missing the 10-min outage / 2-hr notice protocol, failing to switch ERP off Work during outage, recurring QA/SOP misses, unapproved break overruns.', action: 'Formal Written Warning / Notice to Explain (NTE), Performance Improvement Plan (PIP), or Unpaid Suspension.' },
       { level: 'Level 3 — Severe (Zero Tolerance)', color: 'red', examples: 'Time-clock fraud / mouse jigglers, moonlighting during paid Solari hours, AWOL (2+ consecutive no-call/no-show shifts), client data / RA 10173 breach, pasting client PII into unauthorized public AI tools, credential sharing, non-solicitation breach.', action: 'Immediate Preventive Suspension and Termination following Due Process Notice to Explain (NTE).' }
     ],
@@ -489,7 +454,7 @@
     4: [
       'What tools do I use on Day 1?',
       'Which Rocket.Chat channels will I join?',
-      'What is the escalation SLA for blockers?'
+      'How should I escalate workflow blockers?'
     ],
     5: [
       'When will my ERP & Rocket.Chat activate?',

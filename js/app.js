@@ -5393,7 +5393,21 @@
         ? viewEmp.requirementAttachments[Number(target.dataset.attIdx) || 0]
         : null;
       if (viewEmp && viewAtt) {
-        if (viewAtt.data) {
+        if (viewAtt.r2Key && Solari.Store.getSignedOnboardingDocUrl) {
+          Solari.UI.showToast('Opening secure document…');
+          Solari.Store.getSignedOnboardingDocUrl(viewAtt.r2Key).then(function (sRes) {
+            var targetUrl = (sRes && sRes.ok && sRes.url) ? sRes.url : (viewAtt.url || '');
+            if (targetUrl) {
+              global.open(targetUrl, '_blank', 'noopener,noreferrer');
+            } else {
+              Solari.UI.showToast('Could not open document: ' + ((sRes && sRes.error) || 'Access denied or missing file.'));
+            }
+          });
+        } else if (viewAtt.url && !viewAtt.data) {
+          global.open(viewAtt.url, '_blank', 'noopener,noreferrer');
+        } else if (viewAtt.signedName && viewAtt.acknowledgedAt && !viewAtt.data) {
+          global.alert('RA 10173 & WFH Policy Consent\n\nEmployee: ' + (viewEmp.name || '') + '\nSigned Legal Name: ' + viewAtt.signedName + '\nAcknowledged: ' + new Date(viewAtt.acknowledgedAt).toLocaleString() + (viewAtt.category ? ('\nCategory: ' + viewAtt.category) : ''));
+        } else if (viewAtt.data) {
           var dlLink = document.createElement('a');
           dlLink.href = viewAtt.data;
           dlLink.download = viewAtt.name || 'attachment';
@@ -8569,6 +8583,11 @@
           manager: document.getElementById('eo-mgr') ? document.getElementById('eo-mgr').value : undefined,
           assignedClient: document.getElementById('eo-client') ? document.getElementById('eo-client').value : undefined,
           wiseAccount: document.getElementById('eo-wise') ? document.getElementById('eo-wise').value : undefined,
+          wiseAccountHolder: document.getElementById('eo-wise-holder') ? document.getElementById('eo-wise-holder').value : undefined,
+          phone: document.getElementById('eo-phone') ? document.getElementById('eo-phone').value : undefined,
+          address: document.getElementById('eo-address') ? document.getElementById('eo-address').value : undefined,
+          backupIspNote: document.getElementById('eo-backup-isp') ? document.getElementById('eo-backup-isp').value : undefined,
+          emergencyContact: document.getElementById('eo-emergency-contact') ? document.getElementById('eo-emergency-contact').value : undefined,
           assignedWorkflows: eoWorkflows
         });
         if (updatedOv) Solari.UI.showToast('Updated Employee Overview, Identity & Workflow Assignments.');

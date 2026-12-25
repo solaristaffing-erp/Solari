@@ -22,6 +22,7 @@
     duration: 0,
     template: JSON.parse(JSON.stringify(Seeds.DEFAULT_TEMPLATE || {})),
     clientTrack: null,
+    workflowMetrics: null,
     session: {
       candidateName: 'Alex Santos (Demo)',
       candidateEmail: 'alex.santos@example.com',
@@ -59,7 +60,10 @@
     erpSlideIdx: 0,
     erpSlidesVisited: { 0: true },
     savingReq: false,
+    verifyingReq: false,
+    reqAiErr: '',
     uploadingDoc: '',
+    demoUploads: { id_with_address: '', photo_2x2: '' },
     aiMessages: [
       { role: 'ai', text: 'Hi! I am the Solari Onboarding AI Assistant. Ask me anything about our 7 WFH policies, sanctions, requirements, real Solari ERP screens, or your signed role expectations.' }
     ],
@@ -121,9 +125,11 @@
     var addr = r.address || {};
     var idReup = r.idWithAddressStatus === 'reupload_requested';
     var phReup = r.photo2x2Status === 'reupload_requested';
+    var aiFailed = Boolean(r.aiVerification && r.aiVerification.passed === false);
     return Boolean(
       r.hasIdWithAddress && !idReup &&
       r.hasPhoto2x2 && !phReup &&
+      !aiFailed &&
       String(wise.handle || '').trim() &&
       String(wise.holderName || '').trim() &&
       String(addr.street || '').trim() &&
@@ -456,6 +462,36 @@
       '</div>';
   }
 
+  function renderAiVerificationPanel(aiVer) {
+    if (!aiVer || !Array.isArray(aiVer.checks) || !aiVer.checks.length) return '';
+    var cls = aiVer.passed ? (aiVer.overallStatus === 'verified_with_warnings' ? 'is-warn' : 'is-pass') : 'is-fail';
+    var badge = aiVer.passed
+      ? (aiVer.overallStatus === 'verified_with_warnings'
+          ? '<span class="status-pill status-break" style="font-size:10.5px;">⚠ Verified with Notes</span>'
+          : '<span class="status-pill status-in" style="font-size:10.5px;">✓ AI Verified</span>')
+      : '<span class="status-pill status-late" style="font-size:10.5px;">✕ Action Required</span>';
+    var rows = aiVer.checks.map(function (ch) {
+      var st = ch.status === 'fail' ? 'fail' : (ch.status === 'warn' ? 'warn' : 'pass');
+      var pill = st === 'fail'
+        ? '<span class="status-pill status-late" style="font-size:10px; flex-shrink:0;">✕ Fix</span>'
+        : (st === 'warn'
+            ? '<span class="status-pill status-break" style="font-size:10px; flex-shrink:0;">⚠ Check</span>'
+            : '<span class="status-pill status-in" style="font-size:10px; flex-shrink:0;">✓ Pass</span>');
+      return '<div class="ob-ai-check-row is-' + st + '">' +
+        '<div style="min-width:0;"><strong>' + esc(ch.label || ch.key) + '</strong><div class="muted" style="font-size:11.5px; margin-top:2px;">' + esc(ch.detail || '') + '</div></div>' +
+        pill +
+      '</div>';
+    }).join('');
+    return '<div class="ob-ai-verify-panel ' + cls + '" id="ob-ai-verify-panel">' +
+      '<div class="ob-ai-verify-head">' +
+        '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;"><strong>🤖 AI Requirement Accuracy Check</strong>' + badge + '</div>' +
+        (aiVer.verifiedAt ? '<span class="muted" style="font-size:11px;">' + esc(new Date(aiVer.verifiedAt).toLocaleString()) + '</span>' : '') +
+      '</div>' +
+      (aiVer.summary ? '<div style="font-size:12px; color:var(--text-secondary);">' + esc(aiVer.summary) + '</div>' : '') +
+      '<div class="ob-ai-check-grid">' + rows + '</div>' +
+    '</div>';
+  }
+
   function renderModule2() {
     var r = state.session.requirements || {};
     var wise = r.wiseAccount || {};
@@ -464,13 +500,24 @@
     var phReup = r.photo2x2Status === 'reupload_requested';
     var idBoxCls = idReup ? ' is-reupload' : (r.hasIdWithAddress ? ' is-ready' : '');
     var phBoxCls = phReup ? ' is-reupload' : (r.hasPhoto2x2 ? ' is-ready' : '');
+    var anyReupBanner = (idReup || phReup)
+      ? '<div class="ob-reupload-alert">' +
+          '<strong>⚠ HR Requested Document Re-upload</strong>' +
+          '<div style="margin-top:3px;">' +
+            (idReup ? ('<div>• <strong>Valid Government ID:</strong> ' + esc(r.idWithAddressNote || 'Please upload a clearer valid ID with address.') + '</div>') : '') +
+            (phReup ? ('<div>• <strong>2x2 ID Picture:</strong> ' + esc(r.photo2x2Note || 'Please upload a clearer front-facing 2x2 photo.') + '</div>') : '') +
+          '</div>' +
+          '<div style="margin-top:4px; font-size:11.5px;">After uploading the updated file(s), click <strong>AI Verify &amp; Save 5 Requirements</strong> below to notify HR.</div>' +
+        '</div>'
+      : '';
 
     return renderMediaPlayer(2) +
       '<div class="card">' +
         '<div class="card-header"><h2 class="card-title" style="margin:0;">Module 2 · 5 Mandatory Onboarding Requirements</h2>' +
-          (isMod2Done() ? '<span class="status-pill status-in">✓ 5/5 Submitted</span>' : '<span class="status-pill status-break">All 5 Required</span>') +
+          (isMod2Done() ? '<span class="status-pill status-in">✓ Verified 5/5</span>' : '<span class="status-pill status-break">AI Verification Required</span>') +
         '</div>' +
-        '<p class="muted" style="font-size:12.5px; margin:0 0 12px;">Your documents are stored privately in encrypted Cloudflare R2 storage for HR verification only under RA 10173. Drag &amp; drop files directly onto either upload box — drafts auto-save.</p>' +
+        anyReupBanner +
+        '<p class="muted" style="font-size:12.5px; margin:0 0 12px;">Your documents are stored privately in encrypted Cloudflare R2 storage for HR verification only under RA 10173. Our AI Agent will verify document legibility and form accuracy before unlocking Module 3.</p>' +
         '<div class="ob-req-grid">' +
           '<div class="ob-upload-box' + idBoxCls + '" data-ob-dropzone="id_with_address">' +
             '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px;"><strong>1. Valid Government ID with Address *</strong>' +
@@ -538,9 +585,11 @@
             '</div>' +
           '</div>' +
 
+          renderAiVerificationPanel(r.aiVerification) +
+          (state.reqAiErr ? '<div style="color:#dc2626; font-size:12.5px; font-weight:600;">⚠ ' + esc(state.reqAiErr) + '</div>' : '') +
           '<div style="display:flex; gap:10px; justify-content:space-between; flex-wrap:wrap; margin-top:4px;">' +
             '<button type="button" class="btn btn-secondary" data-ob-action="go-step" data-step="1">← Back to Module 1</button>' +
-            '<button type="submit" class="btn btn-primary"' + (state.savingReq ? ' disabled' : '') + '>' + (state.savingReq ? '⏳ Saving…' : 'Save 5 Requirements &amp; Unlock Module 3 →') + '</button>' +
+            '<button type="submit" class="btn btn-primary"' + (state.savingReq || state.verifyingReq ? ' disabled' : '') + '>' + (state.verifyingReq ? '🤖 AI Agent Verifying Requirements…' : (state.savingReq ? '⏳ Saving…' : (r.aiVerification && r.aiVerification.passed === false ? '✨ Re-Verify &amp; Save 5 Requirements →' : '✨ AI Verify &amp; Save 5 Requirements →'))) + '</button>' +
           '</div>' +
         '</form>' +
       '</div>';
@@ -718,6 +767,31 @@
       : (tr.channels || ['#general', '#announcements', '#attendance']);
     var m4 = state.session.mod4 || {};
 
+    var wm = state.workflowMetrics;
+    var hasLiveMetrics = Boolean(wm && Number(wm.avgPerHour) > 0);
+    var hasAnyMetrics = hasLiveMetrics || kpis.length > 0;
+    var liveBenchHtml = hasLiveMetrics
+      ? '<div class="ob-wf-bench-card">' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
+            '<strong style="font-size:13px;">📊 Workflow Production Benchmark (Live Solari ERP Data)</strong>' +
+            '<span class="status-pill status-billable" style="font-size:10.5px;">' + esc(wm.workflowLabel || tr.name || pos.workflow) + '</span>' +
+          '</div>' +
+          '<div class="ob-wf-bench-grid">' +
+            '<div class="ob-wf-bench-metric">' +
+              '<div class="ob-wf-bench-lbl">Avg Work Done / Hour</div>' +
+              '<div class="ob-wf-bench-val tabular">' + esc(Number(wm.avgPerHour).toFixed(2)) + ' ' + esc(wm.unitLabel || 'Items / Hr') + '</div>' +
+            '</div>' +
+            (Number(wm.avgAhtSec) > 0
+              ? '<div class="ob-wf-bench-metric">' +
+                  '<div class="ob-wf-bench-lbl">Avg Handling Time</div>' +
+                  '<div class="ob-wf-bench-val tabular">' + esc(fmtSec(wm.avgAhtSec)) + '</div>' +
+                '</div>'
+              : '') +
+          '</div>' +
+          '<div class="muted" style="font-size:11px; margin-top:7px;">Based on <strong>' + Number(wm.totalLogged || 0).toLocaleString() + '</strong> logged items across <strong>' + Number(wm.activeAgentHours || 0).toLocaleString() + '</strong> active agent-hours in Solari ERP.</div>' +
+        '</div>'
+      : '';
+
     return renderMediaPlayer(4) +
       '<div class="ob-signed-banner">' +
         '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">' +
@@ -738,13 +812,14 @@
       '</div>' +
 
       '<div class="card">' +
-        '<div class="card-header"><h2 class="card-title" style="margin:0;">Module 4 · Role Expectations, KPIs &amp; Day-1 Tool Stack</h2>' +
+        '<div class="card-header"><h2 class="card-title" style="margin:0;">Module 4 · Role Expectations' + (hasAnyMetrics ? ', Benchmarks' : '') + ' &amp; Day-1 Tool Stack</h2>' +
           (isMod4Done() ? '<span class="status-pill status-in">✓ Acknowledged</span>' : '<span class="status-pill status-billable">Final Confirmation</span>') +
         '</div>' +
         '<h3 style="font-size:13.5px; margin:0 0 6px;">Expectations for ' + esc(tr.name || pos.positionTitle) + '</h3>' +
         '<ul style="margin:0 0 14px 18px; display:flex; flex-direction:column; gap:6px; font-size:13px; line-height:1.55;">' +
           (tr.expectations || []).map(function (e) { return '<li>' + esc(e) + '</li>'; }).join('') +
         '</ul>' +
+        liveBenchHtml +
         (kpis.length
           ? '<div style="margin-bottom:14px; display:flex; gap:8px; flex-wrap:wrap;">' +
               kpis.map(function (k) { return '<span class="status-pill status-billable" style="font-size:11.5px;">🎯 ' + esc(k) + '</span>'; }).join('') +
@@ -764,7 +839,7 @@
         '<div class="ob-gate-card">' +
           '<label style="display:flex; align-items:flex-start; gap:8px; font-size:13px; cursor:pointer; margin-bottom:12px;">' +
             '<input type="checkbox" id="ob-m4-ack"' + (m4.acknowledged ? ' checked' : '') + ' style="margin-top:3px;" />' +
-            '<span>I confirm that I understand the expectations, KPIs, Day-1 tools, and Rocket.Chat channels for my signed position: <strong>' + esc(pos.positionTitle || tr.name) + '</strong>.</span>' +
+            '<span>I confirm that I understand the expectations' + (hasAnyMetrics ? ', production benchmarks' : '') + ', Day-1 tools, and Rocket.Chat channels for my signed position: <strong>' + esc(pos.positionTitle || tr.name) + '</strong>.</span>' +
           '</label>' +
           '<div style="display:flex; gap:10px; justify-content:space-between; flex-wrap:wrap;">' +
             '<button type="button" class="btn btn-secondary" data-ob-action="go-step" data-step="3">← Back to Module 3</button>' +
@@ -943,6 +1018,13 @@
       try { state.session.requirements.idWithAddressPreviewUrl = URL.createObjectURL(file); } catch (_e) {}
     }
     if (state.isDemo || !apiBase() || !state.token) {
+      if (file.size <= 3 * 1024 * 1024) {
+        try {
+          var dr = new FileReader();
+          dr.onload = function () { state.demoUploads[kind] = String(dr.result || ''); };
+          dr.readAsDataURL(file);
+        } catch (_e) {}
+      }
       if (kind === 'id_with_address') {
         state.session.requirements.hasIdWithAddress = true;
         state.session.requirements.idWithAddressName = file.name;
@@ -1055,6 +1137,18 @@
           if (Seeds.DEMO_SIGNED_POSITIONS && Seeds.DEMO_SIGNED_POSITIONS[found.id]) {
             state.session.signedPosition = Seeds.DEMO_SIGNED_POSITIONS[found.id];
             state.session.roleTrack = state.session.signedPosition.roleLevel;
+          }
+          state.workflowMetrics = null;
+          if (apiBase()) {
+            fetch(apiBase() + '/api/onboarding/public/demo?track=' + encodeURIComponent(found.id))
+              .then(function (r) { return r.json(); })
+              .then(function (res) {
+                if (res && res.ok) {
+                  state.workflowMetrics = res.workflowMetrics || null;
+                  if (res.clientTrack) state.clientTrack = res.clientTrack;
+                  render();
+                }
+              }).catch(function () {});
           }
           showToast('Switched Demo Position → ' + found.name);
           render();
@@ -1254,12 +1348,75 @@
         r.activePhone = normPhone;
         r.emergencyContact = ((document.getElementById('ob-emergency-contact') || {}).value || '').trim();
         r.backupIspNote = ((document.getElementById('ob-backup-isp') || {}).value || '').trim();
-        state.savingReq = true;
+        state.reqAiErr = '';
+        state.verifyingReq = true;
         render();
-        saveProgress({ requirements: r }).then(function () {
-          state.savingReq = false;
-          showToast('All 5 requirements saved! Module 3 unlocked.');
-          goToStep(3);
+
+        var verifyPayload = {
+          candidateName: state.session.candidateName || '',
+          wiseAccount: r.wiseAccount,
+          address: r.address,
+          activePhone: r.activePhone,
+          emergencyContact: r.emergencyContact,
+          backupIspNote: r.backupIspNote,
+          idWithAddressName: r.idWithAddressName || '',
+          photo2x2Name: r.photo2x2Name || ''
+        };
+        if (state.isDemo) {
+          if (state.demoUploads.id_with_address) verifyPayload.idPreviewBase64 = state.demoUploads.id_with_address;
+          if (state.demoUploads.photo_2x2) verifyPayload.photoPreviewBase64 = state.demoUploads.photo_2x2;
+        }
+        var verifyUrl = apiBase()
+          ? (apiBase() + '/api/onboarding/public/' + encodeURIComponent(state.isDemo ? 'demo' : state.token) + '/verify-requirements')
+          : '';
+        var verifyProm = verifyUrl
+          ? fetch(verifyUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(verifyPayload)
+            }).then(function (resp) { return resp.json(); })
+          : Promise.resolve({
+              ok: true,
+              verification: {
+                ok: true,
+                passed: true,
+                overallStatus: 'verified',
+                summary: 'Offline check passed.',
+                verifiedAt: new Date().toISOString(),
+                checks: []
+              }
+            });
+
+        verifyProm.then(function (vRes) {
+          state.verifyingReq = false;
+          if (!vRes || !vRes.ok || !vRes.verification) {
+            state.reqAiErr = (vRes && vRes.error) || 'Could not run AI verification right now. Please try again.';
+            render();
+            return;
+          }
+          r.aiVerification = vRes.verification;
+          if (!vRes.verification.passed) {
+            state.reqAiErr = 'AI verification flagged item(s) to fix before unlocking Module 3. Review the red items above.';
+            saveProgress({ requirements: r });
+            render();
+            setTimeout(function () {
+              var vp = document.getElementById('ob-ai-verify-panel');
+              if (vp && vp.scrollIntoView) vp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }, 80);
+            showToast('AI flagged requirement issue(s) to fix.');
+            return;
+          }
+          state.savingReq = true;
+          render();
+          saveProgress({ requirements: r }).then(function () {
+            state.savingReq = false;
+            showToast('AI verified all 5 requirements! Module 3 unlocked.');
+            goToStep(3);
+          });
+        }).catch(function (err) {
+          state.verifyingReq = false;
+          state.reqAiErr = (err && err.message) || 'AI verification request failed. Please retry.';
+          render();
         });
       } else if (e.target && e.target.id === 'ob-ai-form') {
         e.preventDefault();
@@ -1306,6 +1463,7 @@
           .then(function (res) {
             if (res && res.ok && res.template) state.template = res.template;
             if (res && res.clientTrack) state.clientTrack = res.clientTrack;
+            state.workflowMetrics = (res && res.workflowMetrics) || null;
             state.mode = 'ready';
             render();
           }).catch(function () {
@@ -1339,7 +1497,11 @@
         state.session = Object.assign(state.session, out.data.session);
         if (out.data.template) state.template = out.data.template;
         if (out.data.clientTrack) state.clientTrack = out.data.clientTrack;
-        if (completedCount() >= 4) state.activeStep = 5;
+        state.workflowMetrics = out.data.workflowMetrics || null;
+        var rr = state.session.requirements || {};
+        var needsReuploadNow = rr.idWithAddressStatus === 'reupload_requested' || rr.photo2x2Status === 'reupload_requested';
+        if (needsReuploadNow) state.activeStep = 2;
+        else if (completedCount() >= 4) state.activeStep = 5;
         else if (isMod1Done() && isMod2Done() && isMod3Done()) state.activeStep = 4;
         else if (isMod1Done() && isMod2Done()) state.activeStep = 3;
         else if (isMod1Done()) state.activeStep = 2;

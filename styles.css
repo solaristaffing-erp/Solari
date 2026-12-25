@@ -1788,6 +1788,23 @@ tr:last-child td {
   flex-shrink: 0;
 }
 
+.emp-profile-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  display: block;
+}
+
+.emp-dir-avatar-img {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+}
+
 .info-grid-5 {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
