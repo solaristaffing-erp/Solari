@@ -7049,14 +7049,27 @@
     var s = getState();
     s.fiOutboundQueue = Array.isArray(s.fiOutboundQueue) ? s.fiOutboundQueue : [];
     var skipExcluded = !(opts && opts.includeExcluded);
+    var updateExisting = opts && opts.updateExisting !== undefined ? Boolean(opts.updateExisting) : true;
     var existingByJob = {};
     s.fiOutboundQueue.forEach(function (j) {
       if (j && j.jobNumber) existingByJob[String(j.jobNumber).trim()] = j;
     });
     var added = 0;
+    var updated = 0;
     var skippedDup = 0;
     var skippedExcluded = 0;
     var nowImp = nowMs();
+
+    var upsertFields = [
+      'homeowner', 'streetAddress', 'assignedCity', 'state', 'zip', 'cityType',
+      'phone', 'email', 'company', 'contractorId', 'jobType', 'permitsUploaded',
+      'permitNumber', 'authCode', 'duplicateOf', 'priorFailedAccountId',
+      'isDuplicateAccount', 'requirement', 'permitStatus', 'hersStatus',
+      'schedulingStatus', 'mailingStatus', 'inspectionStatus', 'permitAssignee',
+      'runnerOnPermit', 'airtableLogin', 'inspAssignee', 'fuAssignee', 'tagName',
+      'reminderDate', 'permitExpiredDate', 'schedDate', 'result', 'lastNoteDate',
+      'lastNote', 'decodedQrUrl', 'detectedJurisdiction'
+    ];
 
     (parsedRows || []).forEach(function (r) {
       if (!r || !r.jobNumber) return;
@@ -7064,8 +7077,34 @@
         skippedExcluded++;
         return;
       }
-      if (existingByJob[r.jobNumber]) {
-        skippedDup++;
+      var existing = existingByJob[r.jobNumber];
+      if (existing) {
+        if (!updateExisting) {
+          skippedDup++;
+          return;
+        }
+        upsertFields.forEach(function (k) {
+          var v = r[k];
+          if (v === undefined || v === null) return;
+          if (typeof v === 'string' && !v.trim()) return;
+          if (Array.isArray(v) && !v.length) return;
+          if (typeof v === 'boolean' && !v) return;
+          existing[k] = v;
+        });
+        if (r.hasQrPermit) existing.hasQrPermit = true;
+        if (r.tenant && (r.tenant.name || r.tenant.phone)) {
+          existing.tenant = {
+            name: r.tenant.name || (existing.tenant && existing.tenant.name) || '',
+            phone: r.tenant.phone || (existing.tenant && existing.tenant.phone) || ''
+          };
+        }
+        if (Number(r.fails || 0) > Number(existing.fails || 0)) existing.fails = Number(r.fails);
+        // Preserve agent call history & disposition progress; never downgrade call count
+        existing.numberOfCalls = Math.max(Number(existing.numberOfCalls || 0), Number(r.numberOfCalls || 0));
+        existing.isBatchImported = true;
+        existing.updatedAt = nowImp;
+        dirtyFiOutboundIds[existing.id] = nowImp;
+        updated++;
         return;
       }
       var item = Object.assign({
@@ -7107,13 +7146,20 @@
       added++;
     });
 
-    if (added > 0) {
+    if (added > 0 || updated > 0) {
       s.fiOutboundSeedCleared = false;
-      emitAction('importArsBatch', added + ' ARS Outbound jobs imported');
+      emitAction('importArsBatch', added + ' added, ' + updated + ' updated in ARS Outbound');
       notifyListeners();
       if (isCloudSyncEnabled()) pushStateToCloud();
     }
-    return { ok: true, added: added, skippedDup: skippedDup, skippedExcluded: skippedExcluded, total: s.fiOutboundQueue.length };
+    return {
+      ok: true,
+      added: added,
+      updated: updated,
+      skippedDup: skippedDup,
+      skippedExcluded: skippedExcluded,
+      total: s.fiOutboundQueue.length
+    };
   }
 
   function pingArsRingCentral() {

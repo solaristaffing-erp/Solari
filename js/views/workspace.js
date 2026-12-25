@@ -682,6 +682,8 @@
 
     var fmtComma = function (n) { return Number(n || 0).toLocaleString('en-US'); };
 
+    var isSupHub = Boolean(Solari.Store && Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp());
+
     var clientGroupsHtml = clientOrder.map(function (cName) {
       var items = byClient[cName];
       var mono = cName.slice(0, 2).toUpperCase();
@@ -703,6 +705,9 @@
             '</div>' +
           '</div>' +
           '<div class="ops-wf-actions">' +
+            (isFi && isSupHub
+              ? '<button type="button" class="btn btn-secondary btn-sm ops-secondary-btn" data-action="ars-open-batch-import" title="Supervisor: Upload Excel (.xlsx) or CSV IPP batch into ARS Outbound queue">📥 Import IPP Batch</button>'
+              : '') +
             (isFi
               ? '<button type="button" class="btn btn-secondary btn-sm ops-secondary-btn" data-action="ws-mc-start-outbound">📞 ARS Outbound (' + esc(fmtComma(item.outboundCount)) + ')</button>'
               : '') +
@@ -738,6 +743,9 @@
             '<p class="mc-queue-sub">Select an active client workflow queue to start a recording session.</p>' +
           '</div>' +
           '<div class="ops-hub-header-actions">' +
+            (isSupHub
+              ? '<button type="button" class="btn btn-secondary btn-sm ops-secondary-btn" data-action="ars-open-batch-import" title="Supervisor-only: Import Excel (.xlsx) or CSV batch from iPermit Pro Portal (IPP)">📥 Import IPP Batch</button>'
+              : '') +
             '<button type="button" class="btn btn-secondary btn-sm ops-secondary-btn" data-view-jump="client-reporting">📊 Client Reporting &rarr;</button>' +
           '</div>' +
         '</div>' +

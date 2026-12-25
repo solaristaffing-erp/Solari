@@ -263,13 +263,12 @@
           '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-exit">&larr; Exit</button>' +
           '<div class="ars-brand-wrap">' +
             '<span class="ars-brand-title">Final Inspection — ARS Outbound</span>' +
-            '<span class="ars-rel-badge">v80-qa</span>' +
+            '<span class="ars-rel-badge">v81-qa</span>' +
           '</div>' +
           '<select id="ws-fi-subworkflow" class="select ars-wf-sel" aria-label="Final Inspection Mode">' +
             '<option value="standard">Standard Final Inspection</option>' +
             '<option value="outbound" selected>📞 ARS Outbound (' + counts.zero + ')</option>' +
           '</select>' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-action="ars-open-batch-import" title="Import .xlsx, .csv, or paste rows from iPermit Pro Portal (IPP)">📥 Import IPP Batch</button>' +
         '</div>' +
         '<div class="ars-topbar-center">' +
           '<div class="ars-quota-pill' + (quotaMet ? ' is-met' : '') + '" title="Daily ARS Outbound Quota Target: ' + telemetry.dailyTarget + '+ jobs">' +
@@ -369,7 +368,7 @@
           '<div class="ars-q-pills">' + filterPills + '</div>' +
         '</div>' +
         '<div class="ars-q-list">' +
-          (queueCardsHtml || '<div class="empty-state" style="padding:24px 12px;">No ARS Outbound jobs match this filter.<div style="margin-top:8px;"><button type="button" class="btn btn-primary btn-xs" data-action="ars-open-batch-import">📥 Import IPP Batch</button></div></div>') +
+          (queueCardsHtml || '<div class="empty-state" style="padding:24px 12px;">No ARS Outbound jobs match this filter.<div class="muted" style="margin-top:6px; font-size:11px;">Ask your Supervisor to import the latest IPP batch from Operations Hub.</div></div>') +
         '</div>' +
       '</aside>';
 
@@ -386,7 +385,7 @@
     if (!job) {
       centerPaneHtml =
         '<section class="ars-center-pane">' +
-          '<div class="empty-state" style="padding:48px 20px;">Select a job from the ARS Outbound queue or click <strong>Import IPP Batch</strong> to start.</div>' +
+          '<div class="empty-state" style="padding:48px 20px;">Select a job from the ARS Outbound queue to begin.</div>' +
         '</section>';
     } else {
       var permitsArr = Array.isArray(job.permitsUploaded) && job.permitsUploaded.length
@@ -504,6 +503,19 @@
             '<div class="ars-runner-item"><span class="ars-bb-lbl">Ladder Policy</span><span class="ars-mini-badge ' + (blueBook.ladderProvidedByContractor ? 'is-amber' : 'is-green') + '">' + (blueBook.ladderProvidedByContractor ? 'Contractor Provides' : 'Homeowner Provides / None') + '</span></div>' +
             '<div class="ars-runner-item"><span class="ars-bb-lbl">Callback #</span><button type="button" class="btn-ghost btn-xs tabular" data-action="ws-fi-ob-copy" data-copy-val="855-742-8171"><strong>855-742-8171</strong> ⧉</button></div>' +
           '</div>' +
+
+          // Scraped IPP Metadata & Last Note (when present from IPP batch import / seed)
+          ((job.permitStatus || job.hersStatus || job.permitExpiredDate || Number(job.fails || 0) > 0 || job.mailingStatus || job.inspAssignee || job.lastNote)
+            ? '<div class="ars-bb-grid" style="margin-top:8px;">' +
+                (job.permitStatus ? '<div class="ars-bb-cell"><span class="ars-bb-lbl">Permit Status</span><strong>' + esc(job.permitStatus) + (job.cityType ? (' · ' + esc(job.cityType)) : '') + '</strong></div>' : '') +
+                (job.hersStatus ? '<div class="ars-bb-cell"><span class="ars-bb-lbl">HERS / CF3R Status</span><strong>' + esc(job.hersStatus) + '</strong></div>' : '') +
+                (job.permitExpiredDate ? '<div class="ars-bb-cell"><span class="ars-bb-lbl">Permit Expiration</span><strong class="tabular">' + esc(job.permitExpiredDate) + '</strong></div>' : '') +
+                ((Number(job.fails || 0) > 0 || job.mailingStatus) ? '<div class="ars-bb-cell"><span class="ars-bb-lbl">Fails / Mailing</span><strong>' + Number(job.fails || 0) + ' fail(s)' + (job.mailingStatus ? (' · ' + esc(job.mailingStatus)) : '') + '</strong></div>' : '') +
+                (job.lastNote
+                  ? '<div class="ars-bb-cell is-full"><span class="ars-bb-lbl">Last IPP Note' + (job.lastNoteDate ? (' (' + esc(job.lastNoteDate) + ')') : '') + '</span><div style="white-space:pre-wrap; font-size:11.5px; line-height:1.45;">' + esc(job.lastNote) + '</div></div>'
+                  : '') +
+              '</div>'
+            : '') +
         '</div>';
 
       var gateToolsTabHtml =
@@ -801,8 +813,64 @@
           '</ul>' +
         '</div>';
     }
+    var mappingHtml = '';
+    var sampleTableHtml = '';
+    if (preview && preview.rows && preview.rows.length) {
+      var mc = preview.mappedColumns || {};
+      var keyPairs = [
+        ['jobNumber', 'Job #'],
+        ['homeowner', 'Homeowner'],
+        ['streetAddress', 'Address'],
+        ['assignedCity', 'City'],
+        ['company', 'Company'],
+        ['permitNumber', 'Permit #'],
+        ['numberOfCalls', 'Calls'],
+        ['permitAssignee', 'Runner'],
+        ['duplicateOf', 'Dup Of'],
+        ['lastNote', 'Last Note']
+      ];
+      var mappedPills = keyPairs.map(function (pair) {
+        var matched = mc[pair[0]];
+        return matched
+          ? '<span class="ars-mini-badge is-green">✓ ' + esc(pair[1]) + ' ← ' + esc(matched) + '</span>'
+          : (pair[0] === 'homeowner' ? '<span class="ars-mini-badge is-amber">⚠ Homeowner column not detected</span>' : '');
+      }).filter(Boolean).join(' ');
+      var missingHoCount = preview.rows.filter(function (r) { return !String(r.homeowner || '').trim(); }).length;
+      mappingHtml =
+        '<div style="padding:8px 10px; border:1px solid var(--border); border-radius:8px; background:var(--surface-subtle); font-size:11px;">' +
+          '<div style="margin-bottom:5px;"><strong>Detected Header Row:</strong> ' + (preview.headerRowIndex >= 0 ? ('Row ' + (preview.headerRowIndex + 1)) : 'Positional fallback (no header found)') +
+            (missingHoCount > 0 ? (' · <span style="color:var(--amber); font-weight:700;">' + missingHoCount + ' row(s) missing Homeowner</span>') : ' · <span style="color:var(--emerald); font-weight:700;">All Homeowner names scraped ✓</span>') +
+          '</div>' +
+          '<div style="display:flex; flex-wrap:wrap; gap:4px;">' + mappedPills + '</div>' +
+        '</div>';
+
+      var sampleRows = preview.rows.slice(0, 5).map(function (r) {
+        var flags = [];
+        if (r.exclusionReason) flags.push('<span class="ars-mini-badge is-amber">Excl</span>');
+        if (r.isDuplicateAccount) flags.push('<span class="ars-mini-badge is-red">Dup #' + esc(r.duplicateOf) + '</span>');
+        if (r.hasQrPermit) flags.push('<span class="ars-mini-badge is-indigo">QR</span>');
+        if (r.permitAssignee) flags.push('<span class="ars-mini-badge is-blue">' + esc(r.permitAssignee.split(' ')[0]) + '</span>');
+        return '<tr>' +
+          '<td class="tabular"><strong>#' + esc(r.jobNumber) + '</strong></td>' +
+          '<td>' + (r.homeowner ? ('<strong>' + esc(r.homeowner) + '</strong>') : '<span style="color:var(--amber);">—</span>') + '</td>' +
+          '<td>' + esc(r.assignedCity || '—') + ', ' + esc(r.state || '') + '</td>' +
+          '<td>' + esc(String(r.company || '').slice(0, 24)) + '</td>' +
+          '<td class="tabular">' + esc(r.permitNumber || '—') + '</td>' +
+          '<td class="tabular">' + Number(r.numberOfCalls || 0) + '</td>' +
+          '<td>' + (flags.join(' ') || '<span class="muted">OK</span>') + '</td>' +
+        '</tr>';
+      }).join('');
+      sampleTableHtml =
+        '<div class="table-wrap" style="max-height:190px; overflow:auto; border:1px solid var(--border); border-radius:8px;">' +
+          '<table style="font-size:11px; margin:0;">' +
+            '<thead><tr><th>Job #</th><th>Homeowner</th><th>City / ST</th><th>Company</th><th>Permit #</th><th>Calls</th><th>Flags</th></tr></thead>' +
+            '<tbody>' + sampleRows + '</tbody>' +
+          '</table>' +
+        '</div>';
+    }
+
     var summaryHtml = preview
-      ? '<div class="ars-alert-banner is-completed" style="margin-top:8px;">' +
+      ? '<div class="ars-alert-banner is-completed" style="margin-top:4px;">' +
           '<strong>✓ Ready to Import' + (preview.sourceName ? (' (' + esc(preview.sourceName) + ')') : '') + ':</strong> ' +
           'Parsed <strong>' + preview.rows.length + '</strong> row(s) — <strong>' + (preview.rows.length - preview.excludedCount) + '</strong> eligible for ARS Outbound (sorted 0-Call priority first, auto-resolved City/County &amp; Final Scheduling Portal).' +
         '</div>'
@@ -811,8 +879,8 @@
     return '<div style="display:flex; flex-direction:column; gap:10px;">' +
       '<div class="ars-import-upload-box">' +
         '<div>' +
-          '<strong style="font-size:13px;">📂 Upload Excel (.xlsx / .xls) or CSV File from iPermit Pro Portal (IPP)</strong>' +
-          '<div class="muted" style="font-size:11.5px; margin-top:2px;">Supports full IPP Pendings exports (<code>Job #, Address, State, Date, Company, Job Type, Homeowner, Calls, Tags</code>).</div>' +
+          '<strong style="font-size:13px;">📂 Supervisor Upload — Excel (.xlsx / .xls) or CSV from iPermit Pro Portal (IPP)</strong>' +
+          '<div class="muted" style="font-size:11.5px; margin-top:2px;">Auto-detects header row &amp; scrapes Homeowner, Address/ZIP, Duplicate Account #, Permit #, Auth Code, Runner/Assignee, HERS, Ladder Requirement, Phone/Email &amp; Last Note.</div>' +
         '</div>' +
         '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px;">' +
           '<label class="btn btn-primary btn-sm" style="cursor:pointer; margin:0;">📄 Choose .xlsx or .csv File<input id="ars-batch-file-input" type="file" accept=".xlsx,.xls,.csv,.tsv,.txt" hidden /></label>' +
@@ -821,13 +889,16 @@
       '</div>' +
       '<details' + (!arsUi.batchFileName ? ' open' : '') + '>' +
         '<summary style="font-size:12px; font-weight:700; cursor:pointer; color:var(--text-secondary);">Or Paste Tab-Separated / CSV Rows from IPP</summary>' +
-        '<textarea id="ars-batch-textarea" class="input" rows="6" style="font-family:monospace; font-size:11.5px; margin-top:6px;" placeholder="Job #\tAddress\tState\tDate\tCompany\tJob Type\tHomeowner\tCalls\tTags&#10;2282001\t4728 NE Shore Dr, Lake Forest Park\tWA\t12/24/2026\tARS - Blue Flame\tFurnace Final\tJane Doe\t0\tCALL H/O">' + esc(arsUi.batchPasteText) + '</textarea>' +
+        '<textarea id="ars-batch-textarea" class="input" rows="5" style="font-family:monospace; font-size:11.5px; margin-top:6px;" placeholder="Job #\tAddress\tState\tDate\tCompany\tJob Type\tHomeowner\tCalls\tTags&#10;2282001\t4728 NE Shore Dr, Lake Forest Park\tWA\t12/24/2026\tARS - Blue Flame\tFurnace Final\tJane Doe\t0\tCALL H/O">' + esc(arsUi.batchPasteText) + '</textarea>' +
       '</details>' +
-      '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
-        '<button type="button" class="btn btn-secondary btn-sm" data-action="ars-batch-preview">🔍 Preview &amp; Check Exclusions</button>' +
-        '<label style="font-size:12px; display:inline-flex; align-items:center; gap:5px; cursor:pointer;"><input id="ars-batch-include-excluded" type="checkbox" /><span>Override &amp; include Nevada / Riverside rows</span></label>' +
+      '<div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">' +
+        '<button type="button" class="btn btn-secondary btn-sm" data-action="ars-batch-preview">🔍 Preview &amp; Check Mapping</button>' +
+        '<label style="font-size:12px; display:inline-flex; align-items:center; gap:5px; cursor:pointer;"><input id="ars-batch-update-existing" type="checkbox" checked /><span>Update existing queued jobs with newly scraped details</span></label>' +
+        '<label style="font-size:12px; display:inline-flex; align-items:center; gap:5px; cursor:pointer;"><input id="ars-batch-include-excluded" type="checkbox" /><span>Include Nevada / Riverside rows</span></label>' +
       '</div>' +
       summaryHtml +
+      mappingHtml +
+      sampleTableHtml +
       warnHtml +
       '<div style="display:flex; justify-content:flex-end; gap:8px; padding-top:8px; border-top:1px solid var(--border);">' +
         '<button type="button" class="btn btn-secondary btn-sm" data-action="close-modal">Cancel</button>' +

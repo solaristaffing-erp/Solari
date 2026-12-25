@@ -629,63 +629,278 @@
   }
 
   /**
-   * 3. Batch IPP (.xlsx / .csv / TSV) Importer with East Division / Nevada & Riverside Exclusion Guardrails
+   * 3. Batch IPP (.xlsx / .csv / TSV) Importer with Header Auto-Scan, Full YGD-134 Scraping & Guardrails
    */
+  function normalizeHeaderKey(raw) {
+    return String(raw == null ? '' : raw)
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/[*:#()\[\]]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }
+
+  function scoreHeaderRow(cols) {
+    var score = 0;
+    var seen = {};
+    var kwPatterns = [
+      ['job', /^(job|job\s*id|job\s*no|job\s*num|job\s*number|case\s*id|case\s*no|id)$/i],
+      ['address', /(street\s*address|property\s*address|site\s*address|^address$|^street$)/i],
+      ['city', /(assigned\s*city|^city$|municipality)/i],
+      ['state', /(^state$|^st$)/i],
+      ['homeowner', /(home\s*owner|homowner|^h\/o|^ho\b|property\s*owner|owner\s*name|^owner$|^customer|^client\s*name|contact\s*name|resident)/i],
+      ['company', /(^company|contractor|account)/i],
+      ['jobtype', /(job\s*type|^trade$|^scope$|^type$)/i],
+      ['calls', /(number\s*of\s*calls|^calls$|call\s*count|attempts)/i],
+      ['permit', /(permit\s*no|permit\s*num|permit\s*number|^permit$|permit\s*status)/i],
+      ['status', /(status|result|mailing|scheduling|inspection\s*status|hers)/i],
+      ['note', /(last\s*note|^notes?$|comment|tag)/i],
+      ['duplicate', /(duplicate|prior\s*failed|orig.*acct)/i],
+      ['assignee', /(assignee|runner|login)/i],
+      ['req', /(requirement|ladder)/i],
+      ['contact', /(phone|email|mobile|cell)/i]
+    ];
+    (cols || []).forEach(function (cell) {
+      var k = normalizeHeaderKey(cell);
+      if (!k || k.length > 42) return;
+      for (var i = 0; i < kwPatterns.length; i++) {
+        var bucket = kwPatterns[i][0];
+        if (!seen[bucket] && kwPatterns[i][1].test(k)) {
+          seen[bucket] = true;
+          score++;
+          break;
+        }
+      }
+    });
+    return score;
+  }
+
+  function detectPermitsUploaded(jobType, requirement, tags, lastNote) {
+    var hay = [jobType, requirement, tags, lastNote].join(' ').toLowerCase();
+    var list = [];
+    if (/\belectrical\b|\belec\b/.test(hay)) list.push('Electrical Permit');
+    if (/\bmechanical\b|\bhvac\b|\bfurnace\b|\ba\/c\b|\bheat\s*pump\b/.test(hay)) list.push('Mechanical Permit');
+    if (/\bplumbing\b|\bwater\s*heater\b|\brepipe\b/.test(hay)) list.push('Plumbing Permit');
+    if (/\bsolar\b|\bpv\b/.test(hay)) list.push('Solar Permit');
+    if (/\bcombo\b/.test(hay) && list.length < 2) {
+      if (list.indexOf('Electrical Permit') === -1) list.push('Electrical Permit');
+      if (list.indexOf('Mechanical Permit') === -1) list.push('Mechanical Permit');
+    }
+    if (!list.length && String(jobType || '').trim()) list.push(String(jobType).trim());
+    return list;
+  }
+
   function parseIppBatchMatrix(matrix, sourceName) {
     var cleanMatrix = (Array.isArray(matrix) ? matrix : []).map(function (row) {
       return (Array.isArray(row) ? row : []).map(function (c) { return String(c == null ? '' : c).trim(); });
     }).filter(function (row) {
       return row.some(function (c) { return c.length > 0; });
     });
-    if (!cleanMatrix.length) return { rows: [], warnings: [], excludedCount: 0, sourceName: sourceName || '' };
+    if (!cleanMatrix.length) {
+      return {
+        rows: [], warnings: [], excludedCount: 0, sourceName: sourceName || '',
+        headerRowIndex: -1, detectedHeaders: [], mappedColumns: {}
+      };
+    }
 
-    var firstCols = cleanMatrix[0];
-    var hasHeader = firstCols.some(function (c) {
-      return /^(job\s*#?|job\s*number|address|street|homeowner|homowner|company|contractor|state|calls|assigned\s*city)/i.test(c);
-    });
-    var headers = hasHeader
-      ? firstCols.map(function (h) { return h.toLowerCase().trim(); })
-      : ['job #', 'address', 'state', 'date', 'company', 'job type', 'homeowner', 'calls', 'tags'];
-    var dataRows = hasHeader ? cleanMatrix.slice(1) : cleanMatrix;
-
-    function pick(obj, keys) {
-      for (var i = 0; i < keys.length; i++) {
-        if (obj[keys[i]] !== undefined && String(obj[keys[i]]).trim() !== '') return String(obj[keys[i]]).trim();
+    // Scan first 12 non-empty rows to find the real header row (handles Excel title/banner rows)
+    var headerRowIndex = -1;
+    var bestScore = 0;
+    var scanLimit = Math.min(12, cleanMatrix.length);
+    for (var sIdx = 0; sIdx < scanLimit; sIdx++) {
+      var sc = scoreHeaderRow(cleanMatrix[sIdx]);
+      if (sc > bestScore) {
+        bestScore = sc;
+        headerRowIndex = sIdx;
       }
-      return '';
+    }
+    var hasHeader = bestScore >= 2 && headerRowIndex >= 0;
+    var rawHeaders = hasHeader
+      ? cleanMatrix[headerRowIndex]
+      : ['Job #', 'Address', 'State', 'Date', 'Company', 'Job Type', 'Homeowner', 'Calls', 'Tags'];
+    var normHeaders = rawHeaders.map(normalizeHeaderKey);
+    var dataRows = hasHeader ? cleanMatrix.slice(headerRowIndex + 1) : cleanMatrix;
+
+    // Track header -> raw column mapping for Supervisor Preview visibility
+    var mappedColumns = {};
+    function findColKey(aliases, fuzzyRegex, excludeRegex) {
+      for (var i = 0; i < aliases.length; i++) {
+        var ak = normalizeHeaderKey(aliases[i]);
+        var exactIdx = normHeaders.indexOf(ak);
+        if (exactIdx !== -1) return { idx: exactIdx, raw: rawHeaders[exactIdx], norm: normHeaders[exactIdx] };
+      }
+      if (fuzzyRegex) {
+        for (var j = 0; j < normHeaders.length; j++) {
+          var hk = normHeaders[j];
+          if (!hk) continue;
+          if (excludeRegex && excludeRegex.test(hk)) continue;
+          if (fuzzyRegex.test(hk)) return { idx: j, raw: rawHeaders[j], norm: hk };
+        }
+      }
+      return null;
+    }
+
+    var colDefs = {
+      jobNumber: findColKey(['job #', 'job number', 'jobnumber', 'job id', 'jobid', 'job no', 'job num', 'case number', 'case #', 'id'], /\bjob\s*(number|num|no|id|#)?\b/, /type|status|date|assignee|note|source/i),
+      duplicateOf: findColKey(['duplicate of', 'duplicate', 'duplicate account', 'prior failed account', 'prior account', 'original account', 'orig job'], /duplicate|prior\s*failed/i),
+      streetAddress: findColKey(['street address', 'address', 'property address', 'site address', 'service address', 'street'], /(street|property|site|service)\s*addr|^address$/i, /email|mail/i),
+      assignedCity: findColKey(['assigned city', 'city', 'municipality', 'jurisdiction'], /assigned\s*city|^city$|municipal/i, /type|status|date/i),
+      cityType: findColKey(['city type', 'portal type', 'submission type'], /city\s*type/i),
+      state: findColKey(['state', 'st', 'province'], /^state$|^st$/i),
+      zip: findColKey(['zip', 'zip code', 'zipcode', 'postal', 'postal code'], /\bzip\b|postal/i),
+      company: findColKey(['company name', 'company', 'contractor', 'contractor name', 'account', 'account name', 'vendor'], /company|contractor/i, /id|code|phone|email|note/i),
+      contractorId: findColKey(['contractor id', 'contractor code', 'license #', 'cslb', 'account id'], /contractor\s*(id|code)|cslb/i),
+      jobType: findColKey(['job type', 'trade', 'scope', 'inspection type', 'work type'], /job\s*type|^trade$|^scope$/i),
+      homeowner: findColKey(
+        ['homeowner', 'homowner', 'homeowner name', 'homowner name', 'home owner', 'home owner name', 'h/o', 'h o', 'ho', 'h/o name', 'ho name', 'owner', 'owner name', 'property owner', 'customer', 'customer name', 'client', 'client name', 'contact name', 'resident', 'resident name', 'name'],
+        /(home\s*owner|homowner|h\/o|customer|property\s*owner)/i,
+        /(phone|email|mail|tel|cell|addr|note|date|status|id|type|first|last)/i
+      ),
+      firstName: findColKey(['first name', 'homeowner first name', 'owner first name', 'fname'], /first\s*name/i),
+      lastName: findColKey(['last name', 'homeowner last name', 'owner last name', 'lname'], /last\s*name/i),
+      phone: findColKey(['phone', 'phone #', 'phone number', 'homeowner phone', 'ho phone', 'h/o phone', 'contact phone', 'mobile', 'cell', 'telephone'], /phone|mobile|cell|\btel\b/i, /tenant|contractor|city|inspector/i),
+      email: findColKey(['email', 'email address', 'homeowner email', 'ho email', 'h/o email', 'contact email'], /email|e-mail/i, /tenant|contractor|city|inspector|mailing/i),
+      tenantName: findColKey(['tenant name', 'tenant', 'renter name', 'renter'], /tenant|renter/i, /phone|tel|cell|email/i),
+      tenantPhone: findColKey(['tenant phone', 'tenant #', 'tenant contact', 'renter phone'], /tenant.*phone|renter.*phone/i),
+      requirement: findColKey(['requirement', 'requirements', 'ladder', 'ladder policy', 'ladder requirement'], /requirement|ladder/i),
+      permitNumber: findColKey(['permit #', 'permit number', 'permit no', 'permit num', 'permit id', 'permit'], /^permit\s*(no|num|number|id|#)?$/i, /status|expir|assignee|type|runner|date|link|url|qr/i),
+      authCode: findColKey(['auth code', 'access code', 'pin', 'permit pin', 'auth #'], /auth\s*code|access\s*code|\bpin\b/i),
+      permitStatus: findColKey(['permit status', 'permit stage'], /permit\s*status/i),
+      hersStatus: findColKey(['hers status', 'hers', 'cf3r status', 'cf3r'], /\bhers\b|cf3r/i),
+      schedulingStatus: findColKey(['scheduling status', 'sched status'], /scheduling\s*status|sched\s*status/i),
+      mailingStatus: findColKey(['mailing status', 'mail status'], /mailing\s*status|mail\s*status/i),
+      inspectionStatus: findColKey(['inspection status', 'insp status', 'final status'], /inspection\s*status|insp\s*status/i),
+      tagName: findColKey(['tag name', 'tags', 'tag', 'flags', 'label', 'labels'], /^tags?$|\btag\s*name\b/i),
+      reminderDate: findColKey(['reminder date', 'follow up date', 'followup date', 'callback date'], /reminder\s*date|follow.?up\s*date/i),
+      permitExpiredDate: findColKey(['permit expired date', 'permit expiration', 'expiration date', 'exp date', 'permit exp'], /expir/i),
+      permitAssignee: findColKey(['permit assignee', 'permit owner', 'permit runner', 'runner on permit', 'runner'], /permit\s*assignee|\brunner\b/i),
+      airtableLogin: findColKey(['airtable login', 'portal login', 'runner login'], /airtable\s*login|portal\s*login/i),
+      inspAssignee: findColKey(['insp assignee', 'inspection assignee', 'scheduled by', 'assigned specialist'], /insp.*assignee|inspection\s*assignee/i),
+      fuAssignee: findColKey(['fu assignee', 'follow up assignee', 'followup assignee'], /\bfu\s*assignee\b|follow.?up\s*assignee/i),
+      schedDate: findColKey(['sched date', 'scheduled date', 'inspection date', 'date'], /sched.*date|inspection\s*date|^date$/i, /note|expir|remind/i),
+      numberOfCalls: findColKey(['number of calls', 'calls', 'call count', 'attempts', '# of calls', 'no of calls'], /number\s*of\s*calls|^calls$|call\s*count|attempt/i),
+      fails: findColKey(['fails', 'fail count', 'failed inspections', '# of fails'], /\bfails?\b/i),
+      result: findColKey(['result', 'inspection result', 'outcome'], /^result$|outcome/i),
+      lastNoteDate: findColKey(['last note date', 'note date'], /last\s*note\s*date|^note\s*date$/i),
+      lastNote: findColKey(['last note', 'notes', 'latest note', 'comments', 'call notes', 'ip note', 'ipp note'], /last\s*note|^notes?$|comment/i),
+      qrUrl: findColKey(['qr url', 'qr link', 'portal url', 'scheduling url', 'qr permit'], /qr\s*(url|link)|portal\s*url|scheduling\s*url/i)
+    };
+
+    Object.keys(colDefs).forEach(function (k) {
+      if (colDefs[k]) mappedColumns[k] = colDefs[k].raw;
+    });
+
+    function getVal(cols, def) {
+      if (!def || def.idx < 0 || def.idx >= cols.length) return '';
+      return String(cols[def.idx] == null ? '' : cols[def.idx]).trim();
     }
 
     var parsedRows = [];
     var warnings = [];
     dataRows.forEach(function (cols, idx) {
       if (!cols.some(Boolean)) return;
-      var rec = {};
-      headers.forEach(function (h, i) { rec[h] = cols[i] !== undefined ? cols[i] : ''; });
 
-      var jobNumber = pick(rec, ['job #', 'job#', 'job number', 'jobnumber', 'job id', 'jobid', 'id']) || cols[0] || '';
-      jobNumber = jobNumber.replace(/^#/, '').trim();
-      if (!jobNumber) return;
+      var rawJob = getVal(cols, colDefs.jobNumber);
+      if (!hasHeader && !rawJob) rawJob = String(cols[0] || '').trim();
+      var jobNumber = rawJob.replace(/^#/, '').replace(/\.0+$/, '').trim();
+      // Skip blank, total, or header-repeat rows
+      if (!jobNumber || !/\d/.test(jobNumber) || /^(total|grand\s*total|summary|count|job\s*#?)$/i.test(jobNumber)) return;
 
-      var address = pick(rec, ['street address', 'address', 'property address', 'site address']) || '';
-      var city = pick(rec, ['assigned city', 'city', 'municipality']) || '';
-      var state = pick(rec, ['state', 'st']) || '';
-      var company = pick(rec, ['company', 'company name', 'contractor', 'account']) || 'ARS';
-      var jobType = pick(rec, ['job type', 'type', 'trade', 'scope']) || 'Mechanical (HVAC)';
-      var homeowner = pick(rec, ['homeowner', 'homowner', 'homeowner name', 'customer', 'client']) || '';
-      var phone = pick(rec, ['phone', 'phone #', 'homeowner phone', 'contact']) || '';
-      var email = pick(rec, ['email', 'homeowner email']) || '';
-      var callsRaw = pick(rec, ['calls', 'number of calls', 'call count', 'attempts']) || '0';
+      var lastNote = getVal(cols, colDefs.lastNote);
+      var lastNoteDate = getVal(cols, colDefs.lastNoteDate);
+      var duplicateOf = getVal(cols, colDefs.duplicateOf).replace(/^#/, '').replace(/\.0+$/, '').trim();
+      var address = getVal(cols, colDefs.streetAddress).replace(/,\s*,\s*/g, ', ').replace(/\s+/g, ' ').trim();
+      var city = getVal(cols, colDefs.assignedCity);
+      var cityType = getVal(cols, colDefs.cityType);
+      var state = getVal(cols, colDefs.state);
+      var zip = getVal(cols, colDefs.zip).replace(/\.0+$/, '').trim();
+      var company = getVal(cols, colDefs.company) || 'ARS';
+      var contractorId = getVal(cols, colDefs.contractorId);
+      if (!contractorId) {
+        var cidMatch = company.match(/\(([^)]*\d[^)]*)\)\s*$/);
+        if (cidMatch) contractorId = cidMatch[1].trim();
+      }
+      var jobType = getVal(cols, colDefs.jobType) || 'Mechanical (HVAC)';
+
+      // Robust Homeowner Name extraction (Exact -> Split First/Last -> Last Note regex)
+      var homeowner = getVal(cols, colDefs.homeowner);
+      if (!homeowner) {
+        var fn = getVal(cols, colDefs.firstName);
+        var ln = getVal(cols, colDefs.lastName);
+        if (fn || ln) homeowner = [fn, ln].filter(Boolean).join(' ').trim();
+      }
+      if (!homeowner && lastNote) {
+        var hoMatch = lastNote.match(/HOMEOWNER\s*:?\s*([A-Za-z][A-Za-z0-9 .,'&\/-]{1,60})(?=[\r\n,;]|ADDRESS|PERMIT|$)/i);
+        if (hoMatch && hoMatch[1]) homeowner = hoMatch[1].replace(/\s+/g, ' ').trim();
+      }
+
+      var phone = getVal(cols, colDefs.phone);
+      if (!phone && lastNote) {
+        var phMatch = lastNote.match(/(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}/);
+        if (phMatch && phMatch[0].replace(/\D/g, '').slice(-10) !== '8557428171') phone = phMatch[0].trim();
+      }
+      var email = getVal(cols, colDefs.email);
+      if (!email && lastNote) {
+        var emMatch = lastNote.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+        if (emMatch) email = emMatch[0].trim();
+      }
+
+      var tenantName = getVal(cols, colDefs.tenantName);
+      var tenantPhone = getVal(cols, colDefs.tenantPhone);
+      var requirement = getVal(cols, colDefs.requirement);
+      var permitNum = getVal(cols, colDefs.permitNumber).replace(/^#/, '').replace(/\.0+$/, '').trim();
+      if (!permitNum && lastNote) {
+        var pmMatch = lastNote.match(/PERMIT\s*(?:#|NO\.?|NUMBER)?\s*:?\s*([A-Z0-9-]{4,24})/i);
+        if (pmMatch && pmMatch[1] && !/^(IS|TO|FOR|ON|IN|THE|AND|WAS|READY|EXPIRED)$/i.test(pmMatch[1])) {
+          permitNum = pmMatch[1].trim();
+        }
+      }
+      var authCode = getVal(cols, colDefs.authCode);
+      if (!authCode && lastNote) {
+        var acMatch = lastNote.match(/(?:AUTH|ACCESS)\s*(?:CODE|PIN|#)?\s*:?\s*([A-Z0-9-]{3,16})/i);
+        if (acMatch && acMatch[1]) authCode = acMatch[1].trim();
+      }
+
+      var permitStatus = getVal(cols, colDefs.permitStatus);
+      var hersStatus = getVal(cols, colDefs.hersStatus);
+      var schedulingStatus = getVal(cols, colDefs.schedulingStatus);
+      var mailingStatus = getVal(cols, colDefs.mailingStatus);
+      var inspectionStatus = getVal(cols, colDefs.inspectionStatus);
+      var tags = getVal(cols, colDefs.tagName);
+      var reminderDate = getVal(cols, colDefs.reminderDate);
+      var permitExpiredDate = getVal(cols, colDefs.permitExpiredDate);
+      var permitAssignee = getVal(cols, colDefs.permitAssignee).replace(/\s+/g, ' ').trim();
+      var airtableLogin = getVal(cols, colDefs.airtableLogin);
+      var inspAssignee = getVal(cols, colDefs.inspAssignee).replace(/\s+/g, ' ').trim();
+      var fuAssignee = getVal(cols, colDefs.fuAssignee).replace(/\s+/g, ' ').trim();
+      var schedDate = getVal(cols, colDefs.schedDate);
+      var result = getVal(cols, colDefs.result);
+
+      var callsRaw = getVal(cols, colDefs.numberOfCalls) || '0';
       var callsNum = parseInt(callsRaw, 10);
       if (!Number.isFinite(callsNum) || callsNum < 0) callsNum = 0;
-      var tags = pick(rec, ['tags', 'tag name', 'tag', 'notes']) || '';
-      var permitNum = pick(rec, ['permit #', 'permit number', 'permit']) || '';
-      var authCode = pick(rec, ['auth code', 'access code', 'pin']) || '';
+      var failsRaw = getVal(cols, colDefs.fails) || '0';
+      var failsNum = parseInt(failsRaw, 10);
+      if (!Number.isFinite(failsNum) || failsNum < 0) failsNum = 0;
+
+      var qrUrlCol = getVal(cols, colDefs.qrUrl);
+      var noteUrlMatch = (qrUrlCol + ' ' + lastNote).match(/https?:\/\/[^\s"'<>]+/i);
+      var decodedQrUrl = /^https?:\/\//i.test(qrUrlCol) ? qrUrlCol : (noteUrlMatch ? noteUrlMatch[0].replace(/[),.;]+$/, '') : '');
+      var hasQrPermit = Boolean(decodedQrUrl || /\bqr\b/i.test(tags + ' ' + lastNote + ' ' + requirement));
 
       var fullAddr = address;
-      if (state && fullAddr && fullAddr.toUpperCase().indexOf(', ' + state.toUpperCase()) === -1) {
-        fullAddr = fullAddr + (city && fullAddr.toLowerCase().indexOf(city.toLowerCase()) === -1 ? (', ' + city) : '') + ', ' + state.toUpperCase();
+      if (city && fullAddr && fullAddr.toLowerCase().indexOf(city.replace(/^county of\s+/i, '').toLowerCase()) === -1) {
+        fullAddr = fullAddr + ', ' + city.replace(/^county of\s+/i, '');
       }
-      var jur = resolveJurisdictionFromAddress(fullAddr, city, state, '', jobType);
+      if (state && fullAddr && fullAddr.toUpperCase().indexOf(', ' + state.toUpperCase()) === -1) {
+        fullAddr = fullAddr + ', ' + state.toUpperCase();
+      }
+      if (zip && fullAddr && fullAddr.indexOf(zip) === -1) {
+        fullAddr = fullAddr + ' ' + zip;
+      }
+
+      var jur = resolveJurisdictionFromAddress(fullAddr, city, state, zip, jobType);
+      var permitsUploaded = detectPermitsUploaded(jobType, requirement, tags, lastNote);
 
       // Auto-Exclusion Guardrails: East Division / Nevada (Juvie) & Riverside (Dedicated Specialist)
       var hayCheck = (fullAddr + ' ' + city + ' ' + state + ' ' + company + ' ' + tags + ' ' + jur.county).toLowerCase();
@@ -696,29 +911,57 @@
         exclusionReason = 'Riverside Territory (Dedicated Specialist)';
       }
       if (exclusionReason) {
-        warnings.push({ rowIndex: idx + 1, jobNumber: jobNumber, homeowner: homeowner || 'Unknown', reason: exclusionReason });
+        warnings.push({ rowIndex: (hasHeader ? headerRowIndex + 2 : 1) + idx, jobNumber: jobNumber, homeowner: homeowner || 'Unknown', reason: exclusionReason });
       }
 
-      parsedRows.push({
+      var rowObj = {
         id: 'fi-ob-' + jobNumber.replace(/[^a-zA-Z0-9_-]/g, ''),
         jobNumber: jobNumber,
+        duplicateOf: duplicateOf,
+        priorFailedAccountId: duplicateOf,
+        isDuplicateAccount: Boolean(duplicateOf),
         streetAddress: fullAddr || address,
         assignedCity: city || jur.city,
+        cityType: cityType || '',
         state: jur.state,
-        zip: jur.zip,
+        zip: zip || jur.zip,
         detectedJurisdiction: jur,
         homeowner: homeowner,
         phone: phone,
         email: email,
+        tenant: (tenantName || tenantPhone) ? { name: tenantName, phone: tenantPhone } : null,
         company: company,
+        contractorId: contractorId,
         jobType: jobType,
+        permitsUploaded: permitsUploaded,
+        requirement: requirement,
         permitNumber: permitNum,
         authCode: authCode,
+        permitStatus: permitStatus,
+        hersStatus: hersStatus,
+        schedulingStatus: schedulingStatus,
+        mailingStatus: mailingStatus,
+        inspectionStatus: inspectionStatus,
         tagName: tags,
+        reminderDate: reminderDate,
+        permitExpiredDate: permitExpiredDate,
+        permitAssignee: permitAssignee,
+        runnerOnPermit: permitAssignee,
+        airtableLogin: airtableLogin,
+        inspAssignee: inspAssignee,
+        fuAssignee: fuAssignee,
+        schedDate: schedDate,
+        fails: failsNum,
+        result: result,
+        lastNoteDate: lastNoteDate,
+        lastNote: lastNote ? lastNote.slice(0, 600) : '',
+        hasQrPermit: hasQrPermit,
+        decodedQrUrl: decodedQrUrl,
         numberOfCalls: callsNum,
         queueStatus: callsNum >= 3 ? 'Certified Mail' : (callsNum === 0 ? 'Queued' : (callsNum === 1 ? '2nd Call' : '3rd Call')),
         exclusionReason: exclusionReason
-      });
+      };
+      parsedRows.push(rowObj);
     });
 
     // Sort 0-Call priority first
@@ -730,7 +973,10 @@
       rows: parsedRows,
       warnings: warnings,
       excludedCount: warnings.length,
-      sourceName: sourceName || ''
+      sourceName: sourceName || '',
+      headerRowIndex: hasHeader ? headerRowIndex : -1,
+      detectedHeaders: rawHeaders.filter(Boolean),
+      mappedColumns: mappedColumns
     };
   }
 

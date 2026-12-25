@@ -6175,19 +6175,33 @@
         );
       }
     } else if (action === 'ars-open-batch-import' && Solari.Views.ArsOutbound) {
-      Solari.UI.openModal('Import IPP Batch (.xlsx / .csv / Paste) — ARS Outbound', Solari.Views.ArsOutbound.renderBatchImportModalHtml(), { wide: true });
+      if (!Solari.Store.isSupervisorOrUp || !Solari.Store.isSupervisorOrUp()) {
+        Solari.UI.showToast('Only Supervisors and above can import IPP batches.');
+        return;
+      }
+      Solari.UI.openModal('Supervisor — Import IPP Batch (.xlsx / .csv / Paste)', Solari.Views.ArsOutbound.renderBatchImportModalHtml(), { wide: true });
     } else if (action === 'ars-batch-preview' && Solari.Views.ArsOutbound && Solari.ArsOutbound) {
+      if (!Solari.Store.isSupervisorOrUp || !Solari.Store.isSupervisorOrUp()) {
+        Solari.UI.showToast('Only Supervisors and above can import IPP batches.');
+        return;
+      }
       var ta = document.getElementById('ars-batch-textarea');
       var rawBatch = ta ? ta.value : '';
       if (rawBatch.trim()) {
         var parsedBatch = Solari.ArsOutbound.parseIpBatchText(rawBatch, 'Pasted IPP Rows');
         Solari.Views.ArsOutbound.setBatchState(rawBatch, parsedBatch, '');
       }
-      Solari.UI.openModal('Import IPP Batch (.xlsx / .csv / Paste) — ARS Outbound', Solari.Views.ArsOutbound.renderBatchImportModalHtml(), { wide: true });
+      Solari.UI.openModal('Supervisor — Import IPP Batch (.xlsx / .csv / Paste)', Solari.Views.ArsOutbound.renderBatchImportModalHtml(), { wide: true });
     } else if (action === 'ars-batch-confirm' && Solari.Views.ArsOutbound && Solari.ArsOutbound) {
+      if (!Solari.Store.isSupervisorOrUp || !Solari.Store.isSupervisorOrUp()) {
+        Solari.UI.showToast('Only Supervisors and above can import IPP batches.');
+        return;
+      }
       var taC = document.getElementById('ars-batch-textarea');
       var rawBatchC = taC ? taC.value : ((Solari.Views.ArsOutbound.getState() || {}).batchPasteText || '');
       var incExcl = Boolean((document.getElementById('ars-batch-include-excluded') || {}).checked);
+      var updEl = document.getElementById('ars-batch-update-existing');
+      var updExisting = updEl ? Boolean(updEl.checked) : true;
       var existingPrev = (Solari.Views.ArsOutbound.getState() || {}).batchPreview;
       var parsedC = (existingPrev && Array.isArray(existingPrev.rows) && existingPrev.rows.length && (!rawBatchC.trim() || (Solari.Views.ArsOutbound.getState() || {}).batchFileName))
         ? existingPrev
@@ -6196,7 +6210,7 @@
         Solari.UI.showToast('Upload an .xlsx / .csv file or paste at least 1 job row from iPermit Pro Portal (IPP) first.');
         return;
       }
-      var batchImp = Solari.Store.importArsBatchRows(parsedC.rows, { includeExcluded: incExcl });
+      var batchImp = Solari.Store.importArsBatchRows(parsedC.rows, { includeExcluded: incExcl, updateExisting: updExisting });
       Solari.Views.ArsOutbound.setBatchState('', null, '');
       Solari.UI.closeModal();
       var firstEligible = parsedC.rows.find(function (r) { return incExcl || !r.exclusionReason; }) || parsedC.rows[0];
@@ -6204,7 +6218,10 @@
         Solari.Views.ArsOutbound.selectJob(firstEligible.id, Solari.Store.getState());
       }
       Solari.UI.renderAll();
-      Solari.UI.showToast('Imported ' + batchImp.added + ' ARS Outbound job(s) · Skipped: ' + batchImp.skippedExcluded + ' excluded (NV/Riverside), ' + batchImp.skippedDup + ' duplicate.');
+      Solari.UI.showToast(
+        'IPP Batch synced: ' + batchImp.added + ' added, ' + (batchImp.updated || 0) + ' updated · Skipped: ' +
+        batchImp.skippedExcluded + ' excluded (NV/Riverside), ' + batchImp.skippedDup + ' duplicate.'
+      );
     } else if (action === 'ws-mc-exit') {
       Solari.Views.Workspace.exitMission();
       Solari.UI.renderAll();
@@ -9016,11 +9033,15 @@
           Solari.UI.renderAll();
         });
       } else if (t.id === 'ars-batch-file-input' && t.files && t.files[0] && Solari.Views.ArsOutbound && Solari.ArsOutbound && Solari.ArsOutbound.parseIppBatchFile) {
+        if (!Solari.Store.isSupervisorOrUp || !Solari.Store.isSupervisorOrUp()) {
+          Solari.UI.showToast('Only Supervisors and above can import IPP batches.');
+          return;
+        }
         var ippFile = t.files[0];
         Solari.ArsOutbound.parseIppBatchFile(ippFile).then(function (parsedFileRes) {
           Solari.Views.ArsOutbound.setBatchState('', parsedFileRes, ippFile.name);
-          Solari.UI.openModal('Import IPP Batch (.xlsx / .csv / Paste) — ARS Outbound', Solari.Views.ArsOutbound.renderBatchImportModalHtml(), { wide: true });
-          Solari.UI.showToast('Parsed ' + parsedFileRes.rows.length + ' row(s) from ' + ippFile.name + '.');
+          Solari.UI.openModal('Supervisor — Import IPP Batch (.xlsx / .csv / Paste)', Solari.Views.ArsOutbound.renderBatchImportModalHtml(), { wide: true });
+          Solari.UI.showToast('Parsed ' + parsedFileRes.rows.length + ' row(s) from ' + ippFile.name + ' (Header Row ' + (parsedFileRes.headerRowIndex >= 0 ? (parsedFileRes.headerRowIndex + 1) : 'fallback') + ').');
         }).catch(function (err) {
           Solari.UI.showToast((err && err.message) || 'Could not parse uploaded file.');
         });
