@@ -2285,7 +2285,7 @@
       monthlyCompensation: monthlyComp,
       internetStipendAmount: stipendAmt,
       billingCyclesWorked: cyclesWorked,
-      billingCyclesManual: hasExplicitCycles && isManagerOrUp(),
+      billingCyclesManual: hasExplicitCycles && isManagerOrUp() && cyclesWorked !== autoCycles,
       ptoAllowance: { vacation: 0, sick: 0, personal: 0 },
       notifyChannel: payload.notifyChannel || 'In-App + Email Notification',
       email: (payload.email || '').trim() || (name.toLowerCase().replace(/\s+/g, '.') + '@solaristaffing.net'),
@@ -3480,8 +3480,12 @@
       emp.internetStipendAmount = Math.max(0, Number(payload.internetStipendAmount) || 0);
     }
     if (payload.billingCyclesWorked !== undefined && !isNaN(Number(payload.billingCyclesWorked)) && isManagerOrUp()) {
-      emp.billingCyclesWorked = Math.max(0, Number(payload.billingCyclesWorked));
-      emp.billingCyclesManual = true;
+      var nextCyc = Math.max(0, Number(payload.billingCyclesWorked));
+      var autoCyc = (Solari.Time && typeof Solari.Time.computeCompletedBillingCycles === 'function')
+        ? Solari.Time.computeCompletedBillingCycles(emp.activeStartDate || emp.hireDate || '', nowMs(), s.selectedTimezone)
+        : 0;
+      emp.billingCyclesWorked = nextCyc;
+      emp.billingCyclesManual = nextCyc !== autoCyc;
     }
     emp.payType = 'Salary';
     s.auditTrail = s.auditTrail || [];
@@ -3504,6 +3508,7 @@
     if (!emp) return null;
     var curBal = Solari.Time.computePtoBalance(emp, s.ptoRequests);
     emp.billingCyclesWorked = (curBal.cyclesWorked || 0) + 1;
+    emp.billingCyclesManual = true;
     s.auditTrail = s.auditTrail || [];
     s.auditTrail.unshift({
       id: uid('aud'),

@@ -354,15 +354,18 @@
     var currentYear = new Date(refNow).getFullYear();
     var cyclesWorked = 0;
 
-    if (typeof employee.billingCyclesWorked === 'number' && !isNaN(employee.billingCyclesWorked)) {
-      cyclesWorked = Math.max(0, Number(employee.billingCyclesWorked));
+    var storedCycles = (typeof employee.billingCyclesWorked === 'number' && !isNaN(employee.billingCyclesWorked))
+      ? Math.max(0, Number(employee.billingCyclesWorked))
+      : 0;
+    var autoCycles = computeCompletedBillingCycles(
+      employee.activeStartDate || employee.hireDate || '',
+      refNow,
+      'Asia/Manila'
+    );
+    if (employee.billingCyclesManual === true && storedCycles > 0) {
+      cyclesWorked = storedCycles;
     } else {
-      var yearStartMs = Date.UTC(currentYear, 0, 1);
-      var startStr = employee.activeStartDate || employee.hireDate || '';
-      var parsedStart = startStr ? Date.parse(startStr + 'T00:00:00Z') : yearStartMs;
-      var effectiveStartMs = Math.max(yearStartMs, isNaN(parsedStart) ? yearStartMs : parsedStart);
-      var elapsedDays = Math.max(0, Math.floor((refNow - effectiveStartMs) / 86400000));
-      cyclesWorked = Math.floor(elapsedDays / 15);
+      cyclesWorked = Math.max(autoCycles, storedCycles);
     }
 
     var ptoCapHours = 56; // 7 days * 8h/day per calendar year
