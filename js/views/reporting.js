@@ -3976,7 +3976,7 @@
         ? dailyAgentBreakdown.map(function (ag) {
             var agCert = 0, agBlk = 0, agVm = 0;
             ag.dispositions.forEach(function (d) {
-              if (/certified\s*mail/i.test(d.disposition)) agCert += d.count;
+              if (/certified\s*(mail|letter)|mail\s*certified/i.test(d.disposition)) agCert += d.count;
               else if (/portal\s*blocked/i.test(d.disposition) || d.coreStatus === 'Unresolved') agBlk += d.count;
               else if (d.coreStatus !== 'Scheduled') agVm += d.count;
             });
