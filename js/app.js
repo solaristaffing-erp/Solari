@@ -889,11 +889,13 @@
     var it = existingId ? list.find(function (x) { return x && x.id === existingId; }) : null;
     var escAttr = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
     var cats = ((Solari.Views.OpEx && Solari.Views.OpEx.CATEGORIES) || ['Infrastructure', 'AI & Dev Tools', 'Networking & Proxy', 'Domains & Email', 'Auth & SaaS', 'Operations']).filter(function (c) { return c !== 'All'; });
+    var techTypes = ((Solari.Views.OpEx && Solari.Views.OpEx.TECH_TYPES) || ['Agentic / AI', 'Host Server', 'VPN', 'Residential Proxy', 'Domain / DNS', 'Email & Workspace', 'Auth / SSO', 'Database / API', 'Code & CI/CD', 'Team Chat & Video', 'Other']).filter(function (t) { return t !== 'All'; });
     var methods = (Solari.Views.OpEx && Solari.Views.OpEx.PAYMENT_METHODS) || ['Credit / Debit Card', 'PayPal', 'Wise', 'Bank Transfer', 'GCash', 'Google Pay', 'Free Tier', 'Other'];
     var statuses = (Solari.Views.OpEx && Solari.Views.OpEx.STATUS_OPTIONS) || ['Active', 'Free Tier', 'Usage-Based', 'Paused', 'Cancelled'];
     var tzs = ['Asia/Manila', 'America/Los_Angeles', 'America/New_York', 'Europe/Berlin', 'UTC'];
 
     var curCat = (it && it.category) || 'Infrastructure';
+    var curTechType = (it && it.techType) || 'Other';
     var curStatus = (it && it.status) || 'Active';
     var curCycle = (it && it.billingCycle) || 'monthly';
     var curCurrency = (it && it.currency) || 'USD';
@@ -907,9 +909,12 @@
           '<div class="form-group"><label class="form-label" for="opx-name">Service / Subscription Name</label><input id="opx-name" class="input" type="text" required placeholder="e.g., Hetzner Cloud CAX11" value="' + escAttr(it ? it.name : '') + '" /></div>' +
           '<div class="form-group"><label class="form-label" for="opx-vendor">Vendor</label><input id="opx-vendor" class="input" type="text" placeholder="e.g., Hetzner, Google, Vultr" value="' + escAttr(it ? it.vendor : '') + '" /></div>' +
         '</div>' +
-        '<div class="grid-3">' +
+        '<div class="grid-4" style="display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:10px;">' +
           '<div class="form-group"><label class="form-label" for="opx-category">Category</label><select id="opx-category" class="select">' +
             cats.map(function (c) { return '<option value="' + escAttr(c) + '"' + (c === curCat ? ' selected' : '') + '>' + escAttr(c) + '</option>'; }).join('') +
+          '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-tech-type">Tech Type</label><select id="opx-tech-type" class="select">' +
+            techTypes.map(function (tt) { return '<option value="' + escAttr(tt) + '"' + (tt === curTechType ? ' selected' : '') + '>' + escAttr(tt) + '</option>'; }).join('') +
           '</select></div>' +
           '<div class="form-group"><label class="form-label" for="opx-status">Status</label><select id="opx-status" class="select">' +
             statuses.map(function (st) { return '<option value="' + escAttr(st) + '"' + (st === curStatus ? ' selected' : '') + '>' + escAttr(st) + '</option>'; }).join('') +
@@ -8226,6 +8231,21 @@
     } else if (action === 'chat-open-full-erp') {
       var erpUrl = (global.SOLARI_ENV === 'qa') ? 'qa.html#/emp-chat' : 'index.html#/emp-chat';
       global.open(erpUrl, '_blank');
+    } else if (action === 'opex-tab') {
+      if (Solari.Views.OpEx) {
+        Solari.Views.OpEx.setFilter('activeTab', target.dataset.tab || 'payables');
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'opex-mark-paid') {
+      var paidRes = Solari.Store.markOpexPaid
+        ? Solari.Store.markOpexPaid(target.dataset.opexId)
+        : { ok: false, error: 'OpEx payment helper unavailable.' };
+      if (!paidRes || !paidRes.ok) {
+        Solari.UI.showToast((paidRes && paidRes.error) || 'Could not mark payable as paid.');
+      } else {
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Marked "' + paidRes.record.name + '" paid — next due date refreshed to ' + (paidRes.record.nextDueDate || 'updated cycle') + '.');
+      }
     } else if (action === 'opex-view-mode') {
       if (Solari.Views.OpEx) {
         Solari.Views.OpEx.setFilter('viewMode', target.dataset.mode === 'yearly' ? 'yearly' : 'monthly');
@@ -9805,6 +9825,7 @@
           name: (document.getElementById('opx-name') || {}).value || '',
           vendor: (document.getElementById('opx-vendor') || {}).value || '',
           category: (document.getElementById('opx-category') || {}).value || 'Infrastructure',
+          techType: (document.getElementById('opx-tech-type') || {}).value || 'Other',
           status: (document.getElementById('opx-status') || {}).value || 'Active',
           purpose: (document.getElementById('opx-purpose') || {}).value || '',
           billingCycle: (document.getElementById('opx-cycle') || {}).value || 'monthly',
@@ -10486,6 +10507,8 @@
         Solari.UI.renderAll();
       } else if (t.id === 'opex-filter-cycle') {
         if (Solari.Views.OpEx) { Solari.Views.OpEx.setFilter('cycleFilter', t.value || 'All'); Solari.UI.renderAll(); }
+      } else if (t.id === 'opex-filter-tech') {
+        if (Solari.Views.OpEx) { Solari.Views.OpEx.setFilter('techTypeFilter', t.value || 'All'); Solari.UI.renderAll(); }
       } else if (t.id === 'opex-sort') {
         if (Solari.Views.OpEx) { Solari.Views.OpEx.setFilter('sortBy', t.value || 'due_asc'); Solari.UI.renderAll(); }
       } else if (t.id === 'opex-filter-due') {

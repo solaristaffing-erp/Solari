@@ -269,11 +269,19 @@
     getDefaultOpexSubscriptions().forEach(function (d) { defaultOpexMap[d.id] = d; });
     parsed.opexSubscriptions = (parsed.opexSubscriptions || []).filter(Boolean).map(function (it) {
       var def = defaultOpexMap[it.id];
+      var patched = it;
       if (def && !it.billingUrl && def.billingUrl) {
-        return Object.assign({}, it, { billingUrl: def.billingUrl });
+        patched = Object.assign({}, patched, { billingUrl: def.billingUrl });
       }
-      return it;
+      if (def && !it.techType && def.techType) {
+        patched = Object.assign({}, patched, { techType: def.techType });
+      }
+      if (!Array.isArray(patched.paymentHistory)) {
+        patched = Object.assign({}, patched, { paymentHistory: [] });
+      }
+      return patched;
     });
+    autoAdvancePaidOpexDueDates(parsed);
     (parsed.candidates || []).forEach(function (c) {
       if (c && c.applicantStatus === 'Rejected' && !c.archived && !c.manuallyUnarchived) {
         c.archived = true;
@@ -3424,6 +3432,7 @@
         name: 'Google Antigravity (AI Coding & Agent Platform)',
         vendor: 'Google',
         category: 'AI & Dev Tools',
+        techType: 'Agentic / AI',
         purpose: 'Primary AI agent development account (update tier: AI Pro $19.99/mo, AI Ultra $99.99/mo, Team Standard $25/mo, or Team Premium $125/mo)',
         billingCycle: 'monthly',
         currency: 'USD',
@@ -3446,6 +3455,7 @@
         name: 'Hetzner Cloud — CAX11 ARM64 (4 GB RAM)',
         vendor: 'Hetzner',
         category: 'Infrastructure',
+        techType: 'Host Server',
         purpose: '24/7 Rocket.Chat 9.1 + MongoDB 7.0 + Cloudflare Tunnel (5.222.152.148, Falkenstein)',
         billingCycle: 'monthly',
         currency: 'USD',
@@ -3468,6 +3478,7 @@
         name: 'Vultr Cloud Compute — US VPN Server (1 GB)',
         vendor: 'Vultr',
         category: 'Infrastructure',
+        techType: 'VPN',
         purpose: 'WireGuard VPN (149.28.85.209 · us-vpn.solaristaffing.net) + watchdog',
         billingCycle: 'monthly',
         currency: 'USD',
@@ -3490,6 +3501,7 @@
         name: 'US Residential ISP Proxy (Los Angeles)',
         vendor: 'ISP Proxy Provider',
         category: 'Networking & Proxy',
+        techType: 'Residential Proxy',
         purpose: 'Dedicated Los Angeles SOCKS5 IP (207.97.186.236) for VBH & eTRAKiT portals',
         billingCycle: 'monthly',
         currency: 'USD',
@@ -3512,6 +3524,7 @@
         name: 'Cloudflare Registrar — solaristaffing.net',
         vendor: 'Cloudflare',
         category: 'Domains & Email',
+        techType: 'Domain / DNS',
         purpose: 'Primary ERP, QA, API, VPN & Team Chat domain registration',
         billingCycle: 'yearly',
         currency: 'USD',
@@ -3534,6 +3547,7 @@
         name: 'Cloudflare Workers / D1 / KV / R2 / DO',
         vendor: 'Cloudflare',
         category: 'Infrastructure',
+        techType: 'Host Server',
         purpose: 'Hosts solari-prod-site, solari-qa-site, solari-sync-api, D1, KV, R2, Durable Objects, Tunnels & Email',
         billingCycle: 'monthly',
         currency: 'USD',
@@ -3556,6 +3570,7 @@
         name: 'Google Workspace (@solaristaffing.com)',
         vendor: 'Google',
         category: 'Domains & Email',
+        techType: 'Email & Workspace',
         purpose: 'Business email (jp@, jmansueto@, daryl@), Google Drive & Docs',
         billingCycle: 'monthly',
         currency: 'USD',
@@ -3578,6 +3593,7 @@
         name: 'Gemini API (Google AI Studio)',
         vendor: 'Google',
         category: 'AI & Dev Tools',
+        techType: 'Agentic / AI',
         purpose: 'Worker GEMINI_API_KEY: ID verification, Invoice PDF parser, AI Interviews, Site Plan AI',
         billingCycle: 'monthly',
         currency: 'USD',
@@ -3600,6 +3616,7 @@
         name: 'Clerk Authentication (Prod & QA SSO)',
         vendor: 'Clerk',
         category: 'Auth & SaaS',
+        techType: 'Auth / SSO',
         purpose: 'JWT auth, user invites, login & session management for ERP & QA',
         billingCycle: 'monthly',
         currency: 'USD',
@@ -3622,6 +3639,7 @@
         name: 'Airtable Read-Only API (iPermit Bases)',
         vendor: 'Airtable',
         category: 'Auth & SaaS',
+        techType: 'Database / API',
         purpose: 'Live City/Contractor codebook sync for Final Inspection & Permit Studio',
         billingCycle: 'monthly',
         currency: 'USD',
@@ -3644,6 +3662,7 @@
         name: 'GitHub (solaristaffing-erp/Solari)',
         vendor: 'GitHub',
         category: 'AI & Dev Tools',
+        techType: 'Code & CI/CD',
         purpose: 'Source control for main (Prod) & qa branches + deployment commit tracking',
         billingCycle: 'monthly',
         currency: 'USD',
@@ -3666,6 +3685,7 @@
         name: 'Rocket.Chat Community & Jitsi Meet',
         vendor: 'Rocket.Chat / Jitsi',
         category: 'Auth & SaaS',
+        techType: 'Team Chat & Video',
         purpose: 'Team messaging (self-hosted on Hetzner) & meet.jit.si video conferencing',
         billingCycle: 'monthly',
         currency: 'USD',
@@ -3723,6 +3743,7 @@
       name: String(raw.name !== undefined ? raw.name : (base.name || '')).trim(),
       vendor: String(raw.vendor !== undefined ? raw.vendor : (base.vendor || '')).trim(),
       category: String(raw.category !== undefined ? raw.category : (base.category || 'Infrastructure')).trim() || 'Infrastructure',
+      techType: String(raw.techType !== undefined ? raw.techType : (base.techType || 'Other')).trim() || 'Other',
       purpose: String(raw.purpose !== undefined ? raw.purpose : (base.purpose || '')).trim(),
       billingCycle: cycle,
       currency: currency,
@@ -3738,6 +3759,9 @@
       autoRenew: raw.autoRenew !== undefined ? Boolean(raw.autoRenew) : Boolean(base.autoRenew),
       status: statusRaw,
       notes: String(raw.notes !== undefined ? raw.notes : (base.notes || '')).trim(),
+      lastPaidDate: String(raw.lastPaidDate !== undefined ? raw.lastPaidDate : (base.lastPaidDate || '')).trim(),
+      lastPaidMode: String(raw.lastPaidMode !== undefined ? raw.lastPaidMode : (base.lastPaidMode || '')).trim(),
+      paymentHistory: Array.isArray(raw.paymentHistory) ? raw.paymentHistory.slice(0, 24) : (Array.isArray(base.paymentHistory) ? base.paymentHistory.slice(0, 24) : []),
       updatedAt: new Date(nowMs()).toISOString()
     };
   }
@@ -3957,6 +3981,129 @@
     s.dismissedBannerKeys = s.dismissedBannerKeys || {};
     s.dismissedBannerKeys['opex-due-banner::' + dateKey] = true;
     notifyListeners();
+  }
+
+  function advanceOpexDueDate(currentDateKey, cycle, billingDay) {
+    var parts = String(currentDateKey || '').split('-').map(Number);
+    if (parts.length !== 3 || !parts[0] || !parts[1]) {
+      return String(currentDateKey || '');
+    }
+    var y = parts[0];
+    var m = parts[1];
+    var targetDay = Number(billingDay) || parts[2] || 1;
+    if (String(cycle || 'monthly').toLowerCase() === 'yearly') {
+      y += 1;
+    } else {
+      m += 1;
+      if (m > 12) {
+        m = 1;
+        y += 1;
+      }
+    }
+    var lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    var clampedDay = Math.max(1, Math.min(lastDay, targetDay));
+    return y + '-' + String(m).padStart(2, '0') + '-' + String(clampedDay).padStart(2, '0');
+  }
+
+  function autoAdvancePaidOpexDueDates(stateObj) {
+    var s = stateObj || getState();
+    if (!s || !Array.isArray(s.opexSubscriptions)) return [];
+    var tz = s.selectedTimezone || 'Asia/Manila';
+    var todayKey = (Solari.Time && Solari.Time.getDateKeyInZone)
+      ? Solari.Time.getDateKeyInZone(nowMs(), tz)
+      : new Date(nowMs()).toISOString().slice(0, 10);
+    var advanced = [];
+    s.opexSubscriptions.forEach(function (it) {
+      if (!it || !it.autoRenew) return;
+      if (it.status === 'Free Tier' || it.status === 'Paused' || it.status === 'Cancelled') return;
+      var activeAmt = it.billingCycle === 'yearly' ? Number(it.yearlyAmount || 0) : Number(it.monthlyAmount || 0);
+      if (activeAmt <= 0) return;
+      if (!it.nextDueDate || !/^\d{4}-\d{2}-\d{2}$/.test(it.nextDueDate)) return;
+      var guard = 0;
+      var itemChanged = false;
+      it.paymentHistory = Array.isArray(it.paymentHistory) ? it.paymentHistory : [];
+      while (it.nextDueDate < todayKey && guard < 24) {
+        var oldDue = it.nextDueDate;
+        it.paymentHistory.unshift({
+          paidAt: new Date(nowMs()).toISOString(),
+          paidDate: oldDue,
+          dueDate: oldDue,
+          cycle: it.billingCycle,
+          method: it.paymentMethod,
+          mode: 'auto-renew'
+        });
+        if (it.paymentHistory.length > 24) it.paymentHistory.length = 24;
+        it.lastPaidDate = oldDue;
+        it.lastPaidMode = 'auto-renew';
+        it.nextDueDate = advanceOpexDueDate(oldDue, it.billingCycle, it.billingDay);
+        if (Array.isArray(s.notifications)) {
+          s.notifications.forEach(function (n) {
+            if (n && typeof n.dedupeKey === 'string' && n.dedupeKey.indexOf('::' + it.id + '::' + oldDue) !== -1) {
+              n.read = true;
+            }
+          });
+        }
+        itemChanged = true;
+        guard++;
+      }
+      if (itemChanged) {
+        it.updatedAt = new Date(nowMs()).toISOString();
+        advanced.push({ id: it.id, name: it.name, nextDueDate: it.nextDueDate });
+      }
+    });
+    return advanced;
+  }
+
+  function markOpexPaid(id) {
+    if (!isManagerOrUp() && !hasPermission('view_billables')) {
+      return { ok: false, error: 'Permission denied: Manager or Finance access required.' };
+    }
+    var s = getState();
+    var rec = (s.opexSubscriptions || []).find(function (x) { return x && x.id === id; });
+    if (!rec) return { ok: false, error: 'Payable not found.' };
+    var tz = s.selectedTimezone || 'Asia/Manila';
+    var todayKey = (Solari.Time && Solari.Time.getDateKeyInZone)
+      ? Solari.Time.getDateKeyInZone(nowMs(), tz)
+      : new Date(nowMs()).toISOString().slice(0, 10);
+    var oldDue = (rec.nextDueDate && /^\d{4}-\d{2}-\d{2}$/.test(rec.nextDueDate)) ? rec.nextDueDate : todayKey;
+    var nextDue = advanceOpexDueDate(oldDue, rec.billingCycle, rec.billingDay);
+    rec.paymentHistory = Array.isArray(rec.paymentHistory) ? rec.paymentHistory : [];
+    rec.paymentHistory.unshift({
+      paidAt: new Date(nowMs()).toISOString(),
+      paidDate: todayKey,
+      dueDate: oldDue,
+      cycle: rec.billingCycle,
+      method: rec.paymentMethod,
+      mode: 'manual'
+    });
+    if (rec.paymentHistory.length > 24) rec.paymentHistory.length = 24;
+    rec.lastPaidDate = todayKey;
+    rec.lastPaidMode = 'manual';
+    rec.nextDueDate = nextDue;
+    rec.updatedAt = new Date(nowMs()).toISOString();
+    if (Array.isArray(s.notifications)) {
+      s.notifications.forEach(function (n) {
+        if (n && typeof n.dedupeKey === 'string' && n.dedupeKey.indexOf('::' + rec.id + '::' + oldDue) !== -1) {
+          n.read = true;
+        }
+      });
+    }
+    var actor = getActiveEmployee();
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: actor ? actor.id : '',
+      action: 'OpEx Payable Marked Paid',
+      detail: rec.name + ' paid on ' + todayKey + ' (next due: ' + nextDue + ')',
+      actor: actor ? actor.name : 'Manager',
+      at: nowMs()
+    });
+    localStateMutationSeq++;
+    markFullSyncDirty();
+    emitAction('markOpexPaid', rec.name + ' → ' + nextDue);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, record: rec };
   }
 
   function deleteOpexSubscription(id) {
@@ -12764,6 +12911,9 @@
     getOpexDueSoonItems: getOpexDueSoonItems,
     ensureOpexDueNotifications: ensureOpexDueNotifications,
     dismissOpexDueBanner: dismissOpexDueBanner,
+    advanceOpexDueDate: advanceOpexDueDate,
+    autoAdvancePaidOpexDueDates: autoAdvancePaidOpexDueDates,
+    markOpexPaid: markOpexPaid,
     requestMonthlyBillableSignOff: requestMonthlyBillableSignOff,
     signOffMonthlyBillable: signOffMonthlyBillable,
     overrideShiftWorkflowHours: overrideShiftWorkflowHours,

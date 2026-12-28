@@ -13,6 +13,21 @@
     'Operations'
   ];
 
+  var TECH_TYPES = [
+    'All',
+    'Agentic / AI',
+    'Host Server',
+    'VPN',
+    'Residential Proxy',
+    'Domain / DNS',
+    'Email & Workspace',
+    'Auth / SSO',
+    'Database / API',
+    'Code & CI/CD',
+    'Team Chat & Video',
+    'Other'
+  ];
+
   var PAYMENT_METHODS = [
     'Credit / Debit Card',
     'PayPal',
@@ -27,7 +42,9 @@
   var STATUS_OPTIONS = ['Active', 'Free Tier', 'Usage-Based', 'Paused', 'Cancelled'];
 
   var ui = {
+    activeTab: 'payables', // 'payables' | 'staff' | 'free'
     category: 'All',
+    techTypeFilter: 'All',
     cycleFilter: 'All', // 'All' | 'monthly' | 'yearly'
     dueFilter: 'All',   // 'All' | '5' | '30'
     paymentFilter: 'All',
@@ -71,10 +88,6 @@
 
   function formatPhp(val) {
     return '₱' + Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  }
-
-  function formatPhpShort(val) {
-    return '₱' + Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
   }
 
   function getNormalizedAmounts(item) {
@@ -128,7 +141,15 @@
     return false;
   }
 
+  function renderTechTypeBadge(techType) {
+    var tt = String(techType || 'Other').trim() || 'Other';
+    return '<span class="status-pill" style="font-size:11px; font-weight:600; background:var(--sky-soft); color:var(--sky); border:1px solid var(--border);">' + esc(tt) + '</span>';
+  }
+
   function render(state) {
+    if (Solari.Store && typeof Solari.Store.autoAdvancePaidOpexDueDates === 'function') {
+      Solari.Store.autoAdvancePaidOpexDueDates(state);
+    }
     var allItems = Array.isArray(state.opexSubscriptions) ? state.opexSubscriptions.slice() : [];
     var fxRate = Number(state.usdToPhpRate) || 56.5;
     var tz = state.selectedTimezone || 'Asia/Manila';
@@ -181,6 +202,7 @@
     var q = String(ui.search || '').trim().toLowerCase();
     var filteredPaid = paidItems.filter(function (it) {
       if (ui.category !== 'All' && it.category !== ui.category) return false;
+      if (ui.techTypeFilter !== 'All' && (it.techType || 'Other') !== ui.techTypeFilter) return false;
       if (ui.cycleFilter !== 'All' && it.billingCycle !== ui.cycleFilter) return false;
       if (ui.paymentFilter !== 'All' && it.paymentMethod !== ui.paymentFilter) return false;
       if (ui.dueFilter === '5') {
@@ -191,7 +213,7 @@
         if (d30 === null || d30 > 30) return false;
       }
       if (q) {
-        var hay = [it.name, it.vendor, it.category, it.purpose, it.paymentMethod, it.paymentAccount, it.notes].join(' ').toLowerCase();
+        var hay = [it.name, it.vendor, it.category, it.techType, it.purpose, it.paymentMethod, it.paymentAccount, it.notes].join(' ').toLowerCase();
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
@@ -214,6 +236,10 @@
 
     var categoryPillsHtml = CATEGORIES.map(function (cat) {
       return '<button type="button" class="am-tab' + (ui.category === cat ? ' active' : '') + '" data-action="opex-filter-cat" data-category="' + esc(cat) + '">' + esc(cat) + '</button>';
+    }).join('');
+
+    var techTypeFilterOpts = '<option value="All">All Tech Types</option>' + TECH_TYPES.filter(function (tt) { return tt !== 'All'; }).map(function (tt) {
+      return '<option value="' + esc(tt) + '"' + (ui.techTypeFilter === tt ? ' selected' : '') + '>' + esc(tt) + '</option>';
     }).join('');
 
     var paymentFilterOpts = '<option value="All">All Payment Methods</option>' + PAYMENT_METHODS.filter(function (pm) { return pm !== 'Free Tier'; }).map(function (pm) {
@@ -244,7 +270,7 @@
       }
 
       return '<tr' + (isAlert ? ' style="background:var(--amber-soft);"' : '') + '>' +
-        '<td style="min-width:240px;">' +
+        '<td style="min-width:220px;">' +
           '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
             '<strong style="font-size:13px; color:var(--text);">' + esc(it.name) + '</strong>' +
             '<span class="status-pill ' + getStatusClass(it.status) + '" style="font-size:10px; padding:1px 6px;">' + esc(it.status) + '</span>' +
@@ -252,8 +278,9 @@
           '<div style="font-size:11.5px; color:var(--text-secondary); margin-top:2px;">' +
             '<span style="font-weight:600;">' + esc(it.vendor || '—') + '</span> · ' + esc(it.category) +
           '</div>' +
-          (it.purpose ? '<div style="font-size:11px; color:var(--text-muted); margin-top:2px; max-width:340px;">' + esc(it.purpose) + '</div>' : '') +
+          (it.purpose ? '<div style="font-size:11px; color:var(--text-muted); margin-top:2px; max-width:300px;">' + esc(it.purpose) + '</div>' : '') +
         '</td>' +
+        '<td style="white-space:nowrap;">' + renderTechTypeBadge(it.techType) + '</td>' +
         '<td style="white-space:nowrap;">' +
           '<span class="status-pill" style="font-size:11px; font-weight:700; ' +
             (isYr
@@ -287,8 +314,11 @@
           '<div style="font-size:10.5px; margin-top:2px; color:' + (it.autoRenew ? 'var(--emerald)' : 'var(--text-muted)') + ';">' +
             (it.autoRenew ? '↻ Auto-Renew' : '✋ Manual Pay') +
           '</div>' +
+          (it.lastPaidDate
+            ? '<div style="font-size:10px; color:var(--emerald); margin-top:2px;">✓ Last paid: ' + esc(it.lastPaidDate) + (it.lastPaidMode === 'auto-renew' ? ' (Auto)' : ' (Manual)') + '</div>'
+            : '') +
         '</td>' +
-        '<td style="min-width:190px;">' +
+        '<td style="min-width:175px;">' +
           '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
             '<span class="status-pill status-out" style="font-size:11px;">' + esc(it.paymentMethod) + '</span>' +
             (canEdit
@@ -302,8 +332,13 @@
         '</td>' +
         '<td style="white-space:nowrap;">' +
           (canEdit
-            ? '<button type="button" class="btn btn-secondary btn-xs" data-action="opex-edit" data-opex-id="' + esc(it.id) + '">Edit</button> ' +
-              '<button type="button" class="btn btn-danger btn-xs" data-action="opex-delete" data-opex-id="' + esc(it.id) + '">Delete</button>'
+            ? '<div style="display:flex; flex-direction:column; gap:4px; align-items:flex-start;">' +
+                '<button type="button" class="btn btn-emerald btn-xs" data-action="opex-mark-paid" data-opex-id="' + esc(it.id) + '" title="Record payment &amp; auto-advance next due date">✓ Mark Paid</button>' +
+                '<div style="display:flex; gap:4px;">' +
+                  '<button type="button" class="btn btn-secondary btn-xs" data-action="opex-edit" data-opex-id="' + esc(it.id) + '">Edit</button>' +
+                  '<button type="button" class="btn btn-danger btn-xs" data-action="opex-delete" data-opex-id="' + esc(it.id) + '">Delete</button>' +
+                '</div>' +
+              '</div>'
             : '<span class="muted" style="font-size:11.5px;">View Only</span>') +
         '</td>' +
       '</tr>';
@@ -327,6 +362,7 @@
       var portalUrl = safeUrl(it.billingUrl);
       return '<tr>' +
         '<td><strong>' + esc(it.name) + '</strong><div style="font-size:11px; color:var(--text-muted);">' + esc(it.vendor || '—') + ' · ' + esc(it.category) + '</div></td>' +
+        '<td style="white-space:nowrap;">' + renderTechTypeBadge(it.techType) + '</td>' +
         '<td style="font-size:12px; color:var(--text-secondary);">' + esc(it.purpose || it.notes || '—') + '</td>' +
         '<td><span class="status-pill status-out" style="font-size:10.5px;">' + esc(it.paymentAccount || 'Free Tier') + '</span></td>' +
         '<td style="white-space:nowrap;">' +
@@ -359,6 +395,97 @@
           '</div>' +
         '</form>'
       : '';
+
+    var sectionTabsHtml =
+      '<div class="am-tabs" role="tablist" aria-label="OpEx Sections" style="margin-bottom:14px;">' +
+        '<button type="button" class="am-tab' + (ui.activeTab === 'payables' ? ' active' : '') + '" data-action="opex-tab" data-tab="payables">💳 Payables (' + paidItems.length + ')</button>' +
+        '<button type="button" class="am-tab' + (ui.activeTab === 'staff' ? ' active' : '') + '" data-action="opex-tab" data-tab="staff">👥 Non-Billable Staff (' + nonBillableEmps.length + ')</button>' +
+        '<button type="button" class="am-tab' + (ui.activeTab === 'free' ? ' active' : '') + '" data-action="opex-tab" data-tab="free">🆓 Free Tiers (' + freeItems.length + ')</button>' +
+      '</div>';
+
+    var activePanelHtml = '';
+    if (ui.activeTab === 'staff') {
+      activePanelHtml =
+        '<div class="card">' +
+          '<div class="card-header">' +
+            '<h2 class="card-title">Non-Billable Staff Payroll OpEx (' + nonBillableEmps.length + ')</h2>' +
+            '<span style="font-size:12px; color:var(--text-muted);">Internal / management staff only — billable client agents are excluded.</span>' +
+          '</div>' +
+          '<div class="table-wrap">' +
+            '<table>' +
+              '<thead><tr><th>Employee</th><th>Monthly Salary (PHP)</th><th>Internet Stipend (PHP)</th><th>Total (PHP)</th><th>Total (USD)</th></tr></thead>' +
+              '<tbody>' +
+                (nonBillableRowsHtml || '<tr><td colspan="5" class="empty-state" style="padding:24px;">No non-billable active staff found.</td></tr>') +
+                (nonBillableEmps.length
+                  ? '<tr style="background:var(--surface-subtle); font-weight:700;"><td colspan="3">Non-Billable Staff Monthly Total</td><td class="tabular">' + esc(formatPhp(nonBillablePhp)) + '</td><td class="tabular">' + esc(formatUsd(nonBillableUsd)) + '</td></tr>'
+                  : '') +
+              '</tbody>' +
+            '</table>' +
+          '</div>' +
+        '</div>';
+    } else if (ui.activeTab === 'free') {
+      activePanelHtml =
+        '<div class="card">' +
+          '<div class="card-header">' +
+            '<h2 class="card-title">Free Tier &amp; Zero-Cost Software (' + freeItems.length + ')</h2>' +
+            '<span style="font-size:12px; color:var(--text-muted);">Segregated from OpEx payables ($0.00 / client-hosted / open-source).</span>' +
+          '</div>' +
+          '<div class="table-wrap">' +
+            '<table>' +
+              '<thead><tr><th>Software / Service</th><th>Tech Type</th><th>Purpose</th><th>Tier / Hosting</th><th>Links</th></tr></thead>' +
+              '<tbody>' + (freeRowsHtml || '<tr><td colspan="5" class="empty-state" style="padding:24px;">No free-tier items tracked.</td></tr>') + '</tbody>' +
+            '</table>' +
+          '</div>' +
+        '</div>';
+    } else {
+      activePanelHtml =
+        '<div class="card" style="margin-bottom:14px; padding:12px 14px;">' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">' +
+            '<div class="am-tabs" role="tablist" aria-label="Filter by Billing Cycle">' +
+              '<button type="button" class="am-tab' + (ui.cycleFilter === 'All' ? ' active' : '') + '" data-action="opex-filter-cycle-tab" data-cycle="All">All Payables (' + paidItems.length + ')</button>' +
+              '<button type="button" class="am-tab' + (ui.cycleFilter === 'monthly' ? ' active' : '') + '" data-action="opex-filter-cycle-tab" data-cycle="monthly">Monthly (' + monthlyPayableCount + ')</button>' +
+              '<button type="button" class="am-tab' + (ui.cycleFilter === 'yearly' ? ' active' : '') + '" data-action="opex-filter-cycle-tab" data-cycle="yearly">Yearly (' + yearlyPayableCount + ')</button>' +
+            '</div>' +
+            '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+              '<select id="opex-filter-tech" class="select" style="width:auto; padding:6px 10px; font-size:12.5px;">' + techTypeFilterOpts + '</select>' +
+              '<select id="opex-sort" class="select" style="width:auto; padding:6px 10px; font-size:12.5px;">' +
+                '<option value="due_asc"' + (ui.sortBy === 'due_asc' ? ' selected' : '') + '>Sort: Due Soonest First</option>' +
+                '<option value="cost_desc"' + (ui.sortBy === 'cost_desc' ? ' selected' : '') + '>Sort: Highest Cost</option>' +
+                '<option value="name_asc"' + (ui.sortBy === 'name_asc' ? ' selected' : '') + '>Sort: Name A–Z</option>' +
+              '</select>' +
+              '<select id="opex-filter-due" class="select" style="width:auto; padding:6px 10px; font-size:12.5px;">' +
+                '<option value="All"' + (ui.dueFilter === 'All' ? ' selected' : '') + '>All Due Dates</option>' +
+                '<option value="5"' + (ui.dueFilter === '5' ? ' selected' : '') + '>Due in ≤ 5 Days</option>' +
+                '<option value="30"' + (ui.dueFilter === '30' ? ' selected' : '') + '>Due in ≤ 30 Days</option>' +
+              '</select>' +
+              '<select id="opex-filter-pay" class="select" style="width:auto; padding:6px 10px; font-size:12.5px;">' + paymentFilterOpts + '</select>' +
+              '<input id="opex-search" class="input" type="search" placeholder="Search vendor, tech type..." style="width:190px; padding:6px 10px; font-size:12.5px;" value="' + esc(ui.search) + '" />' +
+            '</div>' +
+          '</div>' +
+          '<div class="am-tabs" style="flex-wrap:wrap;">' + categoryPillsHtml + '</div>' +
+        '</div>' +
+
+        '<div class="card">' +
+          '<div class="card-header">' +
+            '<h2 class="card-title">Paid Payables &amp; Active Expenses (' + filteredPaid.length + ')</h2>' +
+            '<span style="font-size:12px; color:var(--text-muted);">Auto-Renew bills automatically roll forward once past due; Manual Pay bills advance when you click <strong>✓ Mark Paid</strong>.</span>' +
+          '</div>' +
+          '<div class="table-wrap">' +
+            '<table>' +
+              '<thead><tr>' +
+                '<th>Service / Vendor</th>' +
+                '<th>Tech Type</th>' +
+                '<th>Cycle</th>' +
+                '<th>Amount (USD / PHP)</th>' +
+                '<th>Billing Date &amp; Time</th>' +
+                '<th>Payment Method &amp; Link</th>' +
+                '<th>Actions</th>' +
+              '</tr></thead>' +
+              '<tbody>' + (rowsHtml || '<tr><td colspan="7" class="empty-state" style="padding:28px;">No paid payables match the selected filters.</td></tr>') + '</tbody>' +
+            '</table>' +
+          '</div>' +
+        '</div>';
+    }
 
     return '' +
       '<div class="page-header">' +
@@ -397,87 +524,14 @@
         '</div>' +
       '</div>' +
 
-      '<div class="card" style="margin-bottom:14px; padding:12px 14px;">' +
-        '<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">' +
-          '<div class="am-tabs" role="tablist" aria-label="Filter by Billing Cycle">' +
-            '<button type="button" class="am-tab' + (ui.cycleFilter === 'All' ? ' active' : '') + '" data-action="opex-filter-cycle-tab" data-cycle="All">All Payables (' + paidItems.length + ')</button>' +
-            '<button type="button" class="am-tab' + (ui.cycleFilter === 'monthly' ? ' active' : '') + '" data-action="opex-filter-cycle-tab" data-cycle="monthly">Monthly (' + monthlyPayableCount + ')</button>' +
-            '<button type="button" class="am-tab' + (ui.cycleFilter === 'yearly' ? ' active' : '') + '" data-action="opex-filter-cycle-tab" data-cycle="yearly">Yearly (' + yearlyPayableCount + ')</button>' +
-          '</div>' +
-          '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
-            '<select id="opex-sort" class="select" style="width:auto; padding:6px 10px; font-size:12.5px;">' +
-              '<option value="due_asc"' + (ui.sortBy === 'due_asc' ? ' selected' : '') + '>Sort: Due Soonest First</option>' +
-              '<option value="cost_desc"' + (ui.sortBy === 'cost_desc' ? ' selected' : '') + '>Sort: Highest Cost</option>' +
-              '<option value="name_asc"' + (ui.sortBy === 'name_asc' ? ' selected' : '') + '>Sort: Name A–Z</option>' +
-            '</select>' +
-            '<select id="opex-filter-due" class="select" style="width:auto; padding:6px 10px; font-size:12.5px;">' +
-              '<option value="All"' + (ui.dueFilter === 'All' ? ' selected' : '') + '>All Due Dates</option>' +
-              '<option value="5"' + (ui.dueFilter === '5' ? ' selected' : '') + '>Due in ≤ 5 Days</option>' +
-              '<option value="30"' + (ui.dueFilter === '30' ? ' selected' : '') + '>Due in ≤ 30 Days</option>' +
-            '</select>' +
-            '<select id="opex-filter-pay" class="select" style="width:auto; padding:6px 10px; font-size:12.5px;">' + paymentFilterOpts + '</select>' +
-            '<input id="opex-search" class="input" type="search" placeholder="Search vendor, service..." style="width:190px; padding:6px 10px; font-size:12.5px;" value="' + esc(ui.search) + '" />' +
-          '</div>' +
-        '</div>' +
-        '<div class="am-tabs" style="flex-wrap:wrap;">' + categoryPillsHtml + '</div>' +
-      '</div>' +
-
-      '<div class="card" style="margin-bottom:16px;">' +
-        '<div class="card-header">' +
-          '<h2 class="card-title">Paid Payables &amp; Active Expenses (' + filteredPaid.length + ')</h2>' +
-          '<span style="font-size:12px; color:var(--text-muted);">Sorted by billing date (soonest due first). Free-tier tools are segregated below.</span>' +
-        '</div>' +
-        '<div class="table-wrap">' +
-          '<table>' +
-            '<thead><tr>' +
-              '<th>Service / Vendor</th>' +
-              '<th>Cycle</th>' +
-              '<th>Amount (USD / PHP)</th>' +
-              '<th>Billing Date &amp; Time</th>' +
-              '<th>Payment Method &amp; Link</th>' +
-              '<th>Actions</th>' +
-            '</tr></thead>' +
-            '<tbody>' + (rowsHtml || '<tr><td colspan="6" class="empty-state" style="padding:28px;">No paid payables match the selected filters.</td></tr>') + '</tbody>' +
-          '</table>' +
-        '</div>' +
-      '</div>' +
-
-      '<div class="card" style="margin-bottom:16px;">' +
-        '<div class="card-header">' +
-          '<h2 class="card-title">Non-Billable Staff Payroll OpEx (' + nonBillableEmps.length + ')</h2>' +
-          '<span style="font-size:12px; color:var(--text-muted);">Internal / management staff only — billable client agents are excluded.</span>' +
-        '</div>' +
-        '<div class="table-wrap">' +
-          '<table>' +
-            '<thead><tr><th>Employee</th><th>Monthly Salary (PHP)</th><th>Internet Stipend (PHP)</th><th>Total (PHP)</th><th>Total (USD)</th></tr></thead>' +
-            '<tbody>' +
-              (nonBillableRowsHtml || '<tr><td colspan="5" class="empty-state" style="padding:18px;">No non-billable active staff found.</td></tr>') +
-              (nonBillableEmps.length
-                ? '<tr style="background:var(--surface-subtle); font-weight:700;"><td colspan="3">Non-Billable Staff Monthly Total</td><td class="tabular">' + esc(formatPhp(nonBillablePhp)) + '</td><td class="tabular">' + esc(formatUsd(nonBillableUsd)) + '</td></tr>'
-                : '') +
-            '</tbody>' +
-          '</table>' +
-        '</div>' +
-      '</div>' +
-
-      '<div class="card">' +
-        '<div class="card-header">' +
-          '<h2 class="card-title">Free Tier &amp; Zero-Cost Software (' + freeItems.length + ')</h2>' +
-          '<span style="font-size:12px; color:var(--text-muted);">Segregated from OpEx payables ($0.00 / client-hosted / open-source).</span>' +
-        '</div>' +
-        '<div class="table-wrap">' +
-          '<table>' +
-            '<thead><tr><th>Software / Service</th><th>Purpose</th><th>Tier / Hosting</th><th>Links</th></tr></thead>' +
-            '<tbody>' + (freeRowsHtml || '<tr><td colspan="4" class="empty-state" style="padding:18px;">No free-tier items tracked.</td></tr>') + '</tbody>' +
-          '</table>' +
-        '</div>' +
-      '</div>';
+      sectionTabsHtml +
+      activePanelHtml;
   }
 
   function exportCsv(state) {
     var items = (Array.isArray(state.opexSubscriptions) ? state.opexSubscriptions : []).filter(isPaidExpense);
     var fxRate = Number(state.usdToPhpRate) || 56.5;
-    var header = ['Service', 'Vendor', 'Category', 'Status', 'Billing Cycle', 'Currency', 'Monthly Amount', 'Yearly Amount', 'Monthly Eq USD', 'Monthly Eq PHP', 'Billing Day', 'Billing Time', 'Timezone', 'Next Due Date', 'Auto Renew', 'Payment Method', 'Payment Account', 'Billing Portal URL', 'Purpose', 'Notes'];
+    var header = ['Service', 'Vendor', 'Category', 'Tech Type', 'Status', 'Billing Cycle', 'Currency', 'Monthly Amount', 'Yearly Amount', 'Monthly Eq USD', 'Monthly Eq PHP', 'Billing Day', 'Billing Time', 'Timezone', 'Next Due Date', 'Last Paid Date', 'Last Paid Mode', 'Auto Renew', 'Payment Method', 'Payment Account', 'Billing Portal URL', 'Purpose', 'Notes'];
     var escCsv = function (v) {
       var s = String(v == null ? '' : v);
       return /[",\r\n]/.test(s) ? ('"' + s.replace(/"/g, '""') + '"') : s;
@@ -487,9 +541,10 @@
       var norm = getNormalizedAmounts(it);
       var mUsd = toUsd(norm.monthly, it.currency, fxRate);
       lines.push([
-        it.name, it.vendor, it.category, it.status, it.billingCycle, it.currency,
+        it.name, it.vendor, it.category, it.techType || 'Other', it.status, it.billingCycle, it.currency,
         norm.monthly.toFixed(2), norm.yearly.toFixed(2), mUsd.toFixed(2), (mUsd * fxRate).toFixed(2),
-        it.billingDay, it.billingTime, it.billingTimezone, it.nextDueDate, it.autoRenew ? 'Yes' : 'No',
+        it.billingDay, it.billingTime, it.billingTimezone, it.nextDueDate, it.lastPaidDate || '', it.lastPaidMode || '',
+        it.autoRenew ? 'Yes' : 'No',
         it.paymentMethod, it.paymentAccount, it.billingUrl || '', it.purpose, it.notes
       ].map(escCsv).join(','));
     });
@@ -507,6 +562,7 @@
   Solari.Views = Solari.Views || {};
   Solari.Views.OpEx = {
     CATEGORIES: CATEGORIES,
+    TECH_TYPES: TECH_TYPES,
     PAYMENT_METHODS: PAYMENT_METHODS,
     STATUS_OPTIONS: STATUS_OPTIONS,
     isPaidExpense: isPaidExpense,
