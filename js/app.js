@@ -8092,9 +8092,12 @@
         Solari.UI.openModal('Configure Rocket.Chat Workspace', Solari.Views.Employees.renderRocketChatConfigModalHtml());
       }
     } else if (action === 'chat-use-cloudflare') {
-      if (Solari.Store && Solari.Store.saveRocketChatConfig) {
-        var curRc = Solari.Store.getRocketChatConfig ? Solari.Store.getRocketChatConfig() : {};
-        Solari.Store.saveRocketChatConfig(Object.assign({}, curRc, { enabled: false }));
+      var swRes = (Solari.Store && Solari.Store.setRocketChatConfig)
+        ? Solari.Store.setRocketChatConfig({ enabled: false })
+        : { ok: false, error: 'Rocket.Chat store helper unavailable.' };
+      if (!swRes || !swRes.ok) {
+        Solari.UI.showToast((swRes && swRes.error) || 'Could not switch to Cloudflare 24/7 Chat.');
+        return;
       }
       if (Solari.ChatRealtime && typeof Solari.ChatRealtime.connect === 'function') {
         Solari.ChatRealtime.connect();

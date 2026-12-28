@@ -5176,6 +5176,8 @@
     if (isCloudSyncEnabled()) pushStateToCloud();
     if (s.integrations.rocketChat.enabled && s.integrations.rocketChat.workspaceUrl && Solari.ChatRealtime && typeof Solari.ChatRealtime.disconnect === 'function') {
       Solari.ChatRealtime.disconnect();
+    } else if ((!s.integrations.rocketChat.enabled || !s.integrations.rocketChat.workspaceUrl) && Solari.ChatRealtime && typeof Solari.ChatRealtime.connect === 'function') {
+      Solari.ChatRealtime.connect();
     }
     return {
       ok: true,
