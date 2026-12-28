@@ -3065,12 +3065,12 @@
                 (fiArsEodLastLog ? '<span style="font-size:11px; color:var(--text-muted);">Last dispatch: ' + esc(fiArsEodLastLog.dateKey) + (fiArsEodLastLog.emailSent ? ' ✓' : ' (Queued)') + ' &middot; ' + esc(fiArsEodLastLog.provider === 'cloudflare_email_service' ? 'Cloudflare Email' : (fiArsEodLastLog.provider === 'google_workspace_eod_mailer_failover' ? 'GAS Failover' : (fiArsEodLastLog.provider === 'cloudflare_email_service+google_workspace_eod_mailer_failover' ? 'Cloudflare + GAS Failover' : String(fiArsEodLastLog.provider || 'Worker')))) + '</span>' : '') +
               '</div>' +
               '<div style="font-size:12px; color:var(--text);">' +
-                '<strong>To (' + fiArsEodPreview.recipients.length + '):</strong> ' + esc(fiArsEodPreview.recipients.join(', ')) + ' &bull; ' +
-                '<strong>Today (ARS Only):</strong> <span style="color:#0f766e; font-weight:700;">' + fiArsEodPreview.totalToday + ' Touched</span>, ' +
+                '<strong>To (' + fiArsEodPreview.recipients.length + ' · shared with FI Std):</strong> ' + esc(fiArsEodPreview.recipients.join(', ')) + ' &bull; ' +
+                '<strong>Today (ARS):</strong> <span style="color:#0f766e; font-weight:700;">' + fiArsEodPreview.totalToday + ' Calls (' + fiArsEodPreview.arsQuotaPct + '% Quota)</span>, ' +
                 '<span style="color:#059669; font-weight:700;">' + fiArsEodPreview.scheduledCount + ' Scheduled (' + fiArsEodPreview.conversionPct + '%)</span>, ' +
-                '<span style="color:#d97706; font-weight:700;">' + fiArsEodPreview.followUpCount + ' Follow-Up</span>, ' +
-                '<span style="color:#dc2626; font-weight:700;">' + fiArsEodPreview.unresolvedCount + ' Unresolved</span>' +
-                (fiArsEodPreview.certMailCount ? ' &bull; <span style="color:#dc2626; font-weight:700;">&#9993; ' + fiArsEodPreview.certMailCount + ' Certified Mail</span>' : '') +
+                '<span style="color:#d97706; font-weight:700;">' + fiArsEodPreview.vmFuCount + ' VM / FU</span>, ' +
+                '<span style="color:#dc2626; font-weight:700;">' + fiArsEodPreview.certMailCount + ' Cert Mail</span>' +
+                (fiArsEodPreview.portalBlockedCount ? ', <span style="color:#7c2d12; font-weight:700;">' + fiArsEodPreview.portalBlockedCount + ' Blocked</span>' : '') +
               '</div>' +
             '</div>' +
             '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
@@ -3494,10 +3494,10 @@
     var cfg = isArs
       ? ((state && state.integrations && state.integrations.fiArsEodReportConfig) || {})
       : stdFiCfg;
-    var defaultRecips = (isArs && Array.isArray(stdFiCfg.recipients) && stdFiCfg.recipients.length)
+    var defaultRecips = (Array.isArray(stdFiCfg.recipients) && stdFiCfg.recipients.length)
       ? stdFiCfg.recipients.slice()
       : ['jp@solaristaffing.com', 'jmansueto@solaristaffing.com'];
-    var tz = o.timezone || cfg.timezone || DEFAULT_REPORT_TZ;
+    var tz = o.timezone || cfg.timezone || stdFiCfg.timezone || DEFAULT_REPORT_TZ;
     var nowMsVal = Solari.Time.now();
     var dateKey = o.dateKey || Solari.Time.getDateKeyInZone(nowMsVal, tz);
     var pacificDateKey = Solari.Time.getDateKeyInZone(nowMsVal, DEFAULT_REPORT_TZ);
@@ -3505,7 +3505,7 @@
     var subjectDateKey = o.dateKey ? dateKey : pacificDateKey;
     var recipients = Array.isArray(o.recipients) && o.recipients.length
       ? o.recipients.slice()
-      : (Array.isArray(cfg.recipients) && cfg.recipients.length ? cfg.recipients.slice() : defaultRecips);
+      : defaultRecips;
     var matchRaw = String(o.agentMatch !== undefined ? o.agentMatch : (cfg.agentMatch || '')).trim();
     var matchTerms = matchRaw ? matchRaw.split(/[,;]+/).map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean) : [];
 
@@ -3517,38 +3517,89 @@
       return dk === dateKey;
     });
 
-    // Identify Final Inspection specialists for Attendance summary
+    // Identify specialists for Attendance summary
+    // For ARS Outbound: strictly include ONLY agents who logged into or worked in the ARS Outbound workspace on dateKey
     var fiEmpMap = {};
-    (state.employees || []).forEach(function (e) {
-      if (!e || !e.id) return;
-      var assigned = []
-        .concat(Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : [])
-        .concat(Array.isArray(e.assignedProjects) ? e.assignedProjects : [])
-        .concat(Array.isArray(e.projectIds) ? e.projectIds : []);
-      var hasFi = (!e.status || e.status === 'Active') && (assigned.indexOf('ipermit-final-inspection') !== -1 || String(e.defaultProjectId || '') === 'ipermit-final-inspection');
-      if (matchTerms.length) {
-        var nm = String(e.name || '').toLowerCase();
-        if (matchTerms.some(function (t) { return nm.indexOf(t) !== -1; })) fiEmpMap[e.id] = e;
-      } else if (hasFi) {
-        fiEmpMap[e.id] = e;
+    var arsWorkspaceLogTime = {};
+    function matchEmpTerm(empName) {
+      if (!matchTerms.length) return true;
+      var nm = String(empName || '').toLowerCase();
+      return matchTerms.some(function (t) { return nm.indexOf(t) !== -1; });
+    }
+    function addEmpRef(empId, empName, tsMs) {
+      var found = empId ? (state.employees || []).find(function (e) { return e && e.id === empId; }) : null;
+      if (!found && empName) {
+        found = (state.employees || []).find(function (e) { return e && String(e.name || '').toLowerCase() === String(empName).toLowerCase(); });
       }
-    });
-    dayItems.forEach(function (tx) {
-      if (tx.employeeId && !fiEmpMap[tx.employeeId]) {
-        var found = (state.employees || []).find(function (e) { return e && e.id === tx.employeeId; });
-        if (found && (!matchTerms.length || matchTerms.some(function (t) { return String(found.name || '').toLowerCase().indexOf(t) !== -1; }))) {
-          fiEmpMap[found.id] = found;
+      var keyId = (found && found.id) || empId || ('name:' + String(empName || '').toLowerCase());
+      var dispName = (found && found.name) || empName || 'Specialist';
+      if (!keyId || keyId === 'name:') return;
+      if (!matchEmpTerm(dispName)) return;
+      if (!fiEmpMap[keyId]) fiEmpMap[keyId] = found || { id: keyId, name: dispName };
+      if (tsMs && (!arsWorkspaceLogTime[keyId] || tsMs < arsWorkspaceLogTime[keyId])) {
+        arsWorkspaceLogTime[keyId] = tsMs;
+      }
+    }
+
+    if (isArs) {
+      var arsState = (state.fiArsOutbound && typeof state.fiArsOutbound === 'object') ? state.fiArsOutbound : {};
+      (arsState.workspaceSessions || []).forEach(function (ws) {
+        if (!ws || ws.dateKey !== dateKey) return;
+        addEmpRef(ws.employeeId, ws.employeeName, Number(ws.enteredAt || ws.lastActiveAt || 0));
+      });
+      (arsState.sessionDispositions || []).forEach(function (d) {
+        if (!d || d.dateKey !== dateKey) return;
+        addEmpRef(d.agentId, d.agentName, Number(d.at || 0));
+      });
+      dayItems.forEach(function (tx) {
+        addEmpRef(tx.employeeId, tx.agentName, Number(tx.completedAt || 0));
+      });
+      (state.fiOutboundQueue || []).forEach(function (q) {
+        if (!q) return;
+        if (q.claimedById && Number(q.claimedAt) > 0 && Solari.Time.getDateKeyInZone(Number(q.claimedAt), tz) === dateKey) {
+          addEmpRef(q.claimedById, q.claimedByName, Number(q.claimedAt));
         }
-      }
-    });
+        if (q.completedById && Number(q.completedAt) > 0 && Solari.Time.getDateKeyInZone(Number(q.completedAt), tz) === dateKey) {
+          addEmpRef(q.completedById, q.completedByName, Number(q.completedAt));
+        }
+      });
+    } else {
+      (state.employees || []).forEach(function (e) {
+        if (!e || !e.id) return;
+        var assigned = []
+          .concat(Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : [])
+          .concat(Array.isArray(e.assignedProjects) ? e.assignedProjects : [])
+          .concat(Array.isArray(e.projectIds) ? e.projectIds : []);
+        var hasFi = (!e.status || e.status === 'Active') && (assigned.indexOf('ipermit-final-inspection') !== -1 || String(e.defaultProjectId || '') === 'ipermit-final-inspection');
+        if (matchTerms.length) {
+          if (matchEmpTerm(e.name)) fiEmpMap[e.id] = e;
+        } else if (hasFi) {
+          fiEmpMap[e.id] = e;
+        }
+      });
+      dayItems.forEach(function (tx) {
+        if (tx.employeeId && !fiEmpMap[tx.employeeId]) {
+          addEmpRef(tx.employeeId, tx.agentName, Number(tx.completedAt || 0));
+        }
+      });
+    }
 
     var attendanceRows = Object.keys(fiEmpMap).map(function (empId) {
       var emp = fiEmpMap[empId];
       var dayShifts = (state.shifts || []).filter(function (sh) {
         return sh && sh.employeeId === empId && sh.clockInMs && Solari.Time.getDateKeyInZone(sh.clockInMs, tz) === dateKey;
       }).sort(function (a, b) { return (a.clockInMs || 0) - (b.clockInMs || 0); });
+      var arsLoggedMs = arsWorkspaceLogTime[empId] || 0;
+      var arsLoggedLabel = arsLoggedMs ? Solari.Time.formatTimeInZone(arsLoggedMs, tz, false) : '';
       if (!dayShifts.length) {
-        return { name: emp.name || 'Specialist', clockIn: 'Not Clocked In', clockOut: '—', netWorked: '0h 00m', active: false };
+        return {
+          name: emp.name || 'Specialist',
+          clockIn: isArs && arsLoggedLabel ? ('ARS Login ' + arsLoggedLabel) : 'Not Clocked In',
+          clockOut: isArs ? 'No Shift Clock-In' : '—',
+          netWorked: '0h 00m',
+          active: false,
+          arsLoggedAt: arsLoggedLabel
+        };
       }
       var firstIn = Math.min.apply(null, dayShifts.map(function (s) { return s.clockInMs; }));
       var anyOpen = dayShifts.some(function (s) { return !s.clockOutMs; });
@@ -3559,7 +3610,8 @@
         clockIn: Solari.Time.formatTimeInZone(firstIn, tz, false),
         clockOut: lastOut,
         netWorked: Solari.Time.formatDuration(sum.netWorkedMs, false),
-        active: true
+        active: true,
+        arsLoggedAt: arsLoggedLabel
       };
     }).sort(function (a, b) { return (b.active ? 1 : 0) - (a.active ? 1 : 0) || a.name.localeCompare(b.name); });
 
@@ -3723,7 +3775,36 @@
     var dailyAgentBreakdown = buildFiAgentBreakdown(dayItems);
     var wtdAgentBreakdown = buildFiAgentBreakdown(weekAllRows);
 
-    var certMailCount = dayItems.filter(function (r) { return /certified\s*mail/i.test(String(r.disposition || r.status || '')); }).length;
+    var isArsCertMailRow = function (r) { return /certified\s*mail/i.test(String((r && (r.disposition || r.status)) || '')); };
+    var isArsBlockedRow = function (r) { return /portal\s*blocked/i.test(String((r && (r.disposition || r.status)) || '')) || (r && r.coreStatus === 'Unresolved'); };
+    var isArsVmFuRow = function (r) { return r && !isArsCertMailRow(r) && !isArsBlockedRow(r) && r.coreStatus !== 'Scheduled'; };
+    var certMailCount = dayItems.filter(isArsCertMailRow).length;
+    var portalBlockedCount = dayItems.filter(isArsBlockedRow).length;
+    var vmFuRows = dayItems.filter(isArsVmFuRow);
+    var textlineSentCount = dayItems.filter(function (r) { return r && r.raw && r.raw.textlineSent; }).length;
+    var arsDailyTarget = Number((state.fiArsOutbound && state.fiArsOutbound.dailyTarget) || (repUi.targets && repUi.targets.arsDailyQuota) || 25);
+    var arsAgentCnt = Math.max(1, attendanceRows.length || dailyAgentBreakdown.length);
+    var arsTeamQuotaTarget = arsAgentCnt * arsDailyTarget;
+    var arsQuotaPct = Math.round((dayItems.length / Math.max(1, arsTeamQuotaTarget)) * 100);
+    var qZeroCalls = 0, qThirdCall = 0, qPortalBlocked = 0, qScheduled = 0;
+    if (isArs) {
+      (state.fiOutboundQueue || []).forEach(function (q) {
+        if (!q) return;
+        var calls = Number(q.numberOfCalls || 0);
+        var st = String(q.queueStatus || 'Queued');
+        if (calls === 0 && st !== 'Scheduled' && st !== 'Scheduled by Other' && st !== 'Portal Blocked' && !Number(q.completedAt)) qZeroCalls++;
+        if (calls >= 2 || st === 'Certified Mail' || st === '3rd Call') qThirdCall++;
+        if (st === 'Portal Blocked') qPortalBlocked++;
+        if (st === 'Scheduled' || st === 'Scheduled by Other') qScheduled++;
+      });
+    }
+    var arsDispCounts = {};
+    if (isArs) {
+      dayItems.forEach(function (r) {
+        var dn = r.disposition || r.coreStatus || 'Follow-Up';
+        arsDispCounts[dn] = (arsDispCounts[dn] || 0) + 1;
+      });
+    }
     var subject = isArs
       ? ('iPermit Final Inspection (ARS Outbound) - End of Day Report - ' + subjectDateKey)
       : ('iPermit Final Inspection - End of Day Report - ' + subjectDateKey);
@@ -3733,28 +3814,44 @@
       '====================================================================',
       'Recipients: ' + recipients.join(', '),
       '',
-      '1. TEAM SHIFT COVERAGE (' + dateKey + ')'
+      isArs ? ('1. ARS OUTBOUND WORKSPACE ATTENDANCE (' + dateKey + ')') : ('1. TEAM SHIFT COVERAGE (' + dateKey + ')')
     ];
     if (attendanceRows.length) {
       attendanceRows.forEach(function (a) {
-        plainLines.push('   • ' + a.name + ': In ' + a.clockIn + ' -> Out ' + a.clockOut + ' (' + a.netWorked + ' net)');
+        plainLines.push('   • ' + a.name + ': In ' + a.clockIn + ' -> Out ' + a.clockOut + ' (' + a.netWorked + ' net)' + (isArs && a.arsLoggedAt ? (' [ARS Workspace ' + a.arsLoggedAt + ']') : ''));
       });
     } else {
-      plainLines.push('   • No Final Inspection shifts recorded for ' + dateKey + '.');
+      plainLines.push(isArs
+        ? ('   • No agents logged into the ARS Outbound workspace for ' + dateKey + '.')
+        : ('   • No Final Inspection shifts recorded for ' + dateKey + '.'));
     }
     plainLines.push('');
-    plainLines.push('2. FINAL INSPECTION SUMMARY (' + dateKey + ')');
-    plainLines.push('   - Total Touched:      ' + dayItems.length);
-    plainLines.push('   - Scheduled:          ' + schedRows.length + ' (' + conversionPct + '% Conversion Rate)');
-    plainLines.push('   - Follow-Up:          ' + fuRows.length);
-    plainLines.push('   - Unresolved:         ' + unresRows.length);
-    plainLines.push('   - Future Dated:       ' + futureRows.length);
-    plainLines.push('   - Jobs / Hour:        ' + (dayAvgPerHr ? (dayAvgPerHr + ' jobs/hr') : '0 jobs/hr') + ' (AHT: ' + (dayAhtStats.avgSec ? dayAhtStats.avgSec + 's' : 'N/A') + ', Median: ' + (dayAhtStats.medianSec ? dayAhtStats.medianSec + 's' : 'N/A') + ')');
-    plainLines.push('');
-    plainLines.push('3. OPEN SLA AGING BUCKETS (FOLLOW-UP & UNRESOLVED)');
-    plainLines.push('   - 0-24h (On Track):   ' + agingCounts['0-24h']);
-    plainLines.push('   - 24-48h (SLA Watch): ' + agingCounts['24-48h']);
-    plainLines.push('   - 48h+ (SLA Breach):  ' + agingCounts['48h+']);
+    if (isArs) {
+      plainLines.push('2. ARS OUTBOUND SUMMARY (' + dateKey + ')');
+      plainLines.push('   - ARS Calls & Quota:  ' + dayItems.length + ' / ' + arsTeamQuotaTarget + ' (' + arsQuotaPct + '% of ' + arsDailyTarget + '/agent target)');
+      plainLines.push('   - Scheduled:          ' + schedRows.length + ' (' + conversionPct + '% Conversion Rate)');
+      plainLines.push('   - VM / Follow-Up:     ' + vmFuRows.length + ' (' + textlineSentCount + ' Textline SMS sent)');
+      plainLines.push('   - Certified Mail:     ' + certMailCount + ' (3+ Calls Escalation)');
+      plainLines.push('   - Portal Blocked:     ' + portalBlockedCount);
+      plainLines.push('   - Jobs / Hour:        ' + (dayAvgPerHr ? (dayAvgPerHr + ' jobs/hr') : '0 jobs/hr') + ' (AHT: ' + (dayAhtStats.avgSec ? dayAhtStats.avgSec + 's' : 'N/A') + ', Median: ' + (dayAhtStats.medianSec ? dayAhtStats.medianSec + 's' : 'N/A') + ')');
+      plainLines.push('');
+      plainLines.push('3. LIVE ARS QUEUE SNAPSHOT & SLA AGING');
+      plainLines.push('   - 0-Call Queue Left:  ' + qZeroCalls + ' | 3rd-Call / Cert Mail: ' + qThirdCall + ' | Portal Blocked: ' + qPortalBlocked + ' | Scheduled: ' + qScheduled);
+      plainLines.push('   - Open Aging:         0-24h: ' + agingCounts['0-24h'] + ' | 24-48h: ' + agingCounts['24-48h'] + ' | 48h+: ' + agingCounts['48h+']);
+    } else {
+      plainLines.push('2. FINAL INSPECTION SUMMARY (' + dateKey + ')');
+      plainLines.push('   - Total Touched:      ' + dayItems.length);
+      plainLines.push('   - Scheduled:          ' + schedRows.length + ' (' + conversionPct + '% Conversion Rate)');
+      plainLines.push('   - Follow-Up:          ' + fuRows.length);
+      plainLines.push('   - Unresolved:         ' + unresRows.length);
+      plainLines.push('   - Future Dated:       ' + futureRows.length);
+      plainLines.push('   - Jobs / Hour:        ' + (dayAvgPerHr ? (dayAvgPerHr + ' jobs/hr') : '0 jobs/hr') + ' (AHT: ' + (dayAhtStats.avgSec ? dayAhtStats.avgSec + 's' : 'N/A') + ', Median: ' + (dayAhtStats.medianSec ? dayAhtStats.medianSec + 's' : 'N/A') + ')');
+      plainLines.push('');
+      plainLines.push('3. OPEN SLA AGING BUCKETS (FOLLOW-UP & UNRESOLVED)');
+      plainLines.push('   - 0-24h (On Track):   ' + agingCounts['0-24h']);
+      plainLines.push('   - 24-48h (SLA Watch): ' + agingCounts['24-48h']);
+      plainLines.push('   - 48h+ (SLA Breach):  ' + agingCounts['48h+']);
+    }
     plainLines.push('');
     plainLines.push('4. PER-AGENT DAILY BREAKDOWN BY DISPOSITION (' + dateKey + ')');
     if (dailyAgentBreakdown.length) {
@@ -3859,13 +3956,90 @@
     var attHtmlRows = attendanceRows.length
       ? attendanceRows.map(function (a) {
           return '<tr>' +
-            '<td style="padding:4px 10px 4px 0;font-weight:700;color:#0f172a;">' + esc(a.name) + '</td>' +
+            '<td style="padding:4px 10px 4px 0;font-weight:700;color:#0f172a;">' + esc(a.name) + (isArs && a.arsLoggedAt ? ' <span style="font-size:10px;color:#0f766e;font-weight:600;">(ARS ' + esc(a.arsLoggedAt) + ')</span>' : '') + '</td>' +
             '<td style="padding:4px 10px 4px 0;"><span style="color:#64748b;">In:</span> <strong>' + esc(a.clockIn) + '</strong></td>' +
             '<td style="padding:4px 10px 4px 0;"><span style="color:#64748b;">Out:</span> <strong>' + esc(a.clockOut) + '</strong></td>' +
             '<td style="padding:4px 0;"><span style="color:#64748b;">Net:</span> <strong style="color:#1e3a8a;">' + esc(a.netWorked) + '</strong></td>' +
           '</tr>';
         }).join('')
-      : '<tr><td style="padding:4px 0;color:#64748b;">No Final Inspection shifts recorded for ' + esc(dateKey) + '.</td></tr>';
+      : '<tr><td style="padding:4px 0;color:#64748b;">' + (isArs ? ('No agents logged into the ARS Outbound workspace for ' + esc(dateKey) + '.') : ('No Final Inspection shifts recorded for ' + esc(dateKey) + '.')) + '</td></tr>';
+
+    var arsDailyAgentHtmlRows = '';
+    var arsWeeklyHtmlRows = '';
+    var arsWeeklyFooterHtml = '';
+    var arsDispChipsHtml = '';
+    if (isArs) {
+      arsDispChipsHtml = Object.keys(arsDispCounts).sort(function (a, b) { return arsDispCounts[b] - arsDispCounts[a]; }).map(function (dn) {
+        return '<span style="display:inline-block;margin:2px 6px 2px 0;padding:3px 8px;border-radius:6px;background:#f0fdfa;border:1px solid #99f6e4;font-size:11px;color:#115e59;"><strong>' + esc(dn) + ':</strong> ' + arsDispCounts[dn] + '</span>';
+      }).join('');
+      arsDailyAgentHtmlRows = dailyAgentBreakdown.length
+        ? dailyAgentBreakdown.map(function (ag) {
+            var agCert = 0, agBlk = 0, agVm = 0;
+            ag.dispositions.forEach(function (d) {
+              if (/certified\s*mail/i.test(d.disposition)) agCert += d.count;
+              else if (/portal\s*blocked/i.test(d.disposition) || d.coreStatus === 'Unresolved') agBlk += d.count;
+              else if (d.coreStatus !== 'Scheduled') agVm += d.count;
+            });
+            var agQuotaPct = Math.round((ag.total / Math.max(1, arsDailyTarget)) * 100);
+            var dispPills = ag.dispositions.map(function (d) {
+              return '<span style="display:inline-block;margin:2px 5px 2px 0;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:600;' + dispBadgeStyle(d.coreStatus) + '">' + esc(d.disposition) + ': <strong>' + d.count + '</strong></span>';
+            }).join('');
+            return '<tr style="background:#ffffff;">' +
+                '<td style="padding:8px 10px 4px;font-weight:800;color:#0f172a;white-space:nowrap;">' + esc(ag.agentName) + '</td>' +
+                '<td style="padding:8px 10px 4px;font-weight:700;color:#0f766e;">' + ag.total + '</td>' +
+                '<td style="padding:8px 10px 4px;font-weight:700;color:#0f172a;white-space:nowrap;">' + ag.total + '/' + arsDailyTarget + ' <span style="font-size:10.5px;color:#64748b;">(' + agQuotaPct + '%)</span></td>' +
+                '<td style="padding:8px 10px 4px;font-weight:700;color:#047857;">' + ag.scheduled + ' <span style="font-size:10.5px;color:#64748b;">(' + ag.conversionPct + '%)</span></td>' +
+                '<td style="padding:8px 10px 4px;font-weight:700;color:#b45309;">' + agVm + '</td>' +
+                '<td style="padding:8px 10px 4px;font-weight:700;color:#b91c1c;">' + agCert + '</td>' +
+                '<td style="padding:8px 10px 4px;font-weight:700;color:#7c2d12;">' + agBlk + '</td>' +
+                '<td style="padding:8px 10px 4px;white-space:nowrap;"><strong style="color:#0f766e;">' + (ag.avgPerHr ? (ag.avgPerHr + '/hr') : '—') + '</strong> <span style="font-size:10.5px;color:#64748b;">(' + (ag.avgAhtSec ? (ag.avgAhtSec + 's') : '—') + ')</span></td>' +
+              '</tr>' +
+              '<tr style="background:#f8fafc;">' +
+                '<td colspan="8" style="padding:4px 10px 8px 18px;border-bottom:1px solid #e2e8f0;font-size:11px;color:#475569;"><strong style="color:#334155;margin-right:4px;">ARS Dispositions:</strong>' + (dispPills || '—') + '</td>' +
+              '</tr>';
+          }).join('') +
+          '<tr style="background:#f0fdfa;font-weight:800;color:#115e59;border-top:2px solid #5eead4;">' +
+            '<td style="padding:8px 10px;">Daily ARS Total (' + dailyAgentBreakdown.length + ' agent' + (dailyAgentBreakdown.length > 1 ? 's' : '') + ')</td>' +
+            '<td style="padding:8px 10px;">' + dayItems.length + '</td>' +
+            '<td style="padding:8px 10px;">' + dayItems.length + '/' + arsTeamQuotaTarget + ' (' + arsQuotaPct + '%)</td>' +
+            '<td style="padding:8px 10px;">' + schedRows.length + ' (' + conversionPct + '%)</td>' +
+            '<td style="padding:8px 10px;">' + vmFuRows.length + '</td>' +
+            '<td style="padding:8px 10px;">' + certMailCount + '</td>' +
+            '<td style="padding:8px 10px;">' + portalBlockedCount + '</td>' +
+            '<td style="padding:8px 10px;white-space:nowrap;">' + (dayAvgPerHr ? (dayAvgPerHr + '/hr') : '—') + ' (' + (dayAhtStats.avgSec ? (dayAhtStats.avgSec + 's') : '—') + ')</td>' +
+          '</tr>'
+        : '<tr><td colspan="8" style="padding:10px;color:#64748b;text-align:center;">No ARS Outbound calls logged for ' + esc(dateKey) + '.</td></tr>';
+
+      var wkCertTot = 0, wkBlkTot = 0, wkVmTot = 0;
+      arsWeeklyHtmlRows = weeklyDailyRows.map(function (wd, idx) {
+        var rowBg = idx % 2 === 1 ? '#f8fafc' : '#ffffff';
+        var dList = weeklyDateMap[wd.dateKey] ? weeklyDateMap[wd.dateKey].rows : [];
+        var dCert = dList.filter(isArsCertMailRow).length;
+        var dBlk = dList.filter(isArsBlockedRow).length;
+        var dVm = dList.filter(isArsVmFuRow).length;
+        wkCertTot += dCert; wkBlkTot += dBlk; wkVmTot += dVm;
+        return '<tr style="background:' + rowBg + ';">' +
+          '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-family:Consolas,monospace;font-weight:700;color:#0f172a;white-space:nowrap;">' + esc((wd.dayLabel ? wd.dayLabel + ' ' : '') + wd.dateKey) + (wd.dateKey === dateKey ? ' <span style="font-size:10px;color:#0f766e;font-weight:700;">(Today)</span>' : '') + '</td>' +
+          '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#0f766e;">' + wd.total + '</td>' +
+          '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#047857;">' + wd.scheduled + ' <span style="font-size:10.5px;color:#64748b;">(' + wd.conversionPct + '%)</span></td>' +
+          '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#b45309;">' + dVm + '</td>' +
+          '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#b91c1c;">' + dCert + '</td>' +
+          '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#7c2d12;">' + dBlk + '</td>' +
+          '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;white-space:nowrap;"><strong style="color:#0f766e;">' + (wd.avgPerHr ? (wd.avgPerHr + '/hr') : '—') + '</strong> <span style="font-size:10.5px;color:#64748b;">(' + (wd.avgAhtSec ? (wd.avgAhtSec + 's') : '—') + ')</span></td>' +
+          '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;white-space:nowrap;">' + (wd.total > 0 ? '<a href="' + esc(wd.detailsUrl) + '" data-action="rep-open-fi-daily" data-track="ars-outbound" data-date="' + esc(wd.dateKey) + '" data-tz="' + esc(tz) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:3px 9px;border-radius:6px;background:#f0fdfa;border:1px solid #99f6e4;color:#0f766e;font-size:11px;font-weight:700;text-decoration:none;">See Details &rarr;</a>' : '<span style="color:#94a3b8;font-size:11px;">&mdash;</span>') + '</td>' +
+        '</tr>';
+      }).join('');
+      arsWeeklyFooterHtml = '<tr style="background:#f0fdfa;font-weight:800;color:#115e59;border-top:2px solid #5eead4;">' +
+        '<td style="padding:8px 10px;">Weekly Total (' + esc(wkStartKey) + ' – ' + esc(wkEndKey) + ')</td>' +
+        '<td style="padding:8px 10px;">' + weekTotals.total + '</td>' +
+        '<td style="padding:8px 10px;">' + weekTotals.scheduled + ' (' + weekConvPct + '%)</td>' +
+        '<td style="padding:8px 10px;">' + wkVmTot + '</td>' +
+        '<td style="padding:8px 10px;">' + wkCertTot + '</td>' +
+        '<td style="padding:8px 10px;">' + wkBlkTot + '</td>' +
+        '<td style="padding:8px 10px;white-space:nowrap;">' + (weekAvgPerHr ? (weekAvgPerHr + '/hr') : '—') + ' (' + (weekAhtStats.avgSec ? (weekAhtStats.avgSec + 's') : '—') + ')</td>' +
+        '<td style="padding:8px 10px;white-space:nowrap;"><a href="' + esc(fiWeekDetailsUrl) + '" data-action="rep-open-fi-daily" data-track="ars-outbound" data-start="' + esc(wkStartKey) + '" data-end="' + esc(weekRangeEnd) + '" data-tz="' + esc(tz) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:3px 9px;border-radius:6px;background:#0f766e;color:#ffffff;font-size:11px;font-weight:700;text-decoration:none;">See Total &rarr;</a></td>' +
+      '</tr>';
+    }
 
     var chHtmlChips = Object.keys(channelCounts).sort().map(function (ch) {
       var c = channelCounts[ch];
@@ -3928,65 +4102,109 @@
         '</div>' +
 
         '<div style="padding:20px 24px;background:#ffffff;">' +
-          '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #2563eb;border-radius:8px;padding:10px 14px;margin-bottom:14px;">' +
-            '<div style="font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#1e3a8a;margin-bottom:6px;">Attendance &amp; Shift Coverage &mdash; Final Inspection Team</div>' +
+          '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid ' + (isArs ? '#0f766e' : '#2563eb') + ';border-radius:8px;padding:10px 14px;margin-bottom:14px;">' +
+            '<div style="font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:' + (isArs ? '#0f766e' : '#1e3a8a') + ';margin-bottom:6px;">' + (isArs ? 'Attendance &amp; Shift Coverage &mdash; ARS Outbound Workspace Agents' : 'Attendance &amp; Shift Coverage &mdash; Final Inspection Team') + '</div>' +
             '<table style="width:100%;border-collapse:collapse;font-size:12.5px;">' + attHtmlRows + '</table>' +
           '</div>' +
 
-          '<table style="width:100%;border-collapse:separate;border-spacing:8px 0;margin:0 -8px 14px;"><tr>' +
-            '<td style="width:25%;background:#ecfdf5;border:1px solid #a7f3d0;border-top:3px solid #059669;border-radius:8px;padding:11px 12px;">' +
-              '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#065f46;">SCHEDULED</div>' +
-              '<div style="font-size:23px;font-weight:800;color:#047857;margin:3px 0 2px;">' + schedRows.length + '</div>' +
-              '<div style="font-size:11px;color:#065f46;">' + conversionPct + '% of ' + dayItems.length + ' touched</div>' +
-            '</td>' +
-            '<td style="width:25%;background:#fffbeb;border:1px solid #fde68a;border-top:3px solid #d97706;border-radius:8px;padding:11px 12px;">' +
-              '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#92400e;">FOLLOW-UP / FUTURE</div>' +
-              '<div style="font-size:23px;font-weight:800;color:#b45309;margin:3px 0 2px;">' + fuRows.length + ' <span style="font-size:13px;color:#0369a1;">/ ' + futureRows.length + '</span></div>' +
-              '<div style="font-size:11px;color:#92400e;">Follow-Up / Future Dated</div>' +
-            '</td>' +
-            '<td style="width:25%;background:#fef2f2;border:1px solid #fecaca;border-top:3px solid #dc2626;border-radius:8px;padding:11px 12px;">' +
-              '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#991b1b;">UNRESOLVED</div>' +
-              '<div style="font-size:23px;font-weight:800;color:#b91c1c;margin:3px 0 2px;">' + unresRows.length + '</div>' +
-              '<div style="font-size:11px;color:#991b1b;">48h+ Aging: ' + agingCounts['48h+'] + '</div>' +
-            '</td>' +
-            '<td style="width:25%;background:#f8fafc;border:1px solid #e2e8f0;border-top:3px solid #1e3a8a;border-radius:8px;padding:11px 12px;">' +
-              '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#1e3a8a;">JOBS / HR</div>' +
-              '<div style="font-size:23px;font-weight:800;color:#0f172a;margin:3px 0 2px;">' + (dayAvgPerHr ? (dayAvgPerHr + ' <span style="font-size:12px;color:#475569;">jobs/hr</span>') : '0 <span style="font-size:12px;color:#475569;">jobs/hr</span>') + '</div>' +
-              '<div style="font-size:10.5px;color:#64748b;">AHT: ' + (dayAhtStats.avgSec ? (dayAhtStats.avgSec + 's') : '—') + ' &bull; Med: ' + (dayAhtStats.medianSec ? (dayAhtStats.medianSec + 's') : '—') + '</div>' +
-            '</td>' +
-          '</tr></table>' +
-
-          '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #0284c7;border-radius:8px;padding:10px 14px;margin-bottom:16px;">' +
-            '<div style="font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#0369a1;margin-bottom:6px;">Open Follow-Up &amp; Unresolved SLA Aging Buckets</div>' +
-            '<div style="font-size:12.5px;">' +
-              '<span style="display:inline-block;margin-right:14px;"><strong style="color:#047857;">0&ndash;24h (On Track):</strong> ' + agingCounts['0-24h'] + '</span>' +
-              '<span style="display:inline-block;margin-right:14px;"><strong style="color:#b45309;">24&ndash;48h (SLA Watch):</strong> ' + agingCounts['24-48h'] + '</span>' +
-              '<span style="display:inline-block;"><strong style="color:#b91c1c;">48h+ (SLA Breach):</strong> ' + agingCounts['48h+'] + '</span>' +
-            '</div>' +
-            (chHtmlChips ? '<div style="margin-top:8px;">' + chHtmlChips + '</div>' : '') +
-          '</div>' +
-
-          '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#1e3a8a;margin-bottom:8px;">Per-Agent Daily Breakdown by Disposition (' + esc(dateKey) + ')</div>' +
-          '<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;margin-bottom:16px;">' +
-            '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Agent</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Touched</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Scheduled</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Follow-Up</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Unres.</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Future</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Rate (AHT)</th></tr></thead>' +
-            '<tbody>' + dailyAgentHtmlRows + '</tbody>' +
-          '</table>' +
-
-          (priorityAgingRows.length
-            ? '<div style="background:#fffbeb;border:1px solid #fcd34d;border-left:4px solid #f59e0b;border-radius:8px;padding:11px 14px;margin-bottom:16px;">' +
-                '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#92400e;margin-bottom:8px;">Priority Attention: Unresolved &amp; 48h+ Aging Jobs (' + priorityAgingRows.length + ')</div>' +
-                '<table style="width:100%;border-collapse:collapse;font-size:12px;background:#ffffff;border:1px solid #fde68a;border-radius:6px;overflow:hidden;">' +
-                  '<thead><tr style="background:#fef3c7;color:#78350f;"><th style="padding:7px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Job #</th><th style="padding:7px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Status / Age</th><th style="padding:7px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Disposition</th><th style="padding:7px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Channel</th></tr></thead>' +
-                  '<tbody>' + prioHtmlRows + '</tbody>' +
-                '</table>' +
-              '</div>'
-            : '') +
-
-          '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#1e3a8a;margin-bottom:8px;">Running Weekly Summary (Week of ' + esc(wkStartKey) + ' &ndash; ' + esc(wkEndKey) + ')</div>' +
-          '<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">' +
-            '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Date</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Touched</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Scheduled</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Follow-Up</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Unres.</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Future</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Rate (AHT)</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Details</th></tr></thead>' +
-            '<tbody>' + weeklyHtmlRows + weeklyFooterHtml + '</tbody>' +
-          '</table>' +
+          (isArs
+            ? '<table style="width:100%;border-collapse:separate;border-spacing:8px 0;margin:0 -8px 14px;"><tr>' +
+                '<td style="width:25%;background:#f0fdfa;border:1px solid #99f6e4;border-top:3px solid #0f766e;border-radius:8px;padding:11px 12px;">' +
+                  '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#115e59;">ARS CALLS &amp; QUOTA</div>' +
+                  '<div style="font-size:23px;font-weight:800;color:#0f766e;margin:3px 0 2px;">' + dayItems.length + ' <span style="font-size:12px;color:#475569;">/ ' + arsTeamQuotaTarget + '</span></div>' +
+                  '<div style="font-size:11px;color:#115e59;">' + arsQuotaPct + '% of ' + arsDailyTarget + '/agent &bull; ' + (dayAvgPerHr ? (dayAvgPerHr + ' jobs/hr') : '0 jobs/hr') + '</div>' +
+                '</td>' +
+                '<td style="width:25%;background:#ecfdf5;border:1px solid #a7f3d0;border-top:3px solid #059669;border-radius:8px;padding:11px 12px;">' +
+                  '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#065f46;">SCHEDULED</div>' +
+                  '<div style="font-size:23px;font-weight:800;color:#047857;margin:3px 0 2px;">' + schedRows.length + '</div>' +
+                  '<div style="font-size:11px;color:#065f46;">' + conversionPct + '% Conversion Rate</div>' +
+                '</td>' +
+                '<td style="width:25%;background:#fffbeb;border:1px solid #fde68a;border-top:3px solid #d97706;border-radius:8px;padding:11px 12px;">' +
+                  '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#92400e;">VOICEMAIL / FOLLOW-UP</div>' +
+                  '<div style="font-size:23px;font-weight:800;color:#b45309;margin:3px 0 2px;">' + vmFuRows.length + '</div>' +
+                  '<div style="font-size:11px;color:#92400e;">' + textlineSentCount + ' Textline SMS sent</div>' +
+                '</td>' +
+                '<td style="width:25%;background:#fef2f2;border:1px solid #fecaca;border-top:3px solid #dc2626;border-radius:8px;padding:11px 12px;">' +
+                  '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#991b1b;">CERTIFIED MAIL / BLOCKED</div>' +
+                  '<div style="font-size:23px;font-weight:800;color:#b91c1c;margin:3px 0 2px;">' + certMailCount + ' <span style="font-size:13px;color:#7c2d12;">/ ' + portalBlockedCount + '</span></div>' +
+                  '<div style="font-size:11px;color:#991b1b;">3+ Call Escalations / Blocked</div>' +
+                '</td>' +
+              '</tr></table>' +
+              '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #0f766e;border-radius:8px;padding:10px 14px;margin-bottom:16px;">' +
+                '<div style="font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#0f766e;margin-bottom:6px;">Live ARS Queue Snapshot &amp; Open SLA Aging</div>' +
+                '<div style="font-size:12px;">' +
+                  '<span style="display:inline-block;margin-right:12px;"><strong>0-Call Queue:</strong> ' + qZeroCalls + '</span>' +
+                  '<span style="display:inline-block;margin-right:12px;"><strong style="color:#b91c1c;">3rd-Call / Cert Mail:</strong> ' + qThirdCall + '</span>' +
+                  '<span style="display:inline-block;margin-right:12px;"><strong style="color:#7c2d12;">Portal Blocked:</strong> ' + qPortalBlocked + '</span>' +
+                  '<span style="display:inline-block;"><strong style="color:#047857;">Queue Scheduled:</strong> ' + qScheduled + '</span>' +
+                '</div>' +
+                '<div style="font-size:11.5px;margin-top:6px;color:#475569;">' +
+                  'Aging: <strong style="color:#047857;">0&ndash;24h:</strong> ' + agingCounts['0-24h'] + ' &nbsp;&bull;&nbsp; ' +
+                  '<strong style="color:#b45309;">24&ndash;48h:</strong> ' + agingCounts['24-48h'] + ' &nbsp;&bull;&nbsp; ' +
+                  '<strong style="color:#b91c1c;">48h+:</strong> ' + agingCounts['48h+'] +
+                '</div>' +
+                (arsDispChipsHtml ? '<div style="margin-top:8px;">' + arsDispChipsHtml + '</div>' : '') +
+              '</div>' +
+              '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#0f766e;margin-bottom:8px;">Per-Agent Daily ARS Breakdown (' + esc(dateKey) + ')</div>' +
+              '<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;margin-bottom:16px;">' +
+                '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Agent</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Calls</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Quota (' + arsDailyTarget + '/d)</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Scheduled</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">VM / FU</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Cert Mail</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Blocked</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Rate (AHT)</th></tr></thead>' +
+                '<tbody>' + arsDailyAgentHtmlRows + '</tbody>' +
+              '</table>' +
+              '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#0f766e;margin-bottom:8px;">Running Weekly ARS Summary (Week of ' + esc(wkStartKey) + ' &ndash; ' + esc(wkEndKey) + ')</div>' +
+              '<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">' +
+                '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Date</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Calls</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Scheduled</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">VM / FU</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Cert Mail</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Blocked</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Rate (AHT)</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Details</th></tr></thead>' +
+                '<tbody>' + arsWeeklyHtmlRows + arsWeeklyFooterHtml + '</tbody>' +
+              '</table>'
+            : '<table style="width:100%;border-collapse:separate;border-spacing:8px 0;margin:0 -8px 14px;"><tr>' +
+                '<td style="width:25%;background:#ecfdf5;border:1px solid #a7f3d0;border-top:3px solid #059669;border-radius:8px;padding:11px 12px;">' +
+                  '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#065f46;">SCHEDULED</div>' +
+                  '<div style="font-size:23px;font-weight:800;color:#047857;margin:3px 0 2px;">' + schedRows.length + '</div>' +
+                  '<div style="font-size:11px;color:#065f46;">' + conversionPct + '% of ' + dayItems.length + ' touched</div>' +
+                '</td>' +
+                '<td style="width:25%;background:#fffbeb;border:1px solid #fde68a;border-top:3px solid #d97706;border-radius:8px;padding:11px 12px;">' +
+                  '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#92400e;">FOLLOW-UP / FUTURE</div>' +
+                  '<div style="font-size:23px;font-weight:800;color:#b45309;margin:3px 0 2px;">' + fuRows.length + ' <span style="font-size:13px;color:#0369a1;">/ ' + futureRows.length + '</span></div>' +
+                  '<div style="font-size:11px;color:#92400e;">Follow-Up / Future Dated</div>' +
+                '</td>' +
+                '<td style="width:25%;background:#fef2f2;border:1px solid #fecaca;border-top:3px solid #dc2626;border-radius:8px;padding:11px 12px;">' +
+                  '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#991b1b;">UNRESOLVED</div>' +
+                  '<div style="font-size:23px;font-weight:800;color:#b91c1c;margin:3px 0 2px;">' + unresRows.length + '</div>' +
+                  '<div style="font-size:11px;color:#991b1b;">48h+ Aging: ' + agingCounts['48h+'] + '</div>' +
+                '</td>' +
+                '<td style="width:25%;background:#f8fafc;border:1px solid #e2e8f0;border-top:3px solid #1e3a8a;border-radius:8px;padding:11px 12px;">' +
+                  '<div style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#1e3a8a;">JOBS / HR</div>' +
+                  '<div style="font-size:23px;font-weight:800;color:#0f172a;margin:3px 0 2px;">' + (dayAvgPerHr ? (dayAvgPerHr + ' <span style="font-size:12px;color:#475569;">jobs/hr</span>') : '0 <span style="font-size:12px;color:#475569;">jobs/hr</span>') + '</div>' +
+                  '<div style="font-size:10.5px;color:#64748b;">AHT: ' + (dayAhtStats.avgSec ? (dayAhtStats.avgSec + 's') : '—') + ' &bull; Med: ' + (dayAhtStats.medianSec ? (dayAhtStats.medianSec + 's') : '—') + '</div>' +
+                '</td>' +
+              '</tr></table>' +
+              '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #0284c7;border-radius:8px;padding:10px 14px;margin-bottom:16px;">' +
+                '<div style="font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#0369a1;margin-bottom:6px;">Open Follow-Up &amp; Unresolved SLA Aging Buckets</div>' +
+                '<div style="font-size:12.5px;">' +
+                  '<span style="display:inline-block;margin-right:14px;"><strong style="color:#047857;">0&ndash;24h (On Track):</strong> ' + agingCounts['0-24h'] + '</span>' +
+                  '<span style="display:inline-block;margin-right:14px;"><strong style="color:#b45309;">24&ndash;48h (SLA Watch):</strong> ' + agingCounts['24-48h'] + '</span>' +
+                  '<span style="display:inline-block;"><strong style="color:#b91c1c;">48h+ (SLA Breach):</strong> ' + agingCounts['48h+'] + '</span>' +
+                '</div>' +
+                (chHtmlChips ? '<div style="margin-top:8px;">' + chHtmlChips + '</div>' : '') +
+              '</div>' +
+              '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#1e3a8a;margin-bottom:8px;">Per-Agent Daily Breakdown by Disposition (' + esc(dateKey) + ')</div>' +
+              '<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;margin-bottom:16px;">' +
+                '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Agent</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Touched</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Scheduled</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Follow-Up</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Unres.</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Future</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Rate (AHT)</th></tr></thead>' +
+                '<tbody>' + dailyAgentHtmlRows + '</tbody>' +
+              '</table>' +
+              (priorityAgingRows.length
+                ? '<div style="background:#fffbeb;border:1px solid #fcd34d;border-left:4px solid #f59e0b;border-radius:8px;padding:11px 14px;margin-bottom:16px;">' +
+                    '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#92400e;margin-bottom:8px;">Priority Attention: Unresolved &amp; 48h+ Aging Jobs (' + priorityAgingRows.length + ')</div>' +
+                    '<table style="width:100%;border-collapse:collapse;font-size:12px;background:#ffffff;border:1px solid #fde68a;border-radius:6px;overflow:hidden;">' +
+                      '<thead><tr style="background:#fef3c7;color:#78350f;"><th style="padding:7px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Job #</th><th style="padding:7px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Status / Age</th><th style="padding:7px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Disposition</th><th style="padding:7px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Channel</th></tr></thead>' +
+                      '<tbody>' + prioHtmlRows + '</tbody>' +
+                    '</table>' +
+                  '</div>'
+                : '') +
+              '<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#1e3a8a;margin-bottom:8px;">Running Weekly Summary (Week of ' + esc(wkStartKey) + ' &ndash; ' + esc(wkEndKey) + ')</div>' +
+              '<table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">' +
+                '<thead><tr style="background:#f1f5f9;color:#334155;border-bottom:2px solid #cbd5e1;"><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Date</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Touched</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Scheduled</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Follow-Up</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Unres.</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Future</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Rate (AHT)</th><th style="padding:8px 10px;text-align:left;font-size:11px;text-transform:uppercase;">Details</th></tr></thead>' +
+                '<tbody>' + weeklyHtmlRows + weeklyFooterHtml + '</tbody>' +
+              '</table>') +
         '</div>' +
 
         '<div style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:12px 24px;font-size:11px;color:#64748b;text-align:center;">' +
@@ -3998,6 +4216,12 @@
       workflowId: wfId,
       track: track,
       certMailCount: certMailCount,
+      portalBlockedCount: portalBlockedCount,
+      vmFuCount: vmFuRows.length,
+      textlineSentCount: textlineSentCount,
+      arsDailyTarget: arsDailyTarget,
+      arsTeamQuotaTarget: arsTeamQuotaTarget,
+      arsQuotaPct: arsQuotaPct,
       dateKey: dateKey,
       weekStartKey: wkStartKey,
       weekEndKey: wkEndKey,

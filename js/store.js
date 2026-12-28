@@ -400,12 +400,14 @@
       parsed.fiArsOutbound = {
         dailyTarget: 25,
         sessionDispositions: [],
+        workspaceSessions: [],
         rcLastPingAt: Date.now(),
         geminiPortalGuideCache: {}
       };
     } else {
       if (!Number(parsed.fiArsOutbound.dailyTarget)) parsed.fiArsOutbound.dailyTarget = 25;
       if (!Array.isArray(parsed.fiArsOutbound.sessionDispositions)) parsed.fiArsOutbound.sessionDispositions = [];
+      if (!Array.isArray(parsed.fiArsOutbound.workspaceSessions)) parsed.fiArsOutbound.workspaceSessions = [];
       if (!Number(parsed.fiArsOutbound.rcLastPingAt)) parsed.fiArsOutbound.rcLastPingAt = Date.now();
       if (!parsed.fiArsOutbound.geminiPortalGuideCache || typeof parsed.fiArsOutbound.geminiPortalGuideCache !== 'object') {
         parsed.fiArsOutbound.geminiPortalGuideCache = {};
@@ -544,17 +546,14 @@
     if (contractBridgeUrlNorm && rawFiArsHookNorm === contractBridgeUrlNorm) {
       rawFiArsHookNorm = '';
     }
-    var defaultFiArsRecips = parsed.integrations.fiEodReportConfig.recipients.slice();
-    var rawFiArsRecips = Array.isArray(rawFiArsEod.recipients) && rawFiArsEod.recipients.length
-      ? rawFiArsEod.recipients.map(function (e) { return String(e || '').trim().toLowerCase(); }).filter(function (e) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e); })
-      : defaultFiArsRecips.slice();
+    var sharedFiRecips = parsed.integrations.fiEodReportConfig.recipients.slice();
     parsed.integrations.fiArsEodReportConfig = {
       workflowId: 'ipermit-final-inspection-ars',
       enabled: rawFiArsEod.enabled !== undefined ? Boolean(rawFiArsEod.enabled) : false,
       senderEmail: String(rawFiArsEod.senderEmail || parsed.integrations.fiEodReportConfig.senderEmail || 'jp@solaristaffing.com').trim() || 'jp@solaristaffing.com',
-      recipients: rawFiArsRecips.length ? rawFiArsRecips : defaultFiArsRecips.slice(),
+      recipients: sharedFiRecips,
       recipientsVersion: Math.max(3, Number(rawFiArsEod.recipientsVersion || 3)),
-      recipientsCustomized: Boolean(rawFiArsEod.recipientsCustomized),
+      recipientsCustomized: Boolean(parsed.integrations.fiEodReportConfig.recipientsCustomized || rawFiArsEod.recipientsCustomized),
       tzVersion: 2,
       agentMatch: String(rawFiArsEod.agentMatch || '').trim(),
       sendHour: rawFiArsEod.sendHour !== undefined ? Number(rawFiArsEod.sendHour) : (parsed.integrations.fiEodReportConfig.sendHour !== undefined ? Number(parsed.integrations.fiEodReportConfig.sendHour) : 17),
@@ -6463,7 +6462,7 @@
       var stdFiRecips = (s.integrations && s.integrations.fiEodReportConfig && Array.isArray(s.integrations.fiEodReportConfig.recipients) && s.integrations.fiEodReportConfig.recipients.length)
         ? s.integrations.fiEodReportConfig.recipients.slice()
         : ['jp@solaristaffing.com', 'jmansueto@solaristaffing.com'];
-      return (s.integrations && s.integrations.fiArsEodReportConfig) || {
+      var arsSaved = (s.integrations && s.integrations.fiArsEodReportConfig) || {
         workflowId: 'ipermit-final-inspection-ars',
         enabled: false,
         senderEmail: 'jp@solaristaffing.com',
@@ -6480,6 +6479,7 @@
         lastSentDateKey: '',
         lastSentShiftId: ''
       };
+      return Object.assign({}, arsSaved, { recipients: stdFiRecips });
     }
     if (cfgKey === 'fiEodReportConfig') {
       return (s.integrations && s.integrations.fiEodReportConfig) || {
@@ -6576,6 +6576,32 @@
       lastSentDateKey: p.lastSentDateKey !== undefined ? String(p.lastSentDateKey || '') : (prev.lastSentDateKey || ''),
       lastSentShiftId: p.lastSentShiftId !== undefined ? String(p.lastSentShiftId || '') : (prev.lastSentShiftId || '')
     };
+    if (isAnyFi) {
+      var otherFiKey = isFiArs ? 'fiEodReportConfig' : 'fiArsEodReportConfig';
+      var otherFiWf = isFiArs ? 'ipermit-final-inspection' : 'ipermit-final-inspection-ars';
+      var otherPrev = (s.integrations && s.integrations[otherFiKey]) || {};
+      s.integrations[otherFiKey] = Object.assign({
+        workflowId: otherFiWf,
+        enabled: isFiArs ? true : false,
+        senderEmail: nextSender,
+        recipientsVersion: 3,
+        recipientsCustomized: true,
+        tzVersion: 2,
+        agentMatch: '',
+        sendHour: 17,
+        timezone: DEFAULT_PLATFORM_TZ,
+        sendOnClockOut: isFiArs ? true : false,
+        eodEmailWebhookUrl: '',
+        useContractBridge: false,
+        lastSentDateKey: '',
+        lastSentShiftId: ''
+      }, otherPrev, {
+        workflowId: otherFiWf,
+        recipients: nextRecips.slice(),
+        recipientsVersion: 3,
+        recipientsCustomized: true
+      });
+    }
     emitAction('setEodReportConfig', (isFiArs ? '[FI-ARS] ' : (isFi ? '[FI] ' : '[INV] ')) + nextRecips.join(', '));
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
@@ -7008,6 +7034,7 @@
     target.claimedByName = actor.name;
     target.claimedAt = now;
     markFiOutboundDirty(target);
+    recordArsWorkspaceAccess({ employeeId: actor.id, employeeName: actor.name, silent: true });
     emitAction('claimFiOutbound', target.jobNumber + ' (' + target.assignedCity + ')');
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
@@ -7096,6 +7123,7 @@
       s.fiArsOutbound.sessionDispositions = s.fiArsOutbound.sessionDispositions.slice(-500);
     }
     s.fiArsOutbound.rcLastPingAt = now;
+    recordArsWorkspaceAccess({ employeeId: actor.id, employeeName: actor.name, silent: true });
 
     var logEntry = addWorkspaceLog({
       workflowId: 'ipermit-final-inspection',
@@ -7269,6 +7297,48 @@
     s.fiArsOutbound.rcLastPingAt = Date.now();
     notifyListeners();
     return s.fiArsOutbound.rcLastPingAt;
+  }
+
+  function recordArsWorkspaceAccess(opts) {
+    var s = getState();
+    var o = opts || {};
+    var actor = getActiveEmployee() || {};
+    var empId = String(o.employeeId || actor.id || '').trim();
+    var empName = String(o.employeeName || actor.name || '').trim();
+    if (!empId && !empName) return null;
+    var now = nowMs();
+    var dk = Solari.Time.getDateKeyInZone(now, 'America/Los_Angeles');
+    s.fiArsOutbound = (s.fiArsOutbound && typeof s.fiArsOutbound === 'object')
+      ? s.fiArsOutbound
+      : { dailyTarget: 25, sessionDispositions: [], workspaceSessions: [], rcLastPingAt: now, geminiPortalGuideCache: {} };
+    if (!Array.isArray(s.fiArsOutbound.workspaceSessions)) s.fiArsOutbound.workspaceSessions = [];
+    var existing = s.fiArsOutbound.workspaceSessions.find(function (ws) {
+      return ws && String(ws.employeeId || '') === empId && ws.dateKey === dk;
+    });
+    var shouldPush = false;
+    if (existing) {
+      var prevLast = Number(existing.lastActiveAt || 0);
+      existing.lastActiveAt = Math.max(prevLast, now);
+      if (empName && !existing.employeeName) existing.employeeName = empName;
+      if ((now - prevLast) > 300000) shouldPush = true;
+    } else {
+      existing = {
+        employeeId: empId,
+        employeeName: empName || 'Specialist',
+        dateKey: dk,
+        enteredAt: now,
+        lastActiveAt: now
+      };
+      s.fiArsOutbound.workspaceSessions.push(existing);
+      if (s.fiArsOutbound.workspaceSessions.length > 400) {
+        s.fiArsOutbound.workspaceSessions = s.fiArsOutbound.workspaceSessions.slice(-400);
+      }
+      shouldPush = true;
+    }
+    if (!o.silent && shouldPush && isCloudSyncEnabled()) {
+      pushStateToCloud();
+    }
+    return existing;
   }
 
   function getArsOutboundTelemetry() {
@@ -9479,9 +9549,30 @@
     var mergedDisps = Object.keys(mergedDispMap).map(function (k) { return mergedDispMap[k]; })
       .sort(function (a, b) { return Number(a.at || 0) - Number(b.at || 0); })
       .slice(-500);
+    var mergedWsMap = {};
+    (remArs.workspaceSessions || []).concat(curArs.workspaceSessions || []).forEach(function (ws) {
+      if (!ws || !ws.dateKey || (!ws.employeeId && !ws.employeeName)) return;
+      var k = String(ws.employeeId || ws.employeeName) + '|' + String(ws.dateKey);
+      var prev = mergedWsMap[k];
+      if (!prev) {
+        mergedWsMap[k] = Object.assign({}, ws);
+      } else {
+        mergedWsMap[k] = {
+          employeeId: prev.employeeId || ws.employeeId || '',
+          employeeName: prev.employeeName || ws.employeeName || 'Specialist',
+          dateKey: ws.dateKey,
+          enteredAt: Math.min(Number(prev.enteredAt || ws.enteredAt || 0) || Date.now(), Number(ws.enteredAt || prev.enteredAt || 0) || Date.now()),
+          lastActiveAt: Math.max(Number(prev.lastActiveAt || 0), Number(ws.lastActiveAt || 0))
+        };
+      }
+    });
+    var mergedWsSessions = Object.keys(mergedWsMap).map(function (k) { return mergedWsMap[k]; })
+      .sort(function (a, b) { return Number(a.lastActiveAt || 0) - Number(b.lastActiveAt || 0); })
+      .slice(-400);
     normalized.fiArsOutbound = {
       dailyTarget: Number(remArs.dailyTarget || curArs.dailyTarget || 25),
       sessionDispositions: mergedDisps,
+      workspaceSessions: mergedWsSessions,
       rcLastPingAt: Math.max(Number(remArs.rcLastPingAt || 0), Number(curArs.rcLastPingAt || 0)) || Date.now(),
       geminiPortalGuideCache: mergedGuideCache
     };
@@ -11977,6 +12068,7 @@
     importArsBatchRows: importArsBatchRows,
     pingArsRingCentral: pingArsRingCentral,
     getArsOutboundTelemetry: getArsOutboundTelemetry,
+    recordArsWorkspaceAccess: recordArsWorkspaceAccess,
     saveArsGeminiPortalGuide: saveArsGeminiPortalGuide,
     normalizePortalGuideKey: normalizePortalGuideKey,
     askGeminiPortalNav: askGeminiPortalNav,

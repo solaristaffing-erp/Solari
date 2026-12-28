@@ -6290,6 +6290,7 @@
     } else if (action === 'ws-mc-start-outbound') {
       Solari.Views.Workspace.startMission('ipermit-final-inspection');
       if (Solari.Views.Workspace.setFiSubWorkflow) Solari.Views.Workspace.setFiSubWorkflow('outbound');
+      if (Solari.Store && Solari.Store.recordArsWorkspaceAccess) Solari.Store.recordArsWorkspaceAccess();
       if (Solari.Views.Workspace.fetchLiveFiAirtable && Solari.Store && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled()) {
         Solari.Views.Workspace.fetchLiveFiAirtable(false, { silent: true });
       }
@@ -9551,6 +9552,7 @@
         });
       } else if (t.id === 'ws-fi-subworkflow' && Solari.Views.Workspace && Solari.Views.Workspace.setFiSubWorkflow) {
         Solari.Views.Workspace.setFiSubWorkflow(t.value);
+        if (t.value === 'outbound' && Solari.Store && Solari.Store.recordArsWorkspaceAccess) Solari.Store.recordArsWorkspaceAccess();
         if (t.value === 'outbound' && Solari.Views.Workspace.fetchLiveFiAirtable && Solari.Store && Solari.Store.isCloudSyncEnabled && Solari.Store.isCloudSyncEnabled()) {
           Solari.Views.Workspace.fetchLiveFiAirtable(false, { silent: true });
         }
@@ -11647,7 +11649,7 @@
           triggerSectionHtml +
           '<div class="eod-recip-manager">' +
             '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">' +
-              '<label class="form-label" for="eod-add-recip-input" style="margin:0;">Recipients (' + activeRecips.length + ') &mdash; Freely Add or Remove</label>' +
+              '<label class="form-label" for="eod-add-recip-input" style="margin:0;">Recipients (' + activeRecips.length + ') &mdash; ' + (isAnyFi ? 'Shared across FI Standard &amp; ARS Outbound EOD' : 'Freely Add or Remove') + '</label>' +
               '<span style="font-size:11px; color:var(--text-muted);">Validated automatically for Cloudflare Email + Google Apps Script failover</span>' +
             '</div>' +
             '<div class="eod-recip-chips" id="eod-recip-chips">' + recipChipsHtml + '</div>' +
