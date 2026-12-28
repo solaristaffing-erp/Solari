@@ -7346,14 +7346,17 @@
       openEodEmailModal(null, target.dataset.wfId || 'ipermit-invoice');
     } else if (action === 'rep-send-eod-now' && Solari.Views.Reporting) {
       var eodWfId = target.dataset.wfId || 'ipermit-invoice';
+      var isFiArsEodNow = eodWfId === 'ipermit-final-inspection-ars';
       var isFiEodNow = eodWfId === 'ipermit-final-inspection';
-      var builtNow = isFiEodNow && Solari.Views.Reporting.buildFinalInspectionEodReport
-        ? Solari.Views.Reporting.buildFinalInspectionEodReport(Solari.Store.getState())
+      var isAnyFiEodNow = isFiEodNow || isFiArsEodNow;
+      var eodLblNow = isFiArsEodNow ? 'Final Inspection (ARS Outbound)' : (isFiEodNow ? 'Final Inspection (Standard)' : 'Invoice');
+      var builtNow = isAnyFiEodNow && Solari.Views.Reporting.buildFinalInspectionEodReport
+        ? Solari.Views.Reporting.buildFinalInspectionEodReport(Solari.Store.getState(), { track: isFiArsEodNow ? 'ars-outbound' : 'standard', workflowId: eodWfId })
         : Solari.Views.Reporting.buildEodReport(Solari.Store.getState());
-      Solari.UI.showToast('Dispatching ' + (isFiEodNow ? 'Final Inspection' : 'Invoice') + ' End-of-Day report to ' + builtNow.recipients.join(', ') + '...');
+      Solari.UI.showToast('Dispatching ' + eodLblNow + ' End-of-Day report to ' + builtNow.recipients.join(', ') + '...');
       Solari.Store.sendEodReportEmail(Object.assign({}, builtNow, { workflowId: eodWfId, trigger: 'manual' })).then(function (eodRes) {
         if (eodRes && eodRes.ok && eodRes.emailSent) {
-          Solari.UI.showToast((isFiEodNow ? 'Final Inspection ' : '') + 'EOD Report emailed automatically to ' + (eodRes.sentTo || eodRes.recipients || builtNow.recipients).join(', ') + '!');
+          Solari.UI.showToast(eodLblNow + ' EOD Report emailed automatically to ' + (eodRes.sentTo || eodRes.recipients || builtNow.recipients).join(', ') + '!');
         } else {
           openEodEmailModal(eodRes || { ok: false, configured: false, error: 'Automatic mailer bridge needs to be enabled.' }, eodWfId);
         }
@@ -8603,11 +8606,13 @@
             if (uObj.searchParams.get('start')) parsedParams.start = uObj.searchParams.get('start');
             if (uObj.searchParams.get('end')) parsedParams.end = uObj.searchParams.get('end');
             if (uObj.searchParams.get('tz')) parsedParams.tz = uObj.searchParams.get('tz');
+            if (uObj.searchParams.get('track')) parsedParams.track = uObj.searchParams.get('track');
           } catch (_uErr) {}
           if (pubLinkEl.dataset.date) parsedParams.date = pubLinkEl.dataset.date;
           if (pubLinkEl.dataset.start) parsedParams.start = pubLinkEl.dataset.start;
           if (pubLinkEl.dataset.end) parsedParams.end = pubLinkEl.dataset.end;
           if (pubLinkEl.dataset.tz) parsedParams.tz = pubLinkEl.dataset.tz;
+          if (pubLinkEl.dataset.track) parsedParams.track = pubLinkEl.dataset.track;
           var popWin = null;
           try { popWin = global.open('about:blank', '_blank'); } catch (_pErr) {}
           Solari.Store.getSignedPublicReportLink(isInvPub ? 'invoicing' : 'fi', parsedParams).then(function (res) {
@@ -11235,14 +11240,21 @@
   function openEodEmailModal(dispatchRes, workflowId) {
     if (!Solari.Views.Reporting) return;
     var wfId = String(workflowId || (dispatchRes && dispatchRes.workflowId) || 'ipermit-invoice').trim().toLowerCase();
+    var isFiArs = wfId === 'ipermit-final-inspection-ars';
     var isFi = wfId === 'ipermit-final-inspection';
-    if (isFi && !Solari.Views.Reporting.buildFinalInspectionEodReport) return;
-    if (!isFi && !Solari.Views.Reporting.buildEodReport) return;
+    var isAnyFi = isFi || isFiArs;
+    var fiTrackKey = isFiArs ? 'ars-outbound' : 'standard';
+    var eodModalTitle = isFiArs ? 'Final Inspection (ARS Outbound) EOD Report' : (isFi ? 'Final Inspection (Standard) EOD Report' : 'Executive Client EOD Report');
+    var eodLabel = isFiArs ? 'Final Inspection (ARS Outbound)' : (isFi ? 'Final Inspection (Standard)' : 'Invoice');
+    if (isAnyFi && !Solari.Views.Reporting.buildFinalInspectionEodReport) return;
+    if (!isAnyFi && !Solari.Views.Reporting.buildEodReport) return;
     var state = Solari.Store.getState();
     var cfg = Solari.Store.getEodReportConfig(wfId);
+    var fiCfgStd = Solari.Store.getEodReportConfig('ipermit-final-inspection');
     var invCfg = Solari.Store.getEodReportConfig('ipermit-invoice');
-    var eod = isFi
-      ? Solari.Views.Reporting.buildFinalInspectionEodReport(state)
+    var inheritedGasUrl = isFiArs ? (fiCfgStd.eodEmailWebhookUrl || invCfg.eodEmailWebhookUrl) : (isFi ? invCfg.eodEmailWebhookUrl : '');
+    var eod = isAnyFi
+      ? Solari.Views.Reporting.buildFinalInspectionEodReport(state, { track: fiTrackKey, workflowId: wfId })
       : Solari.Views.Reporting.buildEodReport(state);
     var escE = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
     var activeRecips = (cfg.recipients || eod.recipients || []).slice();
@@ -11251,7 +11263,9 @@
       '&body=' + encodeURIComponent(eod.plainText);
     var logsHtml = (state.eodEmailLogs || []).filter(function (lg) {
       if (!lg) return false;
-      return isFi ? lg.workflowId === 'ipermit-final-inspection' : (!lg.workflowId || lg.workflowId === 'ipermit-invoice');
+      if (isFiArs) return lg.workflowId === 'ipermit-final-inspection-ars';
+      if (isFi) return lg.workflowId === 'ipermit-final-inspection';
+      return !lg.workflowId || lg.workflowId === 'ipermit-invoice';
     }).slice(0, 6).map(function (lg) {
       return '<div style="display:flex; justify-content:space-between; font-size:11.5px; padding:4px 0; border-bottom:1px solid var(--border);">' +
         '<span><strong>' + escE(lg.dateKey) + '</strong> -> ' + escE((lg.recipients || []).join(', ')) + ' (' + escE(lg.trigger || 'manual') + ')</span>' +
@@ -11283,10 +11297,10 @@
       '</span>';
     }).join('');
 
-    var triggerSectionHtml = isFi
+    var triggerSectionHtml = isAnyFi
       ? '<div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">' +
           '<label class="checkbox-pill"><input id="eod-cfg-enabled" type="checkbox"' + (cfg.enabled ? ' checked' : '') + ' /><span>Enable Auto-EOD Report</span></label>' +
-          '<label class="checkbox-pill"><input id="eod-cfg-clockout" type="checkbox"' + (cfg.sendOnClockOut ? ' checked' : '') + ' /><span>Auto-Send on Final Inspection Clock-Out</span></label>' +
+          '<label class="checkbox-pill"><input id="eod-cfg-clockout" type="checkbox"' + (cfg.sendOnClockOut ? ' checked' : '') + ' /><span>Auto-Send on ' + (isFiArs ? 'ARS Outbound' : 'Final Inspection') + ' Clock-Out</span></label>' +
           '<div style="display:inline-flex; align-items:center; gap:6px; font-size:12px;">' +
             '<label for="eod-cfg-sendhour" style="color:var(--text-muted); font-weight:600;">Or Weekday Hour:</label>' +
             '<select id="eod-cfg-sendhour" class="select" style="width:auto; padding:3px 7px; font-size:12px;">' +
@@ -11298,7 +11312,7 @@
             '</select>' +
           '</div>' +
         '</div>' +
-        '<div style="font-size:11.5px; color:var(--text-muted);">When <strong>Auto-Send on Clock-Out</strong> is checked, the report sends once the matched FI agent (or last clocked-in Final Inspection agent) clocks out. Uncheck to send automatically on weekdays at the selected hour.</div>'
+        '<div style="font-size:11.5px; color:var(--text-muted);">When <strong>Auto-Send on Clock-Out</strong> is checked, the report sends once the matched ' + (isFiArs ? 'ARS Outbound' : 'FI') + ' agent (or last clocked-in Final Inspection agent) clocks out. Uncheck to send automatically on weekdays at the selected hour.</div>'
       : '<div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">' +
           '<label class="checkbox-pill"><input id="eod-cfg-enabled" type="checkbox"' + (cfg.enabled ? ' checked' : '') + ' /><span>Enable Auto-EOD Report</span></label>' +
           '<label class="checkbox-pill"><input id="eod-cfg-clockout" type="checkbox"' + (cfg.sendOnClockOut ? ' checked' : '') + ' /><span>Auto-Send Only When Jeneza Clocks Out</span></label>' +
@@ -11306,7 +11320,7 @@
         '</div>';
 
     Solari.UI.openModal(
-      (isFi ? 'Final Inspection EOD Report' : 'Executive Client EOD Report') + ' · ' + escE(eod.dateKey),
+      eodModalTitle + ' · ' + escE(eod.dateKey),
       '<div style="display:flex; flex-direction:column; gap:12px;">' +
         statusBanner +
         '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
@@ -11337,8 +11351,8 @@
           '</div>' +
           '<div class="grid-3">' +
             '<div class="form-group"><label class="form-label" for="eod-cfg-sender">Dedicated Sender Email</label><input id="eod-cfg-sender" class="input" type="email" value="' + escE(cfg.senderEmail || 'jp@solaristaffing.com') + '" required /></div>' +
-            (isFi
-              ? '<div class="form-group"><label class="form-label" for="eod-cfg-agentmatch">FI Agent Match (Optional)</label><input id="eod-cfg-agentmatch" class="input" type="text" placeholder="Blank = All FI agents (or e.g. Maria)" value="' + escE(cfg.agentMatch || '') + '" /></div>'
+            (isAnyFi
+              ? '<div class="form-group"><label class="form-label" for="eod-cfg-agentmatch">' + (isFiArs ? 'ARS Agent Match (Optional)' : 'FI Agent Match (Optional)') + '</label><input id="eod-cfg-agentmatch" class="input" type="text" placeholder="Blank = All FI agents (or e.g. Maria)" value="' + escE(cfg.agentMatch || '') + '" /></div>'
               : '<div class="form-group"><label class="form-label" for="eod-cfg-agentmatch">Specialist Match</label><input id="eod-cfg-agentmatch" class="input" type="text" value="' + escE(cfg.agentMatch || 'Jeneza') + '" /></div>') +
             '<div class="form-group"><label class="form-label" for="eod-cfg-timezone">Report Timezone</label><select id="eod-cfg-timezone" class="select">' +
               ['America/Los_Angeles|Pacific Time (America/Los_Angeles)', 'America/New_York|Eastern Time (America/New_York)', 'America/Chicago|Central Time (America/Chicago)', 'America/Denver|Mountain Time (America/Denver)', 'Asia/Manila|Manila / PHT (Asia/Manila)'].map(function (pair) {
@@ -11349,8 +11363,8 @@
             '</select></div>' +
           '</div>' +
           '<div class="form-group">' +
-            '<label class="form-label" for="eod-cfg-webhook">Dedicated Google Apps Script Reporting Mailer URL (Failover' + (isFi && !cfg.eodEmailWebhookUrl && invCfg.eodEmailWebhookUrl ? ' — Automatically inheriting Invoice GAS URL' : '') + ')</label>' +
-            '<input id="eod-cfg-webhook" class="input" type="url" placeholder="' + (isFi && invCfg.eodEmailWebhookUrl ? 'Leave blank to reuse Invoice GAS Mailer URL' : 'https://script.google.com/macros/s/.../exec (from jp@solaristaffing.com script.new)') + '" value="' + escE(cfg.eodEmailWebhookUrl || '') + '" />' +
+            '<label class="form-label" for="eod-cfg-webhook">Dedicated Google Apps Script Reporting Mailer URL (Failover' + (isAnyFi && !cfg.eodEmailWebhookUrl && inheritedGasUrl ? ' — Automatically inheriting ' + (isFiArs && fiCfgStd.eodEmailWebhookUrl ? 'Standard FI' : 'Invoice') + ' GAS URL' : '') + ')</label>' +
+            '<input id="eod-cfg-webhook" class="input" type="url" placeholder="' + (isAnyFi && inheritedGasUrl ? 'Leave blank to reuse configured GAS Mailer URL' : 'https://script.google.com/macros/s/.../exec (from jp@solaristaffing.com script.new)') + '" value="' + escE(cfg.eodEmailWebhookUrl || '') + '" />' +
           '</div>' +
           '<div class="modal-actions">' +
             '<button type="button" class="btn btn-secondary btn-xs" id="eod-copy-gs">Copy Dedicated Reporting Mailer (.gs)</button>' +
@@ -11361,7 +11375,7 @@
             '<button type="button" class="btn btn-secondary btn-xs" id="eod-close-btn">Close</button>' +
           '</div>' +
         '</form>' +
-        (logsHtml ? '<div style="padding-top:6px; border-top:1px solid var(--border);"><strong style="font-size:12px;">Recent ' + (isFi ? 'Final Inspection ' : '') + 'EOD Dispatches</strong>' + logsHtml + '</div>' : '') +
+        (logsHtml ? '<div style="padding-top:6px; border-top:1px solid var(--border);"><strong style="font-size:12px;">Recent ' + escE(eodLabel) + ' EOD Dispatches</strong>' + logsHtml + '</div>' : '') +
       '</div>',
       { wide: true }
     );
@@ -11473,7 +11487,7 @@
         useContractBridge: false,
         senderEmail: document.getElementById('eod-cfg-sender').value.trim() || 'jp@solaristaffing.com',
         recipients: latestCfgRecips,
-        agentMatch: agInputEl ? agInputEl.value.trim() : (isFi ? '' : 'Jeneza'),
+        agentMatch: agInputEl ? agInputEl.value.trim() : (isAnyFi ? '' : 'Jeneza'),
         sendHour: hrInputEl ? Number(hrInputEl.value) : cfg.sendHour,
         timezone: tzInputEl ? tzInputEl.value : 'America/Los_Angeles',
         eodEmailWebhookUrl: enteredHook
@@ -11484,14 +11498,14 @@
       ev.preventDefault();
       var sv = saveEodFormFromInputs();
       if (!sv.ok) return;
-      Solari.UI.showToast('Saved ' + (isFi ? 'Final Inspection' : 'Invoice') + ' EOD auto-email configuration (' + (sv.cfg.recipients || []).length + ' recipient(s)).');
+      Solari.UI.showToast('Saved ' + eodLabel + ' EOD auto-email configuration (' + (sv.cfg.recipients || []).length + ' recipient(s)).');
       openEodEmailModal(null, wfId);
     });
     document.getElementById('eod-send-sample-btn').addEventListener('click', function () {
-      var latestEodS = isFi
-        ? Solari.Views.Reporting.buildFinalInspectionEodReport(Solari.Store.getState())
+      var latestEodS = isAnyFi
+        ? Solari.Views.Reporting.buildFinalInspectionEodReport(Solari.Store.getState(), { track: fiTrackKey, workflowId: wfId })
         : Solari.Views.Reporting.buildEodReport(Solari.Store.getState());
-      Solari.UI.showToast('Sending sample ' + (isFi ? 'Final Inspection ' : '') + 'EOD report to jp@solaristaffing.com only...');
+      Solari.UI.showToast('Sending sample ' + eodLabel + ' EOD report to jp@solaristaffing.com only...');
       Solari.Store.sendEodReportEmail(Object.assign({}, latestEodS, { workflowId: wfId, trigger: 'sample', sampleOnly: true, recipients: ['jp@solaristaffing.com'] })).then(function (resSample) {
         if (resSample && resSample.ok && resSample.emailSent) {
           Solari.UI.showToast('Sample EOD sent to jp@solaristaffing.com via ' + (resSample.provider === 'cloudflare_email_service' ? 'Cloudflare Email' : (resSample.provider || 'mailer')) + '!');
@@ -11502,10 +11516,10 @@
     document.getElementById('eod-send-modal-btn').addEventListener('click', function () {
       var sv = saveEodFormFromInputs();
       if (!sv.ok) return;
-      var latestEod = isFi
-        ? Solari.Views.Reporting.buildFinalInspectionEodReport(Solari.Store.getState())
+      var latestEod = isAnyFi
+        ? Solari.Views.Reporting.buildFinalInspectionEodReport(Solari.Store.getState(), { track: fiTrackKey, workflowId: wfId })
         : Solari.Views.Reporting.buildEodReport(Solari.Store.getState());
-      Solari.UI.showToast('Sending ' + (isFi ? 'Final Inspection ' : '') + 'EOD Report to ' + (sv.cfg.recipients || []).join(', ') + '...');
+      Solari.UI.showToast('Sending ' + eodLabel + ' EOD Report to ' + (sv.cfg.recipients || []).join(', ') + '...');
       Solari.Store.sendEodReportEmail(Object.assign({}, latestEod, { workflowId: wfId, trigger: 'manual' })).then(function (resSend) {
         openEodEmailModal(resSend, wfId);
       });

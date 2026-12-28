@@ -378,7 +378,7 @@
 
     (state.fiOutboundQueue || []).forEach(function (q) {
       if (!q) return;
-      var hasActivity = Number(q.completedAt) > 0 || Number(q.numberOfCalls) > 0 || (q.lastDisposition && q.lastDisposition !== 'New');
+      var hasActivity = Number(q.completedAt) > 0 || (Array.isArray(q.dispositionHistory) && q.dispositionHistory.length > 0) || Boolean(q.lastDisposition && q.lastDisposition !== 'New');
       if (!hasActivity) return;
       var completedAt = Number(q.completedAt || q.lastAttemptAt || q.updatedAt || q.createdAt || 0);
       if (!completedAt) return;
@@ -2921,7 +2921,7 @@
       return l && (!l.workflowId || l.workflowId === 'ipermit-invoice');
     }) || null;
 
-    var fiEodPreview = isFinalInspectionWorkflow ? buildFinalInspectionEodReport(state) : null;
+    var fiEodPreview = isFinalInspectionWorkflow ? buildFinalInspectionEodReport(state, { track: 'standard', workflowId: 'ipermit-final-inspection' }) : null;
     var fiEodCfg = (state.integrations && state.integrations.fiEodReportConfig) || {};
     var fiEodLastLog = (state.eodEmailLogs || []).find(function (l) {
       return l && l.workflowId === 'ipermit-final-inspection';
@@ -2931,6 +2931,19 @@
       : (fiEodCfg.sendOnClockOut !== false
         ? ('Auto-Send Active (On ' + (fiEodCfg.agentMatch ? esc(fiEodCfg.agentMatch) : 'FI Team') + ' Clock-Out · ' + esc(fiEodCfg.timezone || DEFAULT_REPORT_TZ) + ')')
         : ('Auto-Send Active (Weekdays ' + String(fiEodCfg.sendHour !== undefined ? fiEodCfg.sendHour : 17).padStart(2, '0') + ':00 · ' + esc(fiEodCfg.timezone || DEFAULT_REPORT_TZ) + ')'));
+
+    var fiArsEodPreview = isFinalInspectionWorkflow ? buildFinalInspectionEodReport(state, { track: 'ars-outbound', workflowId: 'ipermit-final-inspection-ars' }) : null;
+    var fiArsEodCfg = (state.integrations && state.integrations.fiArsEodReportConfig) || {};
+    var fiArsEodLastLog = (state.eodEmailLogs || []).find(function (l) {
+      return l && l.workflowId === 'ipermit-final-inspection-ars';
+    }) || null;
+    var fiArsTriggerBadge = fiArsEodCfg.enabled !== true
+      ? 'Auto-Send Paused'
+      : (fiArsEodCfg.sendOnClockOut === true
+        ? ('Auto-Send Active (On ' + (fiArsEodCfg.agentMatch ? esc(fiArsEodCfg.agentMatch) : 'ARS Team') + ' Clock-Out · ' + esc(fiArsEodCfg.timezone || DEFAULT_REPORT_TZ) + ')')
+        : ('Auto-Send Active (Weekdays ' + String(fiArsEodCfg.sendHour !== undefined ? fiArsEodCfg.sendHour : 17).padStart(2, '0') + ':00 · ' + esc(fiArsEodCfg.timezone || DEFAULT_REPORT_TZ) + ')'));
+    var showFiStdBanner = isFinalInspectionWorkflow && fiEodPreview && (repUi.fiTrack === 'all' || repUi.fiTrack === 'standard');
+    var showFiArsBanner = isFinalInspectionWorkflow && fiArsEodPreview && (repUi.fiTrack === 'all' || repUi.fiTrack === 'ars-outbound');
 
     var fiAllUnfiltered = isFinalInspectionWorkflow ? getFilteredTransactions(state, { ignoreFiTrack: true }) : [];
     var fiStdCnt = fiAllUnfiltered.filter(function (r) { return (r.fiTrack || 'standard') === 'standard'; }).length;
@@ -2981,7 +2994,8 @@
           '<button type="button" class="rep-oi-btn" data-action="rep-export-csv">⬇ CSV</button>' +
           '<button type="button" class="rep-oi-btn is-light" data-action="rep-export-xlsx">⬇ .xlsx</button>' +
           (isInvoiceWorkflow ? '<button type="button" class="rep-oi-btn" data-action="rep-open-eod-modal" data-wf-id="ipermit-invoice">📧 EOD</button>' : '') +
-          (isFinalInspectionWorkflow ? '<button type="button" class="rep-oi-btn" data-action="rep-open-eod-modal" data-wf-id="ipermit-final-inspection">📧 FI EOD</button>' : '') +
+          (isFinalInspectionWorkflow ? '<button type="button" class="rep-oi-btn" data-action="rep-open-eod-modal" data-wf-id="ipermit-final-inspection">📧 FI Std EOD</button>' : '') +
+          (isFinalInspectionWorkflow ? '<button type="button" class="rep-oi-btn" data-action="rep-open-eod-modal" data-wf-id="ipermit-final-inspection-ars">📧 ARS EOD</button>' : '') +
           '<button type="button" class="rep-oi-btn" data-action="rep-print-pdf">🖨 PDF</button>' +
           (scope.canViewAll ? '<button type="button" class="rep-oi-btn" data-action="rep-open-delete-modal">🗑</button>' : '') +
         '</div>' +
@@ -3014,18 +3028,18 @@
           '</div>'
         : '') +
 
-      (isFinalInspectionWorkflow && fiEodPreview
+      (showFiStdBanner
         ? '<div class="rep-eod-banner">' +
             '<div style="display:flex; flex-direction:column; gap:3px;">' +
               '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
-                '<strong style="font-size:13px; color:#1e3a8a;">&#128231; Automated Final Inspection EOD Report (' + esc(fiEodPreview.dateKey) + ')</strong>' +
+                '<strong style="font-size:13px; color:#1e3a8a;">&#128231; Automated Final Inspection (Standard) EOD Report (' + esc(fiEodPreview.dateKey) + ')</strong>' +
                 '<span class="status-pill ' + (fiEodCfg.enabled !== false ? 'status-in' : 'status-break') + '" style="font-size:10.5px;">' + fiTriggerBadge + '</span>' +
                 '<span class="status-pill status-billable" style="font-size:10px;">Cloudflare Email (Primary) &rarr; Google Apps Script (Failover)</span>' +
                 (fiEodLastLog ? '<span style="font-size:11px; color:var(--text-muted);">Last dispatch: ' + esc(fiEodLastLog.dateKey) + (fiEodLastLog.emailSent ? ' ✓' : ' (Queued)') + ' &middot; ' + esc(fiEodLastLog.provider === 'cloudflare_email_service' ? 'Cloudflare Email' : (fiEodLastLog.provider === 'google_workspace_eod_mailer_failover' ? 'GAS Failover' : (fiEodLastLog.provider === 'cloudflare_email_service+google_workspace_eod_mailer_failover' ? 'Cloudflare + GAS Failover' : String(fiEodLastLog.provider || 'Worker')))) + '</span>' : '') +
               '</div>' +
               '<div style="font-size:12px; color:var(--text);">' +
                 '<strong>To (' + fiEodPreview.recipients.length + '):</strong> ' + esc(fiEodPreview.recipients.join(', ')) + ' &bull; ' +
-                '<strong>Today:</strong> <span style="color:#312e81; font-weight:700;">' + fiEodPreview.totalToday + ' Touched</span>, ' +
+                '<strong>Today (Excl. ARS):</strong> <span style="color:#312e81; font-weight:700;">' + fiEodPreview.totalToday + ' Touched</span>, ' +
                 '<span style="color:#059669; font-weight:700;">' + fiEodPreview.scheduledCount + ' Scheduled (' + fiEodPreview.conversionPct + '%)</span>, ' +
                 '<span style="color:#d97706; font-weight:700;">' + fiEodPreview.followUpCount + ' Follow-Up</span>, ' +
                 '<span style="color:#dc2626; font-weight:700;">' + fiEodPreview.unresolvedCount + ' Unresolved</span>, ' +
@@ -3034,9 +3048,35 @@
               '</div>' +
             '</div>' +
             '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
-              '<a class="btn btn-secondary btn-xs" href="' + esc(fiEodPreview.weekDetailsUrl || '/api/public/final-inspection-daily') + '" data-action="rep-open-fi-daily" data-start="' + esc(fiEodPreview.weekStartKey || '') + '" data-end="' + esc(fiEodPreview.weekRangeEnd || fiEodPreview.dateKey || '') + '" data-tz="' + esc(fiEodPreview.timezone || 'America/Los_Angeles') + '" target="_blank" rel="noopener noreferrer">&#128202; See Total ↗</a>' +
-              '<button type="button" class="btn btn-primary btn-xs" data-action="rep-send-eod-now" data-wf-id="ipermit-final-inspection">&#128231; Send FI EOD Now</button>' +
+              '<a class="btn btn-secondary btn-xs" href="' + esc(fiEodPreview.weekDetailsUrl || '/api/public/final-inspection-daily?track=standard') + '" data-action="rep-open-fi-daily" data-track="standard" data-start="' + esc(fiEodPreview.weekStartKey || '') + '" data-end="' + esc(fiEodPreview.weekRangeEnd || fiEodPreview.dateKey || '') + '" data-tz="' + esc(fiEodPreview.timezone || 'America/Los_Angeles') + '" target="_blank" rel="noopener noreferrer">&#128202; See Total ↗</a>' +
+              '<button type="button" class="btn btn-primary btn-xs" data-action="rep-send-eod-now" data-wf-id="ipermit-final-inspection">&#128231; Send FI Std EOD Now</button>' +
               '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-open-eod-modal" data-wf-id="ipermit-final-inspection">&#9881; Recipients, Preview &amp; Settings</button>' +
+            '</div>' +
+          '</div>'
+        : '') +
+
+      (showFiArsBanner
+        ? '<div class="rep-eod-banner" style="border-left:4px solid #0f766e;">' +
+            '<div style="display:flex; flex-direction:column; gap:3px;">' +
+              '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                '<strong style="font-size:13px; color:#0f766e;">&#128222; Automated Final Inspection (ARS Outbound) EOD Report (' + esc(fiArsEodPreview.dateKey) + ')</strong>' +
+                '<span class="status-pill ' + (fiArsEodCfg.enabled === true ? 'status-in' : 'status-break') + '" style="font-size:10.5px;">' + fiArsTriggerBadge + '</span>' +
+                '<span class="status-pill status-billable" style="font-size:10px;">Cloudflare Email (Primary) &rarr; Google Apps Script (Failover)</span>' +
+                (fiArsEodLastLog ? '<span style="font-size:11px; color:var(--text-muted);">Last dispatch: ' + esc(fiArsEodLastLog.dateKey) + (fiArsEodLastLog.emailSent ? ' ✓' : ' (Queued)') + ' &middot; ' + esc(fiArsEodLastLog.provider === 'cloudflare_email_service' ? 'Cloudflare Email' : (fiArsEodLastLog.provider === 'google_workspace_eod_mailer_failover' ? 'GAS Failover' : (fiArsEodLastLog.provider === 'cloudflare_email_service+google_workspace_eod_mailer_failover' ? 'Cloudflare + GAS Failover' : String(fiArsEodLastLog.provider || 'Worker')))) + '</span>' : '') +
+              '</div>' +
+              '<div style="font-size:12px; color:var(--text);">' +
+                '<strong>To (' + fiArsEodPreview.recipients.length + '):</strong> ' + esc(fiArsEodPreview.recipients.join(', ')) + ' &bull; ' +
+                '<strong>Today (ARS Only):</strong> <span style="color:#0f766e; font-weight:700;">' + fiArsEodPreview.totalToday + ' Touched</span>, ' +
+                '<span style="color:#059669; font-weight:700;">' + fiArsEodPreview.scheduledCount + ' Scheduled (' + fiArsEodPreview.conversionPct + '%)</span>, ' +
+                '<span style="color:#d97706; font-weight:700;">' + fiArsEodPreview.followUpCount + ' Follow-Up</span>, ' +
+                '<span style="color:#dc2626; font-weight:700;">' + fiArsEodPreview.unresolvedCount + ' Unresolved</span>' +
+                (fiArsEodPreview.certMailCount ? ' &bull; <span style="color:#dc2626; font-weight:700;">&#9993; ' + fiArsEodPreview.certMailCount + ' Certified Mail</span>' : '') +
+              '</div>' +
+            '</div>' +
+            '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+              '<a class="btn btn-secondary btn-xs" href="' + esc(fiArsEodPreview.weekDetailsUrl || '/api/public/final-inspection-daily?track=ars-outbound') + '" data-action="rep-open-fi-daily" data-track="ars-outbound" data-start="' + esc(fiArsEodPreview.weekStartKey || '') + '" data-end="' + esc(fiArsEodPreview.weekRangeEnd || fiArsEodPreview.dateKey || '') + '" data-tz="' + esc(fiArsEodPreview.timezone || 'America/Los_Angeles') + '" target="_blank" rel="noopener noreferrer">&#128202; See Total ↗</a>' +
+              '<button type="button" class="btn btn-primary btn-xs" data-action="rep-send-eod-now" data-wf-id="ipermit-final-inspection-ars">&#128231; Send ARS EOD Now</button>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="rep-open-eod-modal" data-wf-id="ipermit-final-inspection-ars">&#9881; Recipients, Preview &amp; Settings</button>' +
             '</div>' +
           '</div>'
         : '') +
@@ -3443,8 +3483,20 @@
   }
 
   function buildFinalInspectionEodReport(state, opts) {
-    var cfg = (state && state.integrations && state.integrations.fiEodReportConfig) || {};
     var o = opts || {};
+    var track = (o.track === 'ars-outbound' || String(o.workflowId || '').toLowerCase() === 'ipermit-final-inspection-ars')
+      ? 'ars-outbound'
+      : 'standard';
+    var isArs = track === 'ars-outbound';
+    var wfId = isArs ? 'ipermit-final-inspection-ars' : 'ipermit-final-inspection';
+    var trackLabel = isArs ? 'ARS Outbound' : 'Standard';
+    var stdFiCfg = (state && state.integrations && state.integrations.fiEodReportConfig) || {};
+    var cfg = isArs
+      ? ((state && state.integrations && state.integrations.fiArsEodReportConfig) || {})
+      : stdFiCfg;
+    var defaultRecips = (isArs && Array.isArray(stdFiCfg.recipients) && stdFiCfg.recipients.length)
+      ? stdFiCfg.recipients.slice()
+      : ['jp@solaristaffing.com', 'jmansueto@solaristaffing.com'];
     var tz = o.timezone || cfg.timezone || DEFAULT_REPORT_TZ;
     var nowMsVal = Solari.Time.now();
     var dateKey = o.dateKey || Solari.Time.getDateKeyInZone(nowMsVal, tz);
@@ -3453,12 +3505,12 @@
     var subjectDateKey = o.dateKey ? dateKey : pacificDateKey;
     var recipients = Array.isArray(o.recipients) && o.recipients.length
       ? o.recipients.slice()
-      : (Array.isArray(cfg.recipients) && cfg.recipients.length ? cfg.recipients.slice() : ['jp@solaristaffing.com', 'jmansueto@solaristaffing.com']);
+      : (Array.isArray(cfg.recipients) && cfg.recipients.length ? cfg.recipients.slice() : defaultRecips);
     var matchRaw = String(o.agentMatch !== undefined ? o.agentMatch : (cfg.agentMatch || '')).trim();
     var matchTerms = matchRaw ? matchRaw.split(/[,;]+/).map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean) : [];
 
     var allFiTx = getUnifiedTransactions(state, tz).filter(function (tx) {
-      return tx && tx.workflowId === 'ipermit-final-inspection';
+      return tx && tx.workflowId === 'ipermit-final-inspection' && (tx.fiTrack || 'standard') === track;
     });
     var dayItems = allFiTx.filter(function (tx) {
       var dk = (tx.completedAt && tx.isoCompletedDate) ? tx.isoCompletedDate : (tx.isoTrackerDate || '');
@@ -3572,7 +3624,7 @@
       ? global.location.origin.replace(/\/+$/, '')
       : 'https://erp.solaristaffing.net';
     var fiDetailsBaseUrl = hostOriginFi + '/api/public/final-inspection-daily';
-    var fiWeekDetailsUrl = fiDetailsBaseUrl + '?start=' + encodeURIComponent(wkStartKey) + '&end=' + encodeURIComponent(weekRangeEnd) + '&tz=' + encodeURIComponent(tz);
+    var fiWeekDetailsUrl = fiDetailsBaseUrl + '?start=' + encodeURIComponent(wkStartKey) + '&end=' + encodeURIComponent(weekRangeEnd) + '&tz=' + encodeURIComponent(tz) + '&track=' + encodeURIComponent(track);
 
     var dayNamesShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     var weeklyDateMap = {};
@@ -3595,7 +3647,7 @@
       return {
         dateKey: dk,
         dayLabel: dayNamesShort[dayIdx] || '',
-        detailsUrl: fiDetailsBaseUrl + '?date=' + encodeURIComponent(dk) + '&tz=' + encodeURIComponent(tz),
+        detailsUrl: fiDetailsBaseUrl + '?date=' + encodeURIComponent(dk) + '&tz=' + encodeURIComponent(tz) + '&track=' + encodeURIComponent(track),
         total: list.length,
         scheduled: sc,
         conversionPct: list.length ? Math.round((sc / list.length) * 100) : 0,
@@ -3671,10 +3723,13 @@
     var dailyAgentBreakdown = buildFiAgentBreakdown(dayItems);
     var wtdAgentBreakdown = buildFiAgentBreakdown(weekAllRows);
 
-    var subject = 'iPermit Final Inspection - End of Day Report - ' + subjectDateKey;
+    var certMailCount = dayItems.filter(function (r) { return /certified\s*mail/i.test(String(r.disposition || r.status || '')); }).length;
+    var subject = isArs
+      ? ('iPermit Final Inspection (ARS Outbound) - End of Day Report - ' + subjectDateKey)
+      : ('iPermit Final Inspection - End of Day Report - ' + subjectDateKey);
 
     var plainLines = [
-      'iPermit Final Inspection — End of Day Report (' + subjectDateKey + ' · ' + tz + ')',
+      'iPermit Final Inspection (' + trackLabel + ') — End of Day Report (' + subjectDateKey + ' · ' + tz + ')',
       '====================================================================',
       'Recipients: ' + recipients.join(', '),
       '',
@@ -3830,7 +3885,7 @@
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;white-space:nowrap;"><strong style="color:#1e3a8a;">' + (wd.avgPerHr ? (wd.avgPerHr + '/hr') : '—') + '</strong> <span style="font-size:10.5px;color:#64748b;">(' + (wd.avgAhtSec ? (wd.avgAhtSec + 's') : '—') + ')</span></td>' +
         '<td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;white-space:nowrap;">' +
           (wd.total > 0
-            ? '<a href="' + esc(wd.detailsUrl) + '" data-action="rep-open-fi-daily" data-date="' + esc(wd.dateKey) + '" data-tz="' + esc(tz) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:3px 9px;border-radius:6px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:11px;font-weight:700;text-decoration:none;">See Details &rarr;</a>'
+            ? '<a href="' + esc(wd.detailsUrl) + '" data-action="rep-open-fi-daily" data-track="' + esc(track) + '" data-date="' + esc(wd.dateKey) + '" data-tz="' + esc(tz) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:3px 9px;border-radius:6px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:11px;font-weight:700;text-decoration:none;">See Details &rarr;</a>'
             : '<span style="color:#94a3b8;font-size:11px;">&mdash;</span>') +
         '</td>' +
       '</tr>';
@@ -3843,7 +3898,7 @@
       '<td style="padding:8px 10px;">' + weekTotals.unresolved + '</td>' +
       '<td style="padding:8px 10px;">' + weekTotals.futureDated + '</td>' +
       '<td style="padding:8px 10px;white-space:nowrap;">' + (weekAvgPerHr ? (weekAvgPerHr + '/hr') : '—') + ' (' + (weekAhtStats.avgSec ? (weekAhtStats.avgSec + 's') : '—') + ')</td>' +
-      '<td style="padding:8px 10px;white-space:nowrap;"><a href="' + esc(fiWeekDetailsUrl) + '" data-action="rep-open-fi-daily" data-start="' + esc(wkStartKey) + '" data-end="' + esc(weekRangeEnd) + '" data-tz="' + esc(tz) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:3px 9px;border-radius:6px;background:#1d4ed8;color:#ffffff;font-size:11px;font-weight:700;text-decoration:none;">See Total &rarr;</a></td>' +
+      '<td style="padding:8px 10px;white-space:nowrap;"><a href="' + esc(fiWeekDetailsUrl) + '" data-action="rep-open-fi-daily" data-track="' + esc(track) + '" data-start="' + esc(wkStartKey) + '" data-end="' + esc(weekRangeEnd) + '" data-tz="' + esc(tz) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:3px 9px;border-radius:6px;background:#1d4ed8;color:#ffffff;font-size:11px;font-weight:700;text-decoration:none;">See Total &rarr;</a></td>' +
     '</tr>';
 
     var prioHtmlRows = priorityAgingRows.slice(0, 25).map(function (r) {
@@ -3857,12 +3912,13 @@
 
     var htmlBody =
       '<div style="font-family:\'Segoe UI\',Inter,Arial,sans-serif;color:#0f172a;max-width:780px;margin:0 auto;background:#ffffff;border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;box-shadow:0 4px 18px rgba(15,23,42,0.06);">' +
-        '<div style="background:linear-gradient(135deg,#0f172a 0%,#0369a1 100%);color:#ffffff;padding:20px 24px;">' +
+        '<div style="background:linear-gradient(135deg,#0f172a 0%,' + (isArs ? '#0f766e' : '#0369a1') + ' 100%);color:#ffffff;padding:20px 24px;">' +
           '<table style="width:100%;border-collapse:collapse;"><tr>' +
             '<td style="vertical-align:top;">' +
-              '<div style="font-size:10px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#bae6fd;margin-bottom:4px;">SOLARI STAFFING &bull; CLIENT OPERATIONS REPORT</div>' +
-              '<div style="font-size:20px;font-weight:800;letter-spacing:-0.01em;color:#ffffff;">iPermit Final Inspection &mdash; End of Day Summary</div>' +
-              '<div style="font-size:12.5px;color:#e0f2fe;margin-top:4px;">Prepared for <strong style="color:#ffffff;">iPermit Inspection &amp; Scheduling Operations</strong></div>' +
+              '<div style="font-size:10px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:' + (isArs ? '#99f6e4' : '#bae6fd') + ';margin-bottom:4px;">SOLARI STAFFING &bull; CLIENT OPERATIONS REPORT</div>' +
+              '<div style="font-size:20px;font-weight:800;letter-spacing:-0.01em;color:#ffffff;">iPermit Final Inspection (' + esc(trackLabel) + ') &mdash; End of Day Summary</div>' +
+              '<div style="font-size:12.5px;color:#e0f2fe;margin-top:4px;">Prepared for <strong style="color:#ffffff;">' + (isArs ? 'iPermit ARS Outbound Scheduling Operations' : 'iPermit Inspection &amp; Scheduling Operations (Standard Track)') + '</strong></div>' +
+              (isArs && certMailCount ? '<div style="display:inline-block;margin-top:6px;padding:3px 9px;border-radius:999px;background:rgba(220,38,38,0.28);border:1px solid rgba(252,165,165,0.5);font-size:11px;font-weight:700;color:#fee2e2;">&#9993; Certified Mail (3+ Calls): ' + certMailCount + '</div>' : '') +
             '</td>' +
             '<td style="vertical-align:top;text-align:right;white-space:nowrap;">' +
               '<div style="display:inline-block;padding:6px 12px;border-radius:8px;background:rgba(255,255,255,0.14);border:1px solid rgba(255,255,255,0.22);font-size:12px;font-weight:700;color:#ffffff;">' + esc(dateKey) + '</div>' +
@@ -3939,10 +3995,13 @@
       '</div>';
 
     return {
-      workflowId: 'ipermit-final-inspection',
+      workflowId: wfId,
+      track: track,
+      certMailCount: certMailCount,
       dateKey: dateKey,
       weekStartKey: wkStartKey,
       weekEndKey: wkEndKey,
+      weekRangeEnd: weekRangeEnd,
       timezone: tz,
       recipients: recipients,
       totalToday: dayItems.length,
@@ -4415,6 +4474,9 @@
     getBusinessInvoiceSummary: getBusinessInvoiceSummary,
     buildEodReport: buildEodReport,
     buildFinalInspectionEodReport: buildFinalInspectionEodReport,
+    buildFinalInspectionArsEodReport: function (state, opts) {
+      return buildFinalInspectionEodReport(state, Object.assign({}, opts, { track: 'ars-outbound', workflowId: 'ipermit-final-inspection-ars' }));
+    },
     buildEmailDigest: buildEmailDigest,
     getExportDataset: getExportDataset,
     openPdfPrint: openClientReportPdfWindow,

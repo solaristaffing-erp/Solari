@@ -536,6 +536,35 @@
       lastSentDateKey: String(rawFiEod.lastSentDateKey || ''),
       lastSentShiftId: String(rawFiEod.lastSentShiftId || '')
     };
+
+    var rawFiArsEod = (parsed.integrations.fiArsEodReportConfig && typeof parsed.integrations.fiArsEodReportConfig === 'object')
+      ? parsed.integrations.fiArsEodReportConfig
+      : {};
+    var rawFiArsHookNorm = String(rawFiArsEod.eodEmailWebhookUrl || '').trim();
+    if (contractBridgeUrlNorm && rawFiArsHookNorm === contractBridgeUrlNorm) {
+      rawFiArsHookNorm = '';
+    }
+    var defaultFiArsRecips = parsed.integrations.fiEodReportConfig.recipients.slice();
+    var rawFiArsRecips = Array.isArray(rawFiArsEod.recipients) && rawFiArsEod.recipients.length
+      ? rawFiArsEod.recipients.map(function (e) { return String(e || '').trim().toLowerCase(); }).filter(function (e) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e); })
+      : defaultFiArsRecips.slice();
+    parsed.integrations.fiArsEodReportConfig = {
+      workflowId: 'ipermit-final-inspection-ars',
+      enabled: rawFiArsEod.enabled !== undefined ? Boolean(rawFiArsEod.enabled) : false,
+      senderEmail: String(rawFiArsEod.senderEmail || parsed.integrations.fiEodReportConfig.senderEmail || 'jp@solaristaffing.com').trim() || 'jp@solaristaffing.com',
+      recipients: rawFiArsRecips.length ? rawFiArsRecips : defaultFiArsRecips.slice(),
+      recipientsVersion: Math.max(3, Number(rawFiArsEod.recipientsVersion || 3)),
+      recipientsCustomized: Boolean(rawFiArsEod.recipientsCustomized),
+      tzVersion: 2,
+      agentMatch: String(rawFiArsEod.agentMatch || '').trim(),
+      sendHour: rawFiArsEod.sendHour !== undefined ? Number(rawFiArsEod.sendHour) : (parsed.integrations.fiEodReportConfig.sendHour !== undefined ? Number(parsed.integrations.fiEodReportConfig.sendHour) : 17),
+      timezone: String(rawFiArsEod.timezone || parsed.integrations.fiEodReportConfig.timezone || DEFAULT_PLATFORM_TZ).trim() || DEFAULT_PLATFORM_TZ,
+      sendOnClockOut: rawFiArsEod.sendOnClockOut !== undefined ? Boolean(rawFiArsEod.sendOnClockOut) : false,
+      eodEmailWebhookUrl: rawFiArsHookNorm,
+      useContractBridge: false,
+      lastSentDateKey: String(rawFiArsEod.lastSentDateKey || ''),
+      lastSentShiftId: String(rawFiArsEod.lastSentShiftId || '')
+    };
     var rawRc = (parsed.integrations.rocketChat && typeof parsed.integrations.rocketChat === 'object')
       ? parsed.integrations.rocketChat
       : {};
@@ -6393,14 +6422,37 @@
   }
 
   function resolveEodConfigKey(workflowId) {
-    return String(workflowId || '').trim().toLowerCase() === 'ipermit-final-inspection'
-      ? 'fiEodReportConfig'
-      : 'eodReportConfig';
+    var w = String(workflowId || '').trim().toLowerCase();
+    if (w === 'ipermit-final-inspection-ars') return 'fiArsEodReportConfig';
+    if (w === 'ipermit-final-inspection') return 'fiEodReportConfig';
+    return 'eodReportConfig';
   }
 
   function getEodReportConfig(workflowId) {
     var s = getState();
     var cfgKey = resolveEodConfigKey(workflowId);
+    if (cfgKey === 'fiArsEodReportConfig') {
+      var stdFiRecips = (s.integrations && s.integrations.fiEodReportConfig && Array.isArray(s.integrations.fiEodReportConfig.recipients) && s.integrations.fiEodReportConfig.recipients.length)
+        ? s.integrations.fiEodReportConfig.recipients.slice()
+        : ['jp@solaristaffing.com', 'jmansueto@solaristaffing.com'];
+      return (s.integrations && s.integrations.fiArsEodReportConfig) || {
+        workflowId: 'ipermit-final-inspection-ars',
+        enabled: false,
+        senderEmail: 'jp@solaristaffing.com',
+        recipients: stdFiRecips,
+        recipientsVersion: 3,
+        recipientsCustomized: false,
+        tzVersion: 2,
+        agentMatch: '',
+        sendHour: 17,
+        timezone: DEFAULT_PLATFORM_TZ,
+        sendOnClockOut: false,
+        eodEmailWebhookUrl: '',
+        useContractBridge: false,
+        lastSentDateKey: '',
+        lastSentShiftId: ''
+      };
+    }
     if (cfgKey === 'fiEodReportConfig') {
       return (s.integrations && s.integrations.fiEodReportConfig) || {
         workflowId: 'ipermit-final-inspection',
@@ -6445,7 +6497,9 @@
     var p = patch || {};
     var wfId = workflowId || p.workflowId || 'ipermit-invoice';
     var cfgKey = resolveEodConfigKey(wfId);
+    var isFiArs = cfgKey === 'fiArsEodReportConfig';
     var isFi = cfgKey === 'fiEodReportConfig';
+    var isAnyFi = isFi || isFiArs;
     var prev = getEodReportConfig(wfId);
     var nextRecips = Array.isArray(prev.recipients) ? prev.recipients.slice() : [];
     var invalidEmails = [];
@@ -6457,9 +6511,14 @@
       }
     }
     if (!nextRecips.length) {
-      nextRecips = isFi
-        ? ['jp@solaristaffing.com', 'jmansueto@solaristaffing.com']
-        : ['jp@solaristaffing.com', 'jgallego@ipermitusa.com', 'jjacoby@ipermitusa.com', 'kjacoby@ipermitusa.com'];
+      var stdFiRecipsFallback = (s.integrations && s.integrations.fiEodReportConfig && Array.isArray(s.integrations.fiEodReportConfig.recipients) && s.integrations.fiEodReportConfig.recipients.length)
+        ? s.integrations.fiEodReportConfig.recipients.slice()
+        : ['jp@solaristaffing.com', 'jmansueto@solaristaffing.com'];
+      nextRecips = isFiArs
+        ? stdFiRecipsFallback
+        : (isFi
+          ? ['jp@solaristaffing.com', 'jmansueto@solaristaffing.com']
+          : ['jp@solaristaffing.com', 'jgallego@ipermitusa.com', 'jjacoby@ipermitusa.com', 'kjacoby@ipermitusa.com']);
     }
     var contractHook = String((s.integrations && s.integrations.googleContractWebhookUrl) || '').trim();
     var requestedHook = p.eodEmailWebhookUrl !== undefined ? String(p.eodEmailWebhookUrl || '').trim() : prev.eodEmailWebhookUrl;
@@ -6470,10 +6529,10 @@
     var nextSender = p.senderEmail !== undefined ? (String(p.senderEmail || 'jp@solaristaffing.com').trim() || 'jp@solaristaffing.com') : (prev.senderEmail || 'jp@solaristaffing.com');
     var nextAgentMatch = p.agentMatch !== undefined
       ? String(p.agentMatch || '').trim()
-      : (prev.agentMatch !== undefined ? String(prev.agentMatch) : (isFi ? '' : 'Jeneza'));
-    if (!isFi && !nextAgentMatch) nextAgentMatch = 'Jeneza';
+      : (prev.agentMatch !== undefined ? String(prev.agentMatch) : (isAnyFi ? '' : 'Jeneza'));
+    if (!isAnyFi && !nextAgentMatch) nextAgentMatch = 'Jeneza';
     s.integrations[cfgKey] = {
-      workflowId: isFi ? 'ipermit-final-inspection' : 'ipermit-invoice',
+      workflowId: isFiArs ? 'ipermit-final-inspection-ars' : (isFi ? 'ipermit-final-inspection' : 'ipermit-invoice'),
       enabled: p.enabled !== undefined ? Boolean(p.enabled) : prev.enabled,
       senderEmail: nextSender,
       recipients: nextRecips,
@@ -6489,7 +6548,7 @@
       lastSentDateKey: p.lastSentDateKey !== undefined ? String(p.lastSentDateKey || '') : (prev.lastSentDateKey || ''),
       lastSentShiftId: p.lastSentShiftId !== undefined ? String(p.lastSentShiftId || '') : (prev.lastSentShiftId || '')
     };
-    emitAction('setEodReportConfig', (isFi ? '[FI] ' : '[INV] ') + nextRecips.join(', '));
+    emitAction('setEodReportConfig', (isFiArs ? '[FI-ARS] ' : (isFi ? '[FI] ' : '[INV] ')) + nextRecips.join(', '));
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return Object.assign(
@@ -6548,12 +6607,15 @@
     var s = getState();
     var p = payload || {};
     var wfId = String(p.workflowId || 'ipermit-invoice').trim().toLowerCase();
+    var isFiArs = wfId === 'ipermit-final-inspection-ars';
     var isFi = wfId === 'ipermit-final-inspection';
+    var isAnyFi = isFi || isFiArs;
     var cfgKey = resolveEodConfigKey(wfId);
     var cfg = getEodReportConfig(wfId);
+    var fiCfg = getEodReportConfig('ipermit-final-inspection');
     var invCfg = getEodReportConfig('ipermit-invoice');
     var contractHook = String((s.integrations && s.integrations.googleContractWebhookUrl) || '').trim();
-    var dedicatedHook = String(cfg.eodEmailWebhookUrl || (isFi ? invCfg.eodEmailWebhookUrl : '') || '').trim();
+    var dedicatedHook = String(cfg.eodEmailWebhookUrl || (isFiArs ? (fiCfg.eodEmailWebhookUrl || invCfg.eodEmailWebhookUrl) : (isFi ? invCfg.eodEmailWebhookUrl : '')) || '').trim();
     if (contractHook && dedicatedHook === contractHook) dedicatedHook = '';
     var normalizedRecips = normalizeEodRecipients(p.recipients !== undefined ? p.recipients : cfg.recipients);
     if (!normalizedRecips.valid.length) {
@@ -6565,11 +6627,11 @@
       });
     }
     var body = Object.assign({
-      workflowId: isFi ? 'ipermit-final-inspection' : 'ipermit-invoice',
+      workflowId: isFiArs ? 'ipermit-final-inspection-ars' : (isFi ? 'ipermit-final-inspection' : 'ipermit-invoice'),
       senderEmail: cfg.senderEmail || 'jp@solaristaffing.com',
       webhookUrl: dedicatedHook,
       useContractBridge: false,
-      reportFormatVersion: isFi ? 1 : 22,
+      reportFormatVersion: isAnyFi ? 1 : 22,
       dateKey: p.dateKey || Solari.Time.getDateKeyInZone(nowMs(), cfg.timezone || DEFAULT_PLATFORM_TZ)
     }, p, {
       recipients: normalizedRecips.valid
@@ -6592,7 +6654,7 @@
             workflowId: body.workflowId,
             dateKey: body.dateKey,
             recipients: res.recipients || body.recipients,
-            subject: body.subject || ((isFi ? 'iPermit Final Inspection' : 'iPermit Invoice') + ' - End of Day Report - ' + (body.dateKey || '')),
+            subject: body.subject || ((isFiArs ? 'iPermit Final Inspection (ARS Outbound)' : (isFi ? 'iPermit Final Inspection' : 'iPermit Invoice')) + ' - End of Day Report - ' + (body.dateKey || '')),
             provider: res.provider || 'worker',
             emailSent: Boolean(res.emailSent),
             trigger: body.trigger || 'manual',
@@ -6603,7 +6665,7 @@
         if (res.emailSent && !body.sampleOnly && s.integrations && s.integrations[cfgKey]) {
           s.integrations[cfgKey].lastSentDateKey = body.dateKey;
         }
-        emitAction('sendEodReportEmail', (isFi ? '[FI] ' : '[INV] ') + (res.emailSent ? 'Sent -> ' : 'Queued -> ') + (res.recipients || body.recipients || []).join(', '));
+        emitAction('sendEodReportEmail', (isFiArs ? '[FI-ARS] ' : (isFi ? '[FI] ' : '[INV] ')) + (res.emailSent ? 'Sent -> ' : 'Queued -> ') + (res.recipients || body.recipients || []).join(', '));
         notifyListeners();
       }
       return res;
@@ -10621,6 +10683,7 @@
     if (p.start) qs.push('start=' + encodeURIComponent(p.start));
     if (p.end) qs.push('end=' + encodeURIComponent(p.end));
     if (p.tz) qs.push('tz=' + encodeURIComponent(p.tz));
+    if (p.track) qs.push('track=' + encodeURIComponent(p.track));
     var path = endpoint + (qs.length ? ('?' + qs.join('&')) : '');
     if (!isCloudSyncEnabled()) {
       return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
