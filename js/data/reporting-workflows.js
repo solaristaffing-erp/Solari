@@ -263,7 +263,9 @@
           normalizedDisp = 'No Answer / Callback Needed';
         } else if (low.indexOf('emailed city') !== -1 || low.indexOf('pending city') !== -1) {
           normalizedDisp = 'Awaiting City Callback / Confirmation';
-        } else if (low.indexOf('mail certified') !== -1 || low.indexOf('text') !== -1) {
+        } else if (low.indexOf('mail certified') !== -1 || low.indexOf('certified mail') !== -1 || low.indexOf('certified letter') !== -1) {
+          normalizedDisp = 'Mail Certified Letter';
+        } else if (low.indexOf('text') !== -1) {
           normalizedDisp = 'Text / Email Sent – Awaiting Reply';
         } else if (!normalizedDisp || low === 'pending' || low === 'follow-up' || low === 'follow-up required' || low === 'new') {
           normalizedDisp = 'Awaiting Homeowner Availability';

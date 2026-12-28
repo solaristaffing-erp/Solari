@@ -3775,7 +3775,7 @@
     var dailyAgentBreakdown = buildFiAgentBreakdown(dayItems);
     var wtdAgentBreakdown = buildFiAgentBreakdown(weekAllRows);
 
-    var isArsCertMailRow = function (r) { return /certified\s*mail/i.test(String((r && (r.disposition || r.status)) || '')); };
+    var isArsCertMailRow = function (r) { return /certified\s*(mail|letter)|mail\s*certified/i.test(String((r && (r.disposition || r.rawDisposition || r.status)) || '')); };
     var isArsBlockedRow = function (r) { return /portal\s*blocked/i.test(String((r && (r.disposition || r.status)) || '')) || (r && r.coreStatus === 'Unresolved'); };
     var isArsVmFuRow = function (r) { return r && !isArsCertMailRow(r) && !isArsBlockedRow(r) && r.coreStatus !== 'Scheduled'; };
     var certMailCount = dayItems.filter(isArsCertMailRow).length;

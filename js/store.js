@@ -7135,10 +7135,10 @@
     var now = nowMs();
     var disp = String(p.disposition || 'Voicemail Left').trim() || 'Voicemail Left';
     var isUnsuccessfulCall = /^(Voicemail Left|No Voicemail Setup|Busy \/ Dropped|VM \+ Text Sent|No Answer)$/i.test(disp);
-    var shouldIncrementCall = disp !== 'Portal Blocked' && disp !== 'Scheduled by Other';
+    var shouldIncrementCall = disp !== 'Portal Blocked' && disp !== 'Scheduled by Other' && disp !== 'Mail Certified Letter';
     var nextCalls = shouldIncrementCall ? Math.max(1, (Number(target.numberOfCalls) || 0) + 1) : Number(target.numberOfCalls || 0);
-    var hitCertifiedMail = isUnsuccessfulCall && nextCalls >= 3;
-    var finalStatus = hitCertifiedMail ? 'Certified Mail' : disp;
+    var hitCertifiedMail = disp === 'Mail Certified Letter' || (isUnsuccessfulCall && nextCalls >= 3);
+    var finalStatus = disp === 'Mail Certified Letter' ? 'Mail Certified Letter' : (hitCertifiedMail ? 'Certified Mail' : disp);
     var noteStr = String(p.callNote || '').trim();
     var schedDate = String(p.scheduledDate || '').trim();
     var handlingSec = Math.max(0, Math.round(Number(p.handlingSec) || 0));
@@ -7448,7 +7448,7 @@
       velocity = lastHourCount;
     }
     var certMailCount = (s.fiOutboundQueue || []).filter(function (j) {
-      return j && (j.queueStatus === 'Certified Mail' || (Number(j.numberOfCalls || 0) >= 3 && j.queueStatus !== 'Scheduled' && j.queueStatus !== 'Scheduled by Other'));
+      return j && (j.queueStatus === 'Certified Mail' || j.queueStatus === 'Mail Certified Letter' || (Number(j.numberOfCalls || 0) >= 3 && j.queueStatus !== 'Scheduled' && j.queueStatus !== 'Scheduled by Other'));
     }).length;
     return {
       dailyTarget: Number(cfg.dailyTarget || 25),

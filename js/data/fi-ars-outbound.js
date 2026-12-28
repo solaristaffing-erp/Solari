@@ -1372,6 +1372,9 @@
     if (d === 'Portal Blocked') {
       return 'ARS OUTBOUND HOLD — PORTAL BLOCKED / OUTAGE ON ' + String((job && job.assignedCity) || 'JURISDICTION').toUpperCase() + ' (PERMIT #' + String((job && job.permitNumber) || 'N/A') + '). ' + (extra || 'Awaiting portal recovery / planner email confirmation before calling H/O.');
     }
+    if (d === 'Mail Certified Letter') {
+      return 'ARS OUTBOUND (CALL #' + callsNext + ') — MAIL CERTIFIED LETTER ESCALATION TRIGGERED FOR ' + ho.toUpperCase() + ' (' + phone + '). NO RESPONSE AFTER OUTBOUND ATTEMPTS; FORWARDED TO MAILING TEAM FOR CERTIFIED LETTER.' + (extra ? (' NOTE: ' + extra) : '');
+    }
     if (d === 'Scheduled by Other') {
       return 'ARS OUTBOUND — VERIFIED ON PORTAL / IPP THAT FINAL INSPECTION WAS ALREADY SCHEDULED BY ANOTHER PARTY / CONTRACTOR (' + schedDate + '). NO FURTHER OUTBOUND CALL NEEDED.' + (extra ? (' ' + extra) : '');
     }

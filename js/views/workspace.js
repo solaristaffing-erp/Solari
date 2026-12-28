@@ -3031,10 +3031,11 @@
           '<button type="button" class="mc-disp-btn mc-disp-indigo" data-action="ws-mc-submit-disp" data-disp="Fees in Ext — Needs Review">&#9873; Fees in Ext</button>' +
         '</div>'
       : (isFiOutbound
-          ? '<div class="mc-disp-grid-5">' +
+          ? '<div class="mc-disp-grid-5" style="grid-template-columns:repeat(3,minmax(0,1fr));">' +
               '<button type="button" class="mc-disp-btn mc-disp-green" data-action="ws-fi-ob-disp" data-disp="Scheduled">&#10003; Scheduled</button>' +
               '<button type="button" class="mc-disp-btn mc-disp-indigo" data-action="ws-fi-ob-disp" data-disp="VM + Text Sent">📞 VM + Text</button>' +
               '<button type="button" class="mc-disp-btn mc-disp-amber-solid" data-action="ws-fi-ob-disp" data-disp="Callback / Follow-Up">🔁 Callback</button>' +
+              '<button type="button" class="mc-disp-btn mc-disp-amber-solid" data-action="ws-fi-ob-disp" data-disp="Mail Certified Letter">&#9993; Mail Certified Letter</button>' +
               '<button type="button" class="mc-disp-btn mc-disp-red" data-action="ws-fi-ob-disp" data-disp="Hold / Not Ready">&#9888; Hold</button>' +
               '<button type="button" class="mc-disp-btn mc-disp-slate" data-action="ws-fi-ob-disp" data-disp="No Answer">&#10005; No Answer</button>' +
             '</div>'

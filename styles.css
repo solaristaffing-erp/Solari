@@ -12053,7 +12053,7 @@ button.ars-metric-pill:hover {
 .ars-disp-amber { color: #b45309; background: var(--amber-soft); border-color: var(--amber-border); }
 .ars-disp-indigo { color: var(--primary); background: var(--primary-soft); border-color: rgba(79, 70, 229, 0.35); }
 .ars-disp-red { color: #b91c1c; background: var(--rose-soft); border-color: var(--rose-border); }
-.ars-disp-purple { color: var(--violet); background: var(--violet-soft); border-color: var(--violet-border); grid-column: 1 / -1; }
+.ars-disp-purple { color: var(--violet); background: var(--violet-soft); border-color: var(--violet-border); }
 
 .ars-ip-note-wrap {
   margin-top: 7px;

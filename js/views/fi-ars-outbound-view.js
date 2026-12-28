@@ -336,7 +336,7 @@
       var callLbl = calls === 0 ? '0 Calls' : (calls === 1 ? '2nd Call' : (calls === 2 ? '3rd Call' : (calls + ' Calls')));
       var st = String(item.queueStatus || 'Queued');
       var stDotCls = st === 'Scheduled' || st === 'Scheduled by Other' ? 'is-green'
-        : (st === 'Portal Blocked' || st === 'Certified Mail' ? 'is-red' : 'is-blue');
+        : (st === 'Portal Blocked' || st === 'Certified Mail' || st === 'Mail Certified Letter' ? 'is-red' : 'is-blue');
       var isCombo = /\bcombo\b|electrical.*mechanical|mechanical.*electrical/i.test(String(item.jobType || ''));
       var hasOutage = /lake forest park/i.test(String(item.assignedCity || '') + ' ' + String(item.streetAddress || ''));
       var isDup = Boolean(item.isDuplicateAccount || item.duplicateOf);
@@ -756,6 +756,7 @@
         { lbl: 'Busy / Dropped', cls: 'ars-disp-amber' },
         { lbl: 'Tenant Referral', cls: 'ars-disp-indigo' },
         { lbl: 'Portal Blocked', cls: 'ars-disp-red' },
+        { lbl: 'Mail Certified Letter', cls: 'ars-disp-amber' },
         { lbl: 'Scheduled by Other', cls: 'ars-disp-purple' }
       ].map(function (d) {
         return '<button type="button" class="ars-disp-btn ' + d.cls + (arsUi.selectedDisp === d.lbl ? ' is-selected' : '') + '" data-action="ars-pick-disp" data-disp="' + esc(d.lbl) + '">' + esc(d.lbl) + '</button>';
