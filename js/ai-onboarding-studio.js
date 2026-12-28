@@ -8,6 +8,7 @@
     tab: 'hires', // 'hires' | 'modules' | 'settings' | 'preview'
     search: '',
     statusFilter: 'all',
+    modeFilter: 'all', // 'all' | 'new_hire' | 'profile_update'
     sessions: [],
     template: JSON.parse(JSON.stringify(Seeds.DEFAULT_TEMPLATE || {})),
     settings: {
@@ -76,12 +77,22 @@
     ui.confirmActivate = false;
   }
 
-  function statusBadge(st, completedCount) {
-    if (st === 'activated') return '<span class="status-pill status-in">✓ Activated</span>';
-    if (st === 'activated_rc_pending') return '<span class="status-pill status-break">⚠ Active (RC Pending)</span>';
-    if (st === 'ready_for_verification') return '<span class="status-pill status-billable">🔍 Verify Docs (4/4)</span>';
-    if (st === 'in_progress') return '<span class="status-pill status-break">In Progress (' + (completedCount || 0) + '/4)</span>';
-    return '<span class="status-pill status-out">Invited (0/4)</span>';
+  function isProfileUpdateSession(s) {
+    return Boolean(s && s.mode === 'profile_update');
+  }
+
+  function sessionTotalSteps(s) {
+    return isProfileUpdateSession(s) ? 2 : 4;
+  }
+
+  function statusBadge(st, completedCount, totalSteps) {
+    var tot = Number(totalSteps || 4);
+    var isPu = tot === 2;
+    if (st === 'activated') return '<span class="status-pill status-in">' + (isPu ? '✓ Synced' : '✓ Activated') + '</span>';
+    if (st === 'activated_rc_pending') return '<span class="status-pill status-break">⚠ ' + (isPu ? 'Synced (RC Pending)' : 'Active (RC Pending)') + '</span>';
+    if (st === 'ready_for_verification') return '<span class="status-pill status-billable">🔍 Verify Docs (' + tot + '/' + tot + ')</span>';
+    if (st === 'in_progress') return '<span class="status-pill status-break">In Progress (' + (completedCount || 0) + '/' + tot + ')</span>';
+    return '<span class="status-pill status-out">Invited (0/' + tot + ')</span>';
   }
 
   function formatPhp(n) {
@@ -145,10 +156,12 @@
     var q = ui.search.trim().toLowerCase();
     return (ui.sessions || []).filter(function (s) {
       if (!s) return false;
+      if (ui.modeFilter === 'profile_update' && !isProfileUpdateSession(s)) return false;
+      if (ui.modeFilter === 'new_hire' && isProfileUpdateSession(s)) return false;
       if (ui.statusFilter !== 'all' && s.status !== ui.statusFilter) return false;
       if (q) {
         var sp = s.signedPosition || {};
-        var hay = [s.candidateName, s.candidateEmail, s.clientTrackName, s.roleTrack, s.status, sp.positionTitle, sp.workflow].join(' ').toLowerCase();
+        var hay = [s.candidateName, s.candidateEmail, s.clientTrackName, s.roleTrack, s.status, s.mode, s.employeeCode, sp.positionTitle, sp.workflow].join(' ').toLowerCase();
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
@@ -157,28 +170,33 @@
 
   function buildHiresRowsHtml(list) {
     if (!list.length) {
-      return '<tr><td colspan="7" class="empty-state">No onboarding sessions match. Start onboarding from Recruitment Hub → Hired candidate → "Start Onboarding →".</td></tr>';
+      return '<tr><td colspan="7" class="empty-state">No onboarding or profile update sessions match. Start onboarding from Recruitment Hub or trigger Profile &amp; Policy Update from Employee Directory.</td></tr>';
     }
     return list.map(function (s) {
+      var isPu = isProfileUpdateSession(s);
+      var tot = sessionTotalSteps(s);
       var req = s.requirements || {};
       var reqReady = Boolean(req.idWithAddressKey && req.photo2x2Key && req.wiseAccount && req.wiseAccount.handle && req.address && req.address.street && req.activePhone);
       var anyReup = req.idWithAddressStatus === 'reupload_requested' || req.photo2x2Status === 'reupload_requested';
       var prov = s.provisioning || {};
-      var provTxt = prov.erp && prov.erp.status === 'provisioned'
-        ? ('ERP ✓ · RC ' + (prov.rocketchat && prov.rocketchat.status === 'provisioned' ? '✓' : 'Pending'))
-        : 'Not Activated';
+      var provTxt = prov.erp && (prov.erp.status === 'provisioned' || prov.erp.status === 'synced')
+        ? ((isPu ? 'Profile Synced ✓' : 'ERP ✓') + ' · RC ' + (prov.rocketchat && (prov.rocketchat.status === 'provisioned' || prov.rocketchat.status === 'synced') ? '✓' : (prov.rocketchat && prov.rocketchat.status === 'skipped_not_found' ? 'Skipped' : 'Pending')))
+        : (isPu ? 'Pending Sync' : 'Not Activated');
       var sp = s.signedPosition || {};
       var isActivated = s.status === 'activated' || s.status === 'activated_rc_pending';
       var needsReverifyBadge = s.reverificationStatus === 'pending_reverify' || s.reverificationStatus === 'reupload_requested';
+      var modePill = isPu
+        ? '<span class="status-pill status-billable" style="font-size:10px; padding:1px 6px; margin-left:4px;">🔄 Profile Update</span>'
+        : '<span class="status-pill status-out" style="font-size:10px; padding:1px 6px; margin-left:4px;">🎓 New Hire</span>';
       return '<tr>' +
-        '<td><strong>' + esc(s.candidateName) + '</strong><div class="muted" style="font-size:11.5px;">' + esc(s.candidateEmail || 'No email') + '</div></td>' +
-        '<td><div><strong>' + esc(sp.positionTitle || s.clientTrackName || s.clientTrack) + '</strong></div><div class="muted" style="font-size:11px;">' + esc((sp.client || s.roleTrack || 'Solari') + (s.startDate ? (' · Start ' + s.startDate) : '')) + '</div></td>' +
-        '<td class="tabular"><strong>' + Number(s.completedCount || 0) + ' / 4</strong></td>' +
-        '<td>' + statusBadge(s.status, s.completedCount) + (needsReverifyBadge ? ' <span class="status-pill status-break" style="font-size:10px; margin-top:2px;">🔄 Re-Verify</span>' : '') + '</td>' +
+        '<td><strong>' + esc(s.candidateName) + '</strong>' + modePill + '<div class="muted" style="font-size:11.5px;">' + esc(s.candidateEmail || 'No email') + (s.employeeCode ? (' · ' + esc(s.employeeCode)) : '') + '</div></td>' +
+        '<td><div><strong>' + esc(sp.positionTitle || s.clientTrackName || s.clientTrack) + '</strong></div><div class="muted" style="font-size:11px;">' + esc((sp.client || s.roleTrack || 'Solari') + (isPu ? ' · Existing Staff' : (s.startDate ? (' · Start ' + s.startDate) : ''))) + '</div></td>' +
+        '<td class="tabular"><strong>' + Number(s.completedCount || 0) + ' / ' + tot + '</strong></td>' +
+        '<td>' + statusBadge(s.status, s.completedCount, tot) + (needsReverifyBadge ? ' <span class="status-pill status-break" style="font-size:10px; margin-top:2px;">🔄 Re-Verify</span>' : '') + '</td>' +
         '<td>' + (anyReup ? '<span class="status-pill status-late" style="font-size:10.5px;">⚠ Re-upload Req</span>' : (reqReady ? '<span class="status-pill status-in" style="font-size:10.5px;">5/5 Submitted</span>' : '<span class="status-pill status-out" style="font-size:10.5px;">Incomplete</span>')) + '</td>' +
         '<td style="font-size:11.5px;">' + esc(provTxt) + '</td>' +
         '<td style="text-align:right; white-space:nowrap;">' +
-          '<button type="button" class="btn btn-primary btn-xs" data-obs-action="open-review" data-sid="' + esc(s.id) + '">' + (isActivated ? '🔄 Review / Re-Verify' : 'Review &amp; Activate') + '</button> ' +
+          '<button type="button" class="btn btn-primary btn-xs" data-obs-action="open-review" data-sid="' + esc(s.id) + '">' + (isActivated ? '🔄 Review / Re-Verify' : (isPu ? 'Review &amp; Sync' : 'Review &amp; Activate')) + '</button> ' +
           (s.inviteUrl ? '<button type="button" class="btn btn-secondary btn-xs" data-obs-action="copy-url" data-url="' + esc(s.inviteUrl) + '">📋 Link</button>' : '') +
         '</td>' +
       '</tr>';
@@ -205,6 +223,11 @@
           '<div class="muted" style="font-size:12px;">Approve both Valid ID &amp; 2x2 photo to unlock 1-click full ERP Employee + Clerk + Rocket.Chat activation.</div></div>' +
           '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
             '<input type="search" id="obs-search" class="input" style="width:210px; padding:6px 10px;" placeholder="Search new hires..." value="' + esc(ui.search) + '" />' +
+            '<select id="obs-mode-filter" class="select" style="width:auto; padding:6px 10px;">' +
+              '<option value="all"' + (ui.modeFilter === 'all' ? ' selected' : '') + '>All Types</option>' +
+              '<option value="new_hire"' + (ui.modeFilter === 'new_hire' ? ' selected' : '') + '>🎓 New Hires (4-Step)</option>' +
+              '<option value="profile_update"' + (ui.modeFilter === 'profile_update' ? ' selected' : '') + '>🔄 Profile Updates (2-Step)</option>' +
+            '</select>' +
             '<select id="obs-status-filter" class="select" style="width:auto; padding:6px 10px;">' +
               '<option value="all"' + (ui.statusFilter === 'all' ? ' selected' : '') + '>All Statuses</option>' +
               '<option value="ready_for_verification"' + (ui.statusFilter === 'ready_for_verification' ? ' selected' : '') + '>Ready for Verification</option>' +
@@ -392,6 +415,9 @@
     return '<div class="card">' +
       '<div class="card-header"><h2 class="card-title" style="margin:0;">Preview New-Hire Portal (Zero Live Data)</h2></div>' +
       '<p style="font-size:13px; color:var(--text-secondary); margin:0 0 14px;">Launch <code>onboarding.html?demo=agent</code> to test the complete v2.1 flow (Welcome Entry Overlay, auto-play audio, 7 WFH policies, 5-slide real ERP tour, and dynamic Signed Position Module 4).</p>' +
+      '<div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px;">' +
+        '<a href="onboarding.html?demo=profile_update&mode=profile_update" target="_blank" rel="noopener noreferrer" class="btn btn-emerald btn-sm">🔄 Preview: Existing Employee Profile &amp; Policy Update (2-Step) ↗</a>' +
+      '</div>' +
       '<div style="display:flex; gap:10px; flex-wrap:wrap;">' +
         tracks.map(function (t) {
           return '<a href="onboarding.html?demo=agent&track=' + encodeURIComponent(t.id) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">🎓 Preview: ' + esc(t.name) + ' ↗</a>';
@@ -417,9 +443,11 @@
     var isActivated = sess.status === 'activated' || sess.status === 'activated_rc_pending' || Boolean(sess.linkedEmployeeId);
     var hasAnyUploadedDoc = Boolean(docs.idWithAddressUrl || docs.photo2x2Url || req.idWithAddressKey || req.photo2x2Key);
     var aiVer = req.aiVerification || null;
-    var canActivate = Number(sess.completedCount || 0) >= 4 && idApproved && photoApproved;
-    var actBlocker = Number(sess.completedCount || 0) < 4
-      ? ('Requires 4/4 completed modules (currently ' + Number(sess.completedCount || 0) + '/4)')
+    var isPu = isProfileUpdateSession(sess);
+    var totSteps = sessionTotalSteps(sess);
+    var canActivate = Number(sess.completedCount || 0) >= totSteps && idApproved && photoApproved;
+    var actBlocker = Number(sess.completedCount || 0) < totSteps
+      ? ('Requires ' + totSteps + '/' + totSteps + ' completed steps (currently ' + Number(sess.completedCount || 0) + '/' + totSteps + ')')
       : (!idApproved || !photoApproved ? 'Approve both Valid ID & 2x2 Photo first' : '');
     var aiVerHtml = '';
     if (aiVer && Array.isArray(aiVer.checks) && aiVer.checks.length) {
@@ -489,8 +517,8 @@
     var bodyHtml = '<div style="display:flex; flex-direction:column; gap:14px;">' +
       cloudWarnHtml +
       '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 12px; border-radius:9px; background:var(--surface-subtle);">' +
-        '<div><strong>' + esc(sess.candidateName) + '</strong> · ' + esc(sess.candidateEmail || '') + '<div class="muted" style="font-size:11.5px;">' + esc(sp.positionTitle || sess.clientTrackName || sess.clientTrack) + ' · ' + esc(sp.client || sess.roleTrack || '') + (sess.startDate ? (' · Start: ' + esc(sess.startDate)) : '') + '</div></div>' +
-        statusBadge(sess.status, sess.completedCount) +
+        '<div><strong>' + esc(sess.candidateName) + '</strong> · ' + esc(sess.candidateEmail || '') + (isPu ? ' <span class="status-pill status-billable" style="font-size:10px;">🔄 Profile &amp; Policy Update (2-Step)</span>' : '') + '<div class="muted" style="font-size:11.5px;">' + esc(sp.positionTitle || sess.clientTrackName || sess.clientTrack) + ' · ' + esc(sp.client || sess.roleTrack || '') + (isPu ? (' · Employee ' + esc(sess.employeeCode || sess.linkedEmployeeId || 'Existing')) : (sess.startDate ? (' · Start: ' + esc(sess.startDate)) : '')) + '</div></div>' +
+        statusBadge(sess.status, sess.completedCount, totSteps) +
       '</div>' +
 
       (sp && sp.positionTitle
@@ -546,9 +574,11 @@
         '<div style="grid-column:1 / -1;"><strong>Policy &amp; RA 10173 Consent:</strong> ' + (m1.policyAcknowledged ? ('Signed by <strong>' + esc(m1.signedName) + '</strong> on ' + esc(m1.acknowledgedAt || '') + ' (v' + esc(m1.policyVersion || '2') + ')') : 'Pending') + '</div>' +
         '<div style="grid-column:1 / -1; color:var(--text-secondary);">' +
           '<strong>Completion Summary:</strong> ' +
-          'Mod 1 Policy Quiz ' + (m1.quizPassed ? '100% &amp; RA 10173 Signed' : 'Pending') + ' · ' +
-          'Mod 3 ERP Tour ' + (m3.completed || m3.quizPassed ? '5/5' : ((m3.slidesViewed || 0) + '/5')) + ' · ' +
-          'Mod 4 ' + esc(sp.positionTitle || sess.clientTrackName || 'Role') + ' ' + (m4.completed || m4.acknowledged ? 'Acknowledged' : 'Pending') +
+          (isPu
+            ? ('Step 1 Policies &amp; RA 10173 ' + (m1.policyAcknowledged ? 'Signed ✓' : 'Pending') + ' · Step 2 Requirements &amp; AI Check ' + (Number(sess.completedCount || 0) >= 2 ? 'Verified ✓' : 'Pending') + ' · Preserves existing hire date, salary &amp; schedules')
+            : ('Mod 1 Policy Quiz ' + (m1.quizPassed ? '100% &amp; RA 10173 Signed' : 'Pending') + ' · ' +
+              'Mod 3 ERP Tour ' + (m3.completed || m3.quizPassed ? '5/5' : ((m3.slidesViewed || 0) + '/5')) + ' · ' +
+              'Mod 4 ' + esc(sp.positionTitle || sess.clientTrackName || 'Role') + ' ' + (m4.completed || m4.acknowledged ? 'Acknowledged' : 'Pending'))) +
         '</div>' +
       '</div>' +
 
@@ -564,10 +594,12 @@
 
       (ui.confirmActivate
         ? '<div class="ob-inline-confirm">' +
-            '<span><strong>Confirm Activation:</strong> Create full ERP employee profile (<code>EMP-2026-XXXX</code>), send Clerk invite, provision Rocket.Chat, and send Welcome Email?</span>' +
+            (isPu
+              ? '<span><strong>Confirm Profile &amp; Policy Sync:</strong> Sync verified profile fields, avatar, R2 docs, RA 10173 consent, and Rocket.Chat display name/avatar ONLY? Existing <code>hireDate</code>, <code>trainingStartDate</code>, compensation, and schedules are preserved; Clerk/RC creation &amp; Welcome email are skipped.</span>'
+              : '<span><strong>Confirm Activation:</strong> Create full ERP employee profile (<code>EMP-2026-XXXX</code>), send Clerk invite, provision Rocket.Chat, and send Welcome Email?</span>') +
             '<div style="display:flex; gap:6px;">' +
               '<button type="button" class="btn btn-ghost btn-xs" data-obs-action="cancel-activate">Cancel</button>' +
-              '<button type="button" class="btn btn-emerald btn-xs" data-obs-action="confirm-activate" data-sid="' + esc(sess.id) + '">✓ Yes, Activate Now</button>' +
+              '<button type="button" class="btn btn-emerald btn-xs" data-obs-action="confirm-activate" data-sid="' + esc(sess.id) + '">' + (isPu ? '✓ Yes, Sync Profile Now' : '✓ Yes, Activate Now') + '</button>' +
             '</div>' +
           '</div>'
         : '') +
@@ -576,13 +608,13 @@
         '<button type="button" class="btn btn-secondary" data-obs-action="close-modal">Close</button>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
           (actBlocker ? '<span class="muted" style="font-size:11.5px;">' + esc(actBlocker) + '</span>' : '') +
-          (rcPending ? '<button type="button" class="btn btn-secondary" data-obs-action="retry-rc" data-sid="' + esc(sess.id) + '">↻ Retry Rocket.Chat</button>' : '') +
-          '<button type="button" class="btn btn-emerald" data-obs-action="prompt-activate" data-sid="' + esc(sess.id) + '"' + (!canActivate ? ' disabled title="' + esc(actBlocker) + '"' : '') + '>🚀 Verify &amp; Activate ERP + Rocket.Chat</button>' +
+          (rcPending ? '<button type="button" class="btn btn-secondary" data-obs-action="retry-rc" data-sid="' + esc(sess.id) + '">' + (isPu ? '↻ Retry RC Avatar Sync' : '↻ Retry Rocket.Chat') + '</button>' : '') +
+          '<button type="button" class="btn btn-emerald" data-obs-action="prompt-activate" data-sid="' + esc(sess.id) + '"' + (!canActivate ? ' disabled title="' + esc(actBlocker) + '"' : '') + '>' + (isPu ? '🔄 Approve &amp; Sync Profile + RC Avatar' : '🚀 Verify &amp; Activate ERP + Rocket.Chat') + '</button>' +
         '</div>' +
       '</div>' +
     '</div>';
 
-    openModal('New-Hire Verification · ' + (sess.candidateName || ''), bodyHtml);
+    openModal((isPu ? 'Profile & Policy Update · ' : 'New-Hire Verification · ') + (sess.candidateName || ''), bodyHtml);
   }
 
   function render() {
@@ -658,6 +690,9 @@
       if (!t) return;
       if (t.id === 'obs-status-filter') {
         ui.statusFilter = t.value;
+        render();
+      } else if (t.id === 'obs-mode-filter') {
+        ui.modeFilter = t.value;
         render();
       } else if (t.id === 'obs-track-select') {
         ui.activeTrackId = t.value;
