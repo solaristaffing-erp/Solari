@@ -7718,6 +7718,123 @@
       if (targetEmp) {
         openClerkProvisionModal(targetEmp);
       }
+    } else if (action === 'emp-copy-profile-update-link') {
+      var puCopyUrl = target.dataset.url || '';
+      if (puCopyUrl && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(puCopyUrl).then(function () {
+          Solari.UI.showToast('Profile & Policy Update link copied!');
+        }).catch(function () { global.prompt('Copy Profile & Policy Update link:', puCopyUrl); });
+      }
+    } else if (action === 'emp-request-profile-update') {
+      var puEmpId = target.dataset.empId;
+      var puEmp = Solari.Store.getState().employees.find(function (e) { return e && e.id === puEmpId; });
+      if (!puEmp || !Solari.Store.requestEmployeeProfileUpdate) return;
+      var prevTxt = target.textContent;
+      target.disabled = true;
+      target.textContent = '⏳ Creating Link…';
+      Solari.Store.requestEmployeeProfileUpdate(puEmpId, { sendEmail: true }).then(function (res) {
+        target.disabled = false;
+        target.textContent = prevTxt;
+        if (!res || !res.ok || !res.session) {
+          return Solari.UI.showToast((res && res.error) || 'Failed to generate Profile & Policy Update link.');
+        }
+        var invUrl = res.session.inviteUrl || '';
+        var escH = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+        Solari.UI.openModal(
+          '📋 Profile & Policy Update Ready · ' + puEmp.name,
+          '<div style="display:flex; flex-direction:column; gap:12px;">' +
+            '<div style="padding:10px 12px; border-radius:8px; background:' + (res.emailSent ? '#ecfdf5' : '#eff6ff') + '; border:1px solid ' + (res.emailSent ? '#a7f3d0' : '#bfdbfe') + '; font-size:12.5px;">' +
+              (res.emailSent
+                ? '<strong>✓ Email Sent to ' + escH(puEmp.email) + '!</strong> Their 2-step Profile &amp; Policy Update portal is live with pre-filled HR data &amp; docs.'
+                : '<strong>✓ Portal Link Ready!</strong>' + (res.emailError ? (' Email note: ' + escH(res.emailError)) : ' Share this direct link with ' + escH(puEmp.name) + '.')) +
+            '</div>' +
+            '<div class="form-group" style="margin:0;"><label class="form-label">Direct 2-Step Portal Link</label>' +
+              '<div style="display:flex; gap:6px;"><input type="text" class="input tabular" readonly value="' + escH(invUrl) + '" style="flex:1; font-size:12px;" />' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="emp-copy-profile-update-link" data-url="' + escH(invUrl) + '">📋 Copy</button>' +
+              '<a href="' + escH(invUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">Open ↗</a></div>' +
+            '</div>' +
+            '<div class="muted" style="font-size:11.5px;">Preserves existing <code>hireDate</code>, <code>trainingStartDate</code>, compensation, and schedules. Syncs profile, avatar, R2 docs &amp; Rocket.Chat display name/avatar only (skips Clerk/RC user creation &amp; Welcome email).</div>' +
+            '<div class="modal-actions">' +
+              '<a href="ai-onboarding-studio.html?session=' + encodeURIComponent(res.session.id) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">🎓 Open in Onboarding Studio ↗</a>' +
+              '<button type="button" class="btn btn-primary btn-sm" data-action="close-modal">Done</button>' +
+            '</div>' +
+          '</div>'
+        );
+        Solari.UI.renderAll();
+      });
+    } else if (action === 'emp-bulk-profile-update') {
+      var stBulk = Solari.Store.getState();
+      var escB = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+      var incompleteList = (stBulk.employees || []).map(function (e) {
+        var miss = Solari.Store.isEmployeeProfileIncomplete ? Solari.Store.isEmployeeProfileIncomplete(e) : false;
+        return miss ? { emp: e, missing: miss } : null;
+      }).filter(Boolean);
+      if (!incompleteList.length) {
+        return Solari.UI.showToast('All active employees already have complete profiles & signed policies!');
+      }
+      var rowsB = incompleteList.map(function (item) {
+        var e = item.emp;
+        return '<label style="display:flex; align-items:flex-start; gap:8px; padding:8px 10px; border:1px solid var(--border); border-radius:8px; font-size:12px; cursor:pointer;">' +
+          '<input type="checkbox" name="bulk-pu-emp" value="' + escB(e.id) + '" checked style="margin-top:3px;" />' +
+          '<div style="flex:1; min-width:0;">' +
+            '<div><strong>' + escB(e.name) + '</strong> <span class="muted tabular">(' + escB(e.employeeId || e.id) + ')</span> · ' + escB(e.email || 'No email') + '</div>' +
+            '<div class="muted" style="font-size:11px; margin-top:2px;">Missing: ' + escB(item.missing.join(', ')) + '</div>' +
+          '</div>' +
+        '</label>';
+      }).join('');
+      Solari.UI.openModal(
+        '📨 Bulk Profile & Policy Update (' + incompleteList.length + ' Incomplete Active Employees)',
+        '<div style="display:flex; flex-direction:column; gap:12px;">' +
+          '<div style="padding:10px 12px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:12px; line-height:1.5;">' +
+            'Generates personalized <strong>2-step Profile &amp; Policy Update</strong> portal links (<code>onboarding.html?token=...&amp;mode=profile_update</code>) pre-filled with existing HR data &amp; matched R2 documents. <strong>Preserves hire dates, compensation &amp; schedules</strong> and skips Clerk/RC creation &amp; Welcome emails.' +
+          '</div>' +
+          '<div style="display:flex; flex-direction:column; gap:6px; max-height:320px; overflow-y:auto;">' + rowsB + '</div>' +
+          '<label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer; padding:8px 10px; border-radius:8px; background:#eff6ff; border:1px solid #bfdbfe;">' +
+            '<input type="checkbox" id="bulk-pu-send-email" />' +
+            '<span><strong>Also email portal links immediately</strong> via Cloudflare Email (leave unchecked to generate &amp; review links first)</span>' +
+          '</label>' +
+          '<div id="bulk-pu-results"></div>' +
+          '<div class="modal-actions">' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-action="close-modal">Cancel</button>' +
+            '<button type="button" class="btn btn-emerald btn-sm" id="btn-run-bulk-pu" data-action="emp-bulk-profile-update-run">🚀 Generate &amp; Dispatch Selected</button>' +
+          '</div>' +
+        '</div>',
+        { wide: true }
+      );
+    } else if (action === 'emp-bulk-profile-update-run') {
+      var pickedIds = Array.prototype.map.call(document.querySelectorAll('input[name="bulk-pu-emp"]:checked'), function (el) { return el.value; });
+      if (!pickedIds.length) return Solari.UI.showToast('Select at least one employee.');
+      var sendMailFlag = Boolean((document.getElementById('bulk-pu-send-email') || {}).checked);
+      target.disabled = true;
+      target.textContent = '⏳ Processing ' + pickedIds.length + ' employees…';
+      Solari.Store.bulkRequestEmployeeProfileUpdates({ employeeIds: pickedIds, incompleteOnly: false, sendEmail: sendMailFlag }).then(function (res) {
+        target.disabled = false;
+        target.textContent = '✓ Completed';
+        var resHost = document.getElementById('bulk-pu-results');
+        if (!res || !res.ok) {
+          Solari.UI.showToast((res && res.error) || 'Bulk request failed.');
+          return;
+        }
+        var escR = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+        var okCnt = (res.results || []).filter(function (r) { return r && r.ok; }).length;
+        var sentCnt = (res.results || []).filter(function (r) { return r && r.emailSent; }).length;
+        Solari.UI.showToast('Prepared ' + okCnt + ' Profile & Policy Update session(s)' + (sendMailFlag ? (' · ' + sentCnt + ' email(s) sent') : '') + '!');
+        if (resHost) {
+          resHost.innerHTML = '<div style="padding:10px; border-radius:8px; background:#ecfdf5; border:1px solid #a7f3d0; font-size:12px;">' +
+            '<strong>✓ Ready: ' + okCnt + '/' + pickedIds.length + ' sessions created</strong>' + (sendMailFlag ? (' · ' + sentCnt + ' email(s) dispatched') : ' (links ready to copy or review in Onboarding Studio)') +
+            '<div style="margin-top:8px; max-height:150px; overflow-y:auto; display:flex; flex-direction:column; gap:4px;">' +
+              (res.results || []).map(function (r) {
+                var u = (r.session && r.session.inviteUrl) || '';
+                return '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">' +
+                  '<span><strong>' + escR(r.name || r.employeeId) + '</strong>' + (r.emailSent ? ' · ✉️ Sent' : '') + (r.prefilled ? ' · 📎 Pre-filled' : '') + '</span>' +
+                  (u ? '<button type="button" class="btn btn-secondary btn-xs" data-action="emp-copy-profile-update-link" data-url="' + escR(u) + '">📋 Copy Link</button>' : '') +
+                '</div>';
+              }).join('') +
+            '</div>' +
+          '</div>';
+        }
+        Solari.UI.renderAll();
+      });
     }
   }
 

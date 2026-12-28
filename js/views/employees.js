@@ -188,11 +188,17 @@
       var obReverifySt = String(emp.onboardingReverifyStatus || '').trim();
       var obAiVer = emp.onboardingAiVerification || null;
       var canReverifyOb = Boolean((Solari.Store.isSupervisorOrUp && Solari.Store.isSupervisorOrUp()) || canEditEmp || isAdmin);
-      var obStripHtml = (emp.onboardingSessionId || reqAtts.length > 0 || emp.policyAcknowledgedAt)
+      var missingFields = (Solari.Store.isEmployeeProfileIncomplete ? Solari.Store.isEmployeeProfileIncomplete(emp) : false) || [];
+      var isActiveEmp = String(emp.status || 'Active').trim().toLowerCase() === 'active';
+      var activeSessionId = emp.profileUpdateSessionId || emp.onboardingSessionId || '';
+      var obStripHtml = (emp.onboardingSessionId || emp.profileUpdateSessionId || reqAtts.length > 0 || emp.policyAcknowledgedAt || (canReverifyOb && isActiveEmp))
         ? '<div class="card" style="margin-bottom:14px; background:var(--surface-subtle);">' +
             '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
               '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
-                '<h3 class="card-title" style="margin:0;">🎓 Onboarding &amp; Requirements Verification</h3>' +
+                '<h3 class="card-title" style="margin:0;">🎓 Onboarding &amp; Profile Compliance</h3>' +
+                (Array.isArray(missingFields) && missingFields.length > 0
+                  ? '<span class="status-pill status-break" style="font-size:10.5px;" title="Missing: ' + esc(missingFields.join(', ')) + '">⚠ Missing ' + missingFields.length + ' Field(s)</span>'
+                  : (isActiveEmp ? '<span class="status-pill status-in" style="font-size:10.5px;">✓ Profile Complete</span>' : '')) +
                 (obReverifySt === 'reupload_requested'
                   ? '<span class="status-pill status-late" style="font-size:10.5px;">⚠ Re-Upload Requested</span>'
                   : (obReverifySt === 'pending_reverify'
@@ -202,10 +208,21 @@
                   ? '<span class="status-pill ' + (obAiVer.passed ? 'status-in' : 'status-late') + '" style="font-size:10.5px;" title="' + esc(obAiVer.summary || '') + '">🤖 AI: ' + (obAiVer.passed ? 'Passed' : 'Needs Review') + '</span>'
                   : '') +
               '</div>' +
-              (canReverifyOb && emp.onboardingSessionId
-                ? '<a href="ai-onboarding-studio.html?session=' + encodeURIComponent(emp.onboardingSessionId) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">🔄 Re-Verify Requirements in Studio ↗</a>'
-                : '') +
+              '<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">' +
+                (canReverifyOb && isActiveEmp
+                  ? '<button type="button" class="btn btn-emerald btn-xs" data-action="emp-request-profile-update" data-emp-id="' + esc(emp.id) + '" title="Generate pre-filled 2-step Profile &amp; Policy Update portal link and email employee">📋 ' + (emp.profileUpdateSessionId ? 'Resend Profile &amp; Policy Update' : 'Request Profile &amp; Policy Update') + '</button>'
+                  : '') +
+                (canReverifyOb && emp.profileUpdateInviteUrl
+                  ? '<button type="button" class="btn btn-secondary btn-xs" data-action="emp-copy-profile-update-link" data-url="' + esc(emp.profileUpdateInviteUrl) + '">🔗 Copy Update Link</button>'
+                  : '') +
+                (canReverifyOb && activeSessionId
+                  ? '<a href="ai-onboarding-studio.html?session=' + encodeURIComponent(activeSessionId) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">🔄 Open in Onboarding Studio ↗</a>'
+                  : '') +
+              '</div>' +
             '</div>' +
+            (Array.isArray(missingFields) && missingFields.length > 0
+              ? '<div style="font-size:11.5px; color:#b45309; margin-bottom:8px;"><strong>Missing Compliance / Profile Items:</strong> ' + esc(missingFields.join(' · ')) + '</div>'
+              : '') +
             (emp.policyAcknowledgedAt
               ? '<div style="font-size:12px; color:var(--text-secondary); margin-bottom:8px;"><strong>RA 10173 &amp; WFH Policy Consent:</strong> <span class="status-pill status-in" style="font-size:10.5px;">✓ Signed by ' + esc(emp.policySignedName || emp.name) + ' · ' + esc(new Date(emp.policyAcknowledgedAt).toLocaleDateString()) + (emp.policyVersion ? (' (v' + esc(emp.policyVersion) + ')') : '') + '</span></div>'
               : '') +
@@ -990,6 +1007,11 @@
       '</tr>';
     }).join('');
 
+    var canBulkProfileUpdate = Boolean((Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp()) || Solari.Store.hasPermission('edit_employees') || Solari.Store.hasPermission('add_users'));
+    var incompleteActiveCount = (state.employees || []).filter(function (e) {
+      return Boolean(Solari.Store.isEmployeeProfileIncomplete && Solari.Store.isEmployeeProfileIncomplete(e));
+    }).length;
+
     return headerHtml +
       '<div class="card">' +
         '<div class="am-toolbar">' +
@@ -1006,6 +1028,9 @@
             '</label>' +
           '</div>' +
           '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+            (canBulkProfileUpdate
+              ? '<button type="button" class="btn btn-emerald btn-xs" data-action="emp-bulk-profile-update" title="Generate or bulk-email 2-step Profile &amp; Policy Update links to incomplete active employees">📨 Bulk Profile &amp; Policy Update (' + incompleteActiveCount + ' Incomplete)</button>'
+              : '') +
             '<button type="button" class="btn btn-secondary btn-xs" data-action="emp-export-csv">⬇ Export CSV (' + filtered.length + ')</button>' +
             '<span class="status-pill status-out tabular">' + filtered.length + ' of ' + state.employees.length + ' shown</span>' +
           '</div>' +

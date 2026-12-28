@@ -11096,6 +11096,93 @@
     });
   }
 
+  function isEmployeeProfileIncomplete(emp) {
+    if (!emp) return false;
+    var st = String(emp.status || 'Active').trim().toLowerCase();
+    if (st && st !== 'active') return false;
+    var addrClean = String(emp.address || '').trim().toLowerCase();
+    var hasFullAddress = Boolean(addrClean && addrClean !== 'iloilo' && addrClean !== 'iloilo, ph' && addrClean !== 'iloilo, philippines' && addrClean.length >= 12);
+    var atts = Array.isArray(emp.requirementAttachments) ? emp.requirementAttachments : [];
+    var hasGovId = atts.some(function (a) { return a && (/government id|valid id/i.test(String(a.category || '')) || /id_/i.test(String(a.r2Key || ''))); });
+    var has2x2 = Boolean(emp.avatarUrl) || atts.some(function (a) { return a && (/2x2/i.test(String(a.category || '') + ' ' + String(a.r2Key || ''))); });
+    var missing = [];
+    if (!has2x2) missing.push('2x2 Photo / Avatar');
+    if (!hasGovId) missing.push('Valid Gov ID');
+    if (!String(emp.phone || emp.activePhone || '').trim()) missing.push('Phone');
+    if (!hasFullAddress) missing.push('Complete Address');
+    if (!String(emp.wiseAccount || '').trim()) missing.push('Wise Account');
+    if (!String(emp.emergencyContact || '').trim()) missing.push('Emergency Contact');
+    if (!String(emp.backupIspNote || '').trim()) missing.push('Backup ISP');
+    if (!emp.policyAcknowledgedAt) missing.push('RA 10173 Policy Signature');
+    return missing.length > 0 ? missing : false;
+  }
+
+  function requestEmployeeProfileUpdate(empId, options) {
+    var opts = options || {};
+    var s = getState();
+    var emp = (s.employees || []).find(function (e) { return e && e.id === empId; });
+    if (!emp) return Promise.resolve({ ok: false, error: 'Employee not found.' });
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Profile & Policy Update requires hosted QA/Prod Worker login.' });
+    var origin = getAiInterviewOrigin();
+    return cloudFetchJson('/api/onboarding/sessions/profile-update', 'POST', {
+      employeeId: emp.id,
+      sendEmail: opts.sendEmail !== false,
+      forceNew: Boolean(opts.forceNew),
+      origin: origin
+    }).then(function (res) {
+      if (res && res.ok && res.session) {
+        var stNow = getState();
+        var ref = (stNow.employees || []).find(function (e) { return e && e.id === empId; });
+        if (ref) {
+          ref.profileUpdateSessionId = res.session.id;
+          ref.profileUpdateInviteUrl = res.session.inviteUrl || '';
+          ref.profileUpdateStatus = res.session.status || 'invited';
+          ref.profileUpdateSentAt = res.emailSent ? (res.sentAt || new Date(nowMs()).toISOString()) : (ref.profileUpdateSentAt || '');
+          ref.updatedAt = nowMs();
+          markFullSyncDirty();
+          save();
+          notifyListeners();
+        }
+      }
+      return res;
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to create Profile & Policy Update link.' };
+    });
+  }
+
+  function bulkRequestEmployeeProfileUpdates(options) {
+    var opts = options || {};
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Bulk Profile & Policy Update requires hosted QA/Prod Worker login.' });
+    var origin = getAiInterviewOrigin();
+    return cloudFetchJson('/api/onboarding/sessions/profile-update/bulk', 'POST', {
+      employeeIds: Array.isArray(opts.employeeIds) ? opts.employeeIds : [],
+      incompleteOnly: opts.incompleteOnly !== false,
+      sendEmail: Boolean(opts.sendEmail),
+      origin: origin
+    }).then(function (res) {
+      if (res && res.ok && Array.isArray(res.results)) {
+        var stNow = getState();
+        res.results.forEach(function (item) {
+          if (!item || !item.ok || !item.employeeId || !item.session) return;
+          var ref = (stNow.employees || []).find(function (e) { return e && e.id === item.employeeId; });
+          if (ref) {
+            ref.profileUpdateSessionId = item.session.id;
+            ref.profileUpdateInviteUrl = item.session.inviteUrl || '';
+            ref.profileUpdateStatus = item.session.status || 'invited';
+            if (item.emailSent) ref.profileUpdateSentAt = item.sentAt || new Date(nowMs()).toISOString();
+            ref.updatedAt = nowMs();
+          }
+        });
+        markFullSyncDirty();
+        save();
+        notifyListeners();
+      }
+      return res;
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Bulk Profile & Policy Update failed.' };
+    });
+  }
+
   function activateOnboardingSession(sessionId) {
     if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
     return cloudFetchJson('/api/onboarding/sessions/' + encodeURIComponent(String(sessionId || '')) + '/activate', 'POST', {}).then(function (res) {
@@ -11764,6 +11851,9 @@
     verifyOnboardingDoc: verifyOnboardingDoc,
     reverifyOnboardingSession: reverifyOnboardingSession,
     getSignedOnboardingDocUrl: getSignedOnboardingDocUrl,
+    isEmployeeProfileIncomplete: isEmployeeProfileIncomplete,
+    requestEmployeeProfileUpdate: requestEmployeeProfileUpdate,
+    bulkRequestEmployeeProfileUpdates: bulkRequestEmployeeProfileUpdates,
     activateOnboardingSession: activateOnboardingSession,
     retryOnboardingRocketChat: retryOnboardingRocketChat,
     generateOnboardingTts: generateOnboardingTts,

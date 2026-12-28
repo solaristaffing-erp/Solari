@@ -6,6 +6,7 @@
 
   var state = {
     mode: 'loading', // 'loading' | 'error' | 'ready'
+    portalMode: 'new_hire', // 'new_hire' | 'profile_update'
     errorMsg: '',
     isDemo: false,
     token: '',
@@ -115,7 +116,18 @@
     return list.find(function (t) { return t && t.id === state.session.clientTrack; }) || list[0] || {};
   }
 
+  function isProfileUpdateMode() {
+    return state.portalMode === 'profile_update' || Boolean(state.session && state.session.mode === 'profile_update');
+  }
+
+  function totalSteps() {
+    return isProfileUpdateMode() ? 2 : 4;
+  }
+
   function isMod1Done() {
+    if (isProfileUpdateMode()) {
+      return Boolean(state.session.mod1 && state.session.mod1.policyAcknowledged && String(state.session.mod1.signedName || '').trim().length >= 3);
+    }
     return Boolean(state.session.mod1 && state.session.mod1.quizPassed && state.session.mod1.policyAcknowledged);
   }
 
@@ -147,6 +159,9 @@
   }
 
   function completedCount() {
+    if (isProfileUpdateMode()) {
+      return (isMod1Done() ? 1 : 0) + (isMod2Done() ? 1 : 0);
+    }
     return (isMod1Done() ? 1 : 0) + (isMod2Done() ? 1 : 0) + (isMod3Done() ? 1 : 0) + (isMod4Done() ? 1 : 0);
   }
 
@@ -177,7 +192,8 @@
     if (state.isDemo || !apiBase() || !state.token) {
       try {
         if (global.localStorage) {
-          global.localStorage.setItem('solari_ob_demo_v2', JSON.stringify({
+          var dk = isProfileUpdateMode() ? 'solari_ob_demo_pu_v1' : 'solari_ob_demo_v2';
+          global.localStorage.setItem(dk, JSON.stringify({
             session: state.session,
             activeStep: state.activeStep,
             erpSlidesVisited: state.erpSlidesVisited
@@ -421,14 +437,15 @@
       '</div>';
     }).join('');
 
-    return renderMediaPlayer(1) +
+    var isPu = isProfileUpdateMode();
+    return (isPu ? '' : renderMediaPlayer(1)) +
       '<div class="card">' +
         '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
-          '<h2 class="card-title" style="margin:0;">Module 1 · 7 WFH &amp; Philippine VA Policies + Sanctions Grid</h2>' +
+          '<h2 class="card-title" style="margin:0;">' + (isPu ? 'Step 1 of 2 · Updated WFH &amp; Company Policies + RA 10173 Signature' : 'Module 1 · 7 WFH &amp; Philippine VA Policies + Sanctions Grid') + '</h2>' +
           '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
             '<button type="button" class="btn btn-ghost btn-xs" data-ob-action="expand-all-policies">Expand All</button>' +
             '<button type="button" class="btn btn-ghost btn-xs" data-ob-action="collapse-all-policies">Collapse All</button>' +
-            (isMod1Done() ? '<span class="status-pill status-in">✓ Completed</span>' : '<span class="status-pill status-break">Only Quiz Gate</span>') +
+            (isMod1Done() ? '<span class="status-pill status-in">✓ Signed</span>' : (isPu ? '<span class="status-pill status-billable">Policy Signature Required</span>' : '<span class="status-pill status-break">Only Quiz Gate</span>')) +
           '</div>' +
         '</div>' +
         '<div class="ob-policy-list" id="ob-policy-list">' + policyCardsHtml + '</div>' +
@@ -441,20 +458,20 @@
         '</div>' +
         '<div class="muted" style="font-size:11.5px; margin-top:6px;">All Level 2 and Level 3 sanctions follow documented Due Process (Notice to Explain / NTE) in compliance with Philippine labor &amp; RA 10173 privacy standards.</div>' +
         '<div class="ob-gate-card">' +
-          '<h3 style="font-size:14px; margin:0 0 10px;">Module 1 Comprehension Check (100% Required) &amp; RA 10173 Signature</h3>' +
-          quizHtml +
-          '<div style="margin-top:12px; padding-top:12px; border-top:1px solid var(--border, #e2e8f0); display:flex; flex-direction:column; gap:10px;">' +
+          '<h3 style="font-size:14px; margin:0 0 10px;">' + (isPu ? 'RA 10173 Data Privacy &amp; WFH Policy Digital Signature' : 'Module 1 Comprehension Check (100% Required) &amp; RA 10173 Signature') + '</h3>' +
+          (isPu ? '' : quizHtml) +
+          '<div style="margin-top:' + (isPu ? '4px' : '12px; padding-top:12px; border-top:1px solid var(--border, #e2e8f0);') + ' display:flex; flex-direction:column; gap:10px;">' +
             '<label style="display:flex; align-items:flex-start; gap:8px; font-size:12.5px; cursor:pointer;">' +
               '<input type="checkbox" id="ob-m1-ack"' + (m1.policyAcknowledged ? ' checked' : '') + ' style="margin-top:3px;" />' +
               '<span>I have read, understood, and agree to abide by all <strong>7 Solari Staffing WFH &amp; VA Policies</strong>, <strong>Philippine Data Privacy Act (RA 10173)</strong> &amp; AI safety guidelines, and the <strong>Level 1–3 Escalation &amp; Sanctions Grid</strong>.</span>' +
             '</label>' +
             '<div class="form-group" style="margin:0; max-width:380px;">' +
               '<label class="form-label" for="ob-m1-signed-name">Typed Full Legal Name (Digital Signature) *</label>' +
-              '<input id="ob-m1-signed-name" class="input" type="text" placeholder="Type your full legal name..." value="' + esc(m1.signedName || '') + '" />' +
+              '<input id="ob-m1-signed-name" class="input" type="text" placeholder="Type your full legal name..." value="' + esc(m1.signedName || (isPu ? (state.session.candidateName || '') : '')) + '" />' +
             '</div>' +
             (state.mod1Err ? '<div style="color:#dc2626; font-size:12.5px; font-weight:600;">⚠ ' + esc(state.mod1Err) + '</div>' : '') +
             '<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">' +
-              '<button type="button" class="btn btn-primary" data-ob-action="submit-mod1">' + (isMod1Done() ? '✓ Update &amp; Continue to Module 2 →' : 'Submit Check &amp; Unlock Module 2 →') + '</button>' +
+              '<button type="button" class="btn btn-primary" data-ob-action="submit-mod1">' + (isPu ? (isMod1Done() ? '✓ Update Signature &amp; Continue to Step 2 →' : 'Sign Policy &amp; Continue to Step 2 →') : (isMod1Done() ? '✓ Update &amp; Continue to Module 2 →' : 'Submit Check &amp; Unlock Module 2 →')) + '</button>' +
               (m1.acknowledgedAt ? '<span class="muted" style="font-size:11.5px;">Signed on ' + esc(new Date(m1.acknowledgedAt).toLocaleString()) + '</span>' : '') +
             '</div>' +
           '</div>' +
@@ -511,13 +528,22 @@
         '</div>'
       : '';
 
-    return renderMediaPlayer(2) +
+    var isPu2 = isProfileUpdateMode();
+    var hasPrefillData = Boolean(isPu2 && (r.hasIdWithAddress || r.hasPhoto2x2 || r.activePhone || (wise && wise.handle) || (addr && addr.street)));
+    var prefillBannerHtml = hasPrefillData
+      ? '<div style="padding:10px 13px; border-radius:9px; background:#eff6ff; border:1px solid #bfdbfe; color:#1e3a8a; font-size:12.5px; margin-bottom:12px;">' +
+          '<strong>📎 Pre-Filled from Your HR File:</strong> We pre-loaded the details and documents we already have on file. Please verify every field, add any missing details (such as <strong>Emergency Contact</strong> or <strong>Backup ISP</strong>), and replace any outdated ID or 2×2 photo before running AI verification.' +
+        '</div>'
+      : '';
+
+    return (isPu2 ? '' : renderMediaPlayer(2)) +
       '<div class="card">' +
-        '<div class="card-header"><h2 class="card-title" style="margin:0;">Module 2 · 5 Mandatory Onboarding Requirements</h2>' +
+        '<div class="card-header"><h2 class="card-title" style="margin:0;">' + (isPu2 ? 'Step 2 of 2 · Verify Profile Requirements &amp; Upload ID / 2×2 Photo' : 'Module 2 · 5 Mandatory Onboarding Requirements') + '</h2>' +
           (isMod2Done() ? '<span class="status-pill status-in">✓ Verified 5/5</span>' : '<span class="status-pill status-break">AI Verification Required</span>') +
         '</div>' +
+        prefillBannerHtml +
         anyReupBanner +
-        '<p class="muted" style="font-size:12.5px; margin:0 0 12px;">Your documents are stored privately in encrypted Cloudflare R2 storage for HR verification only under RA 10173. Our AI Agent will verify document legibility and form accuracy before unlocking Module 3.</p>' +
+        '<p class="muted" style="font-size:12.5px; margin:0 0 12px;">' + (isPu2 ? 'Your verified documents are stored privately in encrypted Cloudflare R2 under RA 10173. Your 2×2 photo will sync to both Solari ERP and Rocket.Chat. Your existing hire date, compensation, and schedules remain untouched.' : 'Your documents are stored privately in encrypted Cloudflare R2 storage for HR verification only under RA 10173. Our AI Agent will verify document legibility and form accuracy before unlocking Module 3.') + '</p>' +
         '<div class="ob-req-grid">' +
           '<div class="ob-upload-box' + idBoxCls + '" data-ob-dropzone="id_with_address">' +
             '<div style="display:flex; justify-content:space-between; align-items:center; gap:6px;"><strong>1. Valid Government ID with Address *</strong>' +
@@ -588,8 +614,8 @@
           renderAiVerificationPanel(r.aiVerification) +
           (state.reqAiErr ? '<div style="color:#dc2626; font-size:12.5px; font-weight:600;">⚠ ' + esc(state.reqAiErr) + '</div>' : '') +
           '<div style="display:flex; gap:10px; justify-content:space-between; flex-wrap:wrap; margin-top:4px;">' +
-            '<button type="button" class="btn btn-secondary" data-ob-action="go-step" data-step="1">← Back to Module 1</button>' +
-            '<button type="submit" class="btn btn-primary"' + (state.savingReq || state.verifyingReq ? ' disabled' : '') + '>' + (state.verifyingReq ? '🤖 AI Agent Verifying Requirements…' : (state.savingReq ? '⏳ Saving…' : (r.aiVerification && r.aiVerification.passed === false ? '✨ Re-Verify &amp; Save 5 Requirements →' : '✨ AI Verify &amp; Save 5 Requirements →'))) + '</button>' +
+            '<button type="button" class="btn btn-secondary" data-ob-action="go-step" data-step="1">← Back to ' + (isPu2 ? 'Step 1 (Policies)' : 'Module 1') + '</button>' +
+            '<button type="submit" class="btn btn-primary"' + (state.savingReq || state.verifyingReq ? ' disabled' : '') + '>' + (state.verifyingReq ? '🤖 AI Agent Verifying Requirements…' : (state.savingReq ? '⏳ Saving…' : (isPu2 ? '✨ AI Verify &amp; Submit Profile Update →' : (r.aiVerification && r.aiVerification.passed === false ? '✨ Re-Verify &amp; Save 5 Requirements →' : '✨ AI Verify &amp; Save 5 Requirements →')))) + '</button>' +
           '</div>' +
         '</form>' +
       '</div>';
@@ -852,6 +878,29 @@
   function renderStep5Complete() {
     var st = state.session.status;
     var isActivated = st === 'activated' || st === 'activated_rc_pending';
+    var isPu = isProfileUpdateMode();
+    if (isPu) {
+      return '<div class="card" style="text-align:center; padding:28px 22px;">' +
+        '<div style="font-size:42px; margin-bottom:8px;">✅</div>' +
+        '<h2 style="margin:0 0 8px; font-size:21px;">Profile &amp; Policy Update Complete!</h2>' +
+        '<div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap; margin:14px 0;">' +
+          '<span class="status-pill status-in">✓ Step 1 · WFH Policies &amp; RA 10173 Signed</span>' +
+          '<span class="status-pill status-in">✓ Step 2 · Requirements &amp; ID/2×2 AI Verified</span>' +
+        '</div>' +
+        '<p style="max-width:600px; margin:10px auto; font-size:13.5px; line-height:1.6; color:var(--text-secondary);">' +
+          (isActivated
+            ? 'Your updated Solari ERP profile, verified R2 documents, RA 10173 policy consent, and Rocket.Chat avatar/display name have been synced! Your existing hire date, compensation, and schedules were preserved untouched.'
+            : 'Thank you! Your updated profile details, documents, and RA 10173 signature have been submitted for HR review:') +
+        '</p>' +
+        '<div class="ob-next-timeline">' +
+          '<div class="ob-next-step"><span class="ob-next-num">1</span><div><strong>HR Reviews Valid ID &amp; 2×2 Photo</strong><div class="muted" style="font-size:12px;">HR approves your Valid Government ID, 2×2 headshot, Wise payout handle, and RA 10173 consent in Onboarding Studio.</div></div></div>' +
+          '<div class="ob-next-step"><span class="ob-next-num">2</span><div><strong>Safe Profile &amp; Rocket.Chat Avatar Sync</strong><div class="muted" style="font-size:12px;">Once approved, your ERP profile details, private R2 docs, and Rocket.Chat display name &amp; avatar update automatically. Your existing hire date, training date, compensation, and schedules are never altered.</div></div></div>' +
+        '</div>' +
+        (state.isDemo
+          ? '<div style="margin-top:18px;"><button type="button" class="btn btn-secondary btn-sm" data-ob-action="reset-demo">↻ Restart Profile Update Preview</button></div>'
+          : '') +
+      '</div>';
+    }
     return renderMediaPlayer(5) +
       '<div class="card" style="text-align:center; padding:28px 22px;">' +
         '<div style="font-size:42px; margin-bottom:8px;">🎉</div>' +
@@ -937,17 +986,22 @@
 
     renderDemoPositionSwitcher();
 
+    var isPu = isProfileUpdateMode();
+    var tot = totalSteps();
+    var titleEl = document.getElementById('ob-portal-title');
+    if (titleEl) titleEl.textContent = isPu ? 'Employee Profile & Policy Update' : 'New-Hire Onboarding Portal';
+    try { document.title = isPu ? 'Solari Staffing · Employee Profile & Policy Update' : 'Solari Staffing · New-Hire Onboarding Portal'; } catch (_tErr) {}
     var progPill = document.getElementById('ob-progress-pill');
-    if (progPill) progPill.textContent = completedCount() + ' / 4 Complete';
+    if (progPill) progPill.textContent = completedCount() + ' / ' + tot + ' Complete';
     var subEl = document.getElementById('ob-portal-sub');
     if (subEl && state.session.candidateName) {
-      subEl.textContent = state.session.candidateName + ' · ' + ((getActiveTrack() && getActiveTrack().name) || state.session.clientTrackName || 'Solari Staffing');
+      subEl.textContent = state.session.candidateName + ' · ' + (isPu ? ('Existing Team Member Compliance & Profile Sync' + (state.session.employeeCode ? (' · ' + state.session.employeeCode) : '')) : ((getActiveTrack() && getActiveTrack().name) || state.session.clientTrackName || 'Solari Staffing'));
     }
     var demoBadge = document.getElementById('ob-demo-badge');
     if (demoBadge) demoBadge.hidden = !state.isDemo;
 
     if (state.mode === 'loading') {
-      root.innerHTML = '<div class="room-center-card"><div class="room-spinner"></div><h2 style="margin:12px 0 6px; font-size:18px;">Loading your onboarding portal…</h2></div>';
+      root.innerHTML = '<div class="room-center-card"><div class="room-spinner"></div><h2 style="margin:12px 0 6px; font-size:18px;">Loading your portal…</h2></div>';
       return;
     }
     if (state.mode === 'error') {
@@ -960,19 +1014,25 @@
       return;
     }
 
-    var stepsMeta = [
-      { n: 1, label: 'Policies & Sanctions', done: isMod1Done(), unlocked: true },
-      { n: 2, label: 'Requirements (5)', done: isMod2Done(), unlocked: isMod1Done() },
-      { n: 3, label: 'Solari ERP (5 Slides)', done: isMod3Done(), unlocked: isMod1Done() && isMod2Done() },
-      { n: 4, label: 'Your Role & Client', done: isMod4Done(), unlocked: isMod1Done() && isMod2Done() && isMod3Done() },
-      { n: 5, label: 'Complete', done: completedCount() === 4, unlocked: completedCount() === 4 }
-    ];
+    var stepsMeta = isPu
+      ? [
+          { n: 1, label: 'WFH Policies & RA 10173 Signature', done: isMod1Done(), unlocked: true },
+          { n: 2, label: 'Profile Requirements & AI Check', done: isMod2Done(), unlocked: isMod1Done() },
+          { n: 5, label: 'Submitted', done: completedCount() >= 2, unlocked: completedCount() >= 2 }
+        ]
+      : [
+          { n: 1, label: 'Policies & Sanctions', done: isMod1Done(), unlocked: true },
+          { n: 2, label: 'Requirements (5)', done: isMod2Done(), unlocked: isMod1Done() },
+          { n: 3, label: 'Solari ERP (5 Slides)', done: isMod3Done(), unlocked: isMod1Done() && isMod2Done() },
+          { n: 4, label: 'Your Role & Client', done: isMod4Done(), unlocked: isMod1Done() && isMod2Done() && isMod3Done() },
+          { n: 5, label: 'Complete', done: completedCount() === 4, unlocked: completedCount() === 4 }
+        ];
 
     var stepperHtml = '<nav class="ob-stepper" aria-label="Onboarding progress">' +
-      stepsMeta.map(function (st) {
+      stepsMeta.map(function (st, stIdx) {
         return '<button type="button" class="ob-step-btn' + (state.activeStep === st.n ? ' is-active' : '') + (st.done ? ' is-done' : '') + '"' +
           (st.unlocked ? '' : ' disabled') + ' data-ob-action="go-step" data-step="' + st.n + '">' +
-          '<span class="ob-step-num">' + (st.done ? '✓' : st.n) + '</span>' +
+          '<span class="ob-step-num">' + (st.done ? '✓' : (isPu ? (stIdx + 1) : st.n)) + '</span>' +
           '<span>' + esc(st.label) + '</span>' +
         '</button>';
       }).join('') +
@@ -980,17 +1040,19 @@
 
     var mainHtml = state.activeStep === 1 ? renderModule1()
       : (state.activeStep === 2 ? renderModule2()
-      : (state.activeStep === 3 ? renderModule3()
-      : (state.activeStep === 4 ? renderModule4() : renderStep5Complete())));
+      : (state.activeStep === 3 && !isPu ? renderModule3()
+      : (state.activeStep === 4 && !isPu ? renderModule4() : renderStep5Complete())));
 
     var overlayHtml = state.showEntryOverlay
       ? '<div class="ob-entry-overlay" id="ob-entry-overlay">' +
           '<div class="ob-entry-card">' +
             '<img src="assets/solari-logo.png" alt="Solari Staffing" class="ob-entry-logo" />' +
-            '<h2 style="margin:0 0 8px; font-size:21px;">Welcome, ' + esc(state.session.candidateName || 'Team Member') + '!</h2>' +
-            '<p style="font-size:13.5px; color:#475569; margin:0 0 18px; line-height:1.55;">Your guided 4-step Solari Staffing orientation includes voice briefings, WFH policies, 5 required documents, a 5-slide tour of the real Solari ERP, and expectations for your signed role.</p>' +
-            '<button type="button" class="btn btn-primary" style="width:100%; padding:12px 18px; font-size:14px;" data-ob-action="start-orientation">▶ Start My Orientation &amp; Play Audio →</button>' +
-            '<button type="button" class="btn btn-ghost btn-xs" style="margin-top:10px; color:#64748b;" data-ob-action="start-silent">Continue without auto-play audio</button>' +
+            '<h2 style="margin:0 0 8px; font-size:21px;">' + (isPu ? ('Welcome back, ' + esc(state.session.candidateName || 'Team Member') + '!') : ('Welcome, ' + esc(state.session.candidateName || 'Team Member') + '!')) + '</h2>' +
+            '<p style="font-size:13.5px; color:#475569; margin:0 0 18px; line-height:1.55;">' + (isPu ? 'This quick 2-step compliance portal (~3–5 minutes) lets you sign the updated Solari WFH Policies &amp; RA 10173 Privacy Consent and verify your pre-filled profile details, Valid ID, and 2×2 headshot. Your existing hire date, compensation, and schedules are preserved.' : 'Your guided 4-step Solari Staffing orientation includes voice briefings, WFH policies, 5 required documents, a 5-slide tour of the real Solari ERP, and expectations for your signed role.') + '</p>' +
+            (isPu
+              ? '<button type="button" class="btn btn-primary" style="width:100%; padding:12px 18px; font-size:14px;" data-ob-action="start-silent">Start 2-Step Profile &amp; Policy Update →</button>'
+              : '<button type="button" class="btn btn-primary" style="width:100%; padding:12px 18px; font-size:14px;" data-ob-action="start-orientation">▶ Start My Orientation &amp; Play Audio →</button>' +
+                '<button type="button" class="btn btn-ghost btn-xs" style="margin-top:10px; color:#64748b;" data-ob-action="start-silent">Continue without auto-play audio</button>') +
           '</div>' +
         '</div>'
       : '';
@@ -1238,19 +1300,22 @@
       } else if (act === 'qa-chip') {
         sendAiQuestion(btn.dataset.q || '');
       } else if (act === 'submit-mod1') {
+        var isPuSub1 = isProfileUpdateMode();
         var quiz = (state.template && state.template.mod1Quiz) || [];
         var correct = 0;
-        quiz.forEach(function (q) {
-          if (state.mod1Answers[q.id] === Number(q.correctIndex)) correct++;
-        });
-        state.mod1Checked = true;
+        if (!isPuSub1) {
+          quiz.forEach(function (q) {
+            if (state.mod1Answers[q.id] === Number(q.correctIndex)) correct++;
+          });
+          state.mod1Checked = true;
+        }
         var ackEl = document.getElementById('ob-m1-ack');
         var sigEl = document.getElementById('ob-m1-signed-name');
         var sigName = sigEl ? sigEl.value.trim() : (state.session.mod1.signedName || '');
         state.session.mod1.policyAcknowledged = Boolean(ackEl ? ackEl.checked : state.session.mod1.policyAcknowledged);
         state.session.mod1.signedName = sigName;
 
-        if (correct < quiz.length) {
+        if (!isPuSub1 && correct < quiz.length) {
           state.mod1Err = 'You got ' + correct + '/' + quiz.length + ' correct. Check the red-highlighted question(s) above and score 100% to continue.';
           render();
           return;
@@ -1271,8 +1336,8 @@
         state.session.mod1.quizPassed = true;
         state.session.mod1.acknowledgedAt = state.session.mod1.acknowledgedAt || new Date().toISOString();
         saveProgress({ mod1: state.session.mod1 }).then(function () {
-          showToast('Module 1 complete! Module 2 unlocked.');
-          goToStep(2);
+          showToast(isPuSub1 ? 'Step 1 signed! Step 2 unlocked.' : 'Module 1 complete! Module 2 unlocked.');
+          goToStep(2, !isPuSub1);
         });
       } else if (act === 'erp-slide') {
         var sIdx = Number(btn.dataset.slideIdx || 0);
@@ -1316,7 +1381,12 @@
           goToStep(5);
         });
       } else if (act === 'reset-demo') {
-        try { if (global.localStorage) global.localStorage.removeItem('solari_ob_demo_v2'); } catch (_e) {}
+        try {
+          if (global.localStorage) {
+            global.localStorage.removeItem('solari_ob_demo_v2');
+            global.localStorage.removeItem('solari_ob_demo_pu_v1');
+          }
+        } catch (_e) {}
         global.location.reload();
       }
     });
@@ -1408,10 +1478,15 @@
           }
           state.savingReq = true;
           render();
-          saveProgress({ requirements: r }).then(function () {
+          saveProgress({ requirements: r }).then(function (saveRes) {
             state.savingReq = false;
-            showToast('AI verified all 5 requirements! Module 3 unlocked.');
-            goToStep(3);
+            if (isProfileUpdateMode()) {
+              showToast(saveRes && saveRes.autoActivated ? 'Profile & Policy Update verified & synced!' : 'Profile & Policy Update verified & submitted for HR sync!');
+              goToStep(5, false);
+            } else {
+              showToast('AI verified all 5 requirements! Module 3 unlocked.');
+              goToStep(3);
+            }
           });
         }).catch(function (err) {
           state.verifyingReq = false;
@@ -1433,18 +1508,32 @@
     bindGlobalEvents();
     var params = new URLSearchParams((global.location && global.location.search) || '');
     var demoParam = params.get('demo');
+    var modeParam = (params.get('mode') || '').trim().toLowerCase();
     var tok = (params.get('token') || '').trim();
     var trackParam = (params.get('track') || 'ipermit-final-inspection').trim();
+    if (modeParam === 'profile_update' || demoParam === 'profile_update') {
+      state.portalMode = 'profile_update';
+      state.session.mode = 'profile_update';
+      state.autoPlay = false;
+    }
 
     if (demoParam) {
       state.isDemo = true;
+      var demoStoreKey = isProfileUpdateMode() ? 'solari_ob_demo_pu_v1' : 'solari_ob_demo_v2';
       try {
-        var saved = global.localStorage && global.localStorage.getItem('solari_ob_demo_v2');
+        var saved = global.localStorage && global.localStorage.getItem(demoStoreKey);
         if (saved) {
           var parsed = JSON.parse(saved);
           if (parsed && parsed.session) state.session = Object.assign(state.session, parsed.session);
           if (parsed && parsed.activeStep) state.activeStep = parsed.activeStep;
           if (parsed && parsed.erpSlidesVisited) state.erpSlidesVisited = parsed.erpSlidesVisited;
+        } else if (isProfileUpdateMode()) {
+          state.session.candidateName = 'Johnklof Jover (Demo)';
+          state.session.candidateEmail = 'klofjover@gmail.com';
+          state.session.employeeCode = 'EMP-2026-0012';
+          state.session.requirements.wiseAccount = { handle: '@johnklofarcangelj', holderName: 'Johnklof Jover' };
+          state.session.requirements.address = { street: '82-A Dahlia St., Zone 1', barangay: 'Bo. Obrero', city: 'Iloilo City', province: 'Iloilo', postalCode: '5000' };
+          state.session.requirements.activePhone = '+639319588636';
         }
       } catch (_e) {}
       var baseTracks = (state.template && state.template.clientTracks) || Seeds.DEFAULT_CLIENT_TRACKS || [];
@@ -1495,17 +1584,28 @@
           return;
         }
         state.session = Object.assign(state.session, out.data.session);
+        if (state.session.mode === 'profile_update') {
+          state.portalMode = 'profile_update';
+          state.autoPlay = false;
+        }
         if (out.data.template) state.template = out.data.template;
         if (out.data.clientTrack) state.clientTrack = out.data.clientTrack;
         state.workflowMetrics = out.data.workflowMetrics || null;
         var rr = state.session.requirements || {};
         var needsReuploadNow = rr.idWithAddressStatus === 'reupload_requested' || rr.photo2x2Status === 'reupload_requested';
-        if (needsReuploadNow) state.activeStep = 2;
-        else if (completedCount() >= 4) state.activeStep = 5;
-        else if (isMod1Done() && isMod2Done() && isMod3Done()) state.activeStep = 4;
-        else if (isMod1Done() && isMod2Done()) state.activeStep = 3;
-        else if (isMod1Done()) state.activeStep = 2;
-        else state.activeStep = 1;
+        if (isProfileUpdateMode()) {
+          if (needsReuploadNow) state.activeStep = 2;
+          else if (completedCount() >= 2) state.activeStep = 5;
+          else if (isMod1Done()) state.activeStep = 2;
+          else state.activeStep = 1;
+        } else {
+          if (needsReuploadNow) state.activeStep = 2;
+          else if (completedCount() >= 4) state.activeStep = 5;
+          else if (isMod1Done() && isMod2Done() && isMod3Done()) state.activeStep = 4;
+          else if (isMod1Done() && isMod2Done()) state.activeStep = 3;
+          else if (isMod1Done()) state.activeStep = 2;
+          else state.activeStep = 1;
+        }
         state.mode = 'ready';
         render();
       }).catch(function (err) {
