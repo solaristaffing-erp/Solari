@@ -498,7 +498,7 @@
       'client-profiles': 'Client Profiles',
       'client-billables': 'Client Billables',
       'client-workorders': 'Work Orders',
-      'finance-opex': 'OpEx & Subscriptions',
+      'finance-opex': 'HRIS · OpEx & Payables',
       'crm-pipeline': 'CRM Pipeline',
       'wfm-timeclock': 'Timeclock',
       'wfm-schedules': 'Schedules',
@@ -890,6 +890,49 @@
           '</div>' +
         '</div>'
       );
+    }
+
+    // 0. Executive 5-Day OpEx Billing Due Alert Banner (Executive, Admin, CEO only)
+    if (!global.SOLARI_CHAT_POPOUT && Solari.Store && Solari.Store.isExecutiveOrUp && Solari.Store.isExecutiveOrUp() && Solari.Store.getOpexAlertConfig && Solari.Store.getOpexDueSoonItems) {
+      var opexAlertCfg = Solari.Store.getOpexAlertConfig();
+      if (opexAlertCfg.enabled) {
+        if (Solari.Store.ensureOpexDueNotifications) Solari.Store.ensureOpexDueNotifications();
+        var opexDueItems = Solari.Store.getOpexDueSoonItems(opexAlertCfg.daysBeforeDue);
+        var todayOpexKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), tz);
+        var opexDismissKey = 'opex-due-banner::' + todayOpexKey;
+        if (opexDueItems.length > 0 && !(state.dismissedBannerKeys && state.dismissedBannerKeys[opexDismissKey])) {
+          var opexTotalDueUsd = opexDueItems.reduce(function (s, d) { return s + (d.amountUsd || 0); }, 0);
+          var opexTotalDuePhp = opexDueItems.reduce(function (s, d) { return s + (d.amountPhp || 0); }, 0);
+          var opexSummaryNames = opexDueItems.slice(0, 3).map(function (d) {
+            var lbl = d.daysUntilDue < 0 ? 'OVERDUE' : (d.daysUntilDue === 0 ? 'TODAY' : (d.daysUntilDue + 'd'));
+            return esc(d.item.name) + ' (' + lbl + ' · $' + d.amountUsd.toFixed(2) + ')';
+          }).join(', ') + (opexDueItems.length > 3 ? (' +' + (opexDueItems.length - 3) + ' more') : '');
+          var singlePortalUrl = (opexDueItems.length === 1 && opexDueItems[0].item.billingUrl && /^https?:\/\//i.test(opexDueItems[0].item.billingUrl))
+            ? opexDueItems[0].item.billingUrl
+            : '';
+          blocks.push(
+            '<div class="prev-day-banner" id="opex-due-top-banner" role="alert" style="background:var(--amber-soft); border-bottom:1px solid var(--amber-border);">' +
+              '<div class="prev-day-banner-left">' +
+                '<div class="banner-icon" style="background:var(--amber); color:#fff;">🔔</div>' +
+                '<div>' +
+                  '<div class="banner-title">' +
+                    '<strong>OpEx Billing Alert:</strong> ' + opexDueItems.length + ' payable(s) due within ' + opexAlertCfg.daysBeforeDue + ' days — ' +
+                    '<strong class="tabular">$' + opexTotalDueUsd.toFixed(2) + ' USD (≈ ₱' + Math.round(opexTotalDuePhp).toLocaleString('en-US') + ' PHP)</strong>' +
+                  '</div>' +
+                  '<div class="banner-sub">' + opexSummaryNames + '</div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="prev-day-banner-actions">' +
+                (singlePortalUrl
+                  ? '<a href="' + esc(singlePortalUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">Billing Portal ↗</a>'
+                  : '') +
+                '<button type="button" class="btn btn-primary btn-xs" data-view-jump="finance-opex">Open OpEx →</button>' +
+                '<button type="button" class="btn-ghost btn-xs" data-action="opex-dismiss-due-banner" data-date-key="' + esc(todayOpexKey) + '">Dismiss</button>' +
+              '</div>' +
+            '</div>'
+          );
+        }
+      }
     }
 
     // 1. High-priority Top Alert Banner for unread Team Chat @Mentions (suppressed when Rocket.Chat replaces built-in chat)

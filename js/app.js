@@ -940,6 +940,7 @@
           '</select></div>' +
           '<div class="form-group"><label class="form-label" for="opx-pay-account">Card / Account Label</label><input id="opx-pay-account" class="input" type="text" placeholder="e.g., PayPal (jp@solaristaffing.com)" value="' + escAttr(it ? it.paymentAccount : '') + '" /></div>' +
         '</div>' +
+        '<div class="form-group"><label class="form-label" for="opx-billing-url">Vendor Billing / Payment Settings URL</label><input id="opx-billing-url" class="input" type="url" placeholder="https://accounts.hetzner.com/invoice" value="' + escAttr(it ? (it.billingUrl || '') : '') + '" /></div>' +
         '<label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">' +
           '<input id="opx-auto-renew" type="checkbox"' + (!it || it.autoRenew ? ' checked' : '') + ' />' +
           '<span>Auto-Renew enabled (uncheck for manual invoice payment)</span>' +
@@ -981,6 +982,10 @@
           methods.map(function (m) { return '<option value="' + escAttr(m) + '"' + (m === it.paymentMethod ? ' selected' : '') + '>' + escAttr(m) + '</option>'; }).join('') +
         '</select></div>' +
         '<div class="form-group"><label class="form-label" for="opx-pm-account">Card / Account Label</label><input id="opx-pm-account" class="input" type="text" placeholder="e.g., Wise Business / Visa •••• 1234" value="' + escAttr(it.paymentAccount || '') + '" /></div>' +
+        '<div class="form-group"><label class="form-label" for="opx-pm-url">Billing / Payment Settings URL</label><input id="opx-pm-url" class="input" type="url" placeholder="https://..." value="' + escAttr(it.billingUrl || '') + '" /></div>' +
+        (it.billingUrl && /^https?:\/\//i.test(it.billingUrl)
+          ? '<a href="' + escAttr(it.billingUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" style="align-self:flex-start;">Open Vendor Billing Portal ↗</a>'
+          : '') +
         '<label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">' +
           '<input id="opx-pm-auto" type="checkbox"' + (it.autoRenew ? ' checked' : '') + ' />' +
           '<span>Auto-Renew enabled</span>' +
@@ -8226,6 +8231,15 @@
         Solari.Views.OpEx.setFilter('viewMode', target.dataset.mode === 'yearly' ? 'yearly' : 'monthly');
         Solari.UI.renderAll();
       }
+    } else if (action === 'opex-filter-cycle-tab') {
+      if (Solari.Views.OpEx) {
+        Solari.Views.OpEx.setFilter('cycleFilter', target.dataset.cycle || 'All');
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'opex-dismiss-due-banner') {
+      if (Solari.Store && Solari.Store.dismissOpexDueBanner) {
+        Solari.Store.dismissOpexDueBanner(target.dataset.dateKey || '');
+      }
     } else if (action === 'opex-filter-cat') {
       if (Solari.Views.OpEx) {
         Solari.Views.OpEx.setFilter('category', target.dataset.category || 'All');
@@ -9803,6 +9817,7 @@
           nextDueDate: (document.getElementById('opx-next-due') || {}).value || '',
           paymentMethod: (document.getElementById('opx-pay-method') || {}).value || 'Credit / Debit Card',
           paymentAccount: (document.getElementById('opx-pay-account') || {}).value || '',
+          billingUrl: (document.getElementById('opx-billing-url') || {}).value || '',
           autoRenew: Boolean(document.getElementById('opx-auto-renew') && document.getElementById('opx-auto-renew').checked),
           notes: (document.getElementById('opx-notes') || {}).value || ''
         };
@@ -9821,9 +9836,10 @@
         var pmId = e.target.dataset.opexId;
         var pmMethod = (document.getElementById('opx-pm-method') || {}).value || 'Credit / Debit Card';
         var pmAcct = (document.getElementById('opx-pm-account') || {}).value || '';
+        var pmUrl = (document.getElementById('opx-pm-url') || {}).value || '';
         var pmAuto = Boolean(document.getElementById('opx-pm-auto') && document.getElementById('opx-pm-auto').checked);
         var pmRes = Solari.Store.updateOpexPaymentMethod
-          ? Solari.Store.updateOpexPaymentMethod(pmId, pmMethod, pmAcct, pmAuto)
+          ? Solari.Store.updateOpexPaymentMethod(pmId, pmMethod, pmAcct, pmAuto, pmUrl)
           : { ok: false, error: 'OpEx store helper unavailable.' };
         if (!pmRes || !pmRes.ok) {
           Solari.UI.showToast((pmRes && pmRes.error) || 'Could not update payment method.');
@@ -9831,7 +9847,20 @@
         }
         Solari.UI.closeModal();
         Solari.UI.renderAll();
-        Solari.UI.showToast('Payment method updated to ' + pmMethod + '.');
+        Solari.UI.showToast('Payment method & billing link updated.');
+      } else if (e.target && e.target.id === 'form-opex-alert-cfg') {
+        e.preventDefault();
+        var alEnabled = Boolean(document.getElementById('opx-alert-enabled') && document.getElementById('opx-alert-enabled').checked);
+        var alDays = Number((document.getElementById('opx-alert-days') || {}).value || 5);
+        var alRes = Solari.Store.setOpexAlertConfig
+          ? Solari.Store.setOpexAlertConfig({ enabled: alEnabled, daysBeforeDue: alDays })
+          : { ok: false, error: 'OpEx alert helper unavailable.' };
+        if (!alRes || !alRes.ok) {
+          Solari.UI.showToast((alRes && alRes.error) || 'Could not save alert rule.');
+          return;
+        }
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Executive billing alert rule saved (' + (alEnabled ? ('Active · ≤ ' + alRes.config.daysBeforeDue + ' days') : 'Paused') + ').');
       } else if (e.target && e.target.id === 'form-emp-chat') {
         e.preventDefault();
         var msgInput = document.getElementById('chat-msg-input');
@@ -10457,6 +10486,10 @@
         Solari.UI.renderAll();
       } else if (t.id === 'opex-filter-cycle') {
         if (Solari.Views.OpEx) { Solari.Views.OpEx.setFilter('cycleFilter', t.value || 'All'); Solari.UI.renderAll(); }
+      } else if (t.id === 'opex-sort') {
+        if (Solari.Views.OpEx) { Solari.Views.OpEx.setFilter('sortBy', t.value || 'due_asc'); Solari.UI.renderAll(); }
+      } else if (t.id === 'opex-filter-due') {
+        if (Solari.Views.OpEx) { Solari.Views.OpEx.setFilter('dueFilter', t.value || 'All'); Solari.UI.renderAll(); }
       } else if (t.id === 'opex-filter-pay') {
         if (Solari.Views.OpEx) { Solari.Views.OpEx.setFilter('paymentFilter', t.value || 'All'); Solari.UI.renderAll(); }
       } else if (t.id === 'opex-search') {
