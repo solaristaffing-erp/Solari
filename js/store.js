@@ -252,7 +252,8 @@
       'deletedWorkflowIds', 'deletedShiftIds', 'deletedScheduleIds', 'deletedAnnouncementIds', 'deletedInvoicingIds', 'deletedWorkspaceLogIds',
       'deletedCandidateIds', 'deletedRequisitionIds',
       'customHolidays', 'deletedHolidayIds', 'executiveActivityLogs', 'invoicingTracker', 'fiOutboundQueue', 'eodEmailLogs',
-      'timeclockModifications', 'payrollDisputes', 'payrollRuns', 'payslips', 'notifications'
+      'timeclockModifications', 'payrollDisputes', 'payrollRuns', 'payslips', 'notifications',
+      'invoiceArchive', 'deletedInvoiceArchiveIds'
     ];
     arrayKeys.forEach(function (k) {
       if (!Array.isArray(parsed[k])) parsed[k] = seed[k] || [];
@@ -3196,6 +3197,162 @@
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return { ok: true, adjustments: cleanRows, netHours: netHours, netUsd: Math.round(netUsd * 100) / 100 };
+  }
+
+  function parseInvoiceWithAi(payload) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is required for Gemini AI parsing.' });
+    }
+    return cloudFetchJson('/api/ai/parse-invoice', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'AI invoice parsing failed.' };
+    });
+  }
+
+  function importPreviousInvoice(record, opts) {
+    if (!isManagerOrUp() && !hasPermission('manage_billables')) {
+      return { ok: false, error: 'Manager+ role required to import or archive invoices.' };
+    }
+    var r = record || {};
+    var billingMonth = String(r.billingMonth || '').trim();
+    if (!/^\d{4}-\d{2}$/.test(billingMonth)) {
+      return { ok: false, error: 'Valid billing month (YYYY-MM) is required.' };
+    }
+    var clientName = String(r.clientName || 'iPermit').trim() || 'iPermit';
+    var invoiceNumber = String(r.invoiceNumber || ('INV-' + billingMonth.replace(/-/g, ''))).trim();
+    var allowedStatuses = { Draft: true, Sent: true, Paid: true };
+    var status = allowedStatuses[r.status] ? r.status : 'Draft';
+    var staffLines = (Array.isArray(r.staffLines) ? r.staffLines : []).map(function (ln) {
+      return {
+        name: String((ln && ln.name) || 'Staffing Service').trim(),
+        ftes: Math.max(0, Number(ln && ln.ftes) || 0),
+        regularHours: Number(ln && ln.regularHours) || 0,
+        otHours: Math.max(0, Number(ln && ln.otHours) || 0),
+        rate: Math.max(0, Number(ln && ln.rate) || 0)
+      };
+    }).filter(function (ln) { return ln.name; });
+    var projCredHrs = Number(r.projectCreditHours) || 0;
+    var projCredRate = Math.max(0, Number(r.projectCreditRate !== undefined ? r.projectCreditRate : 7.00) || 0);
+    var staffHours = staffLines.reduce(function (s, l) { return s + l.regularHours + l.otHours; }, 0);
+    var staffUsd = staffLines.reduce(function (s, l) { return s + (l.regularHours + l.otHours) * l.rate; }, 0);
+    var totalBilledHours = Math.round((staffHours + projCredHrs) * 100) / 100;
+    var totalAmountUsd = Math.round((staffUsd + (projCredHrs * projCredRate)) * 100) / 100;
+    var blobId = String(r.blobId || '').trim();
+    var rawFileData = (!blobId && typeof r.fileData === 'string' && r.fileData.length <= 250000) ? r.fileData : '';
+    var syncToBilling = !opts || opts.syncToBillingMonth !== false;
+
+    var s = getState();
+    s.invoiceArchive = Array.isArray(s.invoiceArchive) ? s.invoiceArchive : [];
+    var existingIdx = s.invoiceArchive.findIndex(function (x) {
+      if (!x) return false;
+      if (r.id && x.id === r.id) return true;
+      return String(x.invoiceNumber || '').toLowerCase() === invoiceNumber.toLowerCase() &&
+        x.billingMonth === billingMonth &&
+        String(x.clientName || '').toLowerCase() === clientName.toLowerCase();
+    });
+    var now = nowMs();
+    var actor = getActiveEmployee().name;
+    var prevRec = existingIdx !== -1 ? s.invoiceArchive[existingIdx] : null;
+    var nextRec = {
+      id: (prevRec && prevRec.id) || r.id || uid('inva'),
+      invoiceNumber: invoiceNumber,
+      billingMonth: billingMonth,
+      clientName: clientName,
+      invoiceDate: String(r.invoiceDate || (prevRec && prevRec.invoiceDate) || '').trim(),
+      paymentDueDate: String(r.paymentDueDate || (prevRec && prevRec.paymentDueDate) || '').trim(),
+      terms: String(r.terms || (prevRec && prevRec.terms) || 'Net 30 (Month-Ahead 40h/agent/wk)').trim(),
+      status: status,
+      sentAt: status === 'Sent' ? ((prevRec && prevRec.sentAt) || now) : (prevRec ? prevRec.sentAt || null : null),
+      paidAt: status === 'Paid' ? ((prevRec && prevRec.paidAt) || now) : (prevRec ? prevRec.paidAt || null : null),
+      source: String(r.source || (prevRec && prevRec.source) || 'import').trim(),
+      staffLines: staffLines,
+      projectCreditHours: projCredHrs,
+      projectCreditRate: projCredRate,
+      projectCreditNote: String(r.projectCreditNote || '').trim(),
+      totalBilledHours: totalBilledHours,
+      totalAmountUsd: totalAmountUsd,
+      notes: String(r.notes || '').trim(),
+      blobId: blobId || (prevRec && prevRec.blobId) || '',
+      fileName: String(r.fileName || (prevRec && prevRec.fileName) || '').trim(),
+      mimeType: String(r.mimeType || (prevRec && prevRec.mimeType) || '').trim(),
+      fileSize: Number(r.fileSize || (prevRec && prevRec.fileSize) || 0) || 0,
+      fileData: blobId ? '' : (rawFileData || (prevRec && !prevRec.blobId ? prevRec.fileData || '' : '')),
+      syncedToBillingMonth: Boolean(syncToBilling || (prevRec && prevRec.syncedToBillingMonth)),
+      importedAt: (prevRec && prevRec.importedAt) || now,
+      updatedAt: now,
+      importedBy: actor
+    };
+    if (existingIdx !== -1) {
+      s.invoiceArchive[existingIdx] = nextRec;
+    } else {
+      s.invoiceArchive.unshift(nextRec);
+    }
+    s.invoiceArchive.sort(function (a, b) {
+      return String((b && b.billingMonth) || '').localeCompare(String((a && a.billingMonth) || '')) ||
+        (Number((b && b.importedAt) || 0) - Number((a && a.importedAt) || 0));
+    });
+
+    if (syncToBilling) {
+      s.advanceInvoices = s.advanceInvoices || {};
+      var advKey = billingMonth + '::' + clientName;
+      var prevAdv = s.advanceInvoices[advKey] || {};
+      s.advanceInvoices[advKey] = Object.assign({}, prevAdv, {
+        invoiceNumber: invoiceNumber,
+        invoiceDate: nextRec.invoiceDate || prevAdv.invoiceDate || '',
+        paymentDueDate: nextRec.paymentDueDate || prevAdv.paymentDueDate || '',
+        terms: nextRec.terms || prevAdv.terms || 'Net 30 (Month-Ahead 40h/agent/wk)',
+        billToCompany: String(r.billToCompany || prevAdv.billToCompany || (clientName === 'iPermit' ? 'iPermit USA' : clientName)),
+        attention: String(r.attention || prevAdv.attention || ''),
+        billingEmail: String(r.billingEmail || prevAdv.billingEmail || ''),
+        address: String(r.address || prevAdv.address || ''),
+        staffLines: staffLines.length ? staffLines : (prevAdv.staffLines || []),
+        projectCreditHours: projCredHrs,
+        projectCreditRate: projCredRate,
+        projectCreditNote: nextRec.projectCreditNote || prevAdv.projectCreditNote || 'Prior-Month Adjustments',
+        updatedAt: now,
+        updatedBy: actor
+      });
+    }
+    emitAction('importPreviousInvoice', invoiceNumber + ' · ' + billingMonth + ' (' + clientName + ')');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, record: nextRec, syncedToBillingMonth: syncToBilling };
+  }
+
+  function updateArchivedInvoiceStatus(archiveId, nextStatus) {
+    if (!isManagerOrUp() && !hasPermission('manage_billables')) {
+      return { ok: false, error: 'Manager+ role required to update archived invoice status.' };
+    }
+    var allowed = { Draft: true, Sent: true, Paid: true };
+    if (!allowed[nextStatus]) return { ok: false, error: 'Invalid status.' };
+    var s = getState();
+    var rec = (s.invoiceArchive || []).find(function (x) { return x && x.id === archiveId; });
+    if (!rec) return { ok: false, error: 'Archived invoice not found.' };
+    var now = nowMs();
+    rec.status = nextStatus;
+    if (nextStatus === 'Sent') rec.sentAt = rec.sentAt || now;
+    if (nextStatus === 'Paid') rec.paidAt = rec.paidAt || now;
+    rec.updatedAt = now;
+    emitAction('updateArchivedInvoiceStatus', rec.invoiceNumber + ' → ' + nextStatus);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, record: rec };
+  }
+
+  function deleteArchivedInvoice(archiveId) {
+    if (!isManagerOrUp() && !hasPermission('manage_billables')) {
+      return { ok: false, error: 'Manager+ role required to delete archived invoices.' };
+    }
+    var s = getState();
+    var before = (s.invoiceArchive || []).length;
+    var target = (s.invoiceArchive || []).find(function (x) { return x && x.id === archiveId; });
+    s.invoiceArchive = (s.invoiceArchive || []).filter(function (x) { return x && x.id !== archiveId; });
+    if (s.invoiceArchive.length === before) return { ok: false, error: 'Archived invoice not found.' };
+    s.deletedInvoiceArchiveIds = Array.isArray(s.deletedInvoiceArchiveIds) ? s.deletedInvoiceArchiveIds : [];
+    if (s.deletedInvoiceArchiveIds.indexOf(archiveId) === -1) s.deletedInvoiceArchiveIds.push(archiveId);
+    emitAction('deleteArchivedInvoice', (target && target.invoiceNumber) || archiveId);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true };
   }
 
   function getAllHolidaysMap(year) {
@@ -8937,6 +9094,8 @@
       monthlyBillableApprovals: s.monthlyBillableApprovals || {},
       excessHourApprovals: s.excessHourApprovals || {},
       advanceInvoices: s.advanceInvoices || {},
+      invoiceArchive: s.invoiceArchive || [],
+      deletedInvoiceArchiveIds: s.deletedInvoiceArchiveIds || [],
       integrations: s.integrations || {},
       deletedWorkflowIds: s.deletedWorkflowIds || []
     });
@@ -10066,6 +10225,12 @@
           return (a && a.blobId && a.data) ? Object.assign({}, a, { data: '' }) : a;
         });
         return ee;
+      });
+    }
+    if (Array.isArray(s.invoiceArchive)) {
+      clone.invoiceArchive = s.invoiceArchive.map(function (rec) {
+        if (!rec || !rec.blobId || !rec.fileData) return rec;
+        return Object.assign({}, rec, { fileData: '' });
       });
     }
     return clone;
@@ -11900,6 +12065,10 @@
     revokeMonthlyExcessHours: revokeMonthlyExcessHours,
     saveAdvanceInvoiceConfig: saveAdvanceInvoiceConfig,
     saveBillablesProjectAdjustments: saveBillablesProjectAdjustments,
+    parseInvoiceWithAi: parseInvoiceWithAi,
+    importPreviousInvoice: importPreviousInvoice,
+    updateArchivedInvoiceStatus: updateArchivedInvoiceStatus,
+    deleteArchivedInvoice: deleteArchivedInvoice,
     requestMonthlyBillableSignOff: requestMonthlyBillableSignOff,
     signOffMonthlyBillable: signOffMonthlyBillable,
     overrideShiftWorkflowHours: overrideShiftWorkflowHours,

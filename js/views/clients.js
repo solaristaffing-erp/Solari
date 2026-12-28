@@ -930,6 +930,11 @@
       var mk = String(k || '').split('::')[0];
       if (/^\d{4}-\d{2}$/.test(mk)) availMonthsMap[mk] = true;
     });
+    (state.invoiceArchive || []).forEach(function (arc) {
+      if (arc && /^\d{4}-\d{2}$/.test(String(arc.billingMonth || ''))) {
+        availMonthsMap[arc.billingMonth] = true;
+      }
+    });
     state.shifts.forEach(function (sh) {
       var dk0 = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
       availMonthsMap[dk0.slice(0, 7)] = true;
@@ -1284,6 +1289,7 @@
         '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
           '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="wfm-timesheets">Hourly Timesheets →</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="client-profiles">Edit Workflow Rates</button>' +
+          (isManager ? '<button type="button" class="btn btn-secondary btn-sm" data-action="open-import-invoice-modal" data-client-name="' + esc(invoiceClient) + '">📥 Import Previous Invoice</button>' : '') +
           '<button type="button" class="btn btn-secondary btn-sm" data-action="bill-export-csv" data-month-key="' + esc(invData.monthKey) + '" data-client-name="' + esc(invoiceClient) + '">Export Billables (.csv)</button>' +
           '<button type="button" class="btn btn-primary btn-sm" data-action="bill-export-xlsx" data-month-key="' + esc(invData.monthKey) + '" data-client-name="' + esc(invoiceClient) + '">📊 Export Billables (.xlsx)</button>' +
         '</div>' +
@@ -1373,6 +1379,64 @@
           '</tr></tfoot>' +
         '</table></div>' +
       '</div>' +
+
+      (function () {
+        var archiveList = (state.invoiceArchive || []).slice().sort(function (a, b) {
+          return String((b && b.billingMonth) || '').localeCompare(String((a && a.billingMonth) || '')) ||
+            (Number((b && b.importedAt) || 0) - Number((a && a.importedAt) || 0));
+        });
+        var archiveRowsHtml = archiveList.map(function (rec) {
+          var st = rec.status || 'Draft';
+          var stCls = st === 'Paid' ? 'status-in' : (st === 'Sent' ? 'status-billable' : 'status-out');
+          var regSum = (rec.staffLines || []).reduce(function (s, l) { return s + (Number(l && l.regularHours) || 0); }, 0);
+          var otSum = (rec.staffLines || []).reduce(function (s, l) { return s + (Number(l && l.otHours) || 0); }, 0);
+          var adjSum = Number(rec.projectCreditHours || 0);
+          var totHrs = Number(rec.totalBilledHours !== undefined ? rec.totalBilledHours : (regSum + otSum + adjSum));
+          var hrsMeta = 'Reg ' + regSum.toFixed(1) + 'h' + (otSum > 0.001 ? (' · OT ' + otSum.toFixed(1) + 'h') : '') + (Math.abs(adjSum) > 0.001 ? (' · Adj ' + (adjSum > 0 ? '+' : '') + adjSum.toFixed(1) + 'h') : '');
+          var hasFile = Boolean(rec.blobId || rec.fileData);
+          var fileCell = hasFile
+            ? '<button type="button" class="btn btn-secondary btn-xs" data-action="bill-archive-open-file" data-archive-id="' + esc(rec.id) + '">📎 ' + esc(rec.fileName || 'View File') + '</button>'
+            : '<span style="font-size:11.5px; color:var(--text-muted);">' + esc(rec.source === 'generated' ? 'ERP Snapshot' : 'Manual Entry') + '</span>';
+          var statusCell = isManager
+            ? '<select class="select" style="width:auto; padding:3px 6px; font-size:11.5px;" data-action="bill-archive-status" data-archive-id="' + esc(rec.id) + '">' +
+                '<option value="Draft"' + (st === 'Draft' ? ' selected' : '') + '>Draft</option>' +
+                '<option value="Sent"' + (st === 'Sent' ? ' selected' : '') + '>Sent (Manual)</option>' +
+                '<option value="Paid"' + (st === 'Paid' ? ' selected' : '') + '>Paid</option>' +
+              '</select>'
+            : '<span class="status-pill ' + stCls + '">' + esc(st === 'Sent' ? 'Sent (Manual)' : st) + '</span>';
+          return '<tr>' +
+            '<td><strong>' + esc(rec.invoiceNumber || '—') + '</strong>' + (rec.syncedToBillingMonth ? ' <span class="status-pill status-in" style="font-size:9.5px; padding:1px 5px;" title="Synced as billing baseline for prior-month Auto-Pull">Baseline</span>' : '') + '</td>' +
+            '<td class="tabular">' + esc(rec.billingMonth || '—') + '</td>' +
+            '<td>' + esc(rec.clientName || 'iPermit') + '</td>' +
+            '<td class="tabular"><strong>' + totHrs.toFixed(2) + 'h</strong><div style="font-size:10.5px; color:var(--text-muted);">' + esc(hrsMeta) + '</div></td>' +
+            '<td class="tabular"><strong>' + esc(formatUsd(rec.totalAmountUsd || 0)) + '</strong></td>' +
+            '<td>' + fileCell + '</td>' +
+            '<td>' + statusCell + '</td>' +
+            '<td style="white-space:nowrap;">' +
+              (rec.billingMonth ? '<button type="button" class="btn btn-secondary btn-xs" data-action="bill-archive-load-month" data-month-key="' + esc(rec.billingMonth) + '" data-client-name="' + esc(rec.clientName || invoiceClient) + '">View Month</button> ' : '') +
+              (isManager ? '<button type="button" class="btn-ghost btn-xs danger-text" data-action="bill-archive-delete" data-archive-id="' + esc(rec.id) + '">Delete</button>' : '') +
+            '</td>' +
+          '</tr>';
+        }).join('');
+        return '<div class="card" id="bill-invoice-archive-card" style="display:flex; flex-direction:column; gap:10px;">' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
+            '<div>' +
+              '<h2 class="card-title" style="margin:0;">Invoice Archive &amp; Historical Storage (' + archiveList.length + ')</h2>' +
+              '<div style="font-size:12px; color:var(--text-secondary); margin-top:2px;">Import previous invoices (PDF / Image / CSV) with Gemini AI parsing &amp; R2 file storage, or snapshot the current month to track manual sending &amp; payment status.</div>' +
+            '</div>' +
+            (isManager
+              ? '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+                  '<button type="button" class="btn btn-secondary btn-sm" data-action="bill-archive-snapshot" data-month-key="' + esc(invData.monthKey) + '" data-client-name="' + esc(invoiceClient) + '">📌 Archive Current (' + esc(invData.monthKey) + ')</button>' +
+                  '<button type="button" class="btn btn-primary btn-sm" data-action="open-import-invoice-modal" data-client-name="' + esc(invoiceClient) + '">📥 Import Previous Invoice</button>' +
+                '</div>'
+              : '') +
+          '</div>' +
+          '<div class="table-wrap"><table>' +
+            '<thead><tr><th>Invoice #</th><th>Billing Month</th><th>Client</th><th class="tabular">Billed Hours</th><th class="tabular">Total USD</th><th>Original File</th><th>Status</th><th>Actions</th></tr></thead>' +
+            '<tbody>' + (archiveRowsHtml || '<tr><td colspan="8" class="empty-state">No archived invoices yet. Click "Import Previous Invoice" to upload &amp; parse past invoices (e.g., IP-0001, IP-0002), or "Archive Current" to save a snapshot.</td></tr>') + '</tbody>' +
+          '</table></div>' +
+        '</div>';
+      })() +
 
       '<div class="card" style="display:flex; flex-direction:column; gap:14px;">' +
         '<div>' +
