@@ -253,11 +253,18 @@
       'deletedCandidateIds', 'deletedRequisitionIds',
       'customHolidays', 'deletedHolidayIds', 'executiveActivityLogs', 'invoicingTracker', 'fiOutboundQueue', 'eodEmailLogs',
       'timeclockModifications', 'payrollDisputes', 'payrollRuns', 'payslips', 'notifications',
-      'invoiceArchive', 'deletedInvoiceArchiveIds'
+      'invoiceArchive', 'deletedInvoiceArchiveIds',
+      'opexSubscriptions', 'deletedOpexIds'
     ];
     arrayKeys.forEach(function (k) {
       if (!Array.isArray(parsed[k])) parsed[k] = seed[k] || [];
     });
+    if (!parsed.opexSeeded && parsed.opexSubscriptions.length === 0) {
+      parsed.opexSubscriptions = getDefaultOpexSubscriptions();
+      parsed.opexSeeded = true;
+    } else if (parsed.opexSubscriptions.length > 0 && !parsed.opexSeeded) {
+      parsed.opexSeeded = true;
+    }
     (parsed.candidates || []).forEach(function (c) {
       if (c && c.applicantStatus === 'Rejected' && !c.archived && !c.manuallyUnarchived) {
         c.archived = true;
@@ -779,7 +786,7 @@
     } catch (e) {
       // Fall back to fresh clean state if storage is unavailable or corrupted
     }
-    state = Solari.Data.createCleanState();
+    state = normalizeState(Solari.Data.createCleanState());
     try {
       var tpBoot = global.localStorage && global.localStorage.getItem('solari_theme_pref_v1');
       if (tpBoot === 'dark' || tpBoot === 'light') state.theme = tpBoot;
@@ -3380,6 +3387,424 @@
     s.deletedInvoiceArchiveIds = Array.isArray(s.deletedInvoiceArchiveIds) ? s.deletedInvoiceArchiveIds : [];
     if (s.deletedInvoiceArchiveIds.indexOf(archiveId) === -1) s.deletedInvoiceArchiveIds.push(archiveId);
     emitAction('deleteArchivedInvoice', (target && target.invoiceNumber) || archiveId);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true };
+  }
+
+  function getDefaultOpexSubscriptions() {
+    var nowIso = new Date().toISOString();
+    return [
+      {
+        id: 'opex-google-antigravity',
+        name: 'Google Antigravity (AI Coding & Agent Platform)',
+        vendor: 'Google',
+        category: 'AI & Dev Tools',
+        purpose: 'Primary AI agent development account (update tier: AI Pro $19.99/mo, AI Ultra $99.99/mo, Team Standard $25/mo, or Team Premium $125/mo)',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 19.99,
+        yearlyAmount: 239.88,
+        billingDay: 1,
+        billingTime: '09:00',
+        billingTimezone: 'Asia/Manila',
+        nextDueDate: '2027-01-01',
+        paymentMethod: 'Google Pay',
+        paymentAccount: 'Google Account Billing (update plan/card)',
+        autoRenew: true,
+        status: 'Active',
+        notes: 'Verify exact Antigravity plan in Settings / Google One Billing (Pro $19.99/mo vs Ultra $99.99/mo vs Workspace Team).',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-hetzner-cax11',
+        name: 'Hetzner Cloud — CAX11 ARM64 (4 GB RAM)',
+        vendor: 'Hetzner',
+        category: 'Infrastructure',
+        purpose: '24/7 Rocket.Chat 9.1 + MongoDB 7.0 + Cloudflare Tunnel (5.222.152.148, Falkenstein)',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 7.59,
+        yearlyAmount: 91.08,
+        billingDay: 29,
+        billingTime: '09:00',
+        billingTimezone: 'Europe/Berlin',
+        nextDueDate: '2027-01-29',
+        paymentMethod: 'PayPal',
+        paymentAccount: 'Manual monthly invoice via PayPal',
+        autoRenew: false,
+        status: 'Active',
+        notes: '$6.99 CAX11 + ~$0.60 IPv4. Hetzner emails monthly invoice for manual PayPal payment.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-vultr-vpn',
+        name: 'Vultr Cloud Compute — US VPN Server (1 GB)',
+        vendor: 'Vultr',
+        category: 'Infrastructure',
+        purpose: 'WireGuard VPN (149.28.85.209 · us-vpn.solaristaffing.net) + watchdog',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 6.00,
+        yearlyAmount: 72.00,
+        billingDay: 1,
+        billingTime: '08:00',
+        billingTimezone: 'UTC',
+        nextDueDate: '2027-01-01',
+        paymentMethod: 'Credit / Debit Card',
+        paymentAccount: 'Vultr Billing (confirm $5 Regular vs $6 High Perf)',
+        autoRenew: true,
+        status: 'Active',
+        notes: 'Capped at 672 hrs/mo. Automated backups add +20% if enabled.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-us-isp-proxy',
+        name: 'US Residential ISP Proxy (Los Angeles)',
+        vendor: 'ISP Proxy Provider',
+        category: 'Networking & Proxy',
+        purpose: 'Dedicated Los Angeles SOCKS5 IP (207.97.186.236) for VBH & eTRAKiT portals',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 15.00,
+        yearlyAmount: 180.00,
+        billingDay: 1,
+        billingTime: '09:00',
+        billingTimezone: 'America/Los_Angeles',
+        nextDueDate: '2027-01-01',
+        paymentMethod: 'Credit / Debit Card',
+        paymentAccount: 'Update with provider name & card',
+        autoRenew: true,
+        status: 'Active',
+        notes: 'Placeholder estimate ($15/mo) — edit with your exact proxy provider & invoice amount.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-cf-domain-solari',
+        name: 'Cloudflare Registrar — solaristaffing.net',
+        vendor: 'Cloudflare',
+        category: 'Domains & Email',
+        purpose: 'Primary ERP, QA, API, VPN & Team Chat domain registration',
+        billingCycle: 'yearly',
+        currency: 'USD',
+        monthlyAmount: 0.87,
+        yearlyAmount: 10.44,
+        billingDay: 2,
+        billingTime: '21:18',
+        billingTimezone: 'UTC',
+        nextDueDate: '2027-12-02',
+        paymentMethod: 'Credit / Debit Card',
+        paymentAccount: 'Cloudflare Billing (auto-renew ON)',
+        autoRenew: true,
+        status: 'Active',
+        notes: 'Registered 2026-12-02; auto-renews 2027-12-02 at wholesale Cloudflare rate.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-cf-workers-stack',
+        name: 'Cloudflare Workers / D1 / KV / R2 / DO',
+        vendor: 'Cloudflare',
+        category: 'Infrastructure',
+        purpose: 'Hosts solari-prod-site, solari-qa-site, solari-sync-api, D1, KV, R2, Durable Objects, Tunnels & Email',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 5.00,
+        yearlyAmount: 60.00,
+        billingDay: 1,
+        billingTime: '00:00',
+        billingTimezone: 'UTC',
+        nextDueDate: '2027-01-01',
+        paymentMethod: 'Credit / Debit Card',
+        paymentAccount: 'Cloudflare Billing',
+        autoRenew: true,
+        status: 'Active',
+        notes: 'Workers Paid base plan ($5/mo). Set to $0.00 if running on Cloudflare Workers Free tier.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-google-workspace',
+        name: 'Google Workspace (@solaristaffing.com)',
+        vendor: 'Google',
+        category: 'Domains & Email',
+        purpose: 'Business email (jp@, jmansueto@, daryl@), Google Drive & Docs',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 14.40,
+        yearlyAmount: 172.80,
+        billingDay: 1,
+        billingTime: '09:00',
+        billingTimezone: 'America/Los_Angeles',
+        nextDueDate: '2027-01-01',
+        paymentMethod: 'Credit / Debit Card',
+        paymentAccount: 'Google Workspace Admin Billing',
+        autoRenew: true,
+        status: 'Active',
+        notes: 'Estimate based on Starter seats ($7.20/user flex) — update with exact seat count & tier.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-gemini-api',
+        name: 'Gemini API (Google AI Studio)',
+        vendor: 'Google',
+        category: 'AI & Dev Tools',
+        purpose: 'Worker GEMINI_API_KEY: ID verification, Invoice PDF parser, AI Interviews, Site Plan AI',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 5.00,
+        yearlyAmount: 60.00,
+        billingDay: 1,
+        billingTime: '00:00',
+        billingTimezone: 'America/Los_Angeles',
+        nextDueDate: '2027-01-01',
+        paymentMethod: 'Credit / Debit Card',
+        paymentAccount: 'Google Cloud Billing (Usage-Based)',
+        autoRenew: true,
+        status: 'Usage-Based',
+        notes: 'Pay-as-you-go token billing (mostly covered by free/low-cost gemini-2.5-flash tier).',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-clerk-auth',
+        name: 'Clerk Authentication (Prod & QA SSO)',
+        vendor: 'Clerk',
+        category: 'Auth & SaaS',
+        purpose: 'JWT auth, user invites, login & session management for ERP & QA',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 0.00,
+        yearlyAmount: 0.00,
+        billingDay: 1,
+        billingTime: '00:00',
+        billingTimezone: 'UTC',
+        nextDueDate: '',
+        paymentMethod: 'Free Tier',
+        paymentAccount: 'Hobby / Free (up to 10,000 MAU)',
+        autoRenew: false,
+        status: 'Free Tier',
+        notes: 'No charge under 10,000 monthly active users.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-airtable-api',
+        name: 'Airtable Read-Only API (iPermit Bases)',
+        vendor: 'Airtable',
+        category: 'Auth & SaaS',
+        purpose: 'Live City/Contractor codebook sync for Final Inspection & Permit Studio',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 0.00,
+        yearlyAmount: 0.00,
+        billingDay: 1,
+        billingTime: '00:00',
+        billingTimezone: 'UTC',
+        nextDueDate: '',
+        paymentMethod: 'Free Tier',
+        paymentAccount: 'Client-hosted (iPermit PAT)',
+        autoRenew: false,
+        status: 'Free Tier',
+        notes: 'Billed to client workspace; Solari uses read-only PAT.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-github-repo',
+        name: 'GitHub (solaristaffing-erp/Solari)',
+        vendor: 'GitHub',
+        category: 'AI & Dev Tools',
+        purpose: 'Source control for main (Prod) & qa branches + deployment commit tracking',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 0.00,
+        yearlyAmount: 0.00,
+        billingDay: 1,
+        billingTime: '00:00',
+        billingTimezone: 'UTC',
+        nextDueDate: '',
+        paymentMethod: 'Free Tier',
+        paymentAccount: 'GitHub Free Organization',
+        autoRenew: false,
+        status: 'Free Tier',
+        notes: 'Private repositories & Git operations included free.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-rocketchat-jitsi',
+        name: 'Rocket.Chat Community & Jitsi Meet',
+        vendor: 'Rocket.Chat / Jitsi',
+        category: 'Auth & SaaS',
+        purpose: 'Team messaging (self-hosted on Hetzner) & meet.jit.si video conferencing',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 0.00,
+        yearlyAmount: 0.00,
+        billingDay: 1,
+        billingTime: '00:00',
+        billingTimezone: 'UTC',
+        nextDueDate: '',
+        paymentMethod: 'Free Tier',
+        paymentAccount: 'Self-hosted OSS (no license fee)',
+        autoRenew: false,
+        status: 'Free Tier',
+        notes: 'Infrastructure cost tracked separately under Hetzner Cloud CAX11.',
+        updatedAt: nowIso
+      }
+    ];
+  }
+
+  function getOpexSubscriptions() {
+    var s = getState();
+    return Array.isArray(s.opexSubscriptions) ? s.opexSubscriptions.slice() : [];
+  }
+
+  function normalizeOpexRecord(raw, existing) {
+    var base = existing || {};
+    var cycle = String(raw.billingCycle !== undefined ? raw.billingCycle : (base.billingCycle || 'monthly')).toLowerCase() === 'yearly'
+      ? 'yearly'
+      : 'monthly';
+    var currency = String(raw.currency !== undefined ? raw.currency : (base.currency || 'USD')).toUpperCase();
+    if (['USD', 'PHP', 'EUR'].indexOf(currency) === -1) currency = 'USD';
+
+    var rawMonthly = raw.monthlyAmount !== undefined && raw.monthlyAmount !== '' ? Number(raw.monthlyAmount) : Number(base.monthlyAmount || 0);
+    var rawYearly = raw.yearlyAmount !== undefined && raw.yearlyAmount !== '' ? Number(raw.yearlyAmount) : Number(base.yearlyAmount || 0);
+    var monthlyAmt = (!isNaN(rawMonthly) && rawMonthly >= 0) ? Math.round(rawMonthly * 100) / 100 : 0;
+    var yearlyAmt = (!isNaN(rawYearly) && rawYearly >= 0) ? Math.round(rawYearly * 100) / 100 : 0;
+    if (monthlyAmt > 0 && yearlyAmt === 0) yearlyAmt = Math.round(monthlyAmt * 12 * 100) / 100;
+    if (yearlyAmt > 0 && monthlyAmt === 0) monthlyAmt = Math.round((yearlyAmt / 12) * 100) / 100;
+
+    var dayNum = Number(raw.billingDay !== undefined ? raw.billingDay : (base.billingDay || 1));
+    if (isNaN(dayNum) || dayNum < 1) dayNum = 1;
+    if (dayNum > 31) dayNum = 31;
+
+    var timeRaw = String(raw.billingTime !== undefined ? raw.billingTime : (base.billingTime || '09:00')).trim();
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(timeRaw)) timeRaw = '09:00';
+
+    var tzRaw = String(raw.billingTimezone !== undefined ? raw.billingTimezone : (base.billingTimezone || 'Asia/Manila')).trim() || 'Asia/Manila';
+    var validStatuses = ['Active', 'Free Tier', 'Usage-Based', 'Paused', 'Cancelled'];
+    var statusRaw = String(raw.status !== undefined ? raw.status : (base.status || 'Active')).trim();
+    if (validStatuses.indexOf(statusRaw) === -1) statusRaw = 'Active';
+
+    return {
+      id: String(raw.id || base.id || uid('opex')),
+      name: String(raw.name !== undefined ? raw.name : (base.name || '')).trim(),
+      vendor: String(raw.vendor !== undefined ? raw.vendor : (base.vendor || '')).trim(),
+      category: String(raw.category !== undefined ? raw.category : (base.category || 'Infrastructure')).trim() || 'Infrastructure',
+      purpose: String(raw.purpose !== undefined ? raw.purpose : (base.purpose || '')).trim(),
+      billingCycle: cycle,
+      currency: currency,
+      monthlyAmount: monthlyAmt,
+      yearlyAmount: yearlyAmt,
+      billingDay: Math.floor(dayNum),
+      billingTime: timeRaw,
+      billingTimezone: tzRaw,
+      nextDueDate: String(raw.nextDueDate !== undefined ? raw.nextDueDate : (base.nextDueDate || '')).trim(),
+      paymentMethod: String(raw.paymentMethod !== undefined ? raw.paymentMethod : (base.paymentMethod || 'Credit / Debit Card')).trim() || 'Credit / Debit Card',
+      paymentAccount: String(raw.paymentAccount !== undefined ? raw.paymentAccount : (base.paymentAccount || '')).trim(),
+      autoRenew: raw.autoRenew !== undefined ? Boolean(raw.autoRenew) : Boolean(base.autoRenew),
+      status: statusRaw,
+      notes: String(raw.notes !== undefined ? raw.notes : (base.notes || '')).trim(),
+      updatedAt: new Date(nowMs()).toISOString()
+    };
+  }
+
+  function saveOpexSubscription(payload) {
+    if (!isManagerOrUp() && !hasPermission('view_billables')) {
+      return { ok: false, error: 'Permission denied: Manager or Finance access required.' };
+    }
+    var p = payload || {};
+    if (!String(p.name || '').trim()) {
+      return { ok: false, error: 'Service / subscription name is required.' };
+    }
+    var s = getState();
+    s.opexSubscriptions = Array.isArray(s.opexSubscriptions) ? s.opexSubscriptions : [];
+    s.opexSeeded = true;
+    var existingIdx = p.id ? s.opexSubscriptions.findIndex(function (x) { return x && x.id === p.id; }) : -1;
+    var existing = existingIdx !== -1 ? s.opexSubscriptions[existingIdx] : null;
+    var rec = normalizeOpexRecord(p, existing);
+    if (existingIdx !== -1) {
+      s.opexSubscriptions[existingIdx] = rec;
+    } else {
+      s.opexSubscriptions.unshift(rec);
+    }
+    var actor = getActiveEmployee();
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: actor ? actor.id : '',
+      action: existing ? 'OpEx Subscription Updated' : 'OpEx Subscription Added',
+      detail: rec.name + ' (' + rec.billingCycle + ' · ' + rec.currency + ' ' + (rec.billingCycle === 'yearly' ? rec.yearlyAmount : rec.monthlyAmount) + ' · ' + rec.paymentMethod + ')',
+      actor: actor ? actor.name : 'Manager',
+      at: nowMs()
+    });
+    localStateMutationSeq++;
+    markFullSyncDirty();
+    emitAction('saveOpexSubscription', rec.name);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, record: rec };
+  }
+
+  function toggleOpexBillingCycle(id, nextCycle) {
+    if (!isManagerOrUp() && !hasPermission('view_billables')) {
+      return { ok: false, error: 'Permission denied: Manager or Finance access required.' };
+    }
+    var s = getState();
+    var rec = (s.opexSubscriptions || []).find(function (x) { return x && x.id === id; });
+    if (!rec) return { ok: false, error: 'Subscription not found.' };
+    var target = (nextCycle === 'yearly' || nextCycle === 'monthly')
+      ? nextCycle
+      : (rec.billingCycle === 'yearly' ? 'monthly' : 'yearly');
+    rec.billingCycle = target;
+    rec.updatedAt = new Date(nowMs()).toISOString();
+    localStateMutationSeq++;
+    markFullSyncDirty();
+    emitAction('toggleOpexBillingCycle', rec.name + ' → ' + target);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, record: rec };
+  }
+
+  function updateOpexPaymentMethod(id, paymentMethod, paymentAccount, autoRenew) {
+    if (!isManagerOrUp() && !hasPermission('view_billables')) {
+      return { ok: false, error: 'Permission denied: Manager or Finance access required.' };
+    }
+    var s = getState();
+    var rec = (s.opexSubscriptions || []).find(function (x) { return x && x.id === id; });
+    if (!rec) return { ok: false, error: 'Subscription not found.' };
+    rec.paymentMethod = String(paymentMethod || rec.paymentMethod || 'Credit / Debit Card').trim();
+    if (paymentAccount !== undefined) rec.paymentAccount = String(paymentAccount || '').trim();
+    if (autoRenew !== undefined) rec.autoRenew = Boolean(autoRenew);
+    rec.updatedAt = new Date(nowMs()).toISOString();
+    var actor = getActiveEmployee();
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: actor ? actor.id : '',
+      action: 'OpEx Payment Method Updated',
+      detail: rec.name + ' → ' + rec.paymentMethod + (rec.paymentAccount ? (' (' + rec.paymentAccount + ')') : ''),
+      actor: actor ? actor.name : 'Manager',
+      at: nowMs()
+    });
+    localStateMutationSeq++;
+    markFullSyncDirty();
+    emitAction('updateOpexPaymentMethod', rec.name);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, record: rec };
+  }
+
+  function deleteOpexSubscription(id) {
+    if (!isManagerOrUp() && !hasPermission('view_billables')) {
+      return { ok: false, error: 'Permission denied: Manager or Finance access required.' };
+    }
+    var s = getState();
+    var target = (s.opexSubscriptions || []).find(function (x) { return x && x.id === id; });
+    if (!target) return { ok: false, error: 'Subscription not found.' };
+    s.opexSubscriptions = (s.opexSubscriptions || []).filter(function (x) { return x && x.id !== id; });
+    s.deletedOpexIds = Array.isArray(s.deletedOpexIds) ? s.deletedOpexIds : [];
+    if (s.deletedOpexIds.indexOf(id) === -1) s.deletedOpexIds.push(id);
+    s.opexSeeded = true;
+    localStateMutationSeq++;
+    markFullSyncDirty();
+    emitAction('deleteOpexSubscription', target.name);
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return { ok: true };
@@ -9184,6 +9609,9 @@
       advanceInvoices: s.advanceInvoices || {},
       invoiceArchive: s.invoiceArchive || [],
       deletedInvoiceArchiveIds: s.deletedInvoiceArchiveIds || [],
+      opexSubscriptions: s.opexSubscriptions || [],
+      deletedOpexIds: s.deletedOpexIds || [],
+      opexSeeded: Boolean(s.opexSeeded),
       integrations: s.integrations || {},
       deletedWorkflowIds: s.deletedWorkflowIds || []
     });
@@ -12157,6 +12585,11 @@
     importPreviousInvoice: importPreviousInvoice,
     updateArchivedInvoiceStatus: updateArchivedInvoiceStatus,
     deleteArchivedInvoice: deleteArchivedInvoice,
+    getOpexSubscriptions: getOpexSubscriptions,
+    saveOpexSubscription: saveOpexSubscription,
+    toggleOpexBillingCycle: toggleOpexBillingCycle,
+    updateOpexPaymentMethod: updateOpexPaymentMethod,
+    deleteOpexSubscription: deleteOpexSubscription,
     requestMonthlyBillableSignOff: requestMonthlyBillableSignOff,
     signOffMonthlyBillable: signOffMonthlyBillable,
     overrideShiftWorkflowHours: overrideShiftWorkflowHours,

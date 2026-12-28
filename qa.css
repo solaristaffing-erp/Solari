@@ -15,12 +15,12 @@
 }
 
 .qa-mode .sidebar {
-  top: 45px;
-  height: calc(100vh - 45px);
+  top: 0;
+  height: 100vh;
 }
 
 .qa-mode .topbar {
-  top: 45px;
+  top: 0;
 }
 
 .qa-env-left,

@@ -461,6 +461,7 @@
     if (view === 'crm-pipeline') return Solari.Store.hasPermission('view_crm');
     if (view === 'client-billables') return Solari.Store.hasPermission('view_billables');
     if (view === 'client-workorders') return Solari.Store.hasPermission('view_workorders');
+    if (view === 'finance-opex') return Solari.Store.hasPermission('view_billables') || Solari.Store.isManagerOrUp();
     if (view === 'access') return Solari.Store.hasPermission('view_access_management');
     if (view === 'system-control') return Boolean(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner());
     if (extraViews[view]) return true;
@@ -497,6 +498,7 @@
       'client-profiles': 'Client Profiles',
       'client-billables': 'Client Billables',
       'client-workorders': 'Work Orders',
+      'finance-opex': 'OpEx & Subscriptions',
       'crm-pipeline': 'CRM Pipeline',
       'wfm-timeclock': 'Timeclock',
       'wfm-schedules': 'Schedules',
@@ -1398,6 +1400,8 @@
       main.innerHTML = Solari.Views.Clients.renderBillables(state);
     } else if (currentView === 'client-workorders') {
       main.innerHTML = Solari.Views.Clients.renderWorkorders(state);
+    } else if (currentView === 'finance-opex' && Solari.Views.OpEx) {
+      main.innerHTML = Solari.Views.OpEx.render(state);
     } else if (currentView === 'access') {
       main.innerHTML = Solari.Views.Admin.renderAccessManagement(state);
     } else if (currentView === 'system-control' && Solari.Views.Admin && Solari.Views.Admin.renderSystemControlBox) {

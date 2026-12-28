@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Solari Chat" />
   <meta name="robots" content="noindex, nofollow" />
-  <title>SOLARI STAFFING ERP · QA Bench</title>
+  <title>SOLARI STAFFING ERP</title>
   <link rel="icon" type="image/png" href="assets/favicon.png?v=20261208" />
   <link rel="apple-touch-icon" sizes="192x192" href="/assets/chat-icon-192.png" />
   <link rel="stylesheet" href="styles.css" />
@@ -32,7 +32,7 @@
     }
   </script>
 </head>
-<body class="qa-mode">
+<body>
   <script>
     if (window.SOLARI_CHAT_POPOUT) {
       document.body.classList.add('chat-popout-mode');
@@ -47,8 +47,8 @@
       </div>
       <div class="auth-brand-row" style="justify-content:center; text-align:center;">
         <div>
-          <div class="brand-name">Solari Staffing · QA</div>
-          <div class="brand-sub">Clerk Access Login</div>
+          <div class="brand-name">SOLARI STAFFING ERP</div>
+          <div class="brand-sub">Process · Solutions · Results</div>
         </div>
       </div>
 
@@ -88,40 +88,13 @@
     </div>
   </div>
 
-  <!-- Persistent QA Environment Bar -->
-  <div class="qa-env-bar" id="qa-env-bar">
-    <div class="qa-env-left">
-      <span class="qa-env-badge">QA SANDBOX</span>
-      <span class="qa-env-info" id="qa-env-info">Isolated storage (<code>solari_workforce_qa_v1</code>)</span>
-      <script>
-        if (window.SOLARI_REQUIRE_AUTH) {
-          document.getElementById('qa-env-info').textContent = 'Clerk Auth · Isolated QA KV';
-        }
-      </script>
-      <span class="qa-clock-pill tabular" id="qa-clock-status">Clock: Real Time</span>
-    </div>
-    <div class="qa-env-actions">
-      <button type="button" class="qa-bar-btn" data-qa-action="time-plus-1h">+1 Hour</button>
-      <button type="button" class="qa-bar-btn" data-qa-action="time-plus-1d">+1 Day</button>
-      <button type="button" class="qa-bar-btn" data-qa-action="time-reset">Reset Clock</button>
-      <button type="button" class="qa-bar-btn primary" data-qa-action="run-suite-open">Run QA Suite</button>
-      <a href="index.html" id="qa-open-prod-link" class="qa-bar-link">Open Prod →</a>
-      <script>
-        if (window.location && window.location.hostname === 'qa.solaristaffing.net') {
-          document.getElementById('qa-open-prod-link').href = 'https://erp.solaristaffing.net/';
-        }
-      </script>
-    </div>
-  </div>
-
   <div class="app-shell" id="app-shell">
     <!-- Collapsible Left Sidebar -->
     <aside class="sidebar" id="sidebar">
       <div class="brand">
-        <div class="brand-logo-wrap" aria-label="Solari Staffing QA">
+        <div class="brand-logo-wrap" aria-label="Solari Staffing">
           <img src="assets/solari-logo.png" alt="Solari Staffing" class="brand-logo-full" />
           <img src="assets/favicon.png" alt="Solari Staffing" class="brand-logo-compact" />
-          <span class="qa-tag" style="margin-left:6px;">QA</span>
         </div>
         <button type="button" class="icon-btn sidebar-collapse-btn" id="btn-collapse-sidebar" aria-label="Collapse sidebar" title="Collapse / expand sidebar">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
@@ -226,6 +199,10 @@
         <button class="nav-item" data-view="client-workorders" data-group="client" data-tooltip="Workorders">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
           <span class="nav-label">Workorders</span>
+        </button>
+        <button class="nav-item" data-view="finance-opex" data-group="client" data-tooltip="OpEx &amp; Subscriptions">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 10h20M6 15h4M14 15h4"/></svg>
+          <span class="nav-label">OpEx &amp; Subscriptions</span>
         </button>
 
         <div class="nav-group-label" data-nav-group="access">Access Level</div>
@@ -460,6 +437,7 @@
   <script defer src="js/views/employees.js"></script>
   <script defer src="js/views/payroll.js"></script>
   <script defer src="js/views/clients.js"></script>
+  <script defer src="js/views/opex.js"></script>
   <script defer src="js/views/admin.js"></script>
   <script defer src="js/views/permit-tools.js"></script>
   <script defer src="js/views/fi-ars-outbound-view.js"></script>

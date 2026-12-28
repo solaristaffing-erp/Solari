@@ -884,6 +884,117 @@
     });
   }
 
+  function openOpexModal(existingId) {
+    var list = (Solari.Store && Solari.Store.getOpexSubscriptions) ? Solari.Store.getOpexSubscriptions() : [];
+    var it = existingId ? list.find(function (x) { return x && x.id === existingId; }) : null;
+    var escAttr = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+    var cats = ((Solari.Views.OpEx && Solari.Views.OpEx.CATEGORIES) || ['Infrastructure', 'AI & Dev Tools', 'Networking & Proxy', 'Domains & Email', 'Auth & SaaS', 'Operations']).filter(function (c) { return c !== 'All'; });
+    var methods = (Solari.Views.OpEx && Solari.Views.OpEx.PAYMENT_METHODS) || ['Credit / Debit Card', 'PayPal', 'Wise', 'Bank Transfer', 'GCash', 'Google Pay', 'Free Tier', 'Other'];
+    var statuses = (Solari.Views.OpEx && Solari.Views.OpEx.STATUS_OPTIONS) || ['Active', 'Free Tier', 'Usage-Based', 'Paused', 'Cancelled'];
+    var tzs = ['Asia/Manila', 'America/Los_Angeles', 'America/New_York', 'Europe/Berlin', 'UTC'];
+
+    var curCat = (it && it.category) || 'Infrastructure';
+    var curStatus = (it && it.status) || 'Active';
+    var curCycle = (it && it.billingCycle) || 'monthly';
+    var curCurrency = (it && it.currency) || 'USD';
+    var curTz = (it && it.billingTimezone) || 'Asia/Manila';
+    var curPay = (it && it.paymentMethod) || 'Credit / Debit Card';
+
+    Solari.UI.openModal(
+      it ? ('Edit Payable / Subscription') : 'Add Payable / Subscription',
+      '<form id="form-opex-edit" data-opex-id="' + escAttr(it ? it.id : '') + '" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="opx-name">Service / Subscription Name</label><input id="opx-name" class="input" type="text" required placeholder="e.g., Hetzner Cloud CAX11" value="' + escAttr(it ? it.name : '') + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-vendor">Vendor</label><input id="opx-vendor" class="input" type="text" placeholder="e.g., Hetzner, Google, Vultr" value="' + escAttr(it ? it.vendor : '') + '" /></div>' +
+        '</div>' +
+        '<div class="grid-3">' +
+          '<div class="form-group"><label class="form-label" for="opx-category">Category</label><select id="opx-category" class="select">' +
+            cats.map(function (c) { return '<option value="' + escAttr(c) + '"' + (c === curCat ? ' selected' : '') + '>' + escAttr(c) + '</option>'; }).join('') +
+          '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-status">Status</label><select id="opx-status" class="select">' +
+            statuses.map(function (st) { return '<option value="' + escAttr(st) + '"' + (st === curStatus ? ' selected' : '') + '>' + escAttr(st) + '</option>'; }).join('') +
+          '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-cycle">Billing Cycle</label><select id="opx-cycle" class="select">' +
+            '<option value="monthly"' + (curCycle === 'monthly' ? ' selected' : '') + '>Monthly</option>' +
+            '<option value="yearly"' + (curCycle === 'yearly' ? ' selected' : '') + '>Yearly</option>' +
+          '</select></div>' +
+        '</div>' +
+        '<div class="grid-3">' +
+          '<div class="form-group"><label class="form-label" for="opx-currency">Currency</label><select id="opx-currency" class="select">' +
+            ['USD', 'PHP', 'EUR'].map(function (c) { return '<option value="' + c + '"' + (c === curCurrency ? ' selected' : '') + '>' + c + '</option>'; }).join('') +
+          '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-monthly">Monthly Price</label><input id="opx-monthly" class="input tabular" type="number" min="0" step="0.01" value="' + escAttr(it ? it.monthlyAmount : '0.00') + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-yearly">Yearly Price (Editable)</label><input id="opx-yearly" class="input tabular" type="number" min="0" step="0.01" value="' + escAttr(it ? it.yearlyAmount : '0.00') + '" /></div>' +
+        '</div>' +
+        '<div class="grid-4" style="display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:10px;">' +
+          '<div class="form-group"><label class="form-label" for="opx-next-due">Next Due Date</label><input id="opx-next-due" class="input" type="date" value="' + escAttr(it ? it.nextDueDate : '') + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-day">Billing Day (1–31)</label><input id="opx-day" class="input tabular" type="number" min="1" max="31" value="' + escAttr(it ? it.billingDay : 1) + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-time">Billing Time</label><input id="opx-time" class="input tabular" type="time" value="' + escAttr(it ? (it.billingTime || '09:00') : '09:00') + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-tz">Timezone</label><select id="opx-tz" class="select">' +
+            tzs.map(function (z) { return '<option value="' + z + '"' + (z === curTz ? ' selected' : '') + '>' + z + '</option>'; }).join('') +
+          '</select></div>' +
+        '</div>' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="opx-pay-method">Payment Method</label><select id="opx-pay-method" class="select">' +
+            methods.map(function (m) { return '<option value="' + escAttr(m) + '"' + (m === curPay ? ' selected' : '') + '>' + escAttr(m) + '</option>'; }).join('') +
+          '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-pay-account">Card / Account Label</label><input id="opx-pay-account" class="input" type="text" placeholder="e.g., PayPal (jp@solaristaffing.com)" value="' + escAttr(it ? it.paymentAccount : '') + '" /></div>' +
+        '</div>' +
+        '<label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">' +
+          '<input id="opx-auto-renew" type="checkbox"' + (!it || it.autoRenew ? ' checked' : '') + ' />' +
+          '<span>Auto-Renew enabled (uncheck for manual invoice payment)</span>' +
+        '</label>' +
+        '<div class="form-group"><label class="form-label" for="opx-purpose">Purpose in Solari Stack</label><input id="opx-purpose" class="input" type="text" placeholder="What this service powers..." value="' + escAttr(it ? it.purpose : '') + '" /></div>' +
+        '<div class="form-group"><label class="form-label" for="opx-notes">Notes</label><textarea id="opx-notes" class="textarea" rows="2" placeholder="Invoice reminders, seat counts, discount notes...">' + escAttr(it ? it.notes : '') + '</textarea></div>' +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-secondary" id="opx-cancel-btn">Cancel</button>' +
+          '<button type="submit" class="btn btn-primary">' + (it ? 'Save Changes' : 'Add to OpEx') + '</button>' +
+        '</div>' +
+      '</form>',
+      { wide: true }
+    );
+
+    var mInp = document.getElementById('opx-monthly');
+    var yInp = document.getElementById('opx-yearly');
+    if (mInp && yInp) {
+      mInp.addEventListener('input', function () {
+        var m = Number(mInp.value);
+        if (!isNaN(m) && m >= 0) yInp.value = (m * 12).toFixed(2);
+      });
+    }
+    var cancelBtn = document.getElementById('opx-cancel-btn');
+    if (cancelBtn) cancelBtn.addEventListener('click', Solari.UI.closeModal);
+  }
+
+  function openOpexPaymentModal(opexId) {
+    var list = (Solari.Store && Solari.Store.getOpexSubscriptions) ? Solari.Store.getOpexSubscriptions() : [];
+    var it = list.find(function (x) { return x && x.id === opexId; });
+    if (!it) return Solari.UI.showToast('Subscription not found.');
+    var escAttr = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+    var methods = (Solari.Views.OpEx && Solari.Views.OpEx.PAYMENT_METHODS) || ['Credit / Debit Card', 'PayPal', 'Wise', 'Bank Transfer', 'GCash', 'Google Pay', 'Free Tier', 'Other'];
+
+    Solari.UI.openModal(
+      'Change Payment Method · ' + it.name,
+      '<form id="form-opex-payment" data-opex-id="' + escAttr(it.id) + '" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div style="font-size:12.5px; color:var(--text-secondary);">Update the payment method, card/account label, or auto-renewal preference for <strong>' + escAttr(it.name) + '</strong>.</div>' +
+        '<div class="form-group"><label class="form-label" for="opx-pm-method">Payment Method</label><select id="opx-pm-method" class="select">' +
+          methods.map(function (m) { return '<option value="' + escAttr(m) + '"' + (m === it.paymentMethod ? ' selected' : '') + '>' + escAttr(m) + '</option>'; }).join('') +
+        '</select></div>' +
+        '<div class="form-group"><label class="form-label" for="opx-pm-account">Card / Account Label</label><input id="opx-pm-account" class="input" type="text" placeholder="e.g., Wise Business / Visa •••• 1234" value="' + escAttr(it.paymentAccount || '') + '" /></div>' +
+        '<label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">' +
+          '<input id="opx-pm-auto" type="checkbox"' + (it.autoRenew ? ' checked' : '') + ' />' +
+          '<span>Auto-Renew enabled</span>' +
+        '</label>' +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-secondary" id="opx-pm-cancel">Cancel</button>' +
+          '<button type="submit" class="btn btn-primary">Update Payment Method</button>' +
+        '</div>' +
+      '</form>'
+    );
+    var cBtn = document.getElementById('opx-pm-cancel');
+    if (cBtn) cBtn.addEventListener('click', Solari.UI.closeModal);
+  }
+
   function openPtoModal() {
     var state = Solari.Store.getState();
     var emp = Solari.Store.getActiveEmployee();
@@ -8110,6 +8221,48 @@
     } else if (action === 'chat-open-full-erp') {
       var erpUrl = (global.SOLARI_ENV === 'qa') ? 'qa.html#/emp-chat' : 'index.html#/emp-chat';
       global.open(erpUrl, '_blank');
+    } else if (action === 'opex-view-mode') {
+      if (Solari.Views.OpEx) {
+        Solari.Views.OpEx.setFilter('viewMode', target.dataset.mode === 'yearly' ? 'yearly' : 'monthly');
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'opex-filter-cat') {
+      if (Solari.Views.OpEx) {
+        Solari.Views.OpEx.setFilter('category', target.dataset.category || 'All');
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'opex-export-csv') {
+      if (Solari.Views.OpEx && Solari.Views.OpEx.exportCsv) {
+        Solari.Views.OpEx.exportCsv(Solari.Store.getState());
+        Solari.UI.showToast('Exported OpEx Payables & Subscriptions CSV.');
+      }
+    } else if (action === 'opex-open-add') {
+      openOpexModal(null);
+    } else if (action === 'opex-edit') {
+      openOpexModal(target.dataset.opexId || null);
+    } else if (action === 'opex-toggle-cycle') {
+      var togRes = Solari.Store.toggleOpexBillingCycle
+        ? Solari.Store.toggleOpexBillingCycle(target.dataset.opexId, target.dataset.cycle)
+        : { ok: false, error: 'OpEx store helper unavailable.' };
+      if (!togRes || !togRes.ok) {
+        Solari.UI.showToast((togRes && togRes.error) || 'Could not update billing cycle.');
+      } else {
+        Solari.UI.renderAll();
+        Solari.UI.showToast(togRes.record.name + ' switched to ' + (togRes.record.billingCycle === 'yearly' ? 'Yearly' : 'Monthly') + ' billing.');
+      }
+    } else if (action === 'opex-change-payment') {
+      openOpexPaymentModal(target.dataset.opexId);
+    } else if (action === 'opex-delete') {
+      if (global.confirm && !global.confirm('Remove this payable/subscription from OpEx tracking?')) return;
+      var delOpRes = Solari.Store.deleteOpexSubscription
+        ? Solari.Store.deleteOpexSubscription(target.dataset.opexId)
+        : { ok: false, error: 'OpEx store helper unavailable.' };
+      if (!delOpRes || !delOpRes.ok) {
+        Solari.UI.showToast((delOpRes && delOpRes.error) || 'Could not delete item.');
+      } else {
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Removed payable/subscription.');
+      }
     } else if (action === 'rc-open-config') {
       if (Solari.Views.Employees && Solari.Views.Employees.renderRocketChatConfigModalHtml) {
         Solari.UI.openModal('Configure Rocket.Chat Workspace', Solari.Views.Employees.renderRocketChatConfigModalHtml());
@@ -9631,6 +9784,54 @@
           Solari.Views.FiSimulator.askAiBot(qTxt);
           Solari.UI.renderAll();
         }
+      } else if (e.target && e.target.id === 'form-opex-edit') {
+        e.preventDefault();
+        var opPayload = {
+          id: e.target.dataset.opexId || undefined,
+          name: (document.getElementById('opx-name') || {}).value || '',
+          vendor: (document.getElementById('opx-vendor') || {}).value || '',
+          category: (document.getElementById('opx-category') || {}).value || 'Infrastructure',
+          status: (document.getElementById('opx-status') || {}).value || 'Active',
+          purpose: (document.getElementById('opx-purpose') || {}).value || '',
+          billingCycle: (document.getElementById('opx-cycle') || {}).value || 'monthly',
+          currency: (document.getElementById('opx-currency') || {}).value || 'USD',
+          monthlyAmount: (document.getElementById('opx-monthly') || {}).value,
+          yearlyAmount: (document.getElementById('opx-yearly') || {}).value,
+          billingDay: (document.getElementById('opx-day') || {}).value,
+          billingTime: (document.getElementById('opx-time') || {}).value || '09:00',
+          billingTimezone: (document.getElementById('opx-tz') || {}).value || 'Asia/Manila',
+          nextDueDate: (document.getElementById('opx-next-due') || {}).value || '',
+          paymentMethod: (document.getElementById('opx-pay-method') || {}).value || 'Credit / Debit Card',
+          paymentAccount: (document.getElementById('opx-pay-account') || {}).value || '',
+          autoRenew: Boolean(document.getElementById('opx-auto-renew') && document.getElementById('opx-auto-renew').checked),
+          notes: (document.getElementById('opx-notes') || {}).value || ''
+        };
+        var saveOpRes = Solari.Store.saveOpexSubscription
+          ? Solari.Store.saveOpexSubscription(opPayload)
+          : { ok: false, error: 'OpEx store helper unavailable.' };
+        if (!saveOpRes || !saveOpRes.ok) {
+          Solari.UI.showToast((saveOpRes && saveOpRes.error) || 'Could not save subscription.');
+          return;
+        }
+        Solari.UI.closeModal();
+        Solari.UI.renderAll();
+        Solari.UI.showToast((opPayload.id ? 'Updated "' : 'Added "') + saveOpRes.record.name + '".');
+      } else if (e.target && e.target.id === 'form-opex-payment') {
+        e.preventDefault();
+        var pmId = e.target.dataset.opexId;
+        var pmMethod = (document.getElementById('opx-pm-method') || {}).value || 'Credit / Debit Card';
+        var pmAcct = (document.getElementById('opx-pm-account') || {}).value || '';
+        var pmAuto = Boolean(document.getElementById('opx-pm-auto') && document.getElementById('opx-pm-auto').checked);
+        var pmRes = Solari.Store.updateOpexPaymentMethod
+          ? Solari.Store.updateOpexPaymentMethod(pmId, pmMethod, pmAcct, pmAuto)
+          : { ok: false, error: 'OpEx store helper unavailable.' };
+        if (!pmRes || !pmRes.ok) {
+          Solari.UI.showToast((pmRes && pmRes.error) || 'Could not update payment method.');
+          return;
+        }
+        Solari.UI.closeModal();
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Payment method updated to ' + pmMethod + '.');
       } else if (e.target && e.target.id === 'form-emp-chat') {
         e.preventDefault();
         var msgInput = document.getElementById('chat-msg-input');
@@ -10254,6 +10455,12 @@
       } else if (t.id === 'bill-invoice-month') {
         Solari.Views.Clients.setBillFilter('billMonth', t.value);
         Solari.UI.renderAll();
+      } else if (t.id === 'opex-filter-cycle') {
+        if (Solari.Views.OpEx) { Solari.Views.OpEx.setFilter('cycleFilter', t.value || 'All'); Solari.UI.renderAll(); }
+      } else if (t.id === 'opex-filter-pay') {
+        if (Solari.Views.OpEx) { Solari.Views.OpEx.setFilter('paymentFilter', t.value || 'All'); Solari.UI.renderAll(); }
+      } else if (t.id === 'opex-search') {
+        if (Solari.Views.OpEx) { Solari.Views.OpEx.setFilter('search', t.value || ''); Solari.UI.renderAll(); }
       } else if (t.id === 'chat-attach-input') {
         var chatFile = t.files && t.files[0];
         if (!chatFile) return;
