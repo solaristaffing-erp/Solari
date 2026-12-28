@@ -8091,6 +8091,25 @@
       if (Solari.Views.Employees && Solari.Views.Employees.renderRocketChatConfigModalHtml) {
         Solari.UI.openModal('Configure Rocket.Chat Workspace', Solari.Views.Employees.renderRocketChatConfigModalHtml());
       }
+    } else if (action === 'chat-use-cloudflare') {
+      if (Solari.Store && Solari.Store.saveRocketChatConfig) {
+        var curRc = Solari.Store.getRocketChatConfig ? Solari.Store.getRocketChatConfig() : {};
+        Solari.Store.saveRocketChatConfig(Object.assign({}, curRc, { enabled: false }));
+      }
+      if (Solari.ChatRealtime && typeof Solari.ChatRealtime.connect === 'function') {
+        Solari.ChatRealtime.connect();
+      }
+      Solari.UI.renderAll();
+      Solari.UI.showToast('Switched to Cloudflare 24/7 Serverless Team Chat (Durable Objects + D1).');
+    } else if (action === 'chat-attach-file') {
+      var chatAttInp = document.getElementById('chat-attach-input');
+      if (chatAttInp) chatAttInp.click();
+    } else if (action === 'chat-open-blob') {
+      if (Solari.Store && Solari.Store.openBlobAttachment && target.dataset.blobId) {
+        Solari.Store.openBlobAttachment(target.dataset.blobId, target.dataset.fileName || 'attachment');
+      } else {
+        Solari.UI.showToast('Attachment viewer unavailable.');
+      }
     } else if (action === 'rc-config-cancel') {
       Solari.UI.closeModal();
     } else if (action === 'rc-reload-iframe') {
@@ -10189,6 +10208,45 @@
       } else if (t.id === 'bill-invoice-month') {
         Solari.Views.Clients.setBillFilter('billMonth', t.value);
         Solari.UI.renderAll();
+      } else if (t.id === 'chat-attach-input') {
+        var chatFile = t.files && t.files[0];
+        if (!chatFile) return;
+        if (chatFile.size > 12 * 1024 * 1024) {
+          t.value = '';
+          Solari.UI.showToast('File exceeds 12 MB Team Chat attachment limit.');
+          return;
+        }
+        var chUp = t.dataset.channel || 'general';
+        var toIdUp = t.dataset.toId || '';
+        var safeFileName = String(chatFile.name || 'attachment').replace(/[\[\]()\r\n]/g, '_');
+        if (!Solari.Store || !Solari.Store.uploadBlobFile) {
+          t.value = '';
+          Solari.UI.showToast('Cloud R2 upload unavailable.');
+          return;
+        }
+        Solari.UI.showToast('Uploading "' + safeFileName + '" to R2…');
+        Solari.Store.uploadBlobFile(chatFile, {
+          name: safeFileName,
+          mimeType: chatFile.type || 'application/octet-stream',
+          size: chatFile.size || 0,
+          category: 'team-chat'
+        }).then(function (up) {
+          t.value = '';
+          if (up && up.ok && up.blobId) {
+            var draftInp = document.getElementById('chat-msg-input');
+            var noteTxt = draftInp ? draftInp.value.trim() : '';
+            var finalMsg = (noteTxt ? (noteTxt + ' ') : '') + '[📎 ' + safeFileName + '](blob:' + up.blobId + ')';
+            if (draftInp) draftInp.value = '';
+            Solari.Store.sendChatMessage({ channel: chUp, toId: toIdUp, text: finalMsg });
+            if (Solari.UI.scrollChatToBottom) Solari.UI.scrollChatToBottom(true);
+            Solari.UI.showToast('Sent attachment "' + safeFileName + '".');
+          } else {
+            Solari.UI.showToast('Upload failed: ' + ((up && up.error) || 'Please try again.'));
+          }
+        }).catch(function () {
+          t.value = '';
+          Solari.UI.showToast('Upload failed. Please try again.');
+        });
       } else if (t.id === 'bill-invoice-client') {
         Solari.Views.Clients.setBillFilter('billInvoiceClient', t.value);
         Solari.UI.renderAll();

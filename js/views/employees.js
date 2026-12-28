@@ -2146,9 +2146,18 @@
         });
       });
     }
+    var blobTokens = [];
+    safe = safe.replace(/\[📎 ([^\]]+)\]\(blob:(blob-[a-zA-Z0-9_-]+)\)/g, function (_, fileLabel, blobId) {
+      var bIdx = blobTokens.length;
+      blobTokens.push(
+        '<button type="button" class="btn btn-secondary btn-xs" style="margin:3px 4px 0 0;" data-action="chat-open-blob" data-blob-id="' + blobId + '" data-file-name="' + fileLabel + '">📎 ' + fileLabel + '</button>'
+      );
+      return '\u0000B' + bIdx + '\u0000';
+    });
     safe = safe.replace(/(^|\s)(@[A-Za-z0-9._-]+)/g, '$1<span class="chat-mention">$2</span>');
     safe = safe.replace(/\u0000M(\d+)\u0000/g, function (_, i) { return tokens[Number(i)] || ''; });
     safe = safe.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer" class="chat-link">$1</a>');
+    safe = safe.replace(/\u0000B(\d+)\u0000/g, function (_, i) { return blobTokens[Number(i)] || ''; });
     safe = safe.replace(/\n/g, '<br />');
     return safe;
   }
@@ -2354,7 +2363,8 @@
               '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-float-pip" title="Float Rocket.Chat always-on-top outside the browser">📌 Float Outside Browser</button>' +
               '<a class="btn btn-primary btn-sm" href="' + esc(directUrl) + '" target="_blank" rel="noopener noreferrer">↗ Open in New Tab</a>' +
               (canConfigureRc
-                ? '<button type="button" class="btn btn-secondary btn-sm" data-action="rc-open-config">⚙ Rocket.Chat Setup</button>'
+                ? '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-use-cloudflare" title="Switch instantly to always-on Cloudflare Durable Objects + D1 Team Chat (zero Docker needed)">⚡ Switch to Cloudflare 24/7 Chat</button>' +
+                  '<button type="button" class="btn btn-secondary btn-sm" data-action="rc-open-config">⚙ Rocket.Chat Setup</button>'
                 : '') +
             '</div>' +
           '</div>';
@@ -2623,13 +2633,14 @@
         '</div>'
       : '<div class="page-header">' +
           '<div>' +
-            '<h1 class="page-title">Employee Management · Internal Chat ' + wsBadgeHtml + '</h1>' +
-            '<p class="page-subtitle">Real-time WebSocket channels, live typing &amp; presence, threads, unlimited D1 archive &amp; Slack migration</p>' +
+            '<h1 class="page-title">Team Chat · Cloudflare Serverless (24/7) ' + wsBadgeHtml + '</h1>' +
+            '<p class="page-subtitle">Always-on WebSocket chat (Durable Objects + D1 archive + R2 file attachments) — stays online even when Docker is off</p>' +
           '</div>' +
           '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
             (lastImport
               ? '<span class="status-pill status-in" title="Last Slack API import">⚡ Slack: ' + esc(lastImport.workspaceName) + '</span>'
               : '') +
+            '<button type="button" class="btn btn-secondary btn-sm" data-action="rc-start-video" title="Launch live Jitsi Video Conference for this room">📹 Start Video Call</button>' +
             '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-install-mobile" title="Install Solari Chat on Android, iPhone, or Desktop">📱 Install Mobile App</button>' +
             '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-popout-window"' + popoutDataAttrs + ' title="Open Team Chat in a dedicated standalone window">↗ Pop Out Window</button>' +
             '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-float-pip"' + popoutDataAttrs + ' title="Float Team Chat always-on-top outside the browser">📌 Float Outside Browser</button>' +
@@ -2638,7 +2649,7 @@
               : '') +
             '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-open-new-channel">+ New Channel</button>' +
             (canConfigureRc
-              ? '<button type="button" class="btn btn-secondary btn-sm" data-action="rc-open-config" title="Connect &amp; switch Team Chat to Rocket.Chat Cloud">🚀 Rocket.Chat Setup</button>'
+              ? '<button type="button" class="btn btn-secondary btn-sm" data-action="rc-open-config" title="Switch or configure Rocket.Chat">⚙ Rocket.Chat Switch</button>'
               : '') +
             (canImportSlack
               ? '<button type="button" class="btn btn-primary btn-sm" data-action="slack-open-modal">⚡ Import from Slack API</button>'
@@ -2649,10 +2660,10 @@
     var rcSetupBannerHtml = (!isPopout && canConfigureRc)
       ? '<div class="rc-setup-banner">' +
           '<div>' +
-            '<strong>🚀 Ready to switch to Rocket.Chat?</strong> ' +
-            '<span class="muted">Connect your Rocket.Chat Cloud workspace URL (Google OAuth + iframe) to replace this legacy chat for all users.</span>' +
+            '<strong>⚡ Cloudflare 24/7 Serverless Chat Active ($0/mo · Zero Docker)</strong> ' +
+            '<span class="muted">Real-time WebSockets, unlimited D1 archive &amp; R2 attachments stay online 24/7 even when local Docker is off.</span>' +
           '</div>' +
-          '<button type="button" class="btn btn-primary btn-xs" data-action="rc-open-config">⚙ Configure Rocket.Chat</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="rc-open-config">⚙ Rocket.Chat Switch</button>' +
         '</div>'
       : '';
 
@@ -2707,6 +2718,8 @@
           '<div class="chat-compose-wrap">' +
             '<div id="chat-mention-menu" class="chat-mention-menu" hidden></div>' +
             '<form id="form-emp-chat" class="chat-compose" data-channel="' + esc(activeChannelKey) + '" data-to-id="' + esc(dmPeer ? dmPeer.id : '') + '">' +
+              '<input id="chat-attach-input" type="file" style="display:none;" data-channel="' + esc(activeChannelKey) + '" data-to-id="' + esc(dmPeer ? dmPeer.id : '') + '" />' +
+              '<button type="button" class="btn btn-secondary btn-sm" data-action="chat-attach-file" title="Attach file or screenshot (stored in R2)">📎</button>' +
               '<button type="button" class="btn btn-secondary btn-sm chat-at-btn" data-action="chat-insert-at" data-target-input="chat-msg-input" title="Mention a teammate (@)">@</button>' +
               '<input id="chat-msg-input" class="input" type="text" placeholder="Message ' + esc(activeTitle) + ' (type @ to mention)..." autocomplete="off" required />' +
               '<button type="submit" class="btn btn-primary btn-sm">Send</button>' +
