@@ -745,6 +745,37 @@
         '<div class="card kpi-card"><div class="kpi-label">Total Pending Leave Items</div><div class="kpi-value tabular">' + (pendingPto + pendingSwaps) + '</div><div class="kpi-meta">Awaiting supervisor / manager</div></div>' +
       '</div>' +
 
+      ((canApprovePto || Solari.Store.isManagerOrUp()) ? (function () {
+        var lp = Solari.Store.getLeavePolicyConfig
+          ? Solari.Store.getLeavePolicyConfig()
+          : { allowSickBackfileInCutoff: true, ptoAdvanceNoticeDays: 14 };
+        var co = (Solari.Time && typeof Solari.Time.getCutoffPeriod === 'function')
+          ? Solari.Time.getCutoffPeriod(Solari.Time.now(), tz)
+          : { startKey: '', endKey: '', label: 'Current Cut-Off' };
+        return '<form id="form-leave-policy" class="card" style="padding:14px 16px;">' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:10px;">' +
+            '<div>' +
+              '<h2 class="card-title" style="margin:0;">⚙ Leave Filing Policy</h2>' +
+              '<div style="font-size:12px; color:var(--text-secondary); margin-top:2px;">Current payroll cut-off: <strong>' + esc(co.label) + '</strong> (' + esc(co.startKey) + ' → ' + esc(co.endKey) + ')</div>' +
+            '</div>' +
+            '<span class="status-pill ' + (lp.allowSickBackfileInCutoff ? 'status-in' : 'status-out') + '">' +
+              (lp.allowSickBackfileInCutoff ? 'SL Back-File: Current Cut-Off' : 'SL Back-File: Disabled') +
+            '</span>' +
+          '</div>' +
+          '<div style="display:flex; gap:18px; align-items:center; flex-wrap:wrap;">' +
+            '<label style="display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer; flex:1; min-width:260px;">' +
+              '<input id="lp-sick-backfile" type="checkbox"' + (lp.allowSickBackfileInCutoff ? ' checked' : '') + ' />' +
+              '<span>Allow <strong>Sick Leave</strong> back-filing within current cut-off period only (blocks dates before <strong>' + esc(co.startKey) + '</strong>)</span>' +
+            '</label>' +
+            '<label style="display:flex; align-items:center; gap:8px; font-size:12.5px;">' +
+              '<span>PTO Notice (days)</span>' +
+              '<input id="lp-pto-notice" class="input tabular" type="number" min="0" max="90" step="1" style="width:74px;" value="' + esc(lp.ptoAdvanceNoticeDays) + '" />' +
+            '</label>' +
+            '<button type="submit" class="btn btn-primary btn-sm">Save Policy</button>' +
+          '</div>' +
+        '</form>';
+      })() : '') +
+
       '<div class="card">' +
         '<div class="card-header"><h2 class="card-title">Time-Off Approvals (' + ptoRequests.length + ')</h2></div>' +
         '<div class="table-wrap">' +
