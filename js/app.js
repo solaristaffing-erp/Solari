@@ -3807,7 +3807,10 @@
       'Configure Advance Invoice · ' + esc(clientName) + ' (' + esc(invData.monthLabel) + ')',
       '<form id="form-adv-invoice" style="display:flex; flex-direction:column; gap:10px; max-height:76vh; overflow-y:auto;">' +
         '<div style="padding:8px 10px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:12px;">' +
-          'Month-ahead contracted billing (<strong>40h/agent/wk × ' + invData.weekdaysInMonth + ' weekdays = ' + (invData.weekdaysInMonth * 8) + 'h/FTE</strong>, Net 30). Prior-month holiday/absence variance is deducted as Project Credit.' +
+          'Month-ahead contracted billing (<strong>40h/agent/wk × ' + invData.weekdaysInMonth + ' weekdays = ' + (invData.weekdaysInMonth * 8) + 'h/FTE</strong>, Net 30). ' +
+          (invData.adjustmentSource === 'saved'
+            ? 'Prior-month adjustments are managed item-by-item in the <strong>Project Adjustments &amp; Prior-Month True-Up</strong> panel on the Billables page.'
+            : 'Positive prior-month variance bills Additional Hours; negative variance deducts as Project Credit.') +
         '</div>' +
         '<div class="grid-3">' +
           '<div class="form-group"><label class="form-label" for="adv-inv-num">Invoice #</label><input id="adv-inv-num" class="input tabular" type="text" value="' + esc(meta.invoiceNumber) + '" required /></div>' +
@@ -3946,32 +3949,95 @@
       '</tr>';
     }).join('');
 
-    var creditRowHtml = Math.abs(invData.appliedCreditHours) > 0.001
-      ? '<tr>' +
-          '<td>Project Credit</td>' +
-          '<td class="cen"></td>' +
-          '<td class="cen tabular">' + Math.round(invData.appliedCreditHours) + '</td>' +
-          '<td class="cen tabular">0</td>' +
-          '<td class="cen tabular">$' + Number(invData.appliedCreditRate || 0).toFixed(2) + '</td>' +
-          '<td class="amt-cell tabular"><div class="acct"><span>$</span><strong>' + esc(fmtAcctAmt(invData.appliedCreditUsd)) + '</strong></div></td>' +
-        '</tr>'
-      : '';
+    var creditRowHtml = (invData.priorMonthAdjustments || []).filter(function (adj) {
+      return Math.abs(adj.hoursDiff) > 0.001;
+    }).map(function (adj) {
+      var isPos = adj.hoursDiff > 0;
+      var label = isPos
+        ? ('Prior-Month Adjustment — ' + adj.serviceDescription + ' (Additional Hours)')
+        : ('Project Credit — ' + adj.serviceDescription);
+      var clrStyle = isPos ? 'color:#047857;' : 'color:#b91c1c;';
+      var hrsTxt = (isPos ? '+' : '') + Number(adj.hoursDiff || 0).toFixed(2);
+      return '<tr>' +
+        '<td>' + esc(label) + '</td>' +
+        '<td class="cen">—</td>' +
+        '<td class="cen tabular" style="' + clrStyle + 'font-weight:700;">' + esc(hrsTxt) + '</td>' +
+        '<td class="cen tabular">0</td>' +
+        '<td class="cen tabular">$' + Number(adj.rate || 0).toFixed(2) + '</td>' +
+        '<td class="amt-cell tabular" style="' + clrStyle + '"><div class="acct"><span>$</span><strong>' + esc(fmtAcctAmt(adj.amountUsd)) + '</strong></div></td>' +
+      '</tr>';
+    }).join('');
+
+    var weekHeaderPdf = function (wk) {
+      var wl = (invData.weekLabels && invData.weekLabels[wk]) || { short: wk };
+      return '<th class="num">Wk ' + esc(wl.short) + '</th>';
+    };
 
     var weekTotals = {};
     invData.weeks.forEach(function (wk) { weekTotals[wk] = 0; });
+    var totalPdfFtes = 0;
     var pivotRows = invData.workflows.map(function (wf) {
+      totalPdfFtes += Number(wf.fteCount || 0);
       var cells = invData.weeks.map(function (wk) {
         var h = wf.weeks[wk] || 0;
         weekTotals[wk] += h;
-        return '<td class="num">' + h.toFixed(2) + '</td>';
+        return '<td class="num tabular">' + h.toFixed(2) + '</td>';
       }).join('');
-      return '<tr><td><strong>' + esc(wf.name) + '</strong></td>' + cells +
-        '<td class="num"><strong>' + wf.totalAuthorizedHours.toFixed(2) + '</strong></td>' +
-        '<td class="num">$' + Number(wf.amountUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</td></tr>';
+      return '<tr><td><strong>' + esc(wf.name) + '</strong></td>' +
+        '<td class="cen tabular">' + esc(wf.fteCount || 0) + '</td>' +
+        cells +
+        '<td class="num tabular">' + Number(wf.totalRegularHours || 0).toFixed(2) + '</td>' +
+        '<td class="num tabular">' + Number(wf.totalOtHours || 0).toFixed(2) + '</td>' +
+        '<td class="num tabular"><strong>' + wf.totalAuthorizedHours.toFixed(2) + '</strong></td>' +
+        '<td class="num tabular">$' + Number(wf.amountUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</td></tr>';
+    }).join('');
+    var pivotFoot = invData.workflows.length
+      ? '<tr style="background:#f1f5f9;font-weight:700;"><td>TOTAL</td><td class="cen tabular">' + totalPdfFtes + '</td>' +
+          invData.weeks.map(function (wk) { return '<td class="num tabular">' + weekTotals[wk].toFixed(2) + '</td>'; }).join('') +
+          '<td class="num tabular">' + Number(invData.totalRegularHours || 0).toFixed(2) + '</td>' +
+          '<td class="num tabular">' + Number(invData.totalOtHours || 0).toFixed(2) + '</td>' +
+          '<td class="num tabular">' + Number(invData.totalAuthorizedHours || 0).toFixed(2) + '</td>' +
+          '<td class="num tabular">$' + Number(invData.actualInvoiceUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</td></tr>'
+      : '';
+
+    var adjPdfRows = (invData.priorMonthAdjustments || []).map(function (adj) {
+      var clrStyle = adj.hoursDiff > 0.001 ? 'color:#047857;' : (adj.hoursDiff < -0.001 ? 'color:#b91c1c;' : '');
+      return '<tr>' +
+        '<td>' + esc(adj.serviceDescription) + (adj.note ? (' <span style="color:#64748b;font-size:9.5px;">(' + esc(adj.note) + ')</span>') : '') + '</td>' +
+        '<td class="num tabular">' + Number(adj.priorBilledHours || 0).toFixed(2) + '</td>' +
+        '<td class="num tabular">' + Number(adj.priorActualHours || 0).toFixed(2) + '</td>' +
+        '<td class="num tabular" style="' + clrStyle + 'font-weight:700;">' + (adj.hoursDiff > 0 ? '+' : '') + Number(adj.hoursDiff || 0).toFixed(2) + '</td>' +
+        '<td class="num tabular">$' + Number(adj.rate || 0).toFixed(2) + '</td>' +
+        '<td class="num tabular" style="' + clrStyle + 'font-weight:700;">$' + esc(fmtAcctAmt(adj.amountUsd)) + '</td>' +
+      '</tr>';
+    }).join('');
+
+    var agentColSpan = 5 + invData.weeks.length;
+    var agentPdfRows = (invData.agentWorkflowGroups || []).map(function (grp) {
+      var hdr = '<tr style="background:#eef2f7;"><td colspan="' + agentColSpan + '"><strong>' + esc(grp.workflow) + '</strong> (' + grp.fteCount + ' FTE · $' + Number(grp.rate || 0).toFixed(2) + '/hr)</td></tr>';
+      var ags = (grp.agents || []).map(function (ag) {
+        return '<tr><td style="padding-left:18px;">' + esc(ag.name) + '</td>' +
+          invData.weeks.map(function (wk) { return '<td class="num tabular">' + ((ag.weeks[wk] || 0) > 0.001 ? (ag.weeks[wk] || 0).toFixed(2) : '—') + '</td>'; }).join('') +
+          '<td class="num tabular">' + ag.regHrs.toFixed(2) + '</td>' +
+          '<td class="num tabular">' + ag.otHrs.toFixed(2) + '</td>' +
+          '<td class="num tabular"><strong>' + ag.totalHrs.toFixed(2) + '</strong></td>' +
+          '<td class="num tabular">$' + Number(ag.amountUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</td></tr>';
+      }).join('');
+      var sub = '<tr style="background:#f8fafc;font-weight:700;"><td style="padding-left:18px;">Subtotal · ' + esc(grp.workflow) + '</td>' +
+        invData.weeks.map(function (wk) { return '<td class="num tabular">' + (grp.weeks[wk] || 0).toFixed(2) + '</td>'; }).join('') +
+        '<td class="num tabular">' + grp.regHrs.toFixed(2) + '</td>' +
+        '<td class="num tabular">' + grp.otHrs.toFixed(2) + '</td>' +
+        '<td class="num tabular">' + grp.totalHrs.toFixed(2) + '</td>' +
+        '<td class="num tabular">$' + Number(grp.amountUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</td></tr>';
+      return hdr + ags + sub;
     }).join('');
 
     var netHrsRounded = Math.round(invData.netBilledHours).toLocaleString('en-US');
-    var netRegStr = Number(invData.netBilledHours.toFixed(1));
+    var advRegNum = Number(invData.advanceRegularHours || 0);
+    var advOtNum = Number(invData.advanceOtHours || 0);
+    var netAdjTag = Math.abs(invData.appliedAdjustmentHours || 0) > 0.001
+      ? (' | Adj: ' + (invData.appliedAdjustmentHours > 0 ? '+' : '') + Number(invData.appliedAdjustmentHours).toFixed(1) + 'h')
+      : '';
     var billingPeriodStr = toUsSlash(invData.coverageStart) + ' - ' + toUsSlash(invData.coverageEnd);
     var invDateSlash = toUsSlash(meta.invoiceDate);
     var dueDateSlash = toUsSlash(meta.paymentDueDate);
@@ -4004,10 +4070,10 @@
         '.kpi-head { font-size:10px; font-weight:700; color:#1b365d; margin-bottom:2px; }' +
         '.kpi-num { font-size:12px; font-weight:700; color:#111827; margin-bottom:2px; font-variant-numeric:tabular-nums; }' +
         '.kpi-sub { font-size:9.5px; font-style:italic; color:#64748b; }' +
-        'table.staff-tbl { width:100%; border-collapse:collapse; margin-bottom:12px; font-size:10.5px; border-bottom:1.5px solid #1b365d; }' +
-        'table.staff-tbl th { background:#1b365d; color:#fff; padding:4px 8px; font-size:10px; font-weight:700; text-align:center; }' +
-        'table.staff-tbl th:first-child { text-align:left; width:34%; }' +
-        'table.staff-tbl td { padding:4px 8px; border-bottom:1px solid #cbd5e1; color:#111827; }' +
+        'table.staff-tbl { width:100%; border-collapse:collapse; margin-bottom:12px; font-size:10px; border-bottom:1.5px solid #1b365d; }' +
+        'table.staff-tbl th { background:#1b365d; color:#fff; padding:4px 7px; font-size:9.5px; font-weight:700; text-align:center; }' +
+        'table.staff-tbl th:first-child { text-align:left; width:28%; }' +
+        'table.staff-tbl td { padding:4px 7px; border-bottom:1px solid #cbd5e1; color:#111827; }' +
         '.cen { text-align:center; }' +
         '.num { text-align:right; }' +
         '.amt-cell { width:17%; }' +
@@ -4024,11 +4090,11 @@
         '.tabular { font-variant-numeric:tabular-nums; }' +
         'body.hide-recon .page-break { display:none; }' +
         '@media print { body{background:#fff;padding:0;} .toolbar{display:none!important;} .page-sheet{box-shadow:none;padding:0;margin:0;max-width:none;} body.hide-recon .page-break{display:none!important;} }' +
-      '</style></head><body class="hide-recon">' +
+      '</style></head><body>' +
       '<div class="toolbar">' +
         '<div><strong>SOLARI STAFFING ERP · Invoice ' + esc(meta.invoiceNumber) + ' (' + esc(invData.monthLabel) + ')</strong></div>' +
         '<div style="display:flex;gap:10px;align-items:center;">' +
-          '<label style="font-size:12px;display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" onchange="document.body.classList.toggle(\'hide-recon\', !this.checked)" /> Include Reconciliation Appendix (Page 2)</label>' +
+          '<label style="font-size:12px;display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" checked onchange="document.body.classList.toggle(\'hide-recon\', !this.checked)" /> Include Monthly &amp; Per-Agent Weekly Breakdown Appendix (Page 2)</label>' +
           '<button class="btn btn-primary" onclick="window.print()">Print / Save Formal PDF</button>' +
           '<button class="btn" onclick="window.close()">Close</button>' +
         '</div>' +
@@ -4051,7 +4117,7 @@
             '<span class="kv-lbl">Payment Due Date:</span><span class="kv-val tabular">' + esc(dueDateSlash) + '</span>' +
           '</div>' +
           '<div class="kpi-panel">' +
-            '<div class="kpi-cell"><div class="kpi-head">Total Billable Hours</div><div class="kpi-num">' + esc(netHrsRounded) + '</div><div class="kpi-sub">Reg: ' + esc(netRegStr) + 'h | OT: 0h</div></div>' +
+            '<div class="kpi-cell"><div class="kpi-head">Total Billable Hours</div><div class="kpi-num">' + esc(netHrsRounded) + '</div><div class="kpi-sub">Reg: ' + esc(advRegNum.toFixed(1)) + 'h | OT: ' + esc(advOtNum.toFixed(1)) + 'h' + esc(netAdjTag) + '</div></div>' +
             '<div class="kpi-cell"><div class="kpi-head">Active Placements</div><div class="kpi-num">' + esc(invData.totalActivePlacements) + '</div><div class="kpi-sub">Assigned Personnel</div></div>' +
             '<div class="kpi-cell"><div class="kpi-head">Total Amount Due</div><div class="kpi-num"><div class="acct"><span>$</span><strong>' + esc(totalAmtStr) + '</strong></div></div><div class="kpi-sub">Due ' + esc(meta.paymentDueDate) + '</div></div>' +
           '</div>' +
@@ -4097,15 +4163,27 @@
       '</div>' +
 
       '<div class="page-sheet page-break">' +
-        '<div class="sec-title" style="margin-bottom:10px;">Advance Projection vs. Actual Hours &amp; Credit Reconciliation (' + esc(invData.monthLabel) + ' · ' + esc(meta.terms || 'Net 30') + ')</div>' +
+        '<div class="sec-title" style="margin-bottom:8px;">Monthly Breakdown &amp; Reconciliation Appendix · ' + esc(invData.monthLabel) + ' (Calendar Month ' + esc(billingPeriodStr) + ' · Monday Week Start)</div>' +
         '<div class="kpi-panel" style="margin-bottom:14px;">' +
-          '<div class="kpi-cell"><div class="kpi-head">Invoiced Projected Hours</div><div class="kpi-num">' + invData.invoicedProjectedHours.toFixed(1) + 'h</div><div class="kpi-sub">Month-ahead @ 40h/agent/wk</div></div>' +
-          '<div class="kpi-cell"><div class="kpi-head">Actual Hours Logged</div><div class="kpi-num">' + invData.totalActualHours.toFixed(2) + 'h</div><div class="kpi-sub">Holidays in Period: ' + invData.holidaysInMonth.length + '</div></div>' +
-          '<div class="kpi-cell"><div class="kpi-head">Credit Reflected for Next Billing (' + esc(invData.nextMonthKey) + ')</div><div class="kpi-num">' + invData.creditForNextBillingHours.toFixed(2) + 'h</div><div class="kpi-sub">Credit Value: $' + esc(fmtAcctAmt(invData.creditForNextBillingUsd)) + '</div></div>' +
+          '<div class="kpi-cell"><div class="kpi-head">Invoiced Projected Hours</div><div class="kpi-num">' + invData.invoicedProjectedHours.toFixed(1) + 'h</div><div class="kpi-sub">Reg: ' + advRegNum.toFixed(1) + 'h | OT: ' + advOtNum.toFixed(1) + 'h</div></div>' +
+          '<div class="kpi-cell"><div class="kpi-head">Actual Authorized Hours</div><div class="kpi-num">' + Number(invData.totalAuthorizedHours || 0).toFixed(2) + 'h</div><div class="kpi-sub">Reg: ' + Number(invData.totalRegularHours || 0).toFixed(2) + 'h | OT: ' + Number(invData.totalOtHours || 0).toFixed(2) + 'h</div></div>' +
+          '<div class="kpi-cell"><div class="kpi-head">Net Adjustment for Next Billing (' + esc(invData.nextMonthKey) + ')</div><div class="kpi-num">' + (invData.nextMonthAdjustmentHours > 0 ? '+' : '') + Number(invData.nextMonthAdjustmentHours || 0).toFixed(2) + 'h</div><div class="kpi-sub">Value: $' + esc(fmtAcctAmt(invData.nextMonthAdjustmentUsd || 0)) + '</div></div>' +
         '</div>' +
+
+        (adjPdfRows
+          ? '<div class="sec-title" style="margin-top:8px;">Project Adjustments &amp; Prior-Month True-Up (' + esc(invData.prevMonthKey) + ' Billed vs. Actual)</div>' +
+            '<table class="staff-tbl"><thead><tr><th>Workflow / Service Description</th><th class="num">Last Mo Billed Hrs</th><th class="num">Actual Hrs</th><th class="num">Hours Diff</th><th class="num">Rate</th><th class="num">Adjustment USD</th></tr></thead><tbody>' + adjPdfRows + '</tbody></table>'
+          : '') +
+
+        '<div class="sec-title" style="margin-top:10px;">Monthly Workflow Summary (Segregated per Workflow)</div>' +
         (pivotRows
-          ? '<table class="staff-tbl"><thead><tr><th>Workflow</th>' + invData.weeks.map(function (w) { return '<th class="num">' + esc(w) + '</th>'; }).join('') + '<th class="num">Authorized Hrs</th><th class="num">Actual USD</th></tr></thead><tbody>' + pivotRows + '</tbody></table>'
-          : '<div style="padding:10px;border:1px solid #cbd5e1;color:#475569;">Actual timesheet hours for ' + esc(invData.monthLabel) + ' will auto-reconcile here once timesheets close; any US holiday / absence variance automatically deducts from the ' + esc(invData.nextMonthKey) + ' advance invoice.</div>') +
+          ? '<table class="staff-tbl"><thead><tr><th>Service Description</th><th>FTE</th>' + invData.weeks.map(weekHeaderPdf).join('') + '<th class="num">Regular Hrs</th><th class="num">OT Hrs</th><th class="num">Total Billable Hrs</th><th class="num">Actual USD</th></tr></thead><tbody>' + pivotRows + pivotFoot + '</tbody></table>'
+          : '<div style="padding:10px;border:1px solid #cbd5e1;color:#475569;margin-bottom:12px;">No billable hours recorded for ' + esc(invData.monthLabel) + ' yet.</div>') +
+
+        (agentPdfRows
+          ? '<div class="sec-title" style="margin-top:10px;">Per-Agent Weekly Breakdown (Segregated per Workflow · Monday Week Start)</div>' +
+            '<table class="staff-tbl"><thead><tr><th>Workflow / Agent</th>' + invData.weeks.map(weekHeaderPdf).join('') + '<th class="num">Regular Hrs</th><th class="num">OT Hrs</th><th class="num">Total Billable Hrs</th><th class="num">Total USD</th></tr></thead><tbody>' + agentPdfRows + '</tbody></table>'
+          : '') +
       '</div>' +
       '</body></html>';
   }
@@ -4127,6 +4205,147 @@
     }
     global.print();
     return false;
+  }
+
+  function recomputeBillablesAdjTotals() {
+    var tbody = document.getElementById('bill-adj-tbody');
+    if (!tbody) return;
+    var totBilled = 0;
+    var totActual = 0;
+    var totDiff = 0;
+    var totUsd = 0;
+    var fmtMoney = function (n) {
+      if (n < -0.004) {
+        return '$ (' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ')';
+      }
+      return (n > 0.004 ? '+' : '') + '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    };
+    tbody.querySelectorAll('tr[data-adj-id]').forEach(function (tr) {
+      var billed = Number((tr.querySelector('.bill-adj-billed') || {}).value) || 0;
+      var actual = Number((tr.querySelector('.bill-adj-actual') || {}).value) || 0;
+      var rate = Math.max(0, Number((tr.querySelector('.bill-adj-rate') || {}).value) || 0);
+      var diff = Math.round((actual - billed) * 100) / 100;
+      var usd = Math.round(diff * rate * 100) / 100;
+      totBilled += billed;
+      totActual += actual;
+      totDiff += diff;
+      totUsd += usd;
+      var clr = diff > 0.001 ? '#047857' : (diff < -0.001 ? '#b91c1c' : 'var(--text-muted)');
+      var diffEl = tr.querySelector('.bill-adj-diff');
+      var amtEl = tr.querySelector('.bill-adj-amt');
+      if (diffEl) {
+        diffEl.textContent = (diff > 0 ? '+' : '') + diff.toFixed(2) + 'h';
+        diffEl.style.color = clr;
+      }
+      if (amtEl) {
+        amtEl.textContent = fmtMoney(usd);
+        amtEl.style.color = clr;
+      }
+    });
+    var netClr = totDiff > 0.001 ? '#047857' : (totDiff < -0.001 ? '#b91c1c' : 'var(--text-secondary)');
+    var kindEl = document.getElementById('bill-adj-kind');
+    var tbEl = document.getElementById('bill-adj-tot-billed');
+    var taEl = document.getElementById('bill-adj-tot-actual');
+    var tdEl = document.getElementById('bill-adj-tot-diff');
+    var tuEl = document.getElementById('bill-adj-tot-usd');
+    if (kindEl) kindEl.textContent = totDiff > 0.001 ? 'Additional Hours to Invoice' : (totDiff < -0.001 ? 'Project Credit' : 'No Variance');
+    if (tbEl) tbEl.textContent = totBilled.toFixed(2) + 'h';
+    if (taEl) taEl.textContent = totActual.toFixed(2) + 'h';
+    if (tdEl) {
+      tdEl.textContent = (totDiff > 0 ? '+' : '') + totDiff.toFixed(2) + 'h';
+      tdEl.style.color = netClr;
+    }
+    if (tuEl) {
+      tuEl.textContent = fmtMoney(totUsd);
+      tuEl.style.color = netClr;
+    }
+  }
+
+  function exportBillablesReport(monthKey, clientName, fmt) {
+    var state = Solari.Store.getState();
+    var invData = Solari.Views.Clients.computeMonthlyInvoiceData(state, monthKey, clientName);
+    var wkCols = (invData.weeks || []).map(function (wk) {
+      var wl = (invData.weekLabels && invData.weekLabels[wk]) || { short: wk };
+      return 'Wk ' + wl.short;
+    });
+    var headers = ['Section', 'Workflow / Service Description', 'Agent / Detail', 'Role / FTE']
+      .concat(wkCols)
+      .concat(['Regular Hours', 'OT Hours', 'Total Billable Hours', 'Prior Billed Hrs', 'Prior Actual Hrs', 'Hours Diff', 'Rate ($/hr)', 'Amount ($USD)', 'Note']);
+    var padWks = function (vals) {
+      var arr = [];
+      for (var i = 0; i < wkCols.length; i++) arr.push(vals && vals[i] !== undefined ? vals[i] : '');
+      return arr;
+    };
+    var rows = [];
+
+    (invData.workflows || []).forEach(function (wf) {
+      var wkVals = invData.weeks.map(function (wk) { return Number((wf.weeks[wk] || 0).toFixed(2)); });
+      rows.push(['Workflow Summary', wf.name, 'All Agents', Number(wf.fteCount || 0) + ' FTE']
+        .concat(padWks(wkVals))
+        .concat([
+          Number((wf.totalRegularHours || 0).toFixed(2)),
+          Number((wf.totalOtHours || 0).toFixed(2)),
+          Number((wf.totalAuthorizedHours || 0).toFixed(2)),
+          '', '', '',
+          Number(Number(wf.rate || 0).toFixed(2)),
+          Number(Number(wf.amountUsd || 0).toFixed(2)),
+          'Calendar month ' + invData.coverageRangeLabel
+        ]));
+    });
+
+    (invData.agentWorkflowGroups || []).forEach(function (grp) {
+      (grp.agents || []).forEach(function (ag) {
+        var wkVals = invData.weeks.map(function (wk) { return Number((ag.weeks[wk] || 0).toFixed(2)); });
+        rows.push(['Per-Agent Breakdown', grp.workflow, ag.name + (ag.employeeCode ? (' (' + ag.employeeCode + ')') : ''), ag.role]
+          .concat(padWks(wkVals))
+          .concat([
+            Number(ag.regHrs.toFixed(2)),
+            Number(ag.otHrs.toFixed(2)),
+            Number(ag.totalHrs.toFixed(2)),
+            '', '', '',
+            Number(Number(ag.rate || 0).toFixed(2)),
+            Number(Number(ag.amountUsd || 0).toFixed(2)),
+            ''
+          ]));
+      });
+    });
+
+    (invData.priorMonthAdjustments || []).forEach(function (adj) {
+      rows.push(['Project Adjustments (' + invData.prevMonthKey + ')', adj.serviceDescription, adj.hoursDiff >= 0 ? 'Additional Hours' : 'Project Credit', '']
+        .concat(padWks([]))
+        .concat([
+          '', '', '',
+          Number(adj.priorBilledHours.toFixed(2)),
+          Number(adj.priorActualHours.toFixed(2)),
+          Number(adj.hoursDiff.toFixed(2)),
+          Number(Number(adj.rate || 0).toFixed(2)),
+          Number(Number(adj.amountUsd || 0).toFixed(2)),
+          adj.note || ''
+        ]));
+    });
+
+    var safeClient = String(clientName || 'Client').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    var baseName = 'Solari_Billables_' + safeClient + '_' + (monthKey || 'month');
+    if (fmt === 'xlsx' && Solari.XLSX && typeof Solari.XLSX.downloadWorkbook === 'function') {
+      Solari.XLSX.downloadWorkbook(baseName + '.xlsx', 'Billables ' + monthKey, headers, rows);
+      Solari.UI.showToast('Exported ' + baseName + '.xlsx');
+      return;
+    }
+    var csvLines = [headers].concat(rows).map(function (r) {
+      return r.map(function (c) {
+        return '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"';
+      }).join(',');
+    }).join('\n');
+    var blob = new Blob([csvLines], { type: 'text/csv;charset=utf-8;' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = baseName + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    Solari.UI.showToast('Exported ' + baseName + '.csv');
   }
 
   function openCrmStageModal() {
@@ -5573,6 +5792,85 @@
       openAdvanceInvoiceModal(target.dataset.monthKey, target.dataset.clientName);
     } else if (action === 'generate-billables-invoice') {
       openBillablesInvoiceWindow(target.dataset.monthKey, target.dataset.clientName);
+    } else if (action === 'bill-adj-add-row') {
+      var adjTbodyAdd = document.getElementById('bill-adj-tbody');
+      if (adjTbodyAdd) {
+        var emptyAdj = adjTbodyAdd.querySelector('.bill-adj-empty');
+        if (emptyAdj) emptyAdj.remove();
+        var trAdj = document.createElement('tr');
+        trAdj.dataset.adjId = 'adj-' + Date.now().toString(36);
+        trAdj.innerHTML =
+          '<td><input class="input bill-adj-desc" type="text" placeholder="Workflow / Service Description" style="min-width:155px;" /></td>' +
+          '<td class="tabular"><input class="input tabular bill-adj-billed" type="number" step="0.01" value="0.00" style="width:92px;" /></td>' +
+          '<td class="tabular"><input class="input tabular bill-adj-actual" type="number" step="0.01" value="0.00" style="width:92px;" /></td>' +
+          '<td class="tabular bill-adj-diff" style="color:var(--text-muted); font-weight:700;">0.00h</td>' +
+          '<td class="tabular"><input class="input tabular bill-adj-rate" type="number" min="0" step="0.01" value="7.00" style="width:78px;" /></td>' +
+          '<td class="tabular bill-adj-amt" style="color:var(--text-muted); font-weight:700;">$0.00</td>' +
+          '<td><input class="input bill-adj-note" type="text" placeholder="Reason / ref..." style="min-width:130px;" /></td>' +
+          '<td><button type="button" class="btn-ghost btn-xs danger-text" data-action="bill-adj-del-row">×</button></td>';
+        adjTbodyAdd.appendChild(trAdj);
+        recomputeBillablesAdjTotals();
+      }
+    } else if (action === 'bill-adj-del-row') {
+      var trDelAdj = target.closest('tr');
+      if (trDelAdj && trDelAdj.parentNode) {
+        trDelAdj.parentNode.removeChild(trDelAdj);
+        recomputeBillablesAdjTotals();
+      }
+    } else if (action === 'bill-adj-autopull') {
+      var apMonth = target.dataset.monthKey;
+      var apClient = target.dataset.clientName;
+      var apData = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), apMonth, apClient);
+      var apTbody = document.getElementById('bill-adj-tbody');
+      if (apTbody) {
+        var escA = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+        apTbody.innerHTML = (apData.autoPriorMonthAdjustments || []).map(function (adj, idx) {
+          var clrA = adj.hoursDiff > 0.001 ? '#047857' : (adj.hoursDiff < -0.001 ? '#b91c1c' : 'var(--text-muted)');
+          var amtA = adj.amountUsd < -0.004
+            ? ('$ (' + Math.abs(adj.amountUsd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ')')
+            : ((adj.amountUsd > 0.004 ? '+' : '') + '$' + adj.amountUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+          return '<tr data-adj-idx="' + idx + '" data-adj-id="' + escA(adj.id || ('adj-' + idx)) + '">' +
+            '<td><input class="input bill-adj-desc" type="text" value="' + escA(adj.serviceDescription) + '" style="min-width:155px;" /></td>' +
+            '<td class="tabular"><input class="input tabular bill-adj-billed" type="number" step="0.01" value="' + escA(adj.priorBilledHours.toFixed(2)) + '" style="width:92px;" /></td>' +
+            '<td class="tabular"><input class="input tabular bill-adj-actual" type="number" step="0.01" value="' + escA(adj.priorActualHours.toFixed(2)) + '" style="width:92px;" /></td>' +
+            '<td class="tabular bill-adj-diff" style="color:' + clrA + '; font-weight:700;">' + (adj.hoursDiff > 0 ? '+' : '') + adj.hoursDiff.toFixed(2) + 'h</td>' +
+            '<td class="tabular"><input class="input tabular bill-adj-rate" type="number" min="0" step="0.01" value="' + escA(Number(adj.rate || 0).toFixed(2)) + '" style="width:78px;" /></td>' +
+            '<td class="tabular bill-adj-amt" style="color:' + clrA + '; font-weight:700;">' + escA(amtA) + '</td>' +
+            '<td><input class="input bill-adj-note" type="text" value="' + escA(adj.note || '') + '" placeholder="Reason / ref..." style="min-width:130px;" /></td>' +
+            '<td><button type="button" class="btn-ghost btn-xs danger-text" data-action="bill-adj-del-row">×</button></td>' +
+          '</tr>';
+        }).join('') || '<tr class="bill-adj-empty"><td colspan="8" class="empty-state">No prior-month data found to auto-pull.</td></tr>';
+        recomputeBillablesAdjTotals();
+        Solari.UI.showToast('Pulled ' + apData.prevMonthKey + ' billed vs. actual variance. Click Save Adjustments to persist.');
+      }
+    } else if (action === 'bill-adj-save') {
+      var svTbody = document.getElementById('bill-adj-tbody');
+      var svRows = [];
+      if (svTbody) {
+        svTbody.querySelectorAll('tr[data-adj-id]').forEach(function (tr) {
+          var desc = ((tr.querySelector('.bill-adj-desc') || {}).value || '').trim();
+          var billed = Number((tr.querySelector('.bill-adj-billed') || {}).value) || 0;
+          var actual = Number((tr.querySelector('.bill-adj-actual') || {}).value) || 0;
+          var rate = Math.max(0, Number((tr.querySelector('.bill-adj-rate') || {}).value) || 0);
+          var note = ((tr.querySelector('.bill-adj-note') || {}).value || '').trim();
+          if (!desc && Math.abs(billed) < 0.001 && Math.abs(actual) < 0.001) return;
+          svRows.push({
+            id: tr.dataset.adjId || ('adj-' + svRows.length),
+            serviceDescription: desc || 'Prior-Month Adjustment',
+            priorBilledHours: billed,
+            priorActualHours: actual,
+            hoursDiff: Math.round((actual - billed) * 100) / 100,
+            rate: rate,
+            note: note
+          });
+        });
+      }
+      var svAdjRes = Solari.Store.saveBillablesProjectAdjustments(target.dataset.monthKey, target.dataset.clientName, svRows);
+      Solari.UI.showToast(svAdjRes.ok
+        ? ('Saved ' + svRows.length + ' adjustment line(s) · Net ' + (svAdjRes.netHours >= 0 ? '+' : '') + svAdjRes.netHours.toFixed(2) + 'h.')
+        : svAdjRes.error);
+    } else if (action === 'bill-export-csv' || action === 'bill-export-xlsx') {
+      exportBillablesReport(target.dataset.monthKey, target.dataset.clientName, action === 'bill-export-xlsx' ? 'xlsx' : 'csv');
     } else if (action === 'emp-add-cycle') {
       var cycEmp = Solari.Store.addBillingCycleCredit(target.dataset.empId);
       if (cycEmp) Solari.UI.showToast('Recorded +1 billing cycle for ' + cycEmp.name + ' (+3h PTO, +1.5h SL accrued up to annual caps).');
@@ -9806,6 +10104,9 @@
         Solari.Views.Workspace.setFiDraftState({ tagSearch: t.value });
         var showAllTagsFlag = Boolean(Solari.Views.Workspace.getFiShowAllTags && Solari.Views.Workspace.getFiShowAllTags());
         renderFiTagTrayInPlace(t.value, showAllTagsFlag);
+      }
+      if (t.classList && (t.classList.contains('bill-adj-billed') || t.classList.contains('bill-adj-actual') || t.classList.contains('bill-adj-rate'))) {
+        recomputeBillablesAdjTotals();
       }
       if (t.dataset && t.dataset.obField) {
         Solari.Views.Employees.updateOnboardDraft(t.dataset.obField, t.value);

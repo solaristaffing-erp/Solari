@@ -255,7 +255,7 @@
       highlights: [
         'First cut-off payout prorated from official Training / Start Date',
         'Approved regular hours + approved OT only (pending punches excluded)',
-        'Absences & 10–15 min lates/undertime listed under Deductions & Adjustments',
+        'Absences, >10 min lates & undertime (no grace period) listed under Deductions & Adjustments',
         'Branded Solari PDF payslip with RA 10173 privacy footer emailed automatically'
       ]
     }

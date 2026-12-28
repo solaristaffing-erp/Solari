@@ -1010,7 +1010,8 @@
         }
         var dayWorkedHrs = activeDayEntry.regularMs / 3600000;
         var rawShortfallHrs = Math.max(0, 8 - dayWorkedHrs - dayPtoHrs);
-        if (rawShortfallHrs > 0.05) {
+        // Undertime has NO grace period (ignore only <1s floating-point noise); exclude late minutes already deducted above
+        if (rawShortfallHrs > 0.00028) {
           var netUndertime = Math.max(0, rawShortfallHrs - (dayLateMins / 60));
           totalUndertimeHours += netUndertime;
         }

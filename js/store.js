@@ -3105,7 +3105,23 @@
           };
         }).filter(function (ln) { return ln.name; })
       : (prev.staffLines || []);
-    s.advanceInvoices[key] = Object.assign({}, prev, {
+    var nextAdjustments = Array.isArray(p.priorMonthAdjustments)
+      ? p.priorMonthAdjustments.map(function (row, idx) {
+          var billed = Number(row && row.priorBilledHours) || 0;
+          var actual = Number(row && row.priorActualHours) || 0;
+          var diff = Math.round((actual - billed) * 100) / 100;
+          return {
+            id: String((row && row.id) || ('adj-' + idx)),
+            serviceDescription: String((row && (row.serviceDescription || row.workflow)) || '').trim(),
+            priorBilledHours: billed,
+            priorActualHours: actual,
+            hoursDiff: diff,
+            rate: Math.max(0, Number(row && row.rate) || 0),
+            note: String((row && row.note) || '').trim()
+          };
+        }).filter(function (row) { return row.serviceDescription || Math.abs(row.priorBilledHours) > 0 || Math.abs(row.priorActualHours) > 0; })
+      : (Array.isArray(prev.priorMonthAdjustments) ? prev.priorMonthAdjustments : undefined);
+    var nextCfg = Object.assign({}, prev, {
       invoiceNumber: p.invoiceNumber !== undefined ? String(p.invoiceNumber || '').trim() : (prev.invoiceNumber || ''),
       invoiceDate: p.invoiceDate !== undefined ? String(p.invoiceDate || '').trim() : (prev.invoiceDate || ''),
       paymentDueDate: p.paymentDueDate !== undefined ? String(p.paymentDueDate || '').trim() : (prev.paymentDueDate || ''),
@@ -3122,10 +3138,64 @@
       updatedAt: nowMs(),
       updatedBy: getActiveEmployee().name
     });
+    if (nextAdjustments !== undefined) {
+      nextCfg.priorMonthAdjustments = nextAdjustments;
+    }
+    s.advanceInvoices[key] = nextCfg;
     emitAction('saveAdvanceInvoiceConfig', key + ' · ' + (s.advanceInvoices[key].invoiceNumber || 'Advance'));
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return { ok: true, config: s.advanceInvoices[key] };
+  }
+
+  function saveBillablesProjectAdjustments(monthKey, clientName, rows) {
+    if (!isManagerOrUp() && !hasPermission('manage_billables')) {
+      return { ok: false, error: 'Manager+ role required to save project adjustments.' };
+    }
+    var mKey = String(monthKey || '').trim();
+    var cName = String(clientName || '').trim();
+    if (!mKey || !cName) {
+      return { ok: false, error: 'Month key and client name are required.' };
+    }
+    var s = getState();
+    s.advanceInvoices = s.advanceInvoices || {};
+    var key = mKey + '::' + cName;
+    var prev = s.advanceInvoices[key] || {};
+    var cleanRows = (Array.isArray(rows) ? rows : []).map(function (row, idx) {
+      var billed = Number(row && row.priorBilledHours) || 0;
+      var actual = Number(row && row.priorActualHours) || 0;
+      var diff = Math.round((actual - billed) * 100) / 100;
+      return {
+        id: String((row && row.id) || ('adj-' + idx)),
+        serviceDescription: String((row && (row.serviceDescription || row.workflow)) || '').trim(),
+        priorBilledHours: billed,
+        priorActualHours: actual,
+        hoursDiff: diff,
+        rate: Math.max(0, Number(row && row.rate) || 0),
+        note: String((row && row.note) || '').trim()
+      };
+    }).filter(function (row) {
+      return row.serviceDescription || Math.abs(row.priorBilledHours) > 0 || Math.abs(row.priorActualHours) > 0;
+    });
+    var netHours = Math.round(cleanRows.reduce(function (sum, r) { return sum + r.hoursDiff; }, 0) * 100) / 100;
+    var netUsd = cleanRows.reduce(function (sum, r) { return sum + (r.hoursDiff * r.rate); }, 0);
+    var weightedRate = Math.abs(netHours) > 0.001
+      ? Math.max(0, Math.round((netUsd / netHours) * 100) / 100)
+      : (prev.projectCreditRate !== undefined ? Number(prev.projectCreditRate) : 7.00);
+    s.advanceInvoices[key] = Object.assign({}, prev, {
+      priorMonthAdjustments: cleanRows,
+      projectCreditHours: netHours,
+      projectCreditRate: weightedRate,
+      projectCreditNote: cleanRows.length
+        ? ('Prior-Month True-Up (' + cleanRows.length + ' line' + (cleanRows.length === 1 ? '' : 's') + ')')
+        : (prev.projectCreditNote || 'Prior-Month Adjustments'),
+      updatedAt: nowMs(),
+      updatedBy: getActiveEmployee().name
+    });
+    emitAction('saveBillablesProjectAdjustments', key + ' · ' + (netHours >= 0 ? '+' : '') + netHours.toFixed(2) + 'h');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, adjustments: cleanRows, netHours: netHours, netUsd: Math.round(netUsd * 100) / 100 };
   }
 
   function getAllHolidaysMap(year) {
@@ -11829,6 +11899,7 @@
     approveMonthlyExcessHours: approveMonthlyExcessHours,
     revokeMonthlyExcessHours: revokeMonthlyExcessHours,
     saveAdvanceInvoiceConfig: saveAdvanceInvoiceConfig,
+    saveBillablesProjectAdjustments: saveBillablesProjectAdjustments,
     requestMonthlyBillableSignOff: requestMonthlyBillableSignOff,
     signOffMonthlyBillable: signOffMonthlyBillable,
     overrideShiftWorkflowHours: overrideShiftWorkflowHours,
