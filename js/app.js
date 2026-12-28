@@ -888,18 +888,28 @@
     var state = Solari.Store.getState();
     var emp = Solari.Store.getActiveEmployee();
     var todayKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
-    var nextKey = Solari.Time.shiftDateKey(todayKey, 14);
+    var lp = (Solari.Store && Solari.Store.getLeavePolicyConfig)
+      ? Solari.Store.getLeavePolicyConfig()
+      : { allowSickBackfileInCutoff: true, ptoAdvanceNoticeDays: 14 };
+    var ptoNoticeDays = Math.max(0, Number(lp.ptoAdvanceNoticeDays !== undefined ? lp.ptoAdvanceNoticeDays : 14) || 0);
+    var cutoff = (Solari.Time && typeof Solari.Time.getCutoffPeriod === 'function')
+      ? Solari.Time.getCutoffPeriod(Solari.Time.now(), state.selectedTimezone)
+      : { startKey: todayKey, endKey: todayKey, label: todayKey };
+    var nextKey = Solari.Time.shiftDateKey(todayKey, ptoNoticeDays);
     var ptoBal = Solari.Time.computePtoBalance(emp, state.ptoRequests || []);
     var typeOpts = Solari.Data.PTO_TYPES.map(function (t) {
       return '<option value="' + t.id + '">' + t.label + '</option>';
     }).join('');
+    var sickPolicyText = lp.allowSickBackfileInCutoff
+      ? ('same-day or back-filed within current cut-off (<strong>' + cutoff.label + '</strong>, from <strong>' + cutoff.startKey + '</strong>)')
+      : 'same-day / future only (back-filing disabled)';
 
     Solari.UI.openModal(
       'Request Leave (PTO / Sick Leave)',
       '<form id="form-pto" style="display:flex; flex-direction:column; gap:12px;">' +
         '<div class="form-group"><label class="form-label">Employee</label><input class="input" type="text" value="' + emp.name.replace(/"/g, '&quot;') + '" disabled /></div>' +
         '<div style="font-size:12px; color:var(--text-secondary); padding:8px 10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:var(--radius-sm);">' +
-          '<strong>Accrual &amp; Policy:</strong> PTO requests require <strong>14 days advance notice</strong> and are strictly capped to your <strong>available accrued hours</strong>.' +
+          '<strong>Accrual &amp; Policy:</strong> PTO requires <strong>' + ptoNoticeDays + ' days advance notice</strong>. Sick Leave: ' + sickPolicyText + '. Hours are capped to your <strong>available accrued balance</strong>.' +
           '<div id="pto-avail-banner" style="margin-top:4px; font-weight:600; color:var(--text);"></div>' +
         '</div>' +
         '<div class="grid-2">' +
@@ -924,10 +934,15 @@
     var ptoSubmitBtn = document.getElementById('pto-submit-btn');
 
     function syncPtoDateHint() {
+      var errElHint = document.getElementById('pto-err-box');
+      if (errElHint) { errElHint.hidden = true; errElHint.textContent = ''; }
       var minDate = ptoTypeSel.value === 'vacation'
-        ? Solari.Time.shiftDateKey(todayKey, 14)
-        : todayKey;
+        ? Solari.Time.shiftDateKey(todayKey, ptoNoticeDays)
+        : (ptoTypeSel.value === 'sick'
+            ? (lp.allowSickBackfileInCutoff ? cutoff.startKey : todayKey)
+            : todayKey);
       ptoStartEl.min = minDate;
+      ptoEndEl.min = minDate;
       if (ptoTypeSel.value === 'vacation' && ptoStartEl.value < minDate) {
         ptoStartEl.value = minDate;
         if (ptoEndEl.value < minDate) ptoEndEl.value = minDate;
@@ -952,6 +967,14 @@
     }
     syncPtoDateHint();
     ptoTypeSel.addEventListener('change', syncPtoDateHint);
+    ptoStartEl.addEventListener('change', function () {
+      if (ptoStartEl.value) {
+        ptoEndEl.min = ptoStartEl.value;
+        if (!ptoEndEl.value || ptoEndEl.value < ptoStartEl.value) {
+          ptoEndEl.value = ptoStartEl.value;
+        }
+      }
+    });
 
     document.getElementById('pto-cancel').addEventListener('click', Solari.UI.closeModal);
     document.getElementById('form-pto').addEventListener('submit', function (e) {
@@ -9415,6 +9438,26 @@
           terminationReason: document.getElementById('el-term-reason').value
         });
         if (updatedLife) Solari.UI.showToast('Lifecycle updated (' + updatedLife.status + ' · ' + updatedLife.employeeId + ').');
+      } else if (e.target && e.target.id === 'form-leave-policy') {
+        e.preventDefault();
+        var allowSlBackfile = Boolean(document.getElementById('lp-sick-backfile') && document.getElementById('lp-sick-backfile').checked);
+        var ptoNoticeInput = document.getElementById('lp-pto-notice');
+        var ptoNoticeVal = ptoNoticeInput ? Number(ptoNoticeInput.value) : 14;
+        var lpRes = Solari.Store.setLeavePolicyConfig
+          ? Solari.Store.setLeavePolicyConfig({
+              allowSickBackfileInCutoff: allowSlBackfile,
+              ptoAdvanceNoticeDays: ptoNoticeVal
+            })
+          : { ok: false, error: 'Leave policy helper unavailable.' };
+        if (!lpRes || !lpRes.ok) {
+          Solari.UI.showToast((lpRes && lpRes.error) || 'Could not update leave policy.');
+          return;
+        }
+        Solari.UI.renderAll();
+        Solari.UI.showToast(
+          'Leave Filing Policy saved: Sick Leave cut-off back-filing ' + (allowSlBackfile ? 'ENABLED' : 'DISABLED') +
+          ' · PTO notice ' + lpRes.config.ptoAdvanceNoticeDays + ' days.'
+        );
       } else if (e.target && e.target.id === 'form-emp-offb-cfg') {
         e.preventDefault();
         var cfgClient = (document.getElementById('offb-cfg-client') || {}).value || e.target.dataset.client || 'iPermit';

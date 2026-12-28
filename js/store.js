@@ -577,6 +577,15 @@
       videoRoomPrefix: String(rawRc.videoRoomPrefix || 'SolariStaffing').replace(/[^a-zA-Z0-9_-]/g, '') || 'SolariStaffing',
       updatedAt: String(rawRc.updatedAt || '')
     };
+    var rawLeavePolicy = (parsed.integrations.leavePolicy && typeof parsed.integrations.leavePolicy === 'object')
+      ? parsed.integrations.leavePolicy
+      : {};
+    var rawNotice = rawLeavePolicy.ptoAdvanceNoticeDays !== undefined ? Number(rawLeavePolicy.ptoAdvanceNoticeDays) : 14;
+    parsed.integrations.leavePolicy = {
+      allowSickBackfileInCutoff: rawLeavePolicy.allowSickBackfileInCutoff !== false,
+      ptoAdvanceNoticeDays: (!isNaN(rawNotice) && rawNotice >= 0) ? Math.floor(rawNotice) : 14,
+      updatedAt: String(rawLeavePolicy.updatedAt || '')
+    };
     var rawOffb = (parsed.integrations.offboardingConfig && typeof parsed.integrations.offboardingConfig === 'object')
       ? parsed.integrations.offboardingConfig
       : {};
@@ -2153,13 +2162,34 @@
         };
       }
     }
-    if (payload.enforceNotice && payload.type === 'vacation' && payload.startDate) {
-      var minAllowedDk = Solari.Time.shiftDateKey(todayDk, 14);
-      if (payload.startDate < minAllowedDk) {
-        return {
-          ok: false,
-          error: 'Contractual Policy: Paid Time Off (PTO) must be requested at least 2 weeks (14 days) in advance (earliest ' + minAllowedDk + ').'
-        };
+    if (payload.enforceNotice && payload.startDate) {
+      var lp = getLeavePolicyConfig();
+      if (payload.type === 'vacation') {
+        var noticeDays = Math.max(0, Number(lp.ptoAdvanceNoticeDays !== undefined ? lp.ptoAdvanceNoticeDays : 14) || 0);
+        var minAllowedDk = Solari.Time.shiftDateKey(todayDk, noticeDays);
+        if (payload.startDate < minAllowedDk) {
+          return {
+            ok: false,
+            error: 'Contractual Policy: Paid Time Off (PTO) must be requested at least ' + noticeDays + ' days in advance (earliest ' + minAllowedDk + ').'
+          };
+        }
+      } else if (payload.type === 'sick') {
+        var cutoff = (Solari.Time && typeof Solari.Time.getCutoffPeriod === 'function')
+          ? Solari.Time.getCutoffPeriod(nowMs(), s.selectedTimezone)
+          : { startKey: todayDk, endKey: todayDk, label: todayDk };
+        if (lp.allowSickBackfileInCutoff) {
+          if (payload.startDate < cutoff.startKey) {
+            return {
+              ok: false,
+              error: 'Policy: Sick Leave can only be back-filed within the current payroll cut-off (' + cutoff.label + ', starting ' + cutoff.startKey + ').'
+            };
+          }
+        } else if (payload.startDate < todayDk) {
+          return {
+            ok: false,
+            error: 'Policy: Back-filing Sick Leave is disabled. Earliest allowed date is today (' + todayDk + ').'
+          };
+        }
       }
     }
     var req = {
@@ -5091,6 +5121,57 @@
     } catch (e) {
       return '';
     }
+  }
+
+  function getLeavePolicyConfig() {
+    var s = getState();
+    var raw = (s.integrations && s.integrations.leavePolicy && typeof s.integrations.leavePolicy === 'object')
+      ? s.integrations.leavePolicy
+      : {};
+    var rawNotice = raw.ptoAdvanceNoticeDays !== undefined ? Number(raw.ptoAdvanceNoticeDays) : 14;
+    return {
+      allowSickBackfileInCutoff: raw.allowSickBackfileInCutoff !== false,
+      ptoAdvanceNoticeDays: (!isNaN(rawNotice) && rawNotice >= 0) ? Math.floor(rawNotice) : 14,
+      updatedAt: String(raw.updatedAt || '')
+    };
+  }
+
+  function setLeavePolicyConfig(patch) {
+    if (!isManagerOrUp() && !hasPermission('approve_pto')) {
+      return { ok: false, error: 'Permission denied: Manager or Leave Approver access required.' };
+    }
+    var s = getState();
+    s.integrations = s.integrations || {};
+    var prev = getLeavePolicyConfig();
+    var p = patch || {};
+    var nextNotice = prev.ptoAdvanceNoticeDays;
+    if (p.ptoAdvanceNoticeDays !== undefined && p.ptoAdvanceNoticeDays !== '') {
+      var parsedNotice = Number(p.ptoAdvanceNoticeDays);
+      if (!isNaN(parsedNotice) && parsedNotice >= 0) {
+        nextNotice = Math.min(90, Math.floor(parsedNotice));
+      }
+    }
+    s.integrations.leavePolicy = {
+      allowSickBackfileInCutoff: p.allowSickBackfileInCutoff !== undefined ? Boolean(p.allowSickBackfileInCutoff) : prev.allowSickBackfileInCutoff,
+      ptoAdvanceNoticeDays: nextNotice,
+      updatedAt: new Date(nowMs()).toISOString()
+    };
+    var actor = getActiveEmployee();
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: actor ? actor.id : '',
+      action: 'Leave Filing Policy Updated',
+      detail: 'Sick Leave cut-off back-filing: ' + (s.integrations.leavePolicy.allowSickBackfileInCutoff ? 'Enabled' : 'Disabled') + ' · PTO advance notice: ' + nextNotice + ' days',
+      actor: actor ? actor.name : 'Manager',
+      at: nowMs()
+    });
+    localStateMutationSeq++;
+    markFullSyncDirty();
+    emitAction('setLeavePolicyConfig', (s.integrations.leavePolicy.allowSickBackfileInCutoff ? 'sl_cutoff=on' : 'sl_cutoff=off') + ',pto_notice=' + nextNotice);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, config: Object.assign({}, s.integrations.leavePolicy) };
   }
 
   function getRocketChatConfig() {
@@ -12115,6 +12196,8 @@
     signContractByToken: signContractByToken,
     signContractByCeo: signContractByCeo,
     setIntegrationConfig: setIntegrationConfig,
+    getLeavePolicyConfig: getLeavePolicyConfig,
+    setLeavePolicyConfig: setLeavePolicyConfig,
     getRocketChatConfig: getRocketChatConfig,
     setRocketChatConfig: setRocketChatConfig,
     isRocketChatActive: isRocketChatActive,
