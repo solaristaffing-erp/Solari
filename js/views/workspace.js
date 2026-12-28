@@ -622,7 +622,10 @@
     var workflows = getOperationalWorkflows();
     var tz = (emp && emp.timezone) || state.selectedTimezone || 'America/Los_Angeles';
     var fiObQueuedCount = (state.fiOutboundQueue || []).filter(function (j) {
-      return j && Number(j.numberOfCalls || 0) === 0 && (String(j.queueStatus || 'Queued') === 'Queued' || j.queueStatus === 'In Progress');
+      if (!j || !j.jobNumber) return false;
+      if (Solari.Store && Solari.Store.isExcludedRiversideRow && Solari.Store.isExcludedRiversideRow(j)) return false;
+      if (Number(j.completedAt) > 0 || Boolean(j.completedById)) return false;
+      return Number(j.numberOfCalls || 0) === 0 && (String(j.queueStatus || 'Queued') === 'Queued' || j.queueStatus === 'In Progress');
     }).length;
 
     var enriched = workflows.map(function (wf) {
@@ -996,6 +999,8 @@
 
     return all.filter(function (j) {
       if (!j || !j.jobNumber) return false;
+      if (Solari.Store && Solari.Store.isExcludedRiversideRow && Solari.Store.isExcludedRiversideRow(j)) return false;
+      if (Number(j.completedAt) > 0 || Boolean(j.completedById)) return false;
       if (Solari.Store && Solari.Store.isCaliforniaAssignedCityRow && !Solari.Store.isCaliforniaAssignedCityRow(j.streetAddress, j.assignedCity)) {
         return false;
       }
@@ -1019,7 +1024,10 @@
 
   function renderFiOutboundLedger(state, emp) {
     var all = (state.fiOutboundQueue || []).filter(function (j) {
-      return j && (!Solari.Store.isCaliforniaAssignedCityRow || Solari.Store.isCaliforniaAssignedCityRow(j.streetAddress, j.assignedCity));
+      if (!j || !j.jobNumber) return false;
+      if (Solari.Store && Solari.Store.isExcludedRiversideRow && Solari.Store.isExcludedRiversideRow(j)) return false;
+      if (Number(j.completedAt) > 0 || Boolean(j.completedById)) return false;
+      return !Solari.Store.isCaliforniaAssignedCityRow || Solari.Store.isCaliforniaAssignedCityRow(j.streetAddress, j.assignedCity);
     });
     var filtered = getFilteredFiOutboundQueue(state, emp);
     var visible = wsUi.fiObShowAll ? filtered : filtered.slice(0, 50);
@@ -2190,12 +2198,18 @@
     var overdueCount = allLogs.filter(function (l) { return l.needsFollowUp && !l.followUpResolved && (!l.followUpDueDate || l.followUpDueDate <= todayPt); }).length;
     var flt = wsUi.fiLedgerFilter || 'all';
     var q = String(wsUi.fiLedgerSearch || '').trim().toLowerCase();
+    var isScheduledFiLog = function (l) {
+      return /^(Final Scheduled|Rough Scheduled|Re-?Scheduled|Scheduled|Scheduled by Other)$/i.test(String((l && (l.disposition || l.status)) || '').trim());
+    };
+    var isArsFiLedgerLog = function (l) {
+      return Boolean(l && (l.fiTrack === 'ars-outbound' || l.subWorkflow === 'outbound' || /^\[(ARS Outbound|Outbound CA)/i.test(String(l.notes || ''))));
+    };
     var logs = allLogs.filter(function (l) {
       if (flt === 'followup' && !(l.needsFollowUp && !l.followUpResolved)) return false;
       if (flt === 'overdue' && !(l.needsFollowUp && !l.followUpResolved && (!l.followUpDueDate || l.followUpDueDate <= todayPt))) return false;
-      if (flt === 'scheduled' && String(l.disposition || l.status || '') !== 'Final Scheduled') return false;
+      if (flt === 'scheduled' && !isScheduledFiLog(l)) return false;
       if (q) {
-        var hay = [l.jobNumber, l.caseNumber, l.contractorCode, l.homeownerName, l.address, l.phoneNumber, l.permitNumber, l.disposition, l.status, (l.tags || []).join(' '), l.notes].join(' ').toLowerCase();
+        var hay = [l.jobNumber, l.caseNumber, l.contractorCode, l.homeownerName, l.address, l.phoneNumber, l.permitNumber, l.disposition, l.status, (l.tags || []).join(' '), l.notes, l.company].join(' ').toLowerCase();
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
@@ -2204,7 +2218,8 @@
 
     var rows = logs.map(function (l) {
       var st = String(l.disposition || l.status || 'Completed');
-      var stCls = st === 'Final Scheduled' ? 'status-in' : (l.needsFollowUp && !l.followUpResolved ? 'status-break' : 'status-out');
+      var stCls = isScheduledFiLog(l) ? 'status-in' : (l.needsFollowUp && !l.followUpResolved ? 'status-break' : 'status-out');
+      var isArsLog = isArsFiLedgerLog(l);
       var isDue = Boolean(l.needsFollowUp && !l.followUpResolved && (!l.followUpDueDate || l.followUpDueDate <= todayPt));
       var isExp = Boolean(expandedMap[l.id]);
       var tags = Array.isArray(l.tags) ? l.tags : [];
@@ -2232,6 +2247,7 @@
         '</td>' +
         '<td>' +
           '<span class="status-pill ' + stCls + '" style="font-size:10.5px;">' + esc(st) + '</span>' +
+          (isArsLog ? ('<div style="margin-top:4px;"><span class="status-pill status-billable" style="font-size:10px; padding:1px 6px;">📞 ARS Outbound' + (Number(l.numberOfCalls || 0) > 0 ? (' · Call #' + Number(l.numberOfCalls)) : '') + '</span></div>') : '') +
           fuHtml +
           (tagHtml ? ('<div style="margin-top:5px;">' + tagHtml + '</div>') : '') +
         '</td>' +
@@ -2372,12 +2388,20 @@
 
     var fiAllCaJobs = isFiOutbound
       ? (state.fiOutboundQueue || []).filter(function (j) {
-          return j && (!Solari.Store.isCaliforniaAssignedCityRow || Solari.Store.isCaliforniaAssignedCityRow(j.streetAddress, j.assignedCity));
+          if (!j || !j.jobNumber) return false;
+          if (Solari.Store && Solari.Store.isExcludedRiversideRow && Solari.Store.isExcludedRiversideRow(j)) return false;
+          if (Number(j.completedAt) > 0 || Boolean(j.completedById)) return false;
+          return !Solari.Store.isCaliforniaAssignedCityRow || Solari.Store.isCaliforniaAssignedCityRow(j.streetAddress, j.assignedCity);
         })
       : [];
     var fiObQueuedTotal = isFiOutbound
       ? fiAllCaJobs.filter(function (j) { return Number(j.numberOfCalls || 0) === 0 && (String(j.queueStatus || 'Queued') === 'Queued' || j.queueStatus === 'In Progress'); }).length
-      : (state.fiOutboundQueue || []).filter(function (j) { return j && Number(j.numberOfCalls || 0) === 0 && (String(j.queueStatus || 'Queued') === 'Queued' || j.queueStatus === 'In Progress'); }).length;
+      : (state.fiOutboundQueue || []).filter(function (j) {
+          if (!j || !j.jobNumber) return false;
+          if (Solari.Store && Solari.Store.isExcludedRiversideRow && Solari.Store.isExcludedRiversideRow(j)) return false;
+          if (Number(j.completedAt) > 0 || Boolean(j.completedById)) return false;
+          return Number(j.numberOfCalls || 0) === 0 && (String(j.queueStatus || 'Queued') === 'Queued' || j.queueStatus === 'In Progress');
+        }).length;
     var fiObFiltered = isFiOutbound ? getFilteredFiOutboundQueue(state, emp) : [];
     var fiActiveJob = null;
     if (isFiOutbound) {

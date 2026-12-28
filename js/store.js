@@ -26,6 +26,7 @@
   var pendingDeletedScheduleIds = [];
   var pendingDeletedInvoicingIds = [];
   var pendingDeletedWorkspaceLogIds = [];
+  var pendingDeletedFiOutboundIds = [];
   var pendingDeletedCandidateIds = [];
   var pendingDeletedRequisitionIds = [];
   var seenNotificationIds = {};
@@ -250,7 +251,7 @@
       'auditTrail', 'requisitions', 'candidates', 'contracts', 'workspaceLogs', 'simAttempts', 'chatChannels', 'chatMessages', 'slackImportHistory',
       'crmStages', 'crmDeals', 'workorders', 'customWorkflows', 'customClients', 'customSops', 'trainingResources',
       'deletedWorkflowIds', 'deletedShiftIds', 'deletedScheduleIds', 'deletedAnnouncementIds', 'deletedInvoicingIds', 'deletedWorkspaceLogIds',
-      'deletedCandidateIds', 'deletedRequisitionIds',
+      'deletedCandidateIds', 'deletedRequisitionIds', 'deletedFiOutboundIds',
       'customHolidays', 'deletedHolidayIds', 'executiveActivityLogs', 'invoicingTracker', 'fiOutboundQueue', 'eodEmailLogs',
       'timeclockModifications', 'payrollDisputes', 'payrollRuns', 'payslips', 'notifications'
     ];
@@ -383,8 +384,17 @@
       var fiObSeed = (Solari.Data && Array.isArray(Solari.Data.FI_OUTBOUND_SEED)) ? Solari.Data.FI_OUTBOUND_SEED : [];
       parsed.fiOutboundQueue = fiObSeed.map(function (r) { return Object.assign({}, r); });
     }
+    parsed.deletedFiOutboundIds = Array.isArray(parsed.deletedFiOutboundIds)
+      ? parsed.deletedFiOutboundIds.filter(Boolean).slice(-1000)
+      : [];
+    var delObNormMap = {};
+    parsed.deletedFiOutboundIds.forEach(function (id) { delObNormMap[String(id)] = true; });
     parsed.fiOutboundQueue = (parsed.fiOutboundQueue || []).filter(function (r) {
-      return r && r.jobNumber && (r.isArsFeatured || r.isBatchImported || isCaliforniaAssignedCityRow(r.streetAddress, r.assignedCity));
+      if (!r || !r.jobNumber) return false;
+      if (isExcludedRiversideRow(r)) return false;
+      var rid = String(r.id || ('fi-ob-' + String(r.jobNumber).trim()));
+      if (delObNormMap[rid] || delObNormMap['fi-ob-' + String(r.jobNumber).trim()]) return false;
+      return Boolean(r.isArsFeatured || r.isBatchImported || isCaliforniaAssignedCityRow(r.streetAddress, r.assignedCity));
     });
     // Ensure featured ARS Outbound walkthrough jobs (Lake Forest Park WA, Seattle Rental, San Jose 3rd-Call) are available
     if (!parsed.fiOutboundSeedCleared && Solari.ArsOutbound && Array.isArray(Solari.ArsOutbound.FEATURED_QA_JOBS)) {
@@ -814,6 +824,7 @@
     pendingDeletedScheduleIds = [];
     pendingDeletedInvoicingIds = [];
     pendingDeletedWorkspaceLogIds = [];
+    pendingDeletedFiOutboundIds = [];
     pendingDeletedCandidateIds = [];
     pendingDeletedRequisitionIds = [];
     cloudPushNeedsRetry = false;
@@ -5828,7 +5839,7 @@
     };
   }
 
-  function addWorkspaceLog(payload) {
+  function addWorkspaceLog(payload, opts) {
     var s = getState();
     s.workspaceLogs = s.workspaceLogs || [];
     var active = getActiveEmployee();
@@ -5855,6 +5866,12 @@
       clientName: (proj && proj.client) || 'iPermit',
       workflowId: p.workflowId || 'ipermit-permit-application',
       workflowName: (proj && proj.name) || 'Workflow',
+      subWorkflow: String(p.subWorkflow || '').trim(),
+      fiTrack: String(p.fiTrack || '').trim(),
+      company: String(p.company || '').trim(),
+      numberOfCalls: Math.max(0, Number(p.numberOfCalls) || 0),
+      textlineSent: Boolean(p.textlineSent),
+      queueJobId: String(p.queueJobId || '').trim(),
       lockedDate: lockedDateKey,
       caseNumber: jobRef,
       jobNumber: jobRef,
@@ -5907,6 +5924,9 @@
     if (!item.caseNumber) return null;
     s.workspaceLogs.unshift(item);
     dirtyWorkspaceLogIds[item.id] = item.updatedAt;
+    if (item.workflowId === 'ipermit-final-inspection' && item.caseNumber && item.caseNumber.toUpperCase() !== 'NA') {
+      removeCompletedFromFiOutboundQueue(s, item.queueJobId || '', item.caseNumber);
+    }
     s.auditTrail = s.auditTrail || [];
     s.auditTrail.unshift({
       id: uid('aud'),
@@ -5917,8 +5937,10 @@
       at: now
     });
     emitAction('workspaceLog', item.caseNumber);
-    notifyListeners();
-    if (isCloudSyncEnabled()) pushStateToCloud();
+    if (!(opts && opts.skipPush)) {
+      notifyListeners();
+      if (isCloudSyncEnabled()) pushStateToCloud();
+    }
     return item;
   }
 
@@ -6972,6 +6994,54 @@
     return /,\s*CA(\s+\d{5}(-\d{4})?)?\b/i.test(addr);
   }
 
+  function isExcludedRiversideRow(r) {
+    if (!r) return true;
+    var city = String(r.assignedCity || '').trim();
+    var addr = String(r.streetAddress || '').trim();
+    var jur = (r.detectedJurisdiction && (r.detectedJurisdiction.airtableLookupKey || r.detectedJurisdiction.county || r.detectedJurisdiction.city)) || '';
+    return /county\s+of\s+riverside|riverside\s*-\s*riverside|\briverside\b/i.test(city) ||
+      /county\s+of\s+riverside/i.test(addr + ' ' + jur);
+  }
+
+  function removeCompletedFromFiOutboundQueue(s, jobId, jobNumber) {
+    if (!s) return 0;
+    s.fiOutboundQueue = Array.isArray(s.fiOutboundQueue) ? s.fiOutboundQueue : [];
+    s.deletedFiOutboundIds = Array.isArray(s.deletedFiOutboundIds) ? s.deletedFiOutboundIds : [];
+    var normNum = String(jobNumber || '').trim();
+    if (normNum.toUpperCase() === 'NA') normNum = '';
+    var targetId = String(jobId || '').trim();
+    if (!targetId && !normNum) return 0;
+
+    var tombIds = {};
+    if (targetId) tombIds[targetId] = true;
+    var removed = 0;
+    s.fiOutboundQueue = s.fiOutboundQueue.filter(function (j) {
+      if (!j) return false;
+      var jId = String(j.id || '').trim();
+      var jNum = String(j.jobNumber || '').trim();
+      var match = (targetId && jId === targetId) || (normNum && jNum === normNum);
+      if (match) {
+        if (jId) tombIds[jId] = true;
+        else if (jNum) tombIds['fi-ob-' + jNum.replace(/[^a-zA-Z0-9_-]/g, '')] = true;
+        removed++;
+        return false;
+      }
+      return true;
+    });
+
+    if (removed > 0 || targetId) {
+      Object.keys(tombIds).forEach(function (tid) {
+        if (s.deletedFiOutboundIds.indexOf(tid) === -1) s.deletedFiOutboundIds.push(tid);
+        if (pendingDeletedFiOutboundIds.indexOf(tid) === -1) pendingDeletedFiOutboundIds.push(tid);
+        delete dirtyFiOutboundIds[tid];
+      });
+      if (s.deletedFiOutboundIds.length > 1000) {
+        s.deletedFiOutboundIds = s.deletedFiOutboundIds.slice(-1000);
+      }
+    }
+    return removed;
+  }
+
   function markFiOutboundDirty(job) {
     if (!job || !job.id) return job;
     job.updatedAt = Math.max(nowMs(), (Number(job.updatedAt) || 0) + 1);
@@ -7130,7 +7200,15 @@
       subWorkflow: 'outbound',
       fiTrack: 'ars-outbound',
       caseNumber: target.jobNumber,
-      municipality: target.assignedCity + (target.homeowner ? (' · ' + target.homeowner) : ''),
+      jobNumber: target.jobNumber,
+      homeownerName: target.homeowner || '',
+      address: target.streetAddress || '',
+      phoneNumber: String(p.tenantPhone || target.phone || '').trim(),
+      email: String(p.verifiedEmail || target.email || '').trim(),
+      contractorCode: String(target.contractorId || '').trim(),
+      company: String(target.company || '').trim(),
+      permitNumber: String(target.permitNumber || '').trim(),
+      municipality: (target.assignedCity || '') + (target.homeowner ? (' · ' + target.homeowner) : ''),
       status: finalStatus,
       disposition: disp,
       schedulingChannel: 'Phone Scheduling',
@@ -7138,10 +7216,15 @@
       inspectionType: target.jobType || 'Mechanical Final',
       preferredDate: schedDate || '',
       handlingSec: handlingSec,
+      numberOfCalls: nextCalls,
+      textlineSent: Boolean(p.textlineSent),
+      queueJobId: target.id,
       notes: '[ARS Outbound · Call #' + nextCalls + '] ' + (schedDate ? ('Date: ' + schedDate + ' · ') : '') + (p.textlineSent ? 'Textline SMS ✓ · ' : '') + (noteStr || target.company || ''),
       agentId: actor.id,
       agentName: actor.name
-    });
+    }, { skipPush: true });
+
+    removeCompletedFromFiOutboundQueue(s, target.id, target.jobNumber);
 
     emitAction('completeFiOutbound', target.jobNumber + ' -> ' + finalStatus + ' (Calls: ' + nextCalls + ')');
     notifyListeners();
@@ -7200,8 +7283,13 @@
 
     (parsedRows || []).forEach(function (r) {
       if (!r || !r.jobNumber) return;
-      if (skipExcluded && r.exclusionReason) {
+      if (skipExcluded && (r.exclusionReason || isExcludedRiversideRow(r))) {
         skippedExcluded++;
+        return;
+      }
+      var candObId = 'fi-ob-' + String(r.jobNumber).replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!(opts && opts.reimportCompleted) && Array.isArray(s.deletedFiOutboundIds) && s.deletedFiOutboundIds.indexOf(candObId) !== -1) {
+        skippedDup++;
         return;
       }
       var existing = existingByJob[r.jobNumber];
@@ -9512,11 +9600,22 @@
         normalized.invoicingTracker.unshift(lInv);
       }
     });
+    var mergedDelObMap = {};
+    []
+      .concat(Array.isArray(normalized.deletedFiOutboundIds) ? normalized.deletedFiOutboundIds : [])
+      .concat(Array.isArray(current.deletedFiOutboundIds) ? current.deletedFiOutboundIds : [])
+      .concat(pendingDeletedFiOutboundIds)
+      .forEach(function (id) {
+        if (id) mergedDelObMap[String(id)] = true;
+      });
+    normalized.deletedFiOutboundIds = Object.keys(mergedDelObMap).slice(-1000);
     var localObById = {};
     (current.fiOutboundQueue || []).forEach(function (j) {
-      if (j && j.id) localObById[j.id] = j;
+      if (j && j.id && !mergedDelObMap[String(j.id)] && !isExcludedRiversideRow(j)) localObById[j.id] = j;
     });
-    normalized.fiOutboundQueue = (normalized.fiOutboundQueue || []).map(function (rOb) {
+    normalized.fiOutboundQueue = (normalized.fiOutboundQueue || []).filter(function (rOb) {
+      return rOb && !isExcludedRiversideRow(rOb) && !mergedDelObMap[String(rOb.id || '')];
+    }).map(function (rOb) {
       var lOb = rOb && localObById[rOb.id];
       if (!lOb) return rOb;
       if (dirtyFiOutboundIds[lOb.id] || ((Number(lOb.updatedAt) || 0) > (Number(rOb.updatedAt) || 0))) {
@@ -9526,6 +9625,7 @@
     });
     (current.fiOutboundQueue || []).forEach(function (lOb) {
       if (!lOb || !lOb.id) return;
+      if (mergedDelObMap[String(lOb.id)] || isExcludedRiversideRow(lOb)) return;
       if (dirtyFiOutboundIds[lOb.id] && !normalized.fiOutboundQueue.some(function (r) { return r && r.id === lOb.id; })) {
         normalized.fiOutboundQueue.unshift(lOb);
       }
@@ -9832,6 +9932,7 @@
       pendingDeletedScheduleIds.length > 0 ||
       pendingDeletedInvoicingIds.length > 0 ||
       pendingDeletedWorkspaceLogIds.length > 0 ||
+      pendingDeletedFiOutboundIds.length > 0 ||
       pendingDeletedCandidateIds.length > 0 ||
       pendingDeletedRequisitionIds.length > 0
     );
@@ -10131,7 +10232,7 @@
     trimmed.isDelta = true;
     if (!Object.keys(invMap).length && !pendingDeletedInvoicingIds.length) delete trimmed.invoicingTracker;
     if (!Object.keys(wsMap).length && !pendingDeletedWorkspaceLogIds.length) delete trimmed.workspaceLogs;
-    if (!Object.keys(obMap).length) delete trimmed.fiOutboundQueue;
+    if (!Object.keys(obMap).length && !pendingDeletedFiOutboundIds.length) delete trimmed.fiOutboundQueue;
     if (!Object.keys(candMap).length && !pendingDeletedCandidateIds.length) delete trimmed.candidates;
     if (!Object.keys(reqMap).length && !pendingDeletedRequisitionIds.length) delete trimmed.requisitions;
     return trimmed;
@@ -10160,6 +10261,7 @@
     var deletedScheduleCopy = pendingDeletedScheduleIds.slice();
     var deletedInvCopy = pendingDeletedInvoicingIds.slice();
     var deletedWsCopy = pendingDeletedWorkspaceLogIds.slice();
+    var deletedObCopy = pendingDeletedFiOutboundIds.slice();
     var deletedCandCopy = pendingDeletedCandidateIds.slice();
     var deletedReqCopy = pendingDeletedRequisitionIds.slice();
     var dirtyStampSnapshot = Object.assign({}, dirtyShiftIds);
@@ -10186,6 +10288,7 @@
       deletedScheduleCopy.length ||
       deletedInvCopy.length ||
       deletedWsCopy.length ||
+      deletedObCopy.length ||
       deletedCandCopy.length ||
       deletedReqCopy.length
     );
@@ -10254,6 +10357,7 @@
         deletedScheduleIds: deletedScheduleCopy,
         deletedInvoicingIds: deletedInvCopy,
         deletedWorkspaceLogIds: deletedWsCopy,
+        deletedFiOutboundIds: deletedObCopy,
         deletedCandidateIds: deletedCandCopy,
         deletedRequisitionIds: deletedReqCopy,
         dirtyShiftIds: tcSyncSucceeded ? [] : dirtyShiftKeys,
@@ -10338,6 +10442,11 @@
       if (deletedWsCopy.length) {
         pendingDeletedWorkspaceLogIds = pendingDeletedWorkspaceLogIds.filter(function (id) {
           return deletedWsCopy.indexOf(id) === -1;
+        });
+      }
+      if (deletedObCopy.length) {
+        pendingDeletedFiOutboundIds = pendingDeletedFiOutboundIds.filter(function (id) {
+          return deletedObCopy.indexOf(id) === -1;
         });
       }
       if (deletedCandCopy.length) {
@@ -12060,6 +12169,7 @@
     clearWorkflowReportingData: clearWorkflowReportingData,
     importInvoicingCsvRows: importInvoicingCsvRows,
     isCaliforniaAssignedCityRow: isCaliforniaAssignedCityRow,
+    isExcludedRiversideRow: isExcludedRiversideRow,
     getFiOutboundQueue: getFiOutboundQueue,
     claimFiOutboundJob: claimFiOutboundJob,
     releaseFiOutboundJob: releaseFiOutboundJob,

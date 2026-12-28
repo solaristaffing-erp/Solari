@@ -119,25 +119,27 @@
   function getFilteredArsJobs(state) {
     var all = (state && Array.isArray(state.fiOutboundQueue)) ? state.fiOutboundQueue : [];
     var f = arsUi.filter || '0calls';
+    if (f === 'worked' || f === 'scheduled') {
+      f = '0calls';
+      arsUi.filter = '0calls';
+    }
     var q = String(arsUi.search || '').trim().toLowerCase();
 
     var matched = all.filter(function (j) {
       if (!j || !j.jobNumber) return false;
+      if (Solari.Store && Solari.Store.isExcludedRiversideRow && Solari.Store.isExcludedRiversideRow(j)) return false;
+      if (Number(j.completedAt) > 0 || Boolean(j.completedById)) return false;
       var calls = Number(j.numberOfCalls || 0);
       var st = String(j.queueStatus || 'Queued');
 
       if (f === '0calls') {
-        if (calls !== 0 || st === 'Scheduled' || st === 'Scheduled by Other' || st === 'Portal Blocked' || Number(j.completedAt) > 0) return false;
+        if (calls !== 0 || st === 'Scheduled' || st === 'Scheduled by Other' || st === 'Portal Blocked') return false;
       } else if (f === '2nd') {
         if (calls !== 1 && st !== '2nd Call') return false;
       } else if (f === '3rd') {
         if (calls < 2 && st !== 'Certified Mail' && st !== '3rd Call') return false;
       } else if (f === 'blocked') {
         if (st !== 'Portal Blocked') return false;
-      } else if (f === 'scheduled') {
-        if (st !== 'Scheduled' && st !== 'Scheduled by Other') return false;
-      } else if (f === 'worked') {
-        if (!isPreviouslyContacted(j)) return false;
       }
 
       if (q) {
@@ -150,7 +152,7 @@
       return true;
     });
 
-    // In 'All' view, keep unworked contacts at the top and previously completed/contacted records clearly below
+    // In 'All' view, keep unworked contacts at the top
     if (f === 'all') {
       matched.sort(function (a, b) {
         var aDone = isPreviouslyContacted(a) ? 1 : 0;
@@ -162,20 +164,33 @@
     return matched;
   }
 
+  function getCompletedArsLedgerCount(state) {
+    var logs = (state && Array.isArray(state.workspaceLogs)) ? state.workspaceLogs : [];
+    var cnt = 0;
+    for (var i = 0; i < logs.length; i++) {
+      var l = logs[i];
+      if (!l || l.workflowId !== 'ipermit-final-inspection') continue;
+      if (l.fiTrack === 'ars-outbound' || l.subWorkflow === 'outbound' || /^\[(ARS Outbound|Outbound CA)/i.test(String(l.notes || ''))) {
+        cnt++;
+      }
+    }
+    return cnt;
+  }
+
   function getArsCounts(state) {
     var all = (state && Array.isArray(state.fiOutboundQueue)) ? state.fiOutboundQueue : [];
-    var c = { all: 0, zero: 0, second: 0, third: 0, blocked: 0, scheduled: 0, worked: 0 };
+    var c = { all: 0, zero: 0, second: 0, third: 0, blocked: 0, ledger: getCompletedArsLedgerCount(state) };
     all.forEach(function (j) {
       if (!j || !j.jobNumber) return;
+      if (Solari.Store && Solari.Store.isExcludedRiversideRow && Solari.Store.isExcludedRiversideRow(j)) return;
+      if (Number(j.completedAt) > 0 || Boolean(j.completedById)) return;
       c.all++;
       var calls = Number(j.numberOfCalls || 0);
       var st = String(j.queueStatus || 'Queued');
-      if (calls === 0 && st !== 'Scheduled' && st !== 'Scheduled by Other' && st !== 'Portal Blocked' && !Number(j.completedAt)) c.zero++;
+      if (calls === 0 && st !== 'Scheduled' && st !== 'Scheduled by Other' && st !== 'Portal Blocked') c.zero++;
       if (calls === 1 || st === '2nd Call') c.second++;
       if (calls >= 2 || st === 'Certified Mail' || st === '3rd Call') c.third++;
       if (st === 'Portal Blocked') c.blocked++;
-      if (st === 'Scheduled' || st === 'Scheduled by Other') c.scheduled++;
-      if (isPreviouslyContacted(j)) c.worked++;
     });
     return c;
   }
@@ -294,6 +309,7 @@
             '<span class="ars-rc-dot"></span>' +
             '<span class="tabular">' + (rcStale ? 'Ping RingCentral — JJ Monitoring' : ('RC Active · ' + (rcElapsedMin === 0 ? 'just now' : (rcElapsedMin + 'm ago')))) + '</span>' +
           '</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-open-followup-modal">📋 Ledger (' + counts.ledger + ')</button>' +
           '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting" data-report-wf-id="' + esc((currentProj && currentProj.id) || 'ipermit-final-inspection') + '" data-report-client="iPermit">📊 Reporting</button>' +
         '</div>' +
       '</header>';
@@ -304,11 +320,9 @@
     var filterPills = [
       { id: 'all', lbl: 'All', cnt: counts.all },
       { id: '0calls', lbl: '0 Calls', cnt: counts.zero },
-      { id: 'worked', lbl: 'Worked', cnt: counts.worked },
       { id: '2nd', lbl: '2nd Call', cnt: counts.second },
       { id: '3rd', lbl: '3rd / Mail', cnt: counts.third },
-      { id: 'blocked', lbl: 'Blocked', cnt: counts.blocked },
-      { id: 'scheduled', lbl: 'Scheduled', cnt: counts.scheduled }
+      { id: 'blocked', lbl: 'Blocked', cnt: counts.blocked }
     ].map(function (fp) {
       return '<button type="button" class="ars-q-pill' + (arsUi.filter === fp.id ? ' active' : '') + '" data-action="ars-filter" data-filter="' + fp.id + '">' +
         esc(fp.lbl) + ' <span class="tabular">' + fp.cnt + '</span>' +
@@ -368,7 +382,10 @@
             '<strong>ARS Outbound Queue</strong>' +
             '<span class="muted tabular" style="font-size:11px; margin-left:6px;">' + filtered.length + ' jobs</span>' +
           '</div>' +
-          '<button type="button" class="btn-ghost btn-xs" data-action="ars-toggle-queue" title="Collapse or expand queue">' + (arsUi.queueCollapsed ? '▸' : '◂') + '</button>' +
+          '<div style="display:flex; align-items:center; gap:4px;">' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-open-followup-modal" title="View completed jobs in Ledger">📋 ' + counts.ledger + '</button>' +
+            '<button type="button" class="btn-ghost btn-xs" data-action="ars-toggle-queue" title="Collapse or expand queue">' + (arsUi.queueCollapsed ? '▸' : '◂') + '</button>' +
+          '</div>' +
         '</div>' +
         '<div class="ars-q-controls">' +
           '<input id="ars-q-search" class="input" type="search" placeholder="Job #, Homeowner, Contractor, City, Permit #..." value="' + esc(arsUi.search) + '" autocomplete="off" />' +
@@ -811,10 +828,11 @@
 
           // 3. 1-Click Disposition Buttons + Auto-Generated IP Notation
           '<div class="ars-disp-footer">' +
-            '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">' +
-              '<strong style="font-size:11.5px;">1-Click Disposition</strong>' +
+            '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">' +
+              '<strong style="font-size:11.5px;">Select Disposition</strong>' +
               '<label style="font-size:11px; display:inline-flex; align-items:center; gap:4px; cursor:pointer;"><input type="checkbox" data-ars-chk="textlineSent"' + (arsUi.textlineSent ? ' checked' : '') + ' /><span>Textline SMS Sent</span></label>' +
             '</div>' +
+            '<div class="muted" style="font-size:10.5px; margin-bottom:5px;">Click Complete below to log &amp; remove from queue</div>' +
             '<div class="ars-disp-grid">' + dispButtons + '</div>' +
             '<input id="ars-custom-note" class="input" type="text" placeholder="Optional extra call detail..." value="' + esc(arsUi.customNote) + '" style="margin-top:6px; padding:5px 8px; font-size:11.5px;" />' +
             '<div class="ars-ip-note-wrap">' +
@@ -952,13 +970,12 @@
     renderBatchImportModalHtml: renderBatchImportModalHtml,
     getState: function () { return arsUi; },
     setFilter: function (f, state) {
-      arsUi.filter = f || '0calls';
+      arsUi.filter = (f === 'worked' || f === 'scheduled' || !f) ? '0calls' : f;
       if (state) {
         var nextFiltered = getFilteredArsJobs(state);
         var curStillIn = nextFiltered.some(function (j) { return j && j.id === arsUi.activeJobId; });
-        var curJob = (state.fiOutboundQueue || []).find(function (j) { return j && j.id === arsUi.activeJobId; });
-        if (!curStillIn || (f === 'all' && curJob && isPreviouslyContacted(curJob))) {
-          var pick = nextFiltered.find(function (j) { return !isPreviouslyContacted(j); }) || nextFiltered[0] || null;
+        if (!curStillIn) {
+          var pick = nextFiltered[0] || null;
           arsUi.activeJobId = pick ? pick.id : '';
           resetJobFormState(pick);
         }
@@ -1032,6 +1049,13 @@
         arsUi.activeJobId = nextList[0].id;
         resetJobFormState(nextList[0]);
         return nextList[0];
+      }
+      arsUi.filter = 'all';
+      var fallbackList = getFilteredArsJobs(state).filter(function (j) { return j && j.id !== completedId; });
+      if (fallbackList.length) {
+        arsUi.activeJobId = fallbackList[0].id;
+        resetJobFormState(fallbackList[0]);
+        return fallbackList[0];
       }
       arsUi.activeJobId = '';
       resetJobFormState(null);
