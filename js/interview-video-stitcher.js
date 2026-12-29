@@ -399,7 +399,7 @@
     ctx.fillStyle = '#38bdf8';
     ctx.font = '700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textBaseline = 'top';
-    ctx.fillText('SOLARI STAFFING  ·  INITIAL AI INTERVIEW', 56, 56);
+    ctx.fillText('SOLARI STAFFING  ·  INITIAL INTERVIEW', 56, 56);
 
     // Candidate Name
     var candName = (session && (session.candidate_name || session.candidateName)) || 'Candidate';
@@ -444,7 +444,7 @@
     metaParts.push(totalQuestions + ' Question' + (totalQuestions === 1 ? '' : 's'));
     var score = session && session.overall_score != null ? Number(session.overall_score) : null;
     if (score != null && !isNaN(score)) {
-      metaParts.push('AI Score: ' + score.toFixed(1) + ' / 5.0');
+      metaParts.push('Score: ' + score.toFixed(1) + ' / 5.0');
     }
 
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
