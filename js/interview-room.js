@@ -34,6 +34,15 @@
     recordStartedMs: 0,
     lastBlob: null,
     lastDurationSec: 0,
+    fullRecorder: null,
+    fullRecordedChunks: [],
+    fullRecordStartedMs: 0,
+    fullBlob: null,
+    fullDurationSec: 0,
+    fullUploadDone: false,
+    fullUploadInFlight: false,
+    fullUploadStatusText: '',
+    outroVideoDone: false,
     uploadAttempt: 0,
     uploadFailed: false,
     uploadErrorMsg: '',
@@ -100,6 +109,10 @@
 
   function stopMediaTracks() {
     stopAudioMeter();
+    if (room.fullRecorder && room.fullRecorder.state !== 'inactive') {
+      try { room.fullRecorder.onstop = null; room.fullRecorder.stop(); } catch (e) {}
+    }
+    room.fullRecorder = null;
     if (room.stream) {
       try {
         room.stream.getTracks().forEach(function (tr) { tr.stop(); });
@@ -563,6 +576,7 @@
     room.mode = 'welcome';
     updateHeader();
     ensureStageDom();
+    startFullSessionRecording();
     var recBadge = document.getElementById('room-rec-badge');
     if (recBadge) recBadge.hidden = true;
     var upBox = document.getElementById('room-upload-box');
@@ -672,7 +686,7 @@
     }, 1000);
   }
 
-  function pickRecorderOptions() {
+  function pickRecorderOptions(isFullSession) {
     var mimeCandidates = [
       'video/webm;codecs=vp8,opus',
       'video/webm;codecs=vp9,opus',
@@ -688,12 +702,131 @@
         }
       }
     }
-    var opts = {
-      videoBitsPerSecond: 700000,
-      audioBitsPerSecond: 64000
-    };
+    var opts = isFullSession
+      ? { videoBitsPerSecond: 500000, audioBitsPerSecond: 48000 }
+      : { videoBitsPerSecond: 700000, audioBitsPerSecond: 64000 };
     if (chosenMime) opts.mimeType = chosenMime;
     return opts;
+  }
+
+  function startFullSessionRecording() {
+    if (room.fullRecorder || !room.stream || !global.MediaRecorder) return;
+    try {
+      room.fullRecordedChunks = [];
+      room.fullBlob = null;
+      room.fullDurationSec = 0;
+      room.fullUploadDone = false;
+      room.fullUploadInFlight = false;
+      room.fullUploadStatusText = '';
+      room.fullRecordStartedMs = Date.now();
+      var fullOpts = pickRecorderOptions(true);
+      var fmr = new global.MediaRecorder(room.stream, fullOpts);
+      fmr.ondataavailable = function (ev) {
+        if (ev && ev.data && ev.data.size > 0) room.fullRecordedChunks.push(ev.data);
+      };
+      fmr.onerror = function () {
+        // Non-fatal: per-question recordings remain unaffected
+      };
+      fmr.start(2000);
+      room.fullRecorder = fmr;
+    } catch (e) {
+      room.fullRecorder = null;
+    }
+  }
+
+  function setOutroFullUploadStatus(title, sub) {
+    var upBox = document.getElementById('room-upload-box');
+    var statusEl = document.getElementById('room-upload-status');
+    var subEl = document.getElementById('room-upload-sub');
+    var retryBtn = document.getElementById('btn-room-retry-upload');
+    if (upBox) upBox.hidden = false;
+    if (retryBtn) retryBtn.hidden = true;
+    if (statusEl) statusEl.textContent = title || '';
+    if (subEl) subEl.textContent = sub || '';
+  }
+
+  function uploadFullSessionBlobWithRetry(blob, durationSec, attemptNum, onDone) {
+    if (room.isDemo || !room.token) {
+      var kb = Math.max(1, Math.round(((blob && blob.size) || 0) / 1024));
+      setOutroFullUploadStatus('✓ Full-length recording captured (Demo Preview)', 'Size: ' + kb + ' KB · Duration: ' + durationSec + 's');
+      if (typeof onDone === 'function') onDone();
+      return;
+    }
+    var ext = (blob && blob.type && blob.type.indexOf('mp4') !== -1) ? 'mp4' : 'webm';
+    var fd = new FormData();
+    fd.append('file', blob, 'full_interview.' + ext);
+    fd.append('durationSeconds', String(durationSec || 1));
+    var reqHeaders = {};
+    if (room.attemptToken) reqHeaders['X-Interview-Attempt'] = room.attemptToken;
+
+    fetch(getApiBase() + '/api/interviews/public/' + encodeURIComponent(room.token) + '/full-recording', {
+      method: 'POST',
+      headers: reqHeaders,
+      body: fd
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (!r.ok || !data || data.ok === false) {
+          throw new Error((data && data.error) || ('Upload HTTP ' + r.status));
+        }
+        return data;
+      });
+    }).then(function () {
+      setOutroFullUploadStatus('✓ Full-length recording saved!', 'Your interview is safely stored.');
+      if (typeof onDone === 'function') onDone();
+    }).catch(function () {
+      if (attemptNum < 2) {
+        setOutroFullUploadStatus('Saving continuous full-length recording…', 'Connection hiccup — retrying (' + (attemptNum + 1) + '/2)…');
+        global.setTimeout(function () {
+          uploadFullSessionBlobWithRetry(blob, durationSec, attemptNum + 1, onDone);
+        }, 1200);
+      } else {
+        setOutroFullUploadStatus('Per-question answers saved!', 'Your interview submission is complete.');
+        if (typeof onDone === 'function') onDone();
+      }
+    });
+  }
+
+  function stopAndUploadFullRecording(onSettled) {
+    var settled = false;
+    var finish = function () {
+      if (settled) return;
+      settled = true;
+      room.fullUploadInFlight = false;
+      room.fullUploadDone = true;
+      if (typeof onSettled === 'function') onSettled();
+    };
+
+    if (!room.fullRecorder) {
+      finish();
+      return;
+    }
+
+    room.fullUploadInFlight = true;
+    room.fullUploadDone = false;
+    setOutroFullUploadStatus('Saving continuous full-length recording…', 'Please keep this tab open for a moment.');
+
+    // Safety cap so a slow connection never traps the candidate on outro
+    global.setTimeout(finish, 25000);
+
+    var mr = room.fullRecorder;
+    var handleBlobReady = function () {
+      var mime = (mr && mr.mimeType) || 'video/webm';
+      room.fullBlob = new Blob(room.fullRecordedChunks, { type: mime });
+      room.fullDurationSec = Math.max(1, Math.round((Date.now() - (room.fullRecordStartedMs || Date.now())) / 1000));
+      room.fullRecorder = null;
+      if (!room.fullBlob || room.fullBlob.size === 0) {
+        finish();
+        return;
+      }
+      uploadFullSessionBlobWithRetry(room.fullBlob, room.fullDurationSec, 1, finish);
+    };
+
+    if (mr.state !== 'inactive') {
+      mr.onstop = handleBlobReady;
+      try { mr.stop(); } catch (e) { handleBlobReady(); }
+    } else {
+      handleBlobReady();
+    }
   }
 
   function enterRecordingPhase() {
@@ -898,6 +1031,8 @@
   function enterOutroPhase() {
     clearCountdown();
     room.mode = 'outro';
+    room.outroVideoDone = false;
+    room.fullUploadDone = false;
     updateHeader();
     ensureStageDom();
 
@@ -926,14 +1061,24 @@
       }).catch(function () {});
     }
 
+    var maybeFinishOutro = function () {
+      if (room.mode === 'outro' && room.outroVideoDone && room.fullUploadDone) {
+        finishInterviewConfirmed();
+      }
+    };
+
+    stopAndUploadFullRecording(maybeFinishOutro);
+
     var outroUrl = (room.template && room.template.outroVideoUrl) || '';
     if (outroUrl) {
       playAvatarClip(outroUrl, 'Thank you for interviewing with Solari Staffing!', 0, function () {
-        if (room.mode === 'outro') finishInterviewConfirmed();
+        room.outroVideoDone = true;
+        maybeFinishOutro();
       });
     } else {
       playAvatarClip('', 'Thank you for interviewing with Solari Staffing!', 4000, function () {
-        if (room.mode === 'outro') finishInterviewConfirmed();
+        room.outroVideoDone = true;
+        maybeFinishOutro();
       });
     }
   }
@@ -955,6 +1100,7 @@
     }
     var proceed = function () {
       if (room.currentIndex > 0 && room.currentIndex < room.questions.length) {
+        startFullSessionRecording();
         enterAskingPhase(room.currentIndex);
       } else {
         enterWelcomePhase();
@@ -1032,11 +1178,26 @@
       } else if (act === 'retry-upload') {
         uploadCurrentResponseWithRetry(1);
       } else if (act === 'finish-outro') {
-        finishInterviewConfirmed();
+        room.outroVideoDone = true;
+        if (room.fullUploadInFlight && !room.fullUploadDone) {
+          btn.disabled = true;
+          btn.textContent = 'Saving full recording…';
+          showToast('Finishing full-length recording upload…');
+        } else {
+          finishInterviewConfirmed();
+        }
       } else if (act === 'restart-demo') {
         room.currentIndex = 0;
         room.uploadedCount = 0;
         room.tabSwitchCount = 0;
+        room.fullRecorder = null;
+        room.fullRecordedChunks = [];
+        room.fullRecordStartedMs = 0;
+        room.fullBlob = null;
+        room.fullDurationSec = 0;
+        room.fullUploadDone = false;
+        room.fullUploadInFlight = false;
+        room.outroVideoDone = false;
         room.mode = 'lobby';
         renderRoom();
         startCameraAndMic();

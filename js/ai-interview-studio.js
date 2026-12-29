@@ -29,6 +29,8 @@
     loadingReviewId: '',
     scoringSessionId: '',
     savingDecisionId: '',
+    stitchingSessionId: '',
+    stitchProgress: null,
     openAccordions: {},
     highlightSessionId: '',
     accessDenied: false,
@@ -1429,6 +1431,29 @@
       var decVal = dSess.recruiter_decision || selSummary.recruiterDecision || '';
       var recNotes = dSess.recruiter_notes != null ? dSess.recruiter_notes : (selSummary.recruiterNotes || '');
       var scoreHeroCls = overallScore != null ? (overallScore >= 4.3 ? 'is-strong' : (overallScore >= 3.5 ? 'is-pass' : (overallScore >= 2.8 ? 'is-review' : 'is-reject'))) : 'is-pending';
+      var stitcher = Solari.InterviewVideoStitcher || null;
+      var safeCandFile = stitcher && stitcher.sanitizeFilename
+        ? stitcher.sanitizeFilename(selSummary.candidateName || dSess.candidate_name || 'Candidate')
+        : String(selSummary.candidateName || dSess.candidate_name || 'Candidate').replace(/[^A-Za-z0-9._-]+/g, '_');
+      var hasPlayableClips = dResps.some(function (r) { return r && r.playback_url; });
+      var isStitchingThis = Boolean(studioState.stitchingSessionId && studioState.stitchingSessionId === selSummary.id);
+      var stitchProg = isStitchingThis ? studioState.stitchProgress : null;
+      var fullVidUrl = String(dSess.full_video_playback_url || '');
+      var fullVidExt = (String(dSess.full_video_content_type || '').indexOf('mp4') !== -1) ? 'mp4' : 'webm';
+      var fullVidDlUrl = fullVidUrl
+        ? (stitcher && stitcher.buildDirectDownloadUrl
+          ? stitcher.buildDirectDownloadUrl(fullVidUrl, safeCandFile + '_Unedited_Full.' + fullVidExt)
+          : fullVidUrl)
+        : '';
+      var fullVidMetaParts = [];
+      if (dSess.full_video_duration_seconds) {
+        var fds = Math.max(0, Math.round(Number(dSess.full_video_duration_seconds) || 0));
+        fullVidMetaParts.push(Math.floor(fds / 60) + 'm ' + String(fds % 60).padStart(2, '0') + 's');
+      }
+      if (dSess.full_video_size_bytes) {
+        fullVidMetaParts.push((Number(dSess.full_video_size_bytes) / (1024 * 1024)).toFixed(1) + ' MB');
+      }
+      var fullVidMetaTxt = fullVidMetaParts.join(' · ');
 
       var accordionHtml = dResps.length
         ? dResps.map(function (r, idx) {
@@ -1465,7 +1490,17 @@
                     '<div class="studio-rev-q-grid">' +
                       '<div>' +
                         (r.playback_url
-                          ? '<video class="studio-rev-video" controls preload="metadata" src="' + esc(r.playback_url) + '"></video>'
+                          ? (function () {
+                              var qNumLbl = r.sort_order || (idx + 1);
+                              var qExt = (String(r.content_type || '').indexOf('mp4') !== -1) ? 'mp4' : 'webm';
+                              var qDlUrl = (stitcher && stitcher.buildDirectDownloadUrl)
+                                ? stitcher.buildDirectDownloadUrl(r.playback_url, safeCandFile + '_Q' + qNumLbl + '.' + qExt)
+                                : r.playback_url;
+                              return '<video class="studio-rev-video" controls preload="metadata" src="' + esc(r.playback_url) + '"></video>' +
+                                '<div style="margin-top:6px; display:flex; justify-content:flex-end;">' +
+                                  '<a class="btn btn-ghost btn-xs" href="' + esc(qDlUrl) + '" download="' + esc(safeCandFile + '_Q' + qNumLbl + '.' + qExt) + '">⬇ Download Q' + esc(qNumLbl) + ' Clip</a>' +
+                                '</div>';
+                            })()
                           : '<div class="studio-script-box">Video recording unavailable for playback.</div>') +
                       '</div>' +
                       '<div style="display:flex; flex-direction:column; gap:8px;">' +
@@ -1541,9 +1576,36 @@
         '</div>' +
 
         '<div>' +
-          '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">' +
             '<h3 style="margin:0; font-size:14px;">📹 Recorded Video Responses &amp; Per-Question Scoring (' + dResps.length + ')</h3>' +
-            '<button type="button" class="btn btn-ghost btn-xs" data-action="studio-refresh-review" data-session-id="' + esc(selSummary.id) + '">↻ Refresh Playback Links</button>' +
+            '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+              (hasPlayableClips
+                ? '<button type="button" class="btn btn-primary btn-xs" id="btn-studio-stitch" data-action="studio-download-stitched" data-session-id="' + esc(selSummary.id) + '"' + (studioState.stitchingSessionId ? ' disabled' : '') + '>' +
+                    (isStitchingThis ? '⏳ Stitching Full Video…' : '🎬 Download Full Interview (With Q Title Cards)') +
+                  '</button>'
+                : '') +
+              (fullVidDlUrl
+                ? '<a class="btn btn-secondary btn-xs" href="' + esc(fullVidDlUrl) + '" download="' + esc(safeCandFile + '_Unedited_Full.' + fullVidExt) + '" title="Instant download of continuous unedited session recording">' +
+                    '⬇ Download Unedited Full Recording' + (fullVidMetaTxt ? (' <span style="opacity:0.75; font-weight:500;">(' + esc(fullVidMetaTxt) + ')</span>') : '') +
+                  '</a>'
+                : '') +
+              '<button type="button" class="btn btn-ghost btn-xs" data-action="studio-refresh-review" data-session-id="' + esc(selSummary.id) + '">↻ Refresh Playback Links</button>' +
+            '</div>' +
+          '</div>' +
+          '<div id="studio-stitch-progress-card"' + (isStitchingThis ? '' : ' hidden') + ' style="margin-bottom:10px; padding:10px 12px; border-radius:10px; border:1px solid #bfdbfe; background:#eff6ff;">' +
+            '<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:6px;">' +
+              '<div style="min-width:0;">' +
+                '<div id="studio-stitch-stage" style="font-size:12.5px; font-weight:700; color:#1e3a8a;">' + esc((stitchProg && stitchProg.stage) || 'Preparing video export…') + '</div>' +
+                '<div id="studio-stitch-detail" style="font-size:11px; color:#3b82f6; margin-top:1px;">' + esc((stitchProg && stitchProg.detail) || '') + '</div>' +
+              '</div>' +
+              '<div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">' +
+                '<span id="studio-stitch-pct" class="tabular" style="font-size:12px; font-weight:800; color:#1e40af;">' + esc((stitchProg && stitchProg.percent != null) ? stitchProg.percent : 0) + '%</span>' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="studio-cancel-stitch" style="color:#b91c1c; border-color:#fecaca;">Cancel</button>' +
+              '</div>' +
+            '</div>' +
+            '<div style="height:6px; border-radius:999px; background:#dbeafe; overflow:hidden;">' +
+              '<div id="studio-stitch-bar" style="height:100%; width:' + esc((stitchProg && stitchProg.percent != null) ? stitchProg.percent : 0) + '%; background:linear-gradient(90deg,#2563eb,#6366f1); transition:width 0.2s ease;"></div>' +
+            '</div>' +
           '</div>' +
           '<div class="studio-acc-list">' + accordionHtml + '</div>' +
         '</div>';
@@ -1863,6 +1925,64 @@
           loadReviewDetail(btn.getAttribute('data-session-id') || '', false);
         } else if (act === 'studio-refresh-review') {
           loadReviewDetail(btn.getAttribute('data-session-id') || '', true);
+        } else if (act === 'studio-download-stitched') {
+          var stSid = btn.getAttribute('data-session-id') || '';
+          var stWrap = studioState.reviewDetailById[stSid];
+          if (!Solari.InterviewVideoStitcher || !Solari.InterviewVideoStitcher.stitchAndDownloadInterview) {
+            showToast('Video stitcher module failed to load. Please refresh the page.');
+          } else if (!stWrap || !stWrap.session) {
+            showToast('Session details not loaded yet — please wait a moment and try again.');
+          } else {
+            studioState.stitchingSessionId = stSid;
+            studioState.stitchProgress = { stage: 'Starting full interview export…', percent: 1, detail: '' };
+            var updateStitchProgressDom = function (p) {
+              studioState.stitchProgress = p;
+              var card = document.getElementById('studio-stitch-progress-card');
+              var stgEl = document.getElementById('studio-stitch-stage');
+              var dtlEl = document.getElementById('studio-stitch-detail');
+              var pctEl = document.getElementById('studio-stitch-pct');
+              var barEl = document.getElementById('studio-stitch-bar');
+              var btnEl = document.getElementById('btn-studio-stitch');
+              if (card) card.hidden = false;
+              if (stgEl) stgEl.textContent = (p && p.stage) || 'Processing…';
+              if (dtlEl) dtlEl.textContent = (p && p.detail) || '';
+              if (pctEl) pctEl.textContent = ((p && p.percent != null) ? p.percent : 0) + '%';
+              if (barEl) barEl.style.width = ((p && p.percent != null) ? p.percent : 0) + '%';
+              if (btnEl) {
+                btnEl.disabled = true;
+                btnEl.textContent = '⏳ Stitching Full Video…';
+              }
+            };
+            updateStitchProgressDom(studioState.stitchProgress);
+            Solari.InterviewVideoStitcher.stitchAndDownloadInterview({
+              session: stWrap.session,
+              template: stWrap.template || {},
+              onProgress: updateStitchProgressDom
+            }).then(function (dlInfo) {
+              studioState.stitchingSessionId = '';
+              studioState.stitchProgress = null;
+              var mb = dlInfo && dlInfo.sizeBytes ? (' (' + (dlInfo.sizeBytes / (1024 * 1024)).toFixed(1) + ' MB)') : '';
+              showToast('Full interview MP4 downloaded!' + mb);
+              renderStudio();
+            }).catch(function (err) {
+              studioState.stitchingSessionId = '';
+              studioState.stitchProgress = null;
+              if (err && err.aborted) {
+                showToast('Full interview export cancelled.');
+              } else {
+                showToast('Video export failed: ' + ((err && err.message) || 'Unknown error.'));
+              }
+              renderStudio();
+            });
+          }
+        } else if (act === 'studio-cancel-stitch') {
+          if (Solari.InterviewVideoStitcher && Solari.InterviewVideoStitcher.cancel) {
+            Solari.InterviewVideoStitcher.cancel();
+          }
+          studioState.stitchingSessionId = '';
+          studioState.stitchProgress = null;
+          showToast('Cancelling video export…');
+          renderStudio();
         } else if (act === 'studio-toggle-acc') {
           var ak = btn.getAttribute('data-acc-key') || '';
           if (ak) studioState.openAccordions[ak] = !studioState.openAccordions[ak];
