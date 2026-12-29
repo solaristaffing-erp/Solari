@@ -16,7 +16,11 @@
     psEmployeeId: '',
     psCutoffKey: '',
     psHoursBasis: 'approved', // 'approved' | 'all' | 'fixed80'
-    psDraft: null
+    psDraft: null,
+    wiseStatus: null,
+    wiseBatches: [],
+    wisePaidMap: {},
+    wiseLoading: false
   };
 
   function esc(str) {
@@ -893,9 +897,18 @@
               '<td style="padding-left:34px;">' +
                 '<strong>' + esc(u.emp.name) + '</strong>' + prorateTag + absentBadgeHtml +
                 '<div style="font-size:11px; color:var(--text-muted);">' + esc(u.emp.employeeId || u.emp.id) +
-                  (u.emp.wiseAccount ? (' · Wise: ' + esc(u.emp.wiseAccount)) : ' · Direct Deposit') +
+                  (u.emp.wiseAccount ? (' · Wise: ' + esc(u.emp.wiseAccount)) : ' · <span style="color:#b45309;">⚠ No Wise Info</span>') +
                   (pmU.effectiveStartDate ? (' · Training/Start: ' + esc(pmU.effectiveStartDate)) : '') +
                   (pmU.dailyRatePhp ? (' · ' + fmtPhp(pmU.dailyRatePhp) + '/day') : '') + '</div>' +
+                (function () {
+                  var psKeyW = (u.emp.employeeId || u.emp.id) + '-' + (co.endKey || '');
+                  var wp = (payrollState.wisePaidMap && (payrollState.wisePaidMap[psKeyW] || payrollState.wisePaidMap[u.emp.id + '::' + co.cutoffKey])) || null;
+                  if (!wp) return '';
+                  var wpSt = String(wp.status || 'queued').toLowerCase();
+                  var wpCls = wpSt === 'paid' || wpSt === 'outgoing_payment_sent' ? 'status-in' : (wpSt === 'failed' || wpSt === 'bounced_back' ? 'status-late' : 'status-break');
+                  var wpLbl = wpSt === 'paid' || wpSt === 'outgoing_payment_sent' ? '✓ Wise Paid' : (wpSt === 'failed' || wpSt === 'bounced_back' ? '✖ Wise Failed' : '⏳ Wise ' + wpSt);
+                  return '<div style="margin-top:3px;"><span class="status-pill ' + wpCls + '" style="font-size:9.5px; padding:1px 6px;">' + esc(wpLbl) + '</span></div>';
+                })() +
               '</td>' +
               '<td class="tabular"><strong>' + esc(Solari.Time.formatDuration(u.totalPayableMs, false)) + '</strong> <span style="font-size:11px; color:var(--text-muted);">(' + totalDec + 'h)</span></td>' +
               '<td class="tabular"><span class="status-pill status-in" style="font-size:11px; padding:1px 7px;">✓ ' + appDec + 'h</span>' +
@@ -1023,6 +1036,7 @@
             (isManager ? '<button type="button" class="btn btn-secondary btn-xs" data-action="pr-batch-payslips">🧾 Batch Generate Payslips</button>' : '') +
             (isManager ? '<button type="button" class="btn btn-secondary btn-xs" data-action="pr-finalize-run">🔒 Lock Cut-Off</button>' : '') +
             (isManager ? '<button type="button" class="btn btn-emerald btn-xs" data-action="pr-final-approve-all">✅ Final Approval &amp; Email Paystubs</button>' : '') +
+            ((Solari.Store.isExecutiveOrUp && Solari.Store.isExecutiveOrUp()) ? '<button type="button" class="btn btn-primary btn-xs" data-action="pr-open-wise-modal">💸 1-Click Wise Payroll (Sandbox)</button>' : '') +
           '</div>' +
         '</div>' +
       '</div>' +
@@ -1045,13 +1059,47 @@
         (treeHtml || '<div class="empty-state" style="padding:24px;">No payroll entries match the selected cut-off filters.</div>') +
       '</div>' +
 
-      '<div class="card">' +
+      '<div class="card" style="margin-bottom:12px;">' +
         '<div class="card-header"><h2 class="card-title">Finalized Payroll Runs History (' + pastRuns.length + ')</h2></div>' +
         '<div class="table-wrap"><table>' +
           '<thead><tr><th>Cut-Off Period</th><th>Approved / Total Hours</th><th>Total Payout</th><th>Status</th><th>Finalized By</th></tr></thead>' +
           '<tbody>' + (pastRunsHtml || '<tr><td colspan="5" class="empty-state">No finalized payroll runs recorded yet. Click "Finalize &amp; Lock Cut-Off" when ready.</td></tr>') + '</tbody>' +
         '</table></div>' +
-      '</div>';
+      '</div>' +
+
+      ((Solari.Store.isExecutiveOrUp && Solari.Store.isExecutiveOrUp())
+        ? '<div class="card">' +
+            '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
+              '<div>' +
+                '<h2 class="card-title" style="margin:0;">💸 Wise Sandbox Transfer Batches (' + (payrollState.wiseBatches || []).length + ')</h2>' +
+                '<div class="muted" style="font-size:11.5px;">' +
+                  (payrollState.wiseStatus && payrollState.wiseStatus.liveSandboxConfigured
+                    ? '🟢 Connected to Wise Sandbox API (<code>api.wise-sandbox.com</code>) · RSA-2048 SCA ready'
+                    : '🧪 Sandbox Dry-Run Simulator active (add <code>WISE_API_TOKEN</code>, <code>WISE_PROFILE_ID</code> &amp; <code>WISE_SCA_PRIVATE_KEY_PEM</code> to switch to live Wise Sandbox)') +
+                '</div>' +
+              '</div>' +
+              '<button type="button" class="btn btn-secondary btn-xs" data-action="pr-refresh-wise">↻ Refresh Wise</button>' +
+            '</div>' +
+            '<div class="table-wrap"><table>' +
+              '<thead><tr><th>Batch ID</th><th>Mode</th><th>Cut-Off</th><th>Transfers</th><th>Total PHP</th><th>Source Debit</th><th>Status</th></tr></thead>' +
+              '<tbody>' + ((payrollState.wiseBatches || []).length
+                ? (payrollState.wiseBatches || []).slice(0, 10).map(function (b) {
+                    var bSt = String(b.status || 'completed').toLowerCase();
+                    var bCls = bSt === 'paid' || bSt === 'completed' || bSt === 'simulated' ? 'status-in' : (bSt === 'failed' ? 'status-late' : 'status-break');
+                    return '<tr>' +
+                      '<td><code>' + esc(b.id || b.batchGroupId || '—') + '</code></td>' +
+                      '<td><span class="status-pill status-billable" style="font-size:10px;">' + esc(b.mode === 'wise_sandbox' ? 'Wise Sandbox API' : 'Sandbox Simulator') + '</span></td>' +
+                      '<td class="tabular">' + esc(b.cutoffKey || '—') + '</td>' +
+                      '<td class="tabular">' + esc((b.transfers || []).length) + '</td>' +
+                      '<td class="tabular"><strong>' + fmtPhp(b.totalPhp || 0) + '</strong></td>' +
+                      '<td class="tabular">' + esc(b.sourceCurrency || 'USD') + ' ' + esc(Number(b.totalSourceDebit || 0).toFixed(2)) + '</td>' +
+                      '<td><span class="status-pill ' + bCls + '" style="font-size:10px;">' + esc(b.status || 'simulated') + '</span></td>' +
+                    '</tr>';
+                  }).join('')
+                : '<tr><td colspan="7" class="empty-state">No Wise transfer batches yet. Click <strong>💸 1-Click Wise Payroll (Sandbox)</strong> to preview &amp; test a batch.</td></tr>') + '</tbody>' +
+            '</table></div>' +
+          '</div>'
+        : '');
   }
 
   function renderPayslipGeneratorTab(state) {
@@ -1190,6 +1238,9 @@
           '<p class="page-subtitle">Cut-off <strong>Payroll Run</strong> (all Clients including Solari, Approved vs. Non-Approved hours) &amp; official <strong>Solari Staffing Payslip Generator</strong> · TZ: <strong>' + esc(tz) + '</strong></p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
+          ((Solari.Store.isExecutiveOrUp && Solari.Store.isExecutiveOrUp())
+            ? '<button type="button" class="btn btn-emerald btn-sm" data-action="pr-open-wise-modal">💸 1-Click Wise Payroll (Sandbox)</button>'
+            : '') +
           (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp()
             ? '<button type="button" class="btn btn-primary btn-sm" data-action="open-timeclock-monitor" title="Run Payroll & Timeclock Monitor Agent to inspect and auto-correct timeclock system errors">⏱ Timeclock Monitor</button>'
             : '') +
@@ -1209,6 +1260,7 @@
     render: render,
     getState: function () { return payrollState; },
     setTab: function (tab) { payrollState.tab = tab === 'payslip' ? 'payslip' : 'run'; },
+    setWiseState: function (patch) { payrollState = Object.assign({}, payrollState, patch || {}); },
     setCutoff: function (v) { payrollState.cutoffKey = v || ''; },
     setClient: function (v) { payrollState.clientFilter = v || 'All'; payrollState.workflowFilter = 'All'; payrollState.employeeFilter = 'All'; },
     setWorkflow: function (v) { payrollState.workflowFilter = v || 'All'; payrollState.employeeFilter = 'All'; },

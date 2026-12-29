@@ -5499,6 +5499,13 @@
     } else if (action === 'pr-switch-tab' && Solari.Views.Payroll) {
       Solari.Views.Payroll.setTab(target.dataset.tab);
       Solari.UI.renderAll();
+    } else if (action === 'pr-refresh-wise' && Solari.Views.Payroll) {
+      refreshWisePayrollState();
+    } else if (action === 'pr-open-wise-modal' && Solari.Views.Payroll) {
+      if (!(Solari.Store.isExecutiveOrUp && Solari.Store.isExecutiveOrUp())) {
+        return Solari.UI.showToast('Wise Payroll Transfer is restricted to Executive / CEO / Admin access.');
+      }
+      openWisePayrollBatchModal();
     } else if (action === 'pr-toggle-client' && Solari.Views.Payroll) {
       Solari.Views.Payroll.toggleClient(target.dataset.prKey);
       Solari.UI.renderAll();
@@ -9113,6 +9120,155 @@
     Solari.UI.openModal('⏱ Payroll & Timeclock Monitor Agent', bodyHtml, '');
   }
 
+  function refreshWisePayrollState() {
+    if (!(Solari.Store.isExecutiveOrUp && Solari.Store.isExecutiveOrUp()) || !Solari.Views.Payroll) return;
+    if (!Solari.Store.getWisePayrollStatus || !Solari.Store.getWisePayrollBatches) return;
+    Promise.all([
+      Solari.Store.getWisePayrollStatus(),
+      Solari.Store.getWisePayrollBatches()
+    ]).then(function (arr) {
+      var stRes = arr[0];
+      var bRes = arr[1];
+      Solari.Views.Payroll.setWiseState({
+        wiseStatus: stRes && stRes.ok ? stRes : null,
+        wiseBatches: bRes && bRes.ok && Array.isArray(bRes.batches) ? bRes.batches : [],
+        wisePaidMap: bRes && bRes.ok && bRes.paidMap ? bRes.paidMap : {}
+      });
+      if (Solari.UI && Solari.UI.getView && Solari.UI.getView() === 'emp-payroll') {
+        Solari.UI.renderAll();
+      }
+    });
+  }
+
+  function openWisePayrollBatchModal() {
+    var st = Solari.Store.getState();
+    var prSt = Solari.Views.Payroll.getState ? Solari.Views.Payroll.getState() : {};
+    var co = Solari.Views.Payroll.computeCutoffPayrollData(st, prSt.cutoffKey || '');
+    var items = [];
+    Object.keys(co.clients || {}).forEach(function (cName) {
+      var cNode = co.clients[cName];
+      Object.keys(cNode.workflows || {}).forEach(function (wId) {
+        var wNode = cNode.workflows[wId];
+        Object.keys(wNode.users || {}).forEach(function (uId) {
+          var u = wNode.users[uId];
+          if (!u || !u.emp) return;
+          var amt = Number(u.totalEmpCutoffPayoutPhp !== undefined ? u.totalEmpCutoffPayoutPhp : u.payoutPhp || 0);
+          var existing = items.find(function (x) { return x.employeeId === u.emp.id; });
+          if (existing) {
+            if (amt > existing.amountPhp) existing.amountPhp = amt;
+            return;
+          }
+          items.push({
+            paystubId: (u.emp.employeeId || u.emp.id) + '-' + (co.endKey || ''),
+            employeeId: u.emp.id,
+            employeeCode: u.emp.employeeId || u.emp.id,
+            employeeName: u.emp.name || u.emp.id,
+            wiseAccount: String(u.emp.wiseAccount || '').trim(),
+            amountPhp: Math.round(amt * 100) / 100
+          });
+        });
+      });
+    });
+
+    Solari.UI.openModal('💸 Wise 1-Click Payroll Batch (Sandbox)', '<div class="muted" style="padding:18px; text-align:center;">Preparing Wise Sandbox FX quote &amp; recipient readiness check…</div>', { wide: true });
+    var sourceCur = 'USD';
+    var renderPreview = function (cur) {
+      Solari.Store.previewWisePayrollBatch({
+        cutoffKey: co.cutoffKey,
+        cutoffLabel: co.cutoffLabel || co.cutoffKey,
+        sourceCurrency: cur,
+        items: items
+      }).then(function (res) {
+        if (!res || !res.ok) {
+          Solari.UI.openModal('💸 Wise Payroll Batch Error', '<div style="padding:14px; color:var(--rose);">' + String((res && res.error) || 'Failed to preview Wise batch.').replace(/</g, '&lt;') + '</div>');
+          return;
+        }
+        var escH = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+        var isLiveSb = Boolean(res.liveSandboxConfigured);
+        var rowsHtml = (res.items || []).map(function (it) {
+          var disabled = !it.eligible;
+          var statusBadge = it.alreadyPaid
+            ? '<span class="status-pill status-in" style="font-size:10px;">Already Paid</span>'
+            : (!it.wiseAccount
+                ? '<span class="status-pill status-late" style="font-size:10px;">Missing Wise Info</span>'
+                : (Number(it.amountPhp || 0) <= 0
+                    ? '<span class="status-pill status-out" style="font-size:10px;">₱0.00</span>'
+                    : '<span class="status-pill status-in" style="font-size:10px;">Ready</span>'));
+          return '<tr>' +
+            '<td><input type="checkbox" class="wise-emp-chk" value="' + escH(it.paystubId) + '"' + (disabled ? ' disabled' : ' checked') + ' /></td>' +
+            '<td><strong>' + escH(it.employeeName) + '</strong><div class="muted" style="font-size:11px;">' + escH(it.employeeCode) + '</div></td>' +
+            '<td style="font-size:12px;">' + (it.wiseAccount ? escH(it.wiseAccount) : '<span class="muted">—</span>') + '</td>' +
+            '<td class="tabular">₱' + Number(it.amountPhp || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</td>' +
+            '<td class="tabular">' + escH(res.sourceCurrency) + ' ' + Number(it.sourceAmount || 0).toFixed(2) + '</td>' +
+            '<td>' + statusBadge + '</td>' +
+          '</tr>';
+        }).join('');
+
+        var html = '<form id="form-wise-batch-send" style="display:flex; flex-direction:column; gap:12px;">' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 12px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border);">' +
+            '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+              '<span class="status-pill ' + (isLiveSb ? 'status-in' : 'status-billable') + '" style="font-size:11px;">' + (isLiveSb ? '🟢 Wise Sandbox API Connected' : '🧪 Sandbox Dry-Run Simulator') + '</span>' +
+              '<span style="font-size:12px;">Cut-off: <strong>' + escH(co.cutoffLabel || co.cutoffKey) + '</strong></span>' +
+            '</div>' +
+            '<label style="display:flex; gap:6px; align-items:center; font-size:12px;">Source: <select id="wise-src-currency" class="select" style="width:auto; padding:4px 8px; font-size:12px;">' +
+              '<option value="USD"' + (res.sourceCurrency === 'USD' ? ' selected' : '') + '>USD</option>' +
+              '<option value="PHP"' + (res.sourceCurrency === 'PHP' ? ' selected' : '') + '>PHP</option>' +
+            '</select></label>' +
+          '</div>' +
+          '<div class="grid-4" style="display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px;">' +
+            '<div class="card kpi-card" style="margin:0; padding:8px 10px;"><div class="kpi-label">Eligible Recipients</div><div class="kpi-value tabular" style="font-size:18px;">' + escH(res.eligibleCount) + ' / ' + escH((res.items || []).length) + '</div></div>' +
+            '<div class="card kpi-card" style="margin:0; padding:8px 10px;"><div class="kpi-label">Total PHP Payout</div><div class="kpi-value tabular" style="font-size:18px;">₱' + Number(res.totalPhp || 0).toLocaleString('en-US', { minimumFractionDigits: 2 }) + '</div></div>' +
+            '<div class="card kpi-card" style="margin:0; padding:8px 10px;"><div class="kpi-label">FX Rate / Fee</div><div class="kpi-value tabular" style="font-size:15px;">' + escH(res.fxRate) + ' · ' + escH(res.sourceCurrency) + ' ' + Number(res.estimatedFee || 0).toFixed(2) + '</div></div>' +
+            '<div class="card kpi-card" style="margin:0; padding:8px 10px;"><div class="kpi-label">Est. Total Debit</div><div class="kpi-value tabular" style="font-size:18px; color:var(--emerald);">' + escH(res.sourceCurrency) + ' ' + Number(res.totalSourceDebit || 0).toFixed(2) + '</div></div>' +
+          '</div>' +
+          '<div class="table-wrap" style="max-height:280px; overflow-y:auto;"><table>' +
+            '<thead><tr><th></th><th>Employee</th><th>Wise Account</th><th>Payout (PHP)</th><th>Est. Debit</th><th>Status</th></tr></thead>' +
+            '<tbody>' + (rowsHtml || '<tr><td colspan="6" class="empty-state">No payable employees found for this cut-off.</td></tr>') + '</tbody>' +
+          '</table></div>' +
+          '<label style="display:flex; gap:8px; align-items:center; font-size:12.5px; cursor:pointer; padding:8px 10px; border:1px solid var(--border); border-radius:8px;">' +
+            '<input type="checkbox" id="wise-confirm-chk" required />' +
+            '<span>I confirm this <strong>' + (isLiveSb ? 'Wise Sandbox API' : 'Sandbox Dry-Run Simulation') + '</strong> batch for cut-off <strong>' + escH(co.cutoffLabel || co.cutoffKey) + '</strong>. (Idempotency locked by <code>paystubId</code>)</span>' +
+          '</label>' +
+          '<div class="modal-actions">' +
+            '<button type="button" class="btn btn-secondary" data-action="close-modal">Cancel</button>' +
+            '<button type="submit" class="btn btn-emerald"' + (res.eligibleCount === 0 ? ' disabled' : '') + '>💸 Confirm &amp; Send Wise Batch</button>' +
+          '</div>' +
+        '</form>';
+        Solari.UI.openModal('💸 Wise 1-Click Payroll Batch (Sandbox)', html, { wide: true });
+        var curSel = document.getElementById('wise-src-currency');
+        if (curSel) curSel.addEventListener('change', function () { renderPreview(curSel.value || 'USD'); });
+        var formEl = document.getElementById('form-wise-batch-send');
+        if (formEl) {
+          formEl.addEventListener('submit', function (ev) {
+            ev.preventDefault();
+            var selectedIds = Array.prototype.map.call(document.querySelectorAll('.wise-emp-chk:checked'), function (el) { return el.value; });
+            if (!selectedIds.length) return Solari.UI.showToast('Select at least one eligible employee.');
+            var selectedItems = (res.items || []).filter(function (x) { return selectedIds.indexOf(x.paystubId) !== -1; });
+            var btn = formEl.querySelector('button[type="submit"]');
+            if (btn) { btn.disabled = true; btn.textContent = '⏳ Sending Batch…'; }
+            Solari.Store.executeWisePayrollBatch({
+              cutoffKey: co.cutoffKey,
+              cutoffLabel: co.cutoffLabel || co.cutoffKey,
+              sourceCurrency: res.sourceCurrency,
+              fxRate: res.fxRate,
+              items: selectedItems
+            }).then(function (exRes) {
+              if (exRes && exRes.ok) {
+                Solari.UI.closeModal();
+                Solari.UI.showToast('Wise batch ' + (exRes.batch && exRes.batch.id) + ' completed (' + selectedItems.length + ' transfer(s), ' + (exRes.batch && exRes.batch.mode === 'wise_sandbox' ? 'Wise Sandbox API' : 'Sandbox Simulator') + ').');
+                refreshWisePayrollState();
+              } else {
+                if (btn) { btn.disabled = false; btn.textContent = '💸 Confirm & Send Wise Batch'; }
+                Solari.UI.showToast((exRes && exRes.error) || 'Wise batch execution failed.');
+              }
+            });
+          });
+        }
+      });
+    };
+    renderPreview(sourceCur);
+  }
+
   function refreshSyncIntegrityMonitor() {
     if (!(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())) return;
     if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
@@ -9256,6 +9412,8 @@
         Solari.UI.setView(btn.dataset.view);
         if (btn.dataset.view === 'system-control') {
           refreshSystemControlBox();
+        } else if (btn.dataset.view === 'emp-payroll') {
+          refreshWisePayrollState();
         }
       });
     });

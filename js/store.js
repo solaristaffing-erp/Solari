@@ -5238,10 +5238,10 @@
     } else if (stage === 'Offer') {
       c.interviewStatus = 'Offer Extended (' + ((c.contract && c.contract.status) || 'Draft') + ')';
     } else if (stage === 'Hired') {
-      c.interviewStatus = 'Hired · Ready for AI Onboarding';
+      c.interviewStatus = 'Hired · Onboarding Completed & Active';
     } else if (stage === 'Onboarding') {
       c.interviewStatus = (c.aiOnboarding && c.aiOnboarding.status === 'activated')
-        ? 'Activated · ERP User Active'
+        ? 'Activated · Ready to Mark Hired'
         : 'Onboarding · Completing 4-Step Portal';
     } else {
       c.interviewStatus = 'Moved to ' + stage;
@@ -12773,6 +12773,34 @@
     return entry;
   }
 
+  function getWisePayrollStatus() {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/payroll/wise/status', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load Wise status.' };
+    });
+  }
+
+  function previewWisePayrollBatch(payload) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/payroll/wise/batch/preview', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to preview Wise payroll batch.' };
+    });
+  }
+
+  function executeWisePayrollBatch(payload) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/payroll/wise/batch/execute', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to execute Wise payroll batch.' };
+    });
+  }
+
+  function getWisePayrollBatches() {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, batches: [], paidMap: {}, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/payroll/wise/batches', 'GET').catch(function (err) {
+      return { ok: false, batches: [], paidMap: {}, error: (err && err.message) || 'Failed to fetch Wise batches.' };
+    });
+  }
+
   Solari.Store = {
     load: load,
     getScheduledAutoClockOutMs: getScheduledAutoClockOutMs,
@@ -13126,6 +13154,10 @@
     getLastClockOutSyncPromise: getLastClockOutSyncPromise,
     mergeBreaksMonotonic: mergeBreaksMonotonic,
     logFailedTimeclockAction: logFailedTimeclockAction,
-    isTimeclockOnlyPushForTest: isTimeclockOnlyPush
+    isTimeclockOnlyPushForTest: isTimeclockOnlyPush,
+    getWisePayrollStatus: getWisePayrollStatus,
+    previewWisePayrollBatch: previewWisePayrollBatch,
+    executeWisePayrollBatch: executeWisePayrollBatch,
+    getWisePayrollBatches: getWisePayrollBatches
   };
 })(window);
