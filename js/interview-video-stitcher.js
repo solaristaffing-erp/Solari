@@ -538,6 +538,63 @@
     return canvasToPngBytes(canvas);
   }
 
+  function renderMissingClipSlatePng(index1Based, totalQuestions, topic, reasonText) {
+    var w = 640;
+    var h = 360;
+    var canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    var ctx = canvas.getContext('2d');
+    drawSolariCardBackground(ctx, w, h);
+
+    drawRoundedRect(ctx, 28, 28, w - 56, h - 56, 16);
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.08)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    var badgeTxt = 'RECORDING UNAVAILABLE  ·  Q' + index1Based + ' OF ' + totalQuestions;
+    ctx.font = '800 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    var bw = ctx.measureText(badgeTxt).width + 24;
+    drawRoundedRect(ctx, 56, 56, bw, 26, 13);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.textBaseline = 'top';
+    ctx.fillText(badgeTxt, 68, 63);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 24px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    var topicLines = wrapLines(ctx, topic || ('Question ' + index1Based), w - 112, 2);
+    var ty = 104;
+    for (var i = 0; i < topicLines.length; i++) {
+      ctx.fillText(topicLines[i], 56, ty);
+      ty += 30;
+    }
+
+    ctx.fillStyle = '#fde68a';
+    ctx.font = '500 15.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    var rLines = wrapLines(ctx, reasonText || 'No audio/video was captured for this question. Continuing to next response…', w - 112, 3);
+    var ry = ty + 18;
+    for (var j = 0; j < rLines.length; j++) {
+      ctx.fillText(rLines[j], 56, ry);
+      ry += 24;
+    }
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '600 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('Continuing to next question…', 56, h - 72);
+
+    ctx.fillStyle = '#64748b';
+    ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('Solari Staffing', w - 56, h - 72);
+    ctx.textAlign = 'left';
+
+    return canvasToPngBytes(canvas);
+  }
+
   function encodeStillPngToTs(pngBytes, pngName, outTsName, durationSec) {
     var dur = String(durationSec || 3);
     return sendWorker('WRITE_FILE', { path: pngName, data: pngBytes }, [pngBytes.buffer])
@@ -645,6 +702,7 @@
     engineState.busy = true;
     var tempFiles = [];
     var segFiles = [];
+    var skippedQuestions = [];
     var safeCand = sanitizeFilename(session.candidate_name || session.candidateName || 'Candidate');
     var outputFilename = safeCand + '_Full_Interview.mp4';
 
@@ -716,6 +774,10 @@
               return encodeStillPngToTs(pngBytes, 'card_' + pad + '.png', cardTs, 3);
             }).then(function () {
               if (engineState.cancelled) throw makeAbortError();
+              var knownEmpty = (resp.size_bytes != null && Number(resp.size_bytes) === 0);
+              if (knownEmpty) {
+                return new Uint8Array(0);
+              }
               report(
                 'Downloading Question ' + num + ' of ' + total + ' clip…',
                 basePct + perItem * 0.2,
@@ -730,6 +792,26 @@
               });
             }).then(function (clipBytes) {
               if (engineState.cancelled) throw makeAbortError();
+              var qLbl = 'Q' + (resp.sort_order || num);
+              var encodeFallbackSlate = function (reasonMsg) {
+                skippedQuestions.push(qLbl);
+                report(
+                  'Question ' + num + ' unavailable — inserting notice card…',
+                  basePct + perItem * 0.65,
+                  qTopic
+                );
+                return ensureCoreLoaded(onProgress).then(function () {
+                  return renderMissingClipSlatePng(num, total, qTopic, reasonMsg);
+                }).then(function (slatePng) {
+                  return encodeStillPngToTs(slatePng, 'slate_' + pad + '.png', ansTs, 2.5);
+                });
+              };
+
+              segFiles.push(ansTs);
+              if (!clipBytes || clipBytes.byteLength < 512) {
+                return encodeFallbackSlate('No audio/video was captured for this question (0 KB). Continuing to next response…');
+              }
+
               report(
                 'Encoding Question ' + num + ' of ' + total + '…',
                 basePct + perItem * 0.48,
@@ -740,10 +822,19 @@
               engineState.lastProgressCb = function (pctVal) {
                 report('Encoding Question ' + num + ' of ' + total + '…', pctVal, qTopic);
               };
-              segFiles.push(ansTs);
               return transcodeClipToTs(clipBytes, inName, ansTs).then(function () {
                 engineState.lastProgressCb = null;
                 engineState.lastProgressSpan = 0;
+              }).catch(function (err) {
+                engineState.lastProgressCb = null;
+                engineState.lastProgressSpan = 0;
+                if (engineState.cancelled || (err && err.aborted)) throw err;
+                if (global.console && typeof global.console.warn === 'function') {
+                  global.console.warn('[Solari Video Stitcher] Skipping corrupt clip ' + qLbl + ':', err);
+                }
+                return sendWorker('DELETE_FILE', { path: inName }).catch(function () {}).then(function () {
+                  return encodeFallbackSlate('Recorded clip could not be decoded and was skipped. Continuing to next response…');
+                });
               });
             });
           });
@@ -779,8 +870,9 @@
       })
       .then(function (readRes) {
         var dlInfo = triggerBlobDownload(readRes.data, outputFilename, 'video/mp4');
-        report('Complete! Download started.', 100, outputFilename + ' (' + (dlInfo.sizeBytes / (1024 * 1024)).toFixed(1) + ' MB)');
-        return dlInfo;
+        var skipNote = skippedQuestions.length ? (' · Notice cards used for: ' + skippedQuestions.join(', ')) : '';
+        report('Complete! Download started.', 100, outputFilename + ' (' + (dlInfo.sizeBytes / (1024 * 1024)).toFixed(1) + ' MB)' + skipNote);
+        return Object.assign({}, dlInfo, { skippedQuestions: skippedQuestions.slice() });
       })
       .finally(function () {
         engineState.lastProgressCb = null;
