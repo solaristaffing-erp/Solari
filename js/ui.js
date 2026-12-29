@@ -73,6 +73,7 @@
   }
 
   function openModal(title, bodyHtml, options) {
+    if (rcPopupOpen) closeRocketChatPopup();
     var opts = options || {};
     var backdrop = document.getElementById('modal-backdrop');
     var modalEl = backdrop.querySelector('.modal');
@@ -461,6 +462,7 @@
     if (view === 'crm-pipeline') return Solari.Store.hasPermission('view_crm');
     if (view === 'client-billables') return Solari.Store.hasPermission('view_billables');
     if (view === 'client-workorders') return Solari.Store.hasPermission('view_workorders');
+    if (view === 'finance-opex') return Solari.Store.hasPermission('view_billables') || Solari.Store.isManagerOrUp();
     if (view === 'access') return Solari.Store.hasPermission('view_access_management');
     if (view === 'system-control') return Boolean(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner());
     if (extraViews[view]) return true;
@@ -497,6 +499,7 @@
       'client-profiles': 'Client Profiles',
       'client-billables': 'Client Billables',
       'client-workorders': 'Work Orders',
+      'finance-opex': 'HRIS · OpEx & Payables',
       'crm-pipeline': 'CRM Pipeline',
       'wfm-timeclock': 'Timeclock',
       'wfm-schedules': 'Schedules',
@@ -890,6 +893,49 @@
       );
     }
 
+    // 0. Executive 5-Day OpEx Billing Due Alert Banner (Executive, Admin, CEO only)
+    if (!global.SOLARI_CHAT_POPOUT && Solari.Store && Solari.Store.isExecutiveOrUp && Solari.Store.isExecutiveOrUp() && Solari.Store.getOpexAlertConfig && Solari.Store.getOpexDueSoonItems) {
+      var opexAlertCfg = Solari.Store.getOpexAlertConfig();
+      if (opexAlertCfg.enabled) {
+        if (Solari.Store.ensureOpexDueNotifications) Solari.Store.ensureOpexDueNotifications();
+        var opexDueItems = Solari.Store.getOpexDueSoonItems(opexAlertCfg.daysBeforeDue);
+        var todayOpexKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), tz);
+        var opexDismissKey = 'opex-due-banner::' + todayOpexKey;
+        if (opexDueItems.length > 0 && !(state.dismissedBannerKeys && state.dismissedBannerKeys[opexDismissKey])) {
+          var opexTotalDueUsd = opexDueItems.reduce(function (s, d) { return s + (d.amountUsd || 0); }, 0);
+          var opexTotalDuePhp = opexDueItems.reduce(function (s, d) { return s + (d.amountPhp || 0); }, 0);
+          var opexSummaryNames = opexDueItems.slice(0, 3).map(function (d) {
+            var lbl = d.daysUntilDue < 0 ? 'OVERDUE' : (d.daysUntilDue === 0 ? 'TODAY' : (d.daysUntilDue + 'd'));
+            return esc(d.item.name) + ' (' + lbl + ' · $' + d.amountUsd.toFixed(2) + ')';
+          }).join(', ') + (opexDueItems.length > 3 ? (' +' + (opexDueItems.length - 3) + ' more') : '');
+          var singlePortalUrl = (opexDueItems.length === 1 && opexDueItems[0].item.billingUrl && /^https?:\/\//i.test(opexDueItems[0].item.billingUrl))
+            ? opexDueItems[0].item.billingUrl
+            : '';
+          blocks.push(
+            '<div class="prev-day-banner" id="opex-due-top-banner" role="alert" style="background:var(--amber-soft); border-bottom:1px solid var(--amber-border);">' +
+              '<div class="prev-day-banner-left">' +
+                '<div class="banner-icon" style="background:var(--amber); color:#fff;">🔔</div>' +
+                '<div>' +
+                  '<div class="banner-title">' +
+                    '<strong>OpEx Billing Alert:</strong> ' + opexDueItems.length + ' payable(s) due within ' + opexAlertCfg.daysBeforeDue + ' days — ' +
+                    '<strong class="tabular">$' + opexTotalDueUsd.toFixed(2) + ' USD (≈ ₱' + Math.round(opexTotalDuePhp).toLocaleString('en-US') + ' PHP)</strong>' +
+                  '</div>' +
+                  '<div class="banner-sub">' + opexSummaryNames + '</div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="prev-day-banner-actions">' +
+                (singlePortalUrl
+                  ? '<a href="' + esc(singlePortalUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">Billing Portal ↗</a>'
+                  : '') +
+                '<button type="button" class="btn btn-primary btn-xs" data-view-jump="finance-opex">Open OpEx →</button>' +
+                '<button type="button" class="btn-ghost btn-xs" data-action="opex-dismiss-due-banner" data-date-key="' + esc(todayOpexKey) + '">Dismiss</button>' +
+              '</div>' +
+            '</div>'
+          );
+        }
+      }
+    }
+
     // 1. High-priority Top Alert Banner for unread Team Chat @Mentions (suppressed when Rocket.Chat replaces built-in chat)
     var rcActiveBanner = Boolean(Solari.Store && typeof Solari.Store.isRocketChatActive === 'function' && Solari.Store.isRocketChatActive());
     var chatSummary = (!rcActiveBanner && Solari.Store.getChatUnreadSummary) ? Solari.Store.getChatUnreadSummary(emp.id) : null;
@@ -1075,6 +1121,27 @@
       };
       global.addEventListener('resize', syncRcPos);
       global.addEventListener('scroll', syncRcPos, true);
+      document.addEventListener('focusin', function (ev) {
+        if (!rcPopupOpen) return;
+        var tgt = ev && ev.target;
+        if (tgt && tgt.tagName === 'SELECT' && tgt.closest && tgt.closest('#main-content')) {
+          closeRocketChatPopup();
+        }
+      }, true);
+      document.addEventListener('mousedown', function (ev) {
+        if (!rcPopupOpen) return;
+        var tgt = ev && ev.target;
+        if (!tgt || !tgt.closest) return;
+        if (tgt.closest('#rc-persistent-shell') || tgt.closest('#rc-popup-fab')) return;
+        closeRocketChatPopup();
+      }, true);
+      document.addEventListener('change', function (ev) {
+        if (!rcPopupOpen) return;
+        var tgt = ev && ev.target;
+        if (tgt && tgt.closest && tgt.closest('#main-content') && (tgt.tagName === 'SELECT' || tgt.type === 'checkbox' || tgt.type === 'radio')) {
+          closeRocketChatPopup();
+        }
+      }, true);
     }
   }
 
@@ -1182,11 +1249,23 @@
       fab = document.createElement('button');
       fab.id = 'rc-popup-fab';
       fab.type = 'button';
-      fab.className = 'rc-popup-fab';
       fab.setAttribute('data-action', 'rc-popup-toggle');
       fab.setAttribute('title', 'Open / Minimize Real-Time Rocket.Chat Pop-Up');
-      fab.innerHTML = '<span>💬 Team Chat</span><span id="rc-popup-fab-badge" class="rc-popup-fab-badge" hidden></span>';
-      document.body.appendChild(fab);
+      var topUtils = document.querySelector('.topbar-utilities');
+      if (topUtils) {
+        fab.className = 'rc-popup-fab rc-topbar-fab';
+        fab.innerHTML = '<span>💬 Chat</span><span id="rc-popup-fab-badge" class="rc-popup-fab-badge" hidden></span>';
+        var themeBtn = document.getElementById('btn-theme-toggle');
+        if (themeBtn && themeBtn.parentNode === topUtils) {
+          topUtils.insertBefore(fab, themeBtn);
+        } else {
+          topUtils.insertBefore(fab, topUtils.firstChild);
+        }
+      } else {
+        fab.className = 'rc-popup-fab';
+        fab.innerHTML = '<span>💬 Team Chat</span><span id="rc-popup-fab-badge" class="rc-popup-fab-badge" hidden></span>';
+        document.body.appendChild(fab);
+      }
     }
     fab.hidden = currentView === 'emp-chat';
     fab.classList.toggle('is-open', rcPopupOpen);
@@ -1398,6 +1477,8 @@
       main.innerHTML = Solari.Views.Clients.renderBillables(state);
     } else if (currentView === 'client-workorders') {
       main.innerHTML = Solari.Views.Clients.renderWorkorders(state);
+    } else if (currentView === 'finance-opex' && Solari.Views.OpEx) {
+      main.innerHTML = Solari.Views.OpEx.render(state);
     } else if (currentView === 'access') {
       main.innerHTML = Solari.Views.Admin.renderAccessManagement(state);
     } else if (currentView === 'system-control' && Solari.Views.Admin && Solari.Views.Admin.renderSystemControlBox) {

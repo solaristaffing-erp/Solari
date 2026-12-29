@@ -899,6 +899,127 @@
     });
   }
 
+  function openOpexModal(existingId) {
+    var list = (Solari.Store && Solari.Store.getOpexSubscriptions) ? Solari.Store.getOpexSubscriptions() : [];
+    var it = existingId ? list.find(function (x) { return x && x.id === existingId; }) : null;
+    var escAttr = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+    var cats = ((Solari.Views.OpEx && Solari.Views.OpEx.CATEGORIES) || ['Infrastructure', 'AI & Dev Tools', 'Networking & Proxy', 'Domains & Email', 'Auth & SaaS', 'Operations']).filter(function (c) { return c !== 'All'; });
+    var techTypes = ((Solari.Views.OpEx && Solari.Views.OpEx.TECH_TYPES) || ['Agentic / AI', 'Host Server', 'VPN', 'Residential Proxy', 'Domain / DNS', 'Email & Workspace', 'Auth / SSO', 'Database / API', 'Code & CI/CD', 'Team Chat & Video', 'Other']).filter(function (t) { return t !== 'All'; });
+    var methods = (Solari.Views.OpEx && Solari.Views.OpEx.PAYMENT_METHODS) || ['Credit / Debit Card', 'PayPal', 'Wise', 'Bank Transfer', 'GCash', 'Google Pay', 'Free Tier', 'Other'];
+    var statuses = (Solari.Views.OpEx && Solari.Views.OpEx.STATUS_OPTIONS) || ['Active', 'Free Tier', 'Usage-Based', 'Paused', 'Cancelled'];
+    var tzs = ['Asia/Manila', 'America/Los_Angeles', 'America/New_York', 'Europe/Berlin', 'UTC'];
+
+    var curCat = (it && it.category) || 'Infrastructure';
+    var curTechType = (it && it.techType) || 'Other';
+    var curStatus = (it && it.status) || 'Active';
+    var curCycle = (it && it.billingCycle) || 'monthly';
+    var curCurrency = (it && it.currency) || 'USD';
+    var curTz = (it && it.billingTimezone) || 'Asia/Manila';
+    var curPay = (it && it.paymentMethod) || 'Credit / Debit Card';
+
+    Solari.UI.openModal(
+      it ? ('Edit Payable / Subscription') : 'Add Payable / Subscription',
+      '<form id="form-opex-edit" data-opex-id="' + escAttr(it ? it.id : '') + '" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="opx-name">Service / Subscription Name</label><input id="opx-name" class="input" type="text" required placeholder="e.g., Hetzner Cloud CAX11" value="' + escAttr(it ? it.name : '') + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-vendor">Vendor</label><input id="opx-vendor" class="input" type="text" placeholder="e.g., Hetzner, Google, Vultr" value="' + escAttr(it ? it.vendor : '') + '" /></div>' +
+        '</div>' +
+        '<div class="grid-4" style="display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:10px;">' +
+          '<div class="form-group"><label class="form-label" for="opx-category">Category</label><select id="opx-category" class="select">' +
+            cats.map(function (c) { return '<option value="' + escAttr(c) + '"' + (c === curCat ? ' selected' : '') + '>' + escAttr(c) + '</option>'; }).join('') +
+          '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-tech-type">Tech Type</label><select id="opx-tech-type" class="select">' +
+            techTypes.map(function (tt) { return '<option value="' + escAttr(tt) + '"' + (tt === curTechType ? ' selected' : '') + '>' + escAttr(tt) + '</option>'; }).join('') +
+          '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-status">Status</label><select id="opx-status" class="select">' +
+            statuses.map(function (st) { return '<option value="' + escAttr(st) + '"' + (st === curStatus ? ' selected' : '') + '>' + escAttr(st) + '</option>'; }).join('') +
+          '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-cycle">Billing Cycle</label><select id="opx-cycle" class="select">' +
+            '<option value="monthly"' + (curCycle === 'monthly' ? ' selected' : '') + '>Monthly</option>' +
+            '<option value="yearly"' + (curCycle === 'yearly' ? ' selected' : '') + '>Yearly</option>' +
+          '</select></div>' +
+        '</div>' +
+        '<div class="grid-3">' +
+          '<div class="form-group"><label class="form-label" for="opx-currency">Currency</label><select id="opx-currency" class="select">' +
+            ['USD', 'PHP', 'EUR'].map(function (c) { return '<option value="' + c + '"' + (c === curCurrency ? ' selected' : '') + '>' + c + '</option>'; }).join('') +
+          '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-monthly">Monthly Price</label><input id="opx-monthly" class="input tabular" type="number" min="0" step="0.01" value="' + escAttr(it ? it.monthlyAmount : '0.00') + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-yearly">Yearly Price (Editable)</label><input id="opx-yearly" class="input tabular" type="number" min="0" step="0.01" value="' + escAttr(it ? it.yearlyAmount : '0.00') + '" /></div>' +
+        '</div>' +
+        '<div class="grid-4" style="display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:10px;">' +
+          '<div class="form-group"><label class="form-label" for="opx-next-due">Next Due Date</label><input id="opx-next-due" class="input" type="date" value="' + escAttr(it ? it.nextDueDate : '') + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-day">Billing Day (1–31)</label><input id="opx-day" class="input tabular" type="number" min="1" max="31" value="' + escAttr(it ? it.billingDay : 1) + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-time">Billing Time</label><input id="opx-time" class="input tabular" type="time" value="' + escAttr(it ? (it.billingTime || '09:00') : '09:00') + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-tz">Timezone</label><select id="opx-tz" class="select">' +
+            tzs.map(function (z) { return '<option value="' + z + '"' + (z === curTz ? ' selected' : '') + '>' + z + '</option>'; }).join('') +
+          '</select></div>' +
+        '</div>' +
+        '<div class="grid-2">' +
+          '<div class="form-group"><label class="form-label" for="opx-pay-method">Payment Method</label><select id="opx-pay-method" class="select">' +
+            methods.map(function (m) { return '<option value="' + escAttr(m) + '"' + (m === curPay ? ' selected' : '') + '>' + escAttr(m) + '</option>'; }).join('') +
+          '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="opx-pay-account">Card / Account Label</label><input id="opx-pay-account" class="input" type="text" placeholder="e.g., PayPal (jp@solaristaffing.com)" value="' + escAttr(it ? it.paymentAccount : '') + '" /></div>' +
+        '</div>' +
+        '<div class="form-group"><label class="form-label" for="opx-billing-url">Vendor Billing / Payment Settings URL</label><input id="opx-billing-url" class="input" type="url" placeholder="https://accounts.hetzner.com/invoice" value="' + escAttr(it ? (it.billingUrl || '') : '') + '" /></div>' +
+        '<label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">' +
+          '<input id="opx-auto-renew" type="checkbox"' + (!it || it.autoRenew ? ' checked' : '') + ' />' +
+          '<span>Auto-Renew enabled (uncheck for manual invoice payment)</span>' +
+        '</label>' +
+        '<div class="form-group"><label class="form-label" for="opx-purpose">Purpose in Solari Stack</label><input id="opx-purpose" class="input" type="text" placeholder="What this service powers..." value="' + escAttr(it ? it.purpose : '') + '" /></div>' +
+        '<div class="form-group"><label class="form-label" for="opx-notes">Notes</label><textarea id="opx-notes" class="textarea" rows="2" placeholder="Invoice reminders, seat counts, discount notes...">' + escAttr(it ? it.notes : '') + '</textarea></div>' +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-secondary" id="opx-cancel-btn">Cancel</button>' +
+          '<button type="submit" class="btn btn-primary">' + (it ? 'Save Changes' : 'Add to OpEx') + '</button>' +
+        '</div>' +
+      '</form>',
+      { wide: true }
+    );
+
+    var mInp = document.getElementById('opx-monthly');
+    var yInp = document.getElementById('opx-yearly');
+    if (mInp && yInp) {
+      mInp.addEventListener('input', function () {
+        var m = Number(mInp.value);
+        if (!isNaN(m) && m >= 0) yInp.value = (m * 12).toFixed(2);
+      });
+    }
+    var cancelBtn = document.getElementById('opx-cancel-btn');
+    if (cancelBtn) cancelBtn.addEventListener('click', Solari.UI.closeModal);
+  }
+
+  function openOpexPaymentModal(opexId) {
+    var list = (Solari.Store && Solari.Store.getOpexSubscriptions) ? Solari.Store.getOpexSubscriptions() : [];
+    var it = list.find(function (x) { return x && x.id === opexId; });
+    if (!it) return Solari.UI.showToast('Subscription not found.');
+    var escAttr = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+    var methods = (Solari.Views.OpEx && Solari.Views.OpEx.PAYMENT_METHODS) || ['Credit / Debit Card', 'PayPal', 'Wise', 'Bank Transfer', 'GCash', 'Google Pay', 'Free Tier', 'Other'];
+
+    Solari.UI.openModal(
+      'Change Payment Method · ' + it.name,
+      '<form id="form-opex-payment" data-opex-id="' + escAttr(it.id) + '" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div style="font-size:12.5px; color:var(--text-secondary);">Update the payment method, card/account label, or auto-renewal preference for <strong>' + escAttr(it.name) + '</strong>.</div>' +
+        '<div class="form-group"><label class="form-label" for="opx-pm-method">Payment Method</label><select id="opx-pm-method" class="select">' +
+          methods.map(function (m) { return '<option value="' + escAttr(m) + '"' + (m === it.paymentMethod ? ' selected' : '') + '>' + escAttr(m) + '</option>'; }).join('') +
+        '</select></div>' +
+        '<div class="form-group"><label class="form-label" for="opx-pm-account">Card / Account Label</label><input id="opx-pm-account" class="input" type="text" placeholder="e.g., Wise Business / Visa •••• 1234" value="' + escAttr(it.paymentAccount || '') + '" /></div>' +
+        '<div class="form-group"><label class="form-label" for="opx-pm-url">Billing / Payment Settings URL</label><input id="opx-pm-url" class="input" type="url" placeholder="https://..." value="' + escAttr(it.billingUrl || '') + '" /></div>' +
+        (it.billingUrl && /^https?:\/\//i.test(it.billingUrl)
+          ? '<a href="' + escAttr(it.billingUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" style="align-self:flex-start;">Open Vendor Billing Portal ↗</a>'
+          : '') +
+        '<label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">' +
+          '<input id="opx-pm-auto" type="checkbox"' + (it.autoRenew ? ' checked' : '') + ' />' +
+          '<span>Auto-Renew enabled</span>' +
+        '</label>' +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-secondary" id="opx-pm-cancel">Cancel</button>' +
+          '<button type="submit" class="btn btn-primary">Update Payment Method</button>' +
+        '</div>' +
+      '</form>'
+    );
+    var cBtn = document.getElementById('opx-pm-cancel');
+    if (cBtn) cBtn.addEventListener('click', Solari.UI.closeModal);
+  }
+
   function openPtoModal() {
     var state = Solari.Store.getState();
     var emp = Solari.Store.getActiveEmployee();
@@ -2093,11 +2214,11 @@
               '<option value="Hybrid"' + (curSkill === 'Hybrid' ? ' selected' : '') + '>Hybrid</option>' +
             '</select>' +
           '</div>' +
-          '<div class="form-group"><label class="form-label" for="req-salary">Salary Offered (₱ PHP / mo)</label><input id="req-salary" class="input tabular" type="number" min="0" step="500" value="' + (r.salaryOffered || 32000) + '" required /></div>' +
+          '<div class="form-group"><label class="form-label" for="req-salary">Salary Offered (₱ PHP / mo)</label><input id="req-salary" class="input tabular" type="number" min="0" step="any" value="' + (r.salaryOffered || 32000) + '" required /></div>' +
         '</div>' +
         '<div class="grid-2" style="align-items:center;">' +
           '<label class="checkbox-pill"><input id="req-stipend-chk" type="checkbox"' + (r.includeInternetStipend ? ' checked' : '') + ' /><span>Include Internet Stipend</span></label>' +
-          '<div class="form-group"><label class="form-label" for="req-stipend-amt">Stipend Amount (₱/mo)</label><input id="req-stipend-amt" class="input tabular" type="number" min="0" step="100" value="' + (r.internetStipendAmount || 1500) + '" /></div>' +
+          '<div class="form-group"><label class="form-label" for="req-stipend-amt">Stipend Amount (₱/mo)</label><input id="req-stipend-amt" class="input tabular" type="number" min="0" step="any" value="' + (r.internetStipendAmount || 1500) + '" /></div>' +
         '</div>' +
         '<div class="form-group">' +
           '<label class="form-label" for="req-jd-file">Job Description Attachment (PDF, DOCX, TXT, Image — optional)</label>' +
@@ -3909,7 +4030,10 @@
       'Configure Advance Invoice · ' + esc(clientName) + ' (' + esc(invData.monthLabel) + ')',
       '<form id="form-adv-invoice" style="display:flex; flex-direction:column; gap:10px; max-height:76vh; overflow-y:auto;">' +
         '<div style="padding:8px 10px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:12px;">' +
-          'Month-ahead contracted billing (<strong>40h/agent/wk × ' + invData.weekdaysInMonth + ' weekdays = ' + (invData.weekdaysInMonth * 8) + 'h/FTE</strong>, Net 30). Prior-month holiday/absence variance is deducted as Project Credit.' +
+          'Month-ahead contracted billing (<strong>40h/agent/wk × ' + invData.weekdaysInMonth + ' weekdays = ' + (invData.weekdaysInMonth * 8) + 'h/FTE</strong>, Net 30). ' +
+          (invData.adjustmentSource === 'saved'
+            ? 'Prior-month adjustments are managed item-by-item in the <strong>Project Adjustments &amp; Prior-Month True-Up</strong> panel on the Billables page.'
+            : 'Positive prior-month variance bills Additional Hours; negative variance deducts as Project Credit.') +
         '</div>' +
         '<div class="grid-3">' +
           '<div class="form-group"><label class="form-label" for="adv-inv-num">Invoice #</label><input id="adv-inv-num" class="input tabular" type="text" value="' + esc(meta.invoiceNumber) + '" required /></div>' +
@@ -4048,32 +4172,95 @@
       '</tr>';
     }).join('');
 
-    var creditRowHtml = Math.abs(invData.appliedCreditHours) > 0.001
-      ? '<tr>' +
-          '<td>Project Credit</td>' +
-          '<td class="cen"></td>' +
-          '<td class="cen tabular">' + Math.round(invData.appliedCreditHours) + '</td>' +
-          '<td class="cen tabular">0</td>' +
-          '<td class="cen tabular">$' + Number(invData.appliedCreditRate || 0).toFixed(2) + '</td>' +
-          '<td class="amt-cell tabular"><div class="acct"><span>$</span><strong>' + esc(fmtAcctAmt(invData.appliedCreditUsd)) + '</strong></div></td>' +
-        '</tr>'
-      : '';
+    var creditRowHtml = (invData.priorMonthAdjustments || []).filter(function (adj) {
+      return Math.abs(adj.hoursDiff) > 0.001;
+    }).map(function (adj) {
+      var isPos = adj.hoursDiff > 0;
+      var label = isPos
+        ? ('Prior-Month Adjustment — ' + adj.serviceDescription + ' (Additional Hours)')
+        : ('Project Credit — ' + adj.serviceDescription);
+      var clrStyle = isPos ? 'color:#047857;' : 'color:#b91c1c;';
+      var hrsTxt = (isPos ? '+' : '') + Number(adj.hoursDiff || 0).toFixed(2);
+      return '<tr>' +
+        '<td>' + esc(label) + '</td>' +
+        '<td class="cen">—</td>' +
+        '<td class="cen tabular" style="' + clrStyle + 'font-weight:700;">' + esc(hrsTxt) + '</td>' +
+        '<td class="cen tabular">0</td>' +
+        '<td class="cen tabular">$' + Number(adj.rate || 0).toFixed(2) + '</td>' +
+        '<td class="amt-cell tabular" style="' + clrStyle + '"><div class="acct"><span>$</span><strong>' + esc(fmtAcctAmt(adj.amountUsd)) + '</strong></div></td>' +
+      '</tr>';
+    }).join('');
+
+    var weekHeaderPdf = function (wk) {
+      var wl = (invData.weekLabels && invData.weekLabels[wk]) || { short: wk };
+      return '<th class="num">Wk ' + esc(wl.short) + '</th>';
+    };
 
     var weekTotals = {};
     invData.weeks.forEach(function (wk) { weekTotals[wk] = 0; });
+    var totalPdfFtes = 0;
     var pivotRows = invData.workflows.map(function (wf) {
+      totalPdfFtes += Number(wf.fteCount || 0);
       var cells = invData.weeks.map(function (wk) {
         var h = wf.weeks[wk] || 0;
         weekTotals[wk] += h;
-        return '<td class="num">' + h.toFixed(2) + '</td>';
+        return '<td class="num tabular">' + h.toFixed(2) + '</td>';
       }).join('');
-      return '<tr><td><strong>' + esc(wf.name) + '</strong></td>' + cells +
-        '<td class="num"><strong>' + wf.totalAuthorizedHours.toFixed(2) + '</strong></td>' +
-        '<td class="num">$' + Number(wf.amountUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</td></tr>';
+      return '<tr><td><strong>' + esc(wf.name) + '</strong></td>' +
+        '<td class="cen tabular">' + esc(wf.fteCount || 0) + '</td>' +
+        cells +
+        '<td class="num tabular">' + Number(wf.totalRegularHours || 0).toFixed(2) + '</td>' +
+        '<td class="num tabular">' + Number(wf.totalOtHours || 0).toFixed(2) + '</td>' +
+        '<td class="num tabular"><strong>' + wf.totalAuthorizedHours.toFixed(2) + '</strong></td>' +
+        '<td class="num tabular">$' + Number(wf.amountUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</td></tr>';
+    }).join('');
+    var pivotFoot = invData.workflows.length
+      ? '<tr style="background:#f1f5f9;font-weight:700;"><td>TOTAL</td><td class="cen tabular">' + totalPdfFtes + '</td>' +
+          invData.weeks.map(function (wk) { return '<td class="num tabular">' + weekTotals[wk].toFixed(2) + '</td>'; }).join('') +
+          '<td class="num tabular">' + Number(invData.totalRegularHours || 0).toFixed(2) + '</td>' +
+          '<td class="num tabular">' + Number(invData.totalOtHours || 0).toFixed(2) + '</td>' +
+          '<td class="num tabular">' + Number(invData.totalAuthorizedHours || 0).toFixed(2) + '</td>' +
+          '<td class="num tabular">$' + Number(invData.actualInvoiceUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</td></tr>'
+      : '';
+
+    var adjPdfRows = (invData.priorMonthAdjustments || []).map(function (adj) {
+      var clrStyle = adj.hoursDiff > 0.001 ? 'color:#047857;' : (adj.hoursDiff < -0.001 ? 'color:#b91c1c;' : '');
+      return '<tr>' +
+        '<td>' + esc(adj.serviceDescription) + (adj.note ? (' <span style="color:#64748b;font-size:9.5px;">(' + esc(adj.note) + ')</span>') : '') + '</td>' +
+        '<td class="num tabular">' + Number(adj.priorBilledHours || 0).toFixed(2) + '</td>' +
+        '<td class="num tabular">' + Number(adj.priorActualHours || 0).toFixed(2) + '</td>' +
+        '<td class="num tabular" style="' + clrStyle + 'font-weight:700;">' + (adj.hoursDiff > 0 ? '+' : '') + Number(adj.hoursDiff || 0).toFixed(2) + '</td>' +
+        '<td class="num tabular">$' + Number(adj.rate || 0).toFixed(2) + '</td>' +
+        '<td class="num tabular" style="' + clrStyle + 'font-weight:700;">$' + esc(fmtAcctAmt(adj.amountUsd)) + '</td>' +
+      '</tr>';
+    }).join('');
+
+    var agentColSpan = 5 + invData.weeks.length;
+    var agentPdfRows = (invData.agentWorkflowGroups || []).map(function (grp) {
+      var hdr = '<tr style="background:#eef2f7;"><td colspan="' + agentColSpan + '"><strong>' + esc(grp.workflow) + '</strong> (' + grp.fteCount + ' FTE · $' + Number(grp.rate || 0).toFixed(2) + '/hr)</td></tr>';
+      var ags = (grp.agents || []).map(function (ag) {
+        return '<tr><td style="padding-left:18px;">' + esc(ag.name) + '</td>' +
+          invData.weeks.map(function (wk) { return '<td class="num tabular">' + ((ag.weeks[wk] || 0) > 0.001 ? (ag.weeks[wk] || 0).toFixed(2) : '—') + '</td>'; }).join('') +
+          '<td class="num tabular">' + ag.regHrs.toFixed(2) + '</td>' +
+          '<td class="num tabular">' + ag.otHrs.toFixed(2) + '</td>' +
+          '<td class="num tabular"><strong>' + ag.totalHrs.toFixed(2) + '</strong></td>' +
+          '<td class="num tabular">$' + Number(ag.amountUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</td></tr>';
+      }).join('');
+      var sub = '<tr style="background:#f8fafc;font-weight:700;"><td style="padding-left:18px;">Subtotal · ' + esc(grp.workflow) + '</td>' +
+        invData.weeks.map(function (wk) { return '<td class="num tabular">' + (grp.weeks[wk] || 0).toFixed(2) + '</td>'; }).join('') +
+        '<td class="num tabular">' + grp.regHrs.toFixed(2) + '</td>' +
+        '<td class="num tabular">' + grp.otHrs.toFixed(2) + '</td>' +
+        '<td class="num tabular">' + grp.totalHrs.toFixed(2) + '</td>' +
+        '<td class="num tabular">$' + Number(grp.amountUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</td></tr>';
+      return hdr + ags + sub;
     }).join('');
 
     var netHrsRounded = Math.round(invData.netBilledHours).toLocaleString('en-US');
-    var netRegStr = Number(invData.netBilledHours.toFixed(1));
+    var advRegNum = Number(invData.advanceRegularHours || 0);
+    var advOtNum = Number(invData.advanceOtHours || 0);
+    var netAdjTag = Math.abs(invData.appliedAdjustmentHours || 0) > 0.001
+      ? (' | Adj: ' + (invData.appliedAdjustmentHours > 0 ? '+' : '') + Number(invData.appliedAdjustmentHours).toFixed(1) + 'h')
+      : '';
     var billingPeriodStr = toUsSlash(invData.coverageStart) + ' - ' + toUsSlash(invData.coverageEnd);
     var invDateSlash = toUsSlash(meta.invoiceDate);
     var dueDateSlash = toUsSlash(meta.paymentDueDate);
@@ -4106,10 +4293,10 @@
         '.kpi-head { font-size:10px; font-weight:700; color:#1b365d; margin-bottom:2px; }' +
         '.kpi-num { font-size:12px; font-weight:700; color:#111827; margin-bottom:2px; font-variant-numeric:tabular-nums; }' +
         '.kpi-sub { font-size:9.5px; font-style:italic; color:#64748b; }' +
-        'table.staff-tbl { width:100%; border-collapse:collapse; margin-bottom:12px; font-size:10.5px; border-bottom:1.5px solid #1b365d; }' +
-        'table.staff-tbl th { background:#1b365d; color:#fff; padding:4px 8px; font-size:10px; font-weight:700; text-align:center; }' +
-        'table.staff-tbl th:first-child { text-align:left; width:34%; }' +
-        'table.staff-tbl td { padding:4px 8px; border-bottom:1px solid #cbd5e1; color:#111827; }' +
+        'table.staff-tbl { width:100%; border-collapse:collapse; margin-bottom:12px; font-size:10px; border-bottom:1.5px solid #1b365d; }' +
+        'table.staff-tbl th { background:#1b365d; color:#fff; padding:4px 7px; font-size:9.5px; font-weight:700; text-align:center; }' +
+        'table.staff-tbl th:first-child { text-align:left; width:28%; }' +
+        'table.staff-tbl td { padding:4px 7px; border-bottom:1px solid #cbd5e1; color:#111827; }' +
         '.cen { text-align:center; }' +
         '.num { text-align:right; }' +
         '.amt-cell { width:17%; }' +
@@ -4126,11 +4313,11 @@
         '.tabular { font-variant-numeric:tabular-nums; }' +
         'body.hide-recon .page-break { display:none; }' +
         '@media print { body{background:#fff;padding:0;} .toolbar{display:none!important;} .page-sheet{box-shadow:none;padding:0;margin:0;max-width:none;} body.hide-recon .page-break{display:none!important;} }' +
-      '</style></head><body class="hide-recon">' +
+      '</style></head><body>' +
       '<div class="toolbar">' +
         '<div><strong>SOLARI STAFFING ERP · Invoice ' + esc(meta.invoiceNumber) + ' (' + esc(invData.monthLabel) + ')</strong></div>' +
         '<div style="display:flex;gap:10px;align-items:center;">' +
-          '<label style="font-size:12px;display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" onchange="document.body.classList.toggle(\'hide-recon\', !this.checked)" /> Include Reconciliation Appendix (Page 2)</label>' +
+          '<label style="font-size:12px;display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" checked onchange="document.body.classList.toggle(\'hide-recon\', !this.checked)" /> Include Monthly &amp; Per-Agent Weekly Breakdown Appendix (Page 2)</label>' +
           '<button class="btn btn-primary" onclick="window.print()">Print / Save Formal PDF</button>' +
           '<button class="btn" onclick="window.close()">Close</button>' +
         '</div>' +
@@ -4153,7 +4340,7 @@
             '<span class="kv-lbl">Payment Due Date:</span><span class="kv-val tabular">' + esc(dueDateSlash) + '</span>' +
           '</div>' +
           '<div class="kpi-panel">' +
-            '<div class="kpi-cell"><div class="kpi-head">Total Billable Hours</div><div class="kpi-num">' + esc(netHrsRounded) + '</div><div class="kpi-sub">Reg: ' + esc(netRegStr) + 'h | OT: 0h</div></div>' +
+            '<div class="kpi-cell"><div class="kpi-head">Total Billable Hours</div><div class="kpi-num">' + esc(netHrsRounded) + '</div><div class="kpi-sub">Reg: ' + esc(advRegNum.toFixed(1)) + 'h | OT: ' + esc(advOtNum.toFixed(1)) + 'h' + esc(netAdjTag) + '</div></div>' +
             '<div class="kpi-cell"><div class="kpi-head">Active Placements</div><div class="kpi-num">' + esc(invData.totalActivePlacements) + '</div><div class="kpi-sub">Assigned Personnel</div></div>' +
             '<div class="kpi-cell"><div class="kpi-head">Total Amount Due</div><div class="kpi-num"><div class="acct"><span>$</span><strong>' + esc(totalAmtStr) + '</strong></div></div><div class="kpi-sub">Due ' + esc(meta.paymentDueDate) + '</div></div>' +
           '</div>' +
@@ -4199,15 +4386,27 @@
       '</div>' +
 
       '<div class="page-sheet page-break">' +
-        '<div class="sec-title" style="margin-bottom:10px;">Advance Projection vs. Actual Hours &amp; Credit Reconciliation (' + esc(invData.monthLabel) + ' · ' + esc(meta.terms || 'Net 30') + ')</div>' +
+        '<div class="sec-title" style="margin-bottom:8px;">Monthly Breakdown &amp; Reconciliation Appendix · ' + esc(invData.monthLabel) + ' (Calendar Month ' + esc(billingPeriodStr) + ' · Monday Week Start)</div>' +
         '<div class="kpi-panel" style="margin-bottom:14px;">' +
-          '<div class="kpi-cell"><div class="kpi-head">Invoiced Projected Hours</div><div class="kpi-num">' + invData.invoicedProjectedHours.toFixed(1) + 'h</div><div class="kpi-sub">Month-ahead @ 40h/agent/wk</div></div>' +
-          '<div class="kpi-cell"><div class="kpi-head">Actual Hours Logged</div><div class="kpi-num">' + invData.totalActualHours.toFixed(2) + 'h</div><div class="kpi-sub">Holidays in Period: ' + invData.holidaysInMonth.length + '</div></div>' +
-          '<div class="kpi-cell"><div class="kpi-head">Credit Reflected for Next Billing (' + esc(invData.nextMonthKey) + ')</div><div class="kpi-num">' + invData.creditForNextBillingHours.toFixed(2) + 'h</div><div class="kpi-sub">Credit Value: $' + esc(fmtAcctAmt(invData.creditForNextBillingUsd)) + '</div></div>' +
+          '<div class="kpi-cell"><div class="kpi-head">Invoiced Projected Hours</div><div class="kpi-num">' + invData.invoicedProjectedHours.toFixed(1) + 'h</div><div class="kpi-sub">Reg: ' + advRegNum.toFixed(1) + 'h | OT: ' + advOtNum.toFixed(1) + 'h</div></div>' +
+          '<div class="kpi-cell"><div class="kpi-head">Actual Authorized Hours</div><div class="kpi-num">' + Number(invData.totalAuthorizedHours || 0).toFixed(2) + 'h</div><div class="kpi-sub">Reg: ' + Number(invData.totalRegularHours || 0).toFixed(2) + 'h | OT: ' + Number(invData.totalOtHours || 0).toFixed(2) + 'h</div></div>' +
+          '<div class="kpi-cell"><div class="kpi-head">Net Adjustment for Next Billing (' + esc(invData.nextMonthKey) + ')</div><div class="kpi-num">' + (invData.nextMonthAdjustmentHours > 0 ? '+' : '') + Number(invData.nextMonthAdjustmentHours || 0).toFixed(2) + 'h</div><div class="kpi-sub">Value: $' + esc(fmtAcctAmt(invData.nextMonthAdjustmentUsd || 0)) + '</div></div>' +
         '</div>' +
+
+        (adjPdfRows
+          ? '<div class="sec-title" style="margin-top:8px;">Project Adjustments &amp; Prior-Month True-Up (' + esc(invData.prevMonthKey) + ' Billed vs. Actual)</div>' +
+            '<table class="staff-tbl"><thead><tr><th>Workflow / Service Description</th><th class="num">Last Mo Billed Hrs</th><th class="num">Actual Hrs</th><th class="num">Hours Diff</th><th class="num">Rate</th><th class="num">Adjustment USD</th></tr></thead><tbody>' + adjPdfRows + '</tbody></table>'
+          : '') +
+
+        '<div class="sec-title" style="margin-top:10px;">Monthly Workflow Summary (Segregated per Workflow)</div>' +
         (pivotRows
-          ? '<table class="staff-tbl"><thead><tr><th>Workflow</th>' + invData.weeks.map(function (w) { return '<th class="num">' + esc(w) + '</th>'; }).join('') + '<th class="num">Authorized Hrs</th><th class="num">Actual USD</th></tr></thead><tbody>' + pivotRows + '</tbody></table>'
-          : '<div style="padding:10px;border:1px solid #cbd5e1;color:#475569;">Actual timesheet hours for ' + esc(invData.monthLabel) + ' will auto-reconcile here once timesheets close; any US holiday / absence variance automatically deducts from the ' + esc(invData.nextMonthKey) + ' advance invoice.</div>') +
+          ? '<table class="staff-tbl"><thead><tr><th>Service Description</th><th>FTE</th>' + invData.weeks.map(weekHeaderPdf).join('') + '<th class="num">Regular Hrs</th><th class="num">OT Hrs</th><th class="num">Total Billable Hrs</th><th class="num">Actual USD</th></tr></thead><tbody>' + pivotRows + pivotFoot + '</tbody></table>'
+          : '<div style="padding:10px;border:1px solid #cbd5e1;color:#475569;margin-bottom:12px;">No billable hours recorded for ' + esc(invData.monthLabel) + ' yet.</div>') +
+
+        (agentPdfRows
+          ? '<div class="sec-title" style="margin-top:10px;">Per-Agent Weekly Breakdown (Segregated per Workflow · Monday Week Start)</div>' +
+            '<table class="staff-tbl"><thead><tr><th>Workflow / Agent</th>' + invData.weeks.map(weekHeaderPdf).join('') + '<th class="num">Regular Hrs</th><th class="num">OT Hrs</th><th class="num">Total Billable Hrs</th><th class="num">Total USD</th></tr></thead><tbody>' + agentPdfRows + '</tbody></table>'
+          : '') +
       '</div>' +
       '</body></html>';
   }
@@ -4229,6 +4428,459 @@
     }
     global.print();
     return false;
+  }
+
+  function recomputeBillablesAdjTotals() {
+    var tbody = document.getElementById('bill-adj-tbody');
+    if (!tbody) return;
+    var totBilled = 0;
+    var totActual = 0;
+    var totDiff = 0;
+    var totUsd = 0;
+    var fmtMoney = function (n) {
+      if (n < -0.004) {
+        return '$ (' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ')';
+      }
+      return (n > 0.004 ? '+' : '') + '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    };
+    tbody.querySelectorAll('tr[data-adj-id]').forEach(function (tr) {
+      var billed = Number((tr.querySelector('.bill-adj-billed') || {}).value) || 0;
+      var actual = Number((tr.querySelector('.bill-adj-actual') || {}).value) || 0;
+      var rate = Math.max(0, Number((tr.querySelector('.bill-adj-rate') || {}).value) || 0);
+      var diff = Math.round((actual - billed) * 100) / 100;
+      var usd = Math.round(diff * rate * 100) / 100;
+      totBilled += billed;
+      totActual += actual;
+      totDiff += diff;
+      totUsd += usd;
+      var clr = diff > 0.001 ? '#047857' : (diff < -0.001 ? '#b91c1c' : 'var(--text-muted)');
+      var diffEl = tr.querySelector('.bill-adj-diff');
+      var amtEl = tr.querySelector('.bill-adj-amt');
+      if (diffEl) {
+        diffEl.textContent = (diff > 0 ? '+' : '') + diff.toFixed(2) + 'h';
+        diffEl.style.color = clr;
+      }
+      if (amtEl) {
+        amtEl.textContent = fmtMoney(usd);
+        amtEl.style.color = clr;
+      }
+    });
+    var netClr = totDiff > 0.001 ? '#047857' : (totDiff < -0.001 ? '#b91c1c' : 'var(--text-secondary)');
+    var kindEl = document.getElementById('bill-adj-kind');
+    var tbEl = document.getElementById('bill-adj-tot-billed');
+    var taEl = document.getElementById('bill-adj-tot-actual');
+    var tdEl = document.getElementById('bill-adj-tot-diff');
+    var tuEl = document.getElementById('bill-adj-tot-usd');
+    if (kindEl) kindEl.textContent = totDiff > 0.001 ? 'Additional Hours to Invoice' : (totDiff < -0.001 ? 'Project Credit' : 'No Variance');
+    if (tbEl) tbEl.textContent = totBilled.toFixed(2) + 'h';
+    if (taEl) taEl.textContent = totActual.toFixed(2) + 'h';
+    if (tdEl) {
+      tdEl.textContent = (totDiff > 0 ? '+' : '') + totDiff.toFixed(2) + 'h';
+      tdEl.style.color = netClr;
+    }
+    if (tuEl) {
+      tuEl.textContent = fmtMoney(totUsd);
+      tuEl.style.color = netClr;
+    }
+  }
+
+  function exportBillablesReport(monthKey, clientName, fmt) {
+    var state = Solari.Store.getState();
+    var invData = Solari.Views.Clients.computeMonthlyInvoiceData(state, monthKey, clientName);
+    var wkCols = (invData.weeks || []).map(function (wk) {
+      var wl = (invData.weekLabels && invData.weekLabels[wk]) || { short: wk };
+      return 'Wk ' + wl.short;
+    });
+    var headers = ['Section', 'Workflow / Service Description', 'Agent / Detail', 'Role / FTE']
+      .concat(wkCols)
+      .concat(['Regular Hours', 'OT Hours', 'Total Billable Hours', 'Prior Billed Hrs', 'Prior Actual Hrs', 'Hours Diff', 'Rate ($/hr)', 'Amount ($USD)', 'Note']);
+    var padWks = function (vals) {
+      var arr = [];
+      for (var i = 0; i < wkCols.length; i++) arr.push(vals && vals[i] !== undefined ? vals[i] : '');
+      return arr;
+    };
+    var rows = [];
+
+    (invData.workflows || []).forEach(function (wf) {
+      var wkVals = invData.weeks.map(function (wk) { return Number((wf.weeks[wk] || 0).toFixed(2)); });
+      rows.push(['Workflow Summary', wf.name, 'All Agents', Number(wf.fteCount || 0) + ' FTE']
+        .concat(padWks(wkVals))
+        .concat([
+          Number((wf.totalRegularHours || 0).toFixed(2)),
+          Number((wf.totalOtHours || 0).toFixed(2)),
+          Number((wf.totalAuthorizedHours || 0).toFixed(2)),
+          '', '', '',
+          Number(Number(wf.rate || 0).toFixed(2)),
+          Number(Number(wf.amountUsd || 0).toFixed(2)),
+          'Calendar month ' + invData.coverageRangeLabel
+        ]));
+    });
+
+    (invData.agentWorkflowGroups || []).forEach(function (grp) {
+      (grp.agents || []).forEach(function (ag) {
+        var wkVals = invData.weeks.map(function (wk) { return Number((ag.weeks[wk] || 0).toFixed(2)); });
+        rows.push(['Per-Agent Breakdown', grp.workflow, ag.name + (ag.employeeCode ? (' (' + ag.employeeCode + ')') : ''), ag.role]
+          .concat(padWks(wkVals))
+          .concat([
+            Number(ag.regHrs.toFixed(2)),
+            Number(ag.otHrs.toFixed(2)),
+            Number(ag.totalHrs.toFixed(2)),
+            '', '', '',
+            Number(Number(ag.rate || 0).toFixed(2)),
+            Number(Number(ag.amountUsd || 0).toFixed(2)),
+            ''
+          ]));
+      });
+    });
+
+    (invData.priorMonthAdjustments || []).forEach(function (adj) {
+      rows.push(['Project Adjustments (' + invData.prevMonthKey + ')', adj.serviceDescription, adj.hoursDiff >= 0 ? 'Additional Hours' : 'Project Credit', '']
+        .concat(padWks([]))
+        .concat([
+          '', '', '',
+          Number(adj.priorBilledHours.toFixed(2)),
+          Number(adj.priorActualHours.toFixed(2)),
+          Number(adj.hoursDiff.toFixed(2)),
+          Number(Number(adj.rate || 0).toFixed(2)),
+          Number(Number(adj.amountUsd || 0).toFixed(2)),
+          adj.note || ''
+        ]));
+    });
+
+    var safeClient = String(clientName || 'Client').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    var baseName = 'Solari_Billables_' + safeClient + '_' + (monthKey || 'month');
+    if (fmt === 'xlsx' && Solari.XLSX && typeof Solari.XLSX.downloadWorkbook === 'function') {
+      Solari.XLSX.downloadWorkbook(baseName + '.xlsx', 'Billables ' + monthKey, headers, rows);
+      Solari.UI.showToast('Exported ' + baseName + '.xlsx');
+      return;
+    }
+    var csvLines = [headers].concat(rows).map(function (r) {
+      return r.map(function (c) {
+        return '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"';
+      }).join(',');
+    }).join('\n');
+    var blob = new Blob([csvLines], { type: 'text/csv;charset=utf-8;' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = baseName + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    Solari.UI.showToast('Exported ' + baseName + '.csv');
+  }
+
+  function parseInvoiceCsvText(csvText) {
+    var lines = String(csvText || '').split(/\r?\n/).filter(function (l) { return l.trim(); });
+    if (lines.length < 2) return null;
+    var splitCsvLine = function (ln) {
+      var out = [];
+      var cur = '';
+      var inQ = false;
+      for (var i = 0; i < ln.length; i++) {
+        var ch = ln[i];
+        if (ch === '"') {
+          if (inQ && ln[i + 1] === '"') { cur += '"'; i++; }
+          else inQ = !inQ;
+        } else if (ch === ',' && !inQ) {
+          out.push(cur.trim());
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      out.push(cur.trim());
+      return out;
+    };
+    var hdr = splitCsvLine(lines[0]).map(function (h) { return h.toLowerCase(); });
+    var idxDesc = hdr.findIndex(function (h) { return /service|workflow|project|dept|desc|name/.test(h); });
+    var idxFte = hdr.findIndex(function (h) { return /fte|headcount|assign|qty/.test(h); });
+    var idxReg = hdr.findIndex(function (h) { return /reg/.test(h); });
+    var idxOt = hdr.findIndex(function (h) { return /\bot\b|overtime/.test(h); });
+    var idxRate = hdr.findIndex(function (h) { return /rate/.test(h); });
+    var idxHrs = hdr.findIndex(function (h) { return /hour|hrs/.test(h); });
+    var cleanNum = function (v) {
+      var s = String(v || '').replace(/[$,\s]/g, '');
+      var neg = /^\(.*\)$/.test(s);
+      if (neg) s = s.slice(1, -1);
+      var n = parseFloat(s);
+      return isFinite(n) ? (neg ? -n : n) : 0;
+    };
+    var staffLines = [];
+    var creditHrs = 0;
+    var creditRate = 7;
+    var creditNotes = [];
+    for (var r = 1; r < lines.length; r++) {
+      var cols = splitCsvLine(lines[r]);
+      var desc = idxDesc >= 0 ? cols[idxDesc] : cols[0];
+      if (!desc || /^total|^subtotal|^grand/i.test(desc)) continue;
+      var reg = idxReg >= 0 ? cleanNum(cols[idxReg]) : (idxHrs >= 0 ? cleanNum(cols[idxHrs]) : 0);
+      var ot = idxOt >= 0 ? Math.max(0, cleanNum(cols[idxOt])) : 0;
+      var rate = idxRate >= 0 ? Math.max(0, cleanNum(cols[idxRate])) : 7;
+      var ftes = idxFte >= 0 ? Math.max(0, cleanNum(cols[idxFte])) : 0;
+      if (/credit|adjust|true.?up/i.test(desc)) {
+        creditHrs += reg + ot;
+        if (rate > 0) creditRate = rate;
+        creditNotes.push(desc);
+      } else {
+        staffLines.push({ name: desc, ftes: ftes, regularHours: reg, otHours: ot, rate: rate || 7 });
+      }
+    }
+    return {
+      staffLines: staffLines,
+      projectCreditHours: Math.round(creditHrs * 100) / 100,
+      projectCreditRate: creditRate,
+      projectCreditNote: creditNotes.join('; ')
+    };
+  }
+
+  function openImportInvoiceModal(defaultClientName) {
+    var state = Solari.Store.getState();
+    var clients = (Solari.Store.getClients ? Solari.Store.getClients() : []).filter(function (c) {
+      return c && c.defaultBillable !== false && c.name !== 'Solari Management';
+    });
+    var chosenClient = defaultClientName || (clients[0] && clients[0].name) || 'iPermit';
+    var esc = function (v) {
+      return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    };
+    var todayKey = Solari.Time.getDateKeyInZone(Solari.Time.now(), state.selectedTimezone);
+    var curYm = todayKey.slice(0, 7);
+    var curParts = curYm.split('-').map(Number);
+    var prevD = new Date(Date.UTC(curParts[0] || 2026, (curParts[1] || 1) - 2, 15, 12, 0, 0));
+    var defaultPrevMonth = prevD.getUTCFullYear() + '-' + String(prevD.getUTCMonth() + 1).padStart(2, '0');
+
+    var clientOpts = clients.map(function (c) {
+      return '<option value="' + esc(c.name) + '"' + (c.name === chosenClient ? ' selected' : '') + '>' + esc(c.name) + '</option>';
+    }).join('') || '<option value="iPermit">iPermit</option>';
+
+    var uploadedMeta = { dataUrl: '', textContent: '', fileName: '', mimeType: '', fileSize: 0 };
+
+    Solari.UI.openModal(
+      'Import Previous Invoice & Archive',
+      '<form id="form-import-invoice" style="display:flex; flex-direction:column; gap:10px; max-height:78vh; overflow-y:auto;">' +
+        '<div style="padding:10px 12px; border-radius:8px; background:var(--surface-subtle); border:1px dashed var(--border); display:flex; flex-direction:column; gap:8px;">' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
+            '<div><strong style="font-size:12.5px;">1. Upload Original Invoice (PDF, Image, or CSV)</strong><div style="font-size:11px; color:var(--text-muted);">Stored securely in R2. PDFs &amp; images are auto-parsed with Gemini AI; CSVs parse instantly.</div></div>' +
+            '<button type="button" class="btn btn-secondary btn-xs" id="imp-inv-ai-btn">✨ Smart Parse (Gemini AI)</button>' +
+          '</div>' +
+          '<input id="imp-inv-file" class="input" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.csv,.txt" />' +
+          '<div id="imp-inv-parse-status" style="font-size:11.5px; color:var(--text-secondary); display:none;"></div>' +
+        '</div>' +
+
+        '<div class="grid-3">' +
+          '<div class="form-group"><label class="form-label" for="imp-inv-client">Client</label><select id="imp-inv-client" class="select">' + clientOpts + '</select></div>' +
+          '<div class="form-group"><label class="form-label" for="imp-inv-month">Billing Month *</label><input id="imp-inv-month" class="input tabular" type="month" value="' + esc(defaultPrevMonth) + '" required /></div>' +
+          '<div class="form-group"><label class="form-label" for="imp-inv-num">Invoice # *</label><input id="imp-inv-num" class="input tabular" type="text" placeholder="e.g., IP-0001" required /></div>' +
+        '</div>' +
+        '<div class="grid-3">' +
+          '<div class="form-group"><label class="form-label" for="imp-inv-date">Invoice Date</label><input id="imp-inv-date" class="input tabular" type="date" /></div>' +
+          '<div class="form-group"><label class="form-label" for="imp-inv-due">Payment Due Date</label><input id="imp-inv-due" class="input tabular" type="date" /></div>' +
+          '<div class="form-group"><label class="form-label" for="imp-inv-status">Status</label>' +
+            '<select id="imp-inv-status" class="select">' +
+              '<option value="Sent" selected>Sent (Manual)</option>' +
+              '<option value="Paid">Paid</option>' +
+              '<option value="Draft">Draft</option>' +
+            '</select>' +
+          '</div>' +
+        '</div>' +
+
+        '<div>' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">' +
+            '<label class="form-label" style="margin:0;">2. Extracted / Manual Staffing Lines</label>' +
+            '<button type="button" class="btn btn-secondary btn-xs" id="imp-inv-add-line">+ Add Line</button>' +
+          '</div>' +
+          '<div class="table-wrap"><table><thead><tr><th>Service Description</th><th>FTE</th><th>Reg Hrs</th><th>OT Hrs</th><th>Rate ($/hr)</th><th></th></tr></thead>' +
+            '<tbody id="imp-inv-lines-tbody"></tbody>' +
+          '</table></div>' +
+        '</div>' +
+
+        '<div class="grid-3">' +
+          '<div class="form-group"><label class="form-label" for="imp-inv-cred-hrs">Adjustment / Credit Hrs (±)</label><input id="imp-inv-cred-hrs" class="input tabular" type="number" step="0.01" value="0" /></div>' +
+          '<div class="form-group"><label class="form-label" for="imp-inv-cred-rate">Adjustment Rate ($/hr)</label><input id="imp-inv-cred-rate" class="input tabular" type="number" min="0" step="0.01" value="7.00" /></div>' +
+          '<div class="form-group"><label class="form-label" for="imp-inv-notes">Notes / Reference</label><input id="imp-inv-notes" class="input" type="text" placeholder="e.g., Historical invoice uploaded" /></div>' +
+        '</div>' +
+
+        '<label style="display:inline-flex; align-items:center; gap:8px; font-size:12px; padding:6px 10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:6px; cursor:pointer;">' +
+          '<input id="imp-inv-sync-baseline" type="checkbox" checked />' +
+          '<span><strong>Sync as Billing Month baseline</strong> (automatically feeds next month&apos;s Project Adjustments Auto-Pull)</span>' +
+        '</label>' +
+
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-secondary" id="imp-inv-cancel">Cancel</button>' +
+          '<button type="submit" class="btn btn-primary" id="imp-inv-submit">💾 Save &amp; Archive Invoice</button>' +
+        '</div>' +
+      '</form>'
+    );
+
+    var tbodyEl = document.getElementById('imp-inv-lines-tbody');
+    var statusEl = document.getElementById('imp-inv-parse-status');
+    var setStatus = function (msg, tone) {
+      if (!statusEl) return;
+      statusEl.style.display = 'block';
+      statusEl.textContent = msg;
+      statusEl.style.color = tone === 'ok' ? '#047857' : (tone === 'err' ? '#b91c1c' : 'var(--text-secondary)');
+    };
+
+    var appendLineRow = function (ln) {
+      var l = ln || {};
+      var tr = document.createElement('tr');
+      tr.innerHTML =
+        '<td><input class="input imp-ln-name" type="text" value="' + esc(l.name || '') + '" placeholder="Workflow / Service" style="min-width:150px;" /></td>' +
+        '<td><input class="input tabular imp-ln-fte" type="number" min="0" step="1" value="' + esc(l.ftes !== undefined ? l.ftes : 0) + '" style="width:60px;" /></td>' +
+        '<td><input class="input tabular imp-ln-reg" type="number" step="0.01" value="' + esc(l.regularHours !== undefined ? l.regularHours : 0) + '" style="width:85px;" /></td>' +
+        '<td><input class="input tabular imp-ln-ot" type="number" min="0" step="0.01" value="' + esc(l.otHours !== undefined ? l.otHours : 0) + '" style="width:70px;" /></td>' +
+        '<td><input class="input tabular imp-ln-rate" type="number" min="0" step="0.01" value="' + esc(Number(l.rate !== undefined ? l.rate : 7).toFixed(2)) + '" style="width:75px;" /></td>' +
+        '<td><button type="button" class="btn-ghost btn-xs danger-text imp-ln-del">×</button></td>';
+      tbodyEl.appendChild(tr);
+    };
+    appendLineRow({ name: 'Final Inspection', ftes: 5, regularHours: 0, otHours: 0, rate: 7 });
+
+    var applyParsed = function (p) {
+      if (!p || typeof p !== 'object') return;
+      if (p.invoiceNumber) document.getElementById('imp-inv-num').value = p.invoiceNumber;
+      if (p.billingMonth && /^\d{4}-\d{2}$/.test(p.billingMonth)) document.getElementById('imp-inv-month').value = p.billingMonth;
+      if (p.invoiceDate && /^\d{4}-\d{2}-\d{2}$/.test(p.invoiceDate)) document.getElementById('imp-inv-date').value = p.invoiceDate;
+      if (p.paymentDueDate && /^\d{4}-\d{2}-\d{2}$/.test(p.paymentDueDate)) document.getElementById('imp-inv-due').value = p.paymentDueDate;
+      if (p.projectCreditHours !== undefined && isFinite(Number(p.projectCreditHours))) {
+        document.getElementById('imp-inv-cred-hrs').value = String(p.projectCreditHours);
+      }
+      if (p.projectCreditRate !== undefined && Number(p.projectCreditRate) > 0) {
+        document.getElementById('imp-inv-cred-rate').value = Number(p.projectCreditRate).toFixed(2);
+      }
+      if (p.projectCreditNote) document.getElementById('imp-inv-notes').value = p.projectCreditNote;
+      if (Array.isArray(p.staffLines) && p.staffLines.length) {
+        tbodyEl.innerHTML = '';
+        p.staffLines.forEach(appendLineRow);
+      }
+    };
+
+    var runAiParse = function () {
+      if (!uploadedMeta.dataUrl && !uploadedMeta.textContent) {
+        setStatus('Upload a PDF, image, or CSV file first.', 'err');
+        return;
+      }
+      var b64 = uploadedMeta.dataUrl.indexOf(',') !== -1 ? uploadedMeta.dataUrl.split(',')[1] : '';
+      setStatus('Parsing "' + uploadedMeta.fileName + '" with Gemini AI…', 'info');
+      Solari.Store.parseInvoiceWithAi({
+        fileName: uploadedMeta.fileName,
+        mimeType: uploadedMeta.mimeType,
+        dataBase64: uploadedMeta.textContent ? '' : b64,
+        textContent: uploadedMeta.textContent ? uploadedMeta.textContent.slice(0, 12000) : '',
+        clientHint: document.getElementById('imp-inv-client').value
+      }).then(function (res) {
+        if (res && res.ok && res.parsed) {
+          applyParsed(res.parsed);
+          var nLines = (res.parsed.staffLines || []).length;
+          setStatus('Parsed via ' + (res.model || 'Gemini AI') + ' (' + nLines + ' staffing line' + (nLines === 1 ? '' : 's') + '). Review & edit below before saving.', 'ok');
+        } else {
+          setStatus('AI parse unavailable: ' + ((res && res.error) || 'Enter details manually below.'), 'err');
+        }
+      });
+    };
+
+    tbodyEl.addEventListener('click', function (ev) {
+      if (ev.target && ev.target.classList.contains('imp-ln-del')) {
+        var tr = ev.target.closest('tr');
+        if (tr) tr.parentNode.removeChild(tr);
+      }
+    });
+    document.getElementById('imp-inv-add-line').addEventListener('click', function () { appendLineRow({}); });
+    document.getElementById('imp-inv-ai-btn').addEventListener('click', runAiParse);
+    document.getElementById('imp-inv-cancel').addEventListener('click', Solari.UI.closeModal);
+
+    document.getElementById('imp-inv-file').addEventListener('change', function (ev) {
+      var file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      uploadedMeta = { dataUrl: '', textContent: '', fileName: file.name, mimeType: file.type || 'application/octet-stream', fileSize: file.size || 0 };
+      var isText = /\.(csv|txt)$/i.test(file.name) || /^text\//i.test(file.type || '');
+      var reader = new FileReader();
+      reader.onload = function () {
+        uploadedMeta.dataUrl = typeof reader.result === 'string' ? reader.result : '';
+        if (isText) {
+          var tr2 = new FileReader();
+          tr2.onload = function () {
+            uploadedMeta.textContent = typeof tr2.result === 'string' ? tr2.result : '';
+            var localParsed = parseInvoiceCsvText(uploadedMeta.textContent);
+            if (localParsed && localParsed.staffLines && localParsed.staffLines.length) {
+              applyParsed(localParsed);
+              setStatus('Auto-parsed CSV (' + localParsed.staffLines.length + ' lines). Review & edit before saving, or click Smart Parse.', 'ok');
+            } else {
+              setStatus('Loaded "' + file.name + '". Click Smart Parse or fill lines manually.', 'info');
+            }
+          };
+          tr2.readAsText(file);
+        } else {
+          runAiParse();
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+
+    document.getElementById('form-import-invoice').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var submitBtn = document.getElementById('imp-inv-submit');
+      var staffLines = [];
+      tbodyEl.querySelectorAll('tr').forEach(function (tr) {
+        var nm = ((tr.querySelector('.imp-ln-name') || {}).value || '').trim();
+        if (!nm) return;
+        staffLines.push({
+          name: nm,
+          ftes: Math.max(0, Number((tr.querySelector('.imp-ln-fte') || {}).value) || 0),
+          regularHours: Number((tr.querySelector('.imp-ln-reg') || {}).value) || 0,
+          otHours: Math.max(0, Number((tr.querySelector('.imp-ln-ot') || {}).value) || 0),
+          rate: Math.max(0, Number((tr.querySelector('.imp-ln-rate') || {}).value) || 0)
+        });
+      });
+      var clientName = document.getElementById('imp-inv-client').value;
+      var billingMonth = document.getElementById('imp-inv-month').value;
+      var invNum = document.getElementById('imp-inv-num').value.trim();
+      var syncBase = document.getElementById('imp-inv-sync-baseline').checked;
+      var finishSave = function (blobId) {
+        var res = Solari.Store.importPreviousInvoice({
+          invoiceNumber: invNum,
+          billingMonth: billingMonth,
+          clientName: clientName,
+          invoiceDate: document.getElementById('imp-inv-date').value,
+          paymentDueDate: document.getElementById('imp-inv-due').value,
+          status: document.getElementById('imp-inv-status').value,
+          staffLines: staffLines,
+          projectCreditHours: Number(document.getElementById('imp-inv-cred-hrs').value) || 0,
+          projectCreditRate: Number(document.getElementById('imp-inv-cred-rate').value) || 7,
+          projectCreditNote: document.getElementById('imp-inv-notes').value,
+          notes: document.getElementById('imp-inv-notes').value,
+          blobId: blobId || '',
+          fileName: uploadedMeta.fileName || '',
+          mimeType: uploadedMeta.mimeType || '',
+          fileSize: uploadedMeta.fileSize || 0,
+          fileData: (!blobId && uploadedMeta.dataUrl && uploadedMeta.dataUrl.length <= 240000) ? uploadedMeta.dataUrl : '',
+          source: uploadedMeta.fileName ? 'import' : 'manual'
+        }, { syncToBillingMonth: syncBase });
+        Solari.UI.closeModal();
+        if (res && res.ok) {
+          Solari.UI.showToast('Archived ' + invNum + ' (' + billingMonth + ')' + (syncBase ? ' & synced as billing baseline.' : '.'));
+          Solari.UI.renderAll();
+        } else {
+          Solari.UI.showToast((res && res.error) || 'Failed to archive invoice.');
+        }
+      };
+
+      if (uploadedMeta.dataUrl && Solari.Store.uploadBlobFile) {
+        if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Uploading to R2…'; }
+        Solari.Store.uploadBlobFile(uploadedMeta.dataUrl, {
+          name: uploadedMeta.fileName,
+          mimeType: uploadedMeta.mimeType,
+          size: uploadedMeta.fileSize,
+          category: 'invoice-archive'
+        }).then(function (up) {
+          finishSave(up && up.ok && up.blobId ? up.blobId : '');
+        }).catch(function () {
+          finishSave('');
+        });
+      } else {
+        finishSave('');
+      }
+    });
   }
 
   function openCrmStageModal() {
@@ -5687,6 +6339,124 @@
       openAdvanceInvoiceModal(target.dataset.monthKey, target.dataset.clientName);
     } else if (action === 'generate-billables-invoice') {
       openBillablesInvoiceWindow(target.dataset.monthKey, target.dataset.clientName);
+    } else if (action === 'bill-adj-add-row') {
+      var adjTbodyAdd = document.getElementById('bill-adj-tbody');
+      if (adjTbodyAdd) {
+        var emptyAdj = adjTbodyAdd.querySelector('.bill-adj-empty');
+        if (emptyAdj) emptyAdj.remove();
+        var trAdj = document.createElement('tr');
+        trAdj.dataset.adjId = 'adj-' + Date.now().toString(36);
+        trAdj.innerHTML =
+          '<td><input class="input bill-adj-desc" type="text" placeholder="Workflow / Service Description" style="min-width:155px;" /></td>' +
+          '<td class="tabular"><input class="input tabular bill-adj-billed" type="number" step="0.01" value="0.00" style="width:92px;" /></td>' +
+          '<td class="tabular"><input class="input tabular bill-adj-actual" type="number" step="0.01" value="0.00" style="width:92px;" /></td>' +
+          '<td class="tabular bill-adj-diff" style="color:var(--text-muted); font-weight:700;">0.00h</td>' +
+          '<td class="tabular"><input class="input tabular bill-adj-rate" type="number" min="0" step="0.01" value="7.00" style="width:78px;" /></td>' +
+          '<td class="tabular bill-adj-amt" style="color:var(--text-muted); font-weight:700;">$0.00</td>' +
+          '<td><input class="input bill-adj-note" type="text" placeholder="Reason / ref..." style="min-width:130px;" /></td>' +
+          '<td><button type="button" class="btn-ghost btn-xs danger-text" data-action="bill-adj-del-row">×</button></td>';
+        adjTbodyAdd.appendChild(trAdj);
+        recomputeBillablesAdjTotals();
+      }
+    } else if (action === 'bill-adj-del-row') {
+      var trDelAdj = target.closest('tr');
+      if (trDelAdj && trDelAdj.parentNode) {
+        trDelAdj.parentNode.removeChild(trDelAdj);
+        recomputeBillablesAdjTotals();
+      }
+    } else if (action === 'bill-adj-autopull') {
+      var apMonth = target.dataset.monthKey;
+      var apClient = target.dataset.clientName;
+      var apData = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), apMonth, apClient);
+      var apTbody = document.getElementById('bill-adj-tbody');
+      if (apTbody) {
+        var escA = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+        apTbody.innerHTML = (apData.autoPriorMonthAdjustments || []).map(function (adj, idx) {
+          var clrA = adj.hoursDiff > 0.001 ? '#047857' : (adj.hoursDiff < -0.001 ? '#b91c1c' : 'var(--text-muted)');
+          var amtA = adj.amountUsd < -0.004
+            ? ('$ (' + Math.abs(adj.amountUsd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ')')
+            : ((adj.amountUsd > 0.004 ? '+' : '') + '$' + adj.amountUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+          return '<tr data-adj-idx="' + idx + '" data-adj-id="' + escA(adj.id || ('adj-' + idx)) + '">' +
+            '<td><input class="input bill-adj-desc" type="text" value="' + escA(adj.serviceDescription) + '" style="min-width:155px;" /></td>' +
+            '<td class="tabular"><input class="input tabular bill-adj-billed" type="number" step="0.01" value="' + escA(adj.priorBilledHours.toFixed(2)) + '" style="width:92px;" /></td>' +
+            '<td class="tabular"><input class="input tabular bill-adj-actual" type="number" step="0.01" value="' + escA(adj.priorActualHours.toFixed(2)) + '" style="width:92px;" /></td>' +
+            '<td class="tabular bill-adj-diff" style="color:' + clrA + '; font-weight:700;">' + (adj.hoursDiff > 0 ? '+' : '') + adj.hoursDiff.toFixed(2) + 'h</td>' +
+            '<td class="tabular"><input class="input tabular bill-adj-rate" type="number" min="0" step="0.01" value="' + escA(Number(adj.rate || 0).toFixed(2)) + '" style="width:78px;" /></td>' +
+            '<td class="tabular bill-adj-amt" style="color:' + clrA + '; font-weight:700;">' + escA(amtA) + '</td>' +
+            '<td><input class="input bill-adj-note" type="text" value="' + escA(adj.note || '') + '" placeholder="Reason / ref..." style="min-width:130px;" /></td>' +
+            '<td><button type="button" class="btn-ghost btn-xs danger-text" data-action="bill-adj-del-row">×</button></td>' +
+          '</tr>';
+        }).join('') || '<tr class="bill-adj-empty"><td colspan="8" class="empty-state">No prior-month data found to auto-pull.</td></tr>';
+        recomputeBillablesAdjTotals();
+        Solari.UI.showToast('Pulled ' + apData.prevMonthKey + ' billed vs. actual variance. Click Save Adjustments to persist.');
+      }
+    } else if (action === 'bill-adj-save') {
+      var svTbody = document.getElementById('bill-adj-tbody');
+      var svRows = [];
+      if (svTbody) {
+        svTbody.querySelectorAll('tr[data-adj-id]').forEach(function (tr) {
+          var desc = ((tr.querySelector('.bill-adj-desc') || {}).value || '').trim();
+          var billed = Number((tr.querySelector('.bill-adj-billed') || {}).value) || 0;
+          var actual = Number((tr.querySelector('.bill-adj-actual') || {}).value) || 0;
+          var rate = Math.max(0, Number((tr.querySelector('.bill-adj-rate') || {}).value) || 0);
+          var note = ((tr.querySelector('.bill-adj-note') || {}).value || '').trim();
+          if (!desc && Math.abs(billed) < 0.001 && Math.abs(actual) < 0.001) return;
+          svRows.push({
+            id: tr.dataset.adjId || ('adj-' + svRows.length),
+            serviceDescription: desc || 'Prior-Month Adjustment',
+            priorBilledHours: billed,
+            priorActualHours: actual,
+            hoursDiff: Math.round((actual - billed) * 100) / 100,
+            rate: rate,
+            note: note
+          });
+        });
+      }
+      var svAdjRes = Solari.Store.saveBillablesProjectAdjustments(target.dataset.monthKey, target.dataset.clientName, svRows);
+      Solari.UI.showToast(svAdjRes.ok
+        ? ('Saved ' + svRows.length + ' adjustment line(s) · Net ' + (svAdjRes.netHours >= 0 ? '+' : '') + svAdjRes.netHours.toFixed(2) + 'h.')
+        : svAdjRes.error);
+    } else if (action === 'bill-export-csv' || action === 'bill-export-xlsx') {
+      exportBillablesReport(target.dataset.monthKey, target.dataset.clientName, action === 'bill-export-xlsx' ? 'xlsx' : 'csv');
+    } else if (action === 'open-import-invoice-modal') {
+      openImportInvoiceModal(target.dataset.clientName);
+    } else if (action === 'bill-archive-snapshot') {
+      var snapMonth = target.dataset.monthKey;
+      var snapClient = target.dataset.clientName;
+      var snapInv = Solari.Views.Clients.computeMonthlyInvoiceData(Solari.Store.getState(), snapMonth, snapClient);
+      var snapRes = Solari.Store.importPreviousInvoice({
+        invoiceNumber: (snapInv.invoiceMeta && snapInv.invoiceMeta.invoiceNumber) || ('INV-' + snapMonth.replace(/-/g, '')),
+        billingMonth: snapMonth,
+        clientName: snapClient,
+        invoiceDate: (snapInv.invoiceMeta && snapInv.invoiceMeta.invoiceDate) || '',
+        paymentDueDate: (snapInv.invoiceMeta && snapInv.invoiceMeta.paymentDueDate) || '',
+        terms: (snapInv.invoiceMeta && snapInv.invoiceMeta.terms) || '',
+        status: 'Draft',
+        source: 'generated',
+        staffLines: snapInv.advanceLines || [],
+        projectCreditHours: snapInv.appliedAdjustmentHours || 0,
+        projectCreditRate: snapInv.appliedCreditRate || 7,
+        projectCreditNote: (snapInv.invoiceMeta && snapInv.invoiceMeta.projectCreditNote) || 'Snapshot from Billables',
+        notes: 'Snapshot saved from Billables (' + snapInv.coverageRangeLabel + ')'
+      }, { syncToBillingMonth: false });
+      Solari.UI.showToast(snapRes.ok ? ('Archived snapshot ' + snapRes.record.invoiceNumber + ' (' + snapMonth + ').') : snapRes.error);
+    } else if (action === 'bill-archive-open-file') {
+      var arcRec = (Solari.Store.getState().invoiceArchive || []).find(function (x) { return x && x.id === target.dataset.archiveId; });
+      if (arcRec && Solari.Store.openBlobAttachment) {
+        Solari.Store.openBlobAttachment(arcRec.blobId, arcRec.fileName, arcRec.fileData);
+      } else {
+        Solari.UI.showToast('Original file not found.');
+      }
+    } else if (action === 'bill-archive-load-month') {
+      if (Solari.Views.Clients && Solari.Views.Clients.setBillFilter) {
+        if (target.dataset.monthKey) Solari.Views.Clients.setBillFilter('billMonth', target.dataset.monthKey);
+        if (target.dataset.clientName) Solari.Views.Clients.setBillFilter('billInvoiceClient', target.dataset.clientName);
+      }
+      Solari.UI.renderAll();
+    } else if (action === 'bill-archive-delete') {
+      if (!global.confirm('Remove this archived invoice from history?')) return;
+      var delArcRes = Solari.Store.deleteArchivedInvoice(target.dataset.archiveId);
+      Solari.UI.showToast(delArcRes.ok ? 'Removed archived invoice.' : delArcRes.error);
     } else if (action === 'emp-add-cycle') {
       var cycEmp = Solari.Store.addBillingCycleCredit(target.dataset.empId);
       if (cycEmp) Solari.UI.showToast('Recorded +1 billing cycle for ' + cycEmp.name + ' (+3h PTO, +1.5h SL accrued up to annual caps).');
@@ -7725,6 +8495,72 @@
     } else if (action === 'chat-open-full-erp') {
       var erpUrl = (global.SOLARI_ENV === 'qa') ? 'qa.html#/emp-chat' : 'index.html#/emp-chat';
       global.open(erpUrl, '_blank');
+    } else if (action === 'opex-tab') {
+      if (Solari.Views.OpEx) {
+        Solari.Views.OpEx.setFilter('activeTab', target.dataset.tab || 'payables');
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'opex-mark-paid') {
+      var paidRes = Solari.Store.markOpexPaid
+        ? Solari.Store.markOpexPaid(target.dataset.opexId)
+        : { ok: false, error: 'OpEx payment helper unavailable.' };
+      if (!paidRes || !paidRes.ok) {
+        Solari.UI.showToast((paidRes && paidRes.error) || 'Could not mark payable as paid.');
+      } else {
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Marked "' + paidRes.record.name + '" paid — next due date refreshed to ' + (paidRes.record.nextDueDate || 'updated cycle') + '.');
+      }
+    } else if (action === 'opex-view-mode') {
+      if (Solari.Views.OpEx) {
+        Solari.Views.OpEx.setFilter('viewMode', target.dataset.mode === 'yearly' ? 'yearly' : 'monthly');
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'opex-filter-cycle-tab') {
+      if (Solari.Views.OpEx) {
+        Solari.Views.OpEx.setFilter('cycleFilter', target.dataset.cycle || 'All');
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'opex-dismiss-due-banner') {
+      if (Solari.Store && Solari.Store.dismissOpexDueBanner) {
+        Solari.Store.dismissOpexDueBanner(target.dataset.dateKey || '');
+      }
+    } else if (action === 'opex-filter-cat') {
+      if (Solari.Views.OpEx) {
+        Solari.Views.OpEx.setFilter('category', target.dataset.category || 'All');
+        Solari.UI.renderAll();
+      }
+    } else if (action === 'opex-export-csv') {
+      if (Solari.Views.OpEx && Solari.Views.OpEx.exportCsv) {
+        Solari.Views.OpEx.exportCsv(Solari.Store.getState());
+        Solari.UI.showToast('Exported OpEx Payables & Subscriptions CSV.');
+      }
+    } else if (action === 'opex-open-add') {
+      openOpexModal(null);
+    } else if (action === 'opex-edit') {
+      openOpexModal(target.dataset.opexId || null);
+    } else if (action === 'opex-toggle-cycle') {
+      var togRes = Solari.Store.toggleOpexBillingCycle
+        ? Solari.Store.toggleOpexBillingCycle(target.dataset.opexId, target.dataset.cycle)
+        : { ok: false, error: 'OpEx store helper unavailable.' };
+      if (!togRes || !togRes.ok) {
+        Solari.UI.showToast((togRes && togRes.error) || 'Could not update billing cycle.');
+      } else {
+        Solari.UI.renderAll();
+        Solari.UI.showToast(togRes.record.name + ' switched to ' + (togRes.record.billingCycle === 'yearly' ? 'Yearly' : 'Monthly') + ' billing.');
+      }
+    } else if (action === 'opex-change-payment') {
+      openOpexPaymentModal(target.dataset.opexId);
+    } else if (action === 'opex-delete') {
+      if (global.confirm && !global.confirm('Remove this payable/subscription from OpEx tracking?')) return;
+      var delOpRes = Solari.Store.deleteOpexSubscription
+        ? Solari.Store.deleteOpexSubscription(target.dataset.opexId)
+        : { ok: false, error: 'OpEx store helper unavailable.' };
+      if (!delOpRes || !delOpRes.ok) {
+        Solari.UI.showToast((delOpRes && delOpRes.error) || 'Could not delete item.');
+      } else {
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Removed payable/subscription.');
+      }
     } else if (action === 'rc-open-config') {
       if (Solari.Views.Employees && Solari.Views.Employees.renderRocketChatConfigModalHtml) {
         Solari.UI.openModal('Configure Rocket.Chat Workspace', Solari.Views.Employees.renderRocketChatConfigModalHtml());
@@ -9420,6 +10256,70 @@
           Solari.Views.FiSimulator.askAiBot(qTxt);
           Solari.UI.renderAll();
         }
+      } else if (e.target && e.target.id === 'form-opex-edit') {
+        e.preventDefault();
+        var opPayload = {
+          id: e.target.dataset.opexId || undefined,
+          name: (document.getElementById('opx-name') || {}).value || '',
+          vendor: (document.getElementById('opx-vendor') || {}).value || '',
+          category: (document.getElementById('opx-category') || {}).value || 'Infrastructure',
+          techType: (document.getElementById('opx-tech-type') || {}).value || 'Other',
+          status: (document.getElementById('opx-status') || {}).value || 'Active',
+          purpose: (document.getElementById('opx-purpose') || {}).value || '',
+          billingCycle: (document.getElementById('opx-cycle') || {}).value || 'monthly',
+          currency: (document.getElementById('opx-currency') || {}).value || 'USD',
+          monthlyAmount: (document.getElementById('opx-monthly') || {}).value,
+          yearlyAmount: (document.getElementById('opx-yearly') || {}).value,
+          billingDay: (document.getElementById('opx-day') || {}).value,
+          billingTime: (document.getElementById('opx-time') || {}).value || '09:00',
+          billingTimezone: (document.getElementById('opx-tz') || {}).value || 'Asia/Manila',
+          nextDueDate: (document.getElementById('opx-next-due') || {}).value || '',
+          paymentMethod: (document.getElementById('opx-pay-method') || {}).value || 'Credit / Debit Card',
+          paymentAccount: (document.getElementById('opx-pay-account') || {}).value || '',
+          billingUrl: (document.getElementById('opx-billing-url') || {}).value || '',
+          autoRenew: Boolean(document.getElementById('opx-auto-renew') && document.getElementById('opx-auto-renew').checked),
+          notes: (document.getElementById('opx-notes') || {}).value || ''
+        };
+        var saveOpRes = Solari.Store.saveOpexSubscription
+          ? Solari.Store.saveOpexSubscription(opPayload)
+          : { ok: false, error: 'OpEx store helper unavailable.' };
+        if (!saveOpRes || !saveOpRes.ok) {
+          Solari.UI.showToast((saveOpRes && saveOpRes.error) || 'Could not save subscription.');
+          return;
+        }
+        Solari.UI.closeModal();
+        Solari.UI.renderAll();
+        Solari.UI.showToast((opPayload.id ? 'Updated "' : 'Added "') + saveOpRes.record.name + '".');
+      } else if (e.target && e.target.id === 'form-opex-payment') {
+        e.preventDefault();
+        var pmId = e.target.dataset.opexId;
+        var pmMethod = (document.getElementById('opx-pm-method') || {}).value || 'Credit / Debit Card';
+        var pmAcct = (document.getElementById('opx-pm-account') || {}).value || '';
+        var pmUrl = (document.getElementById('opx-pm-url') || {}).value || '';
+        var pmAuto = Boolean(document.getElementById('opx-pm-auto') && document.getElementById('opx-pm-auto').checked);
+        var pmRes = Solari.Store.updateOpexPaymentMethod
+          ? Solari.Store.updateOpexPaymentMethod(pmId, pmMethod, pmAcct, pmAuto, pmUrl)
+          : { ok: false, error: 'OpEx store helper unavailable.' };
+        if (!pmRes || !pmRes.ok) {
+          Solari.UI.showToast((pmRes && pmRes.error) || 'Could not update payment method.');
+          return;
+        }
+        Solari.UI.closeModal();
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Payment method & billing link updated.');
+      } else if (e.target && e.target.id === 'form-opex-alert-cfg') {
+        e.preventDefault();
+        var alEnabled = Boolean(document.getElementById('opx-alert-enabled') && document.getElementById('opx-alert-enabled').checked);
+        var alDays = Number((document.getElementById('opx-alert-days') || {}).value || 5);
+        var alRes = Solari.Store.setOpexAlertConfig
+          ? Solari.Store.setOpexAlertConfig({ enabled: alEnabled, daysBeforeDue: alDays })
+          : { ok: false, error: 'OpEx alert helper unavailable.' };
+        if (!alRes || !alRes.ok) {
+          Solari.UI.showToast((alRes && alRes.error) || 'Could not save alert rule.');
+          return;
+        }
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Executive billing alert rule saved (' + (alEnabled ? ('Active · ≤ ' + alRes.config.daysBeforeDue + ' days') : 'Paused') + ').');
       } else if (e.target && e.target.id === 'form-emp-chat') {
         e.preventDefault();
         var msgInput = document.getElementById('chat-msg-input');
@@ -10043,9 +10943,24 @@
       } else if (t.id === 'bill-invoice-month') {
         Solari.Views.Clients.setBillFilter('billMonth', t.value);
         Solari.UI.renderAll();
+      } else if (t.id === 'opex-filter-cycle') {
+        if (Solari.Views.OpEx) { Solari.Views.OpEx.setFilter('cycleFilter', t.value || 'All'); Solari.UI.renderAll(); }
+      } else if (t.id === 'opex-filter-tech') {
+        if (Solari.Views.OpEx) { Solari.Views.OpEx.setFilter('techTypeFilter', t.value || 'All'); Solari.UI.renderAll(); }
+      } else if (t.id === 'opex-sort') {
+        if (Solari.Views.OpEx) { Solari.Views.OpEx.setFilter('sortBy', t.value || 'due_asc'); Solari.UI.renderAll(); }
+      } else if (t.id === 'opex-filter-due') {
+        if (Solari.Views.OpEx) { Solari.Views.OpEx.setFilter('dueFilter', t.value || 'All'); Solari.UI.renderAll(); }
+      } else if (t.id === 'opex-filter-pay') {
+        if (Solari.Views.OpEx) { Solari.Views.OpEx.setFilter('paymentFilter', t.value || 'All'); Solari.UI.renderAll(); }
+      } else if (t.id === 'opex-search') {
+        if (Solari.Views.OpEx) { Solari.Views.OpEx.setFilter('search', t.value || ''); Solari.UI.renderAll(); }
       } else if (t.id === 'bill-invoice-client') {
         Solari.Views.Clients.setBillFilter('billInvoiceClient', t.value);
         Solari.UI.renderAll();
+      } else if (t.dataset && t.dataset.action === 'bill-archive-status') {
+        var arcStRes = Solari.Store.updateArchivedInvoiceStatus(t.dataset.archiveId, t.value);
+        Solari.UI.showToast(arcStRes.ok ? ('Invoice status updated to ' + t.value + '.') : arcStRes.error);
       } else if (t.dataset && t.dataset.action === 'live-set-status') {
         var liveRes = Solari.Store.setEmployeeLiveStatus(t.dataset.empId, t.value);
         try { t.blur(); } catch (e) {}
@@ -10309,6 +11224,9 @@
         Solari.Views.Workspace.setFiDraftState({ tagSearch: t.value });
         var showAllTagsFlag = Boolean(Solari.Views.Workspace.getFiShowAllTags && Solari.Views.Workspace.getFiShowAllTags());
         renderFiTagTrayInPlace(t.value, showAllTagsFlag);
+      }
+      if (t.classList && (t.classList.contains('bill-adj-billed') || t.classList.contains('bill-adj-actual') || t.classList.contains('bill-adj-rate'))) {
+        recomputeBillablesAdjTotals();
       }
       if (t.dataset && t.dataset.obField) {
         Solari.Views.Employees.updateOnboardDraft(t.dataset.obField, t.value);

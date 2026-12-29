@@ -1519,7 +1519,7 @@ tr:last-child td {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  z-index: 80;
+  z-index: 3000;
   pointer-events: none;
   max-width: calc(100vw - 24px);
 }
@@ -5983,10 +5983,11 @@ body.chat-popout-mode .rc-embed-frame {
 }
 
 .rc-persistent-shell.rc-mode-popup {
-  right: 22px;
-  bottom: 76px;
+  top: 56px;
+  right: 18px;
+  bottom: auto;
   width: min(440px, calc(100vw - 28px));
-  height: min(590px, calc(100vh - 110px));
+  height: min(560px, calc(100vh - 76px));
   border-radius: 14px;
   border: 1px solid var(--border, #cbd5e1);
   box-shadow: 0 22px 54px rgba(15, 23, 42, 0.24);
@@ -6056,6 +6057,34 @@ body.chat-popout-mode .rc-embed-frame {
 .rc-popup-fab:hover {
   transform: translateY(-1px);
   background: #1e293b;
+}
+
+.rc-popup-fab.rc-topbar-fab {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  z-index: auto;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 6px;
+  box-shadow: none;
+  border-radius: 999px;
+  background: var(--surface-subtle, #f1f5f9);
+  color: var(--text, #0f172a);
+  border: 1px solid var(--border, #cbd5e1);
+  white-space: nowrap;
+}
+
+.rc-popup-fab.rc-topbar-fab:hover {
+  transform: none;
+  background: var(--surface-hover, #e2e8f0);
+}
+
+.rc-popup-fab.rc-topbar-fab.is-open {
+  background: var(--primary, #2563eb);
+  color: #ffffff;
+  border-color: var(--primary, #2563eb);
 }
 
 .rc-popup-fab.is-open {

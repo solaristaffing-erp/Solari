@@ -253,11 +253,36 @@
       'deletedWorkflowIds', 'deletedShiftIds', 'deletedScheduleIds', 'deletedAnnouncementIds', 'deletedInvoicingIds', 'deletedWorkspaceLogIds',
       'deletedCandidateIds', 'deletedRequisitionIds', 'deletedFiOutboundIds',
       'customHolidays', 'deletedHolidayIds', 'executiveActivityLogs', 'invoicingTracker', 'fiOutboundQueue', 'eodEmailLogs',
-      'timeclockModifications', 'payrollDisputes', 'payrollRuns', 'payslips', 'notifications'
+      'timeclockModifications', 'payrollDisputes', 'payrollRuns', 'payslips', 'notifications',
+      'invoiceArchive', 'deletedInvoiceArchiveIds',
+      'opexSubscriptions', 'deletedOpexIds'
     ];
     arrayKeys.forEach(function (k) {
       if (!Array.isArray(parsed[k])) parsed[k] = seed[k] || [];
     });
+    if (!parsed.opexSeeded && parsed.opexSubscriptions.length === 0) {
+      parsed.opexSubscriptions = getDefaultOpexSubscriptions();
+      parsed.opexSeeded = true;
+    } else if (parsed.opexSubscriptions.length > 0 && !parsed.opexSeeded) {
+      parsed.opexSeeded = true;
+    }
+    var defaultOpexMap = {};
+    getDefaultOpexSubscriptions().forEach(function (d) { defaultOpexMap[d.id] = d; });
+    parsed.opexSubscriptions = (parsed.opexSubscriptions || []).filter(Boolean).map(function (it) {
+      var def = defaultOpexMap[it.id];
+      var patched = it;
+      if (def && !it.billingUrl && def.billingUrl) {
+        patched = Object.assign({}, patched, { billingUrl: def.billingUrl });
+      }
+      if (def && !it.techType && def.techType) {
+        patched = Object.assign({}, patched, { techType: def.techType });
+      }
+      if (!Array.isArray(patched.paymentHistory)) {
+        patched = Object.assign({}, patched, { paymentHistory: [] });
+      }
+      return patched;
+    });
+    autoAdvancePaidOpexDueDates(parsed);
     (parsed.candidates || []).forEach(function (c) {
       if (c && c.applicantStatus === 'Rejected' && !c.archived && !c.manuallyUnarchived) {
         c.archived = true;
@@ -595,6 +620,15 @@
       ptoAdvanceNoticeDays: (!isNaN(rawNotice) && rawNotice >= 0) ? Math.floor(rawNotice) : 14,
       updatedAt: String(rawLeavePolicy.updatedAt || '')
     };
+    var rawOpexAlert = (parsed.integrations.opexAlertConfig && typeof parsed.integrations.opexAlertConfig === 'object')
+      ? parsed.integrations.opexAlertConfig
+      : {};
+    var rawAlertDays = rawOpexAlert.daysBeforeDue !== undefined ? Number(rawOpexAlert.daysBeforeDue) : 5;
+    parsed.integrations.opexAlertConfig = {
+      enabled: rawOpexAlert.enabled !== false,
+      daysBeforeDue: (!isNaN(rawAlertDays) && rawAlertDays >= 1) ? Math.min(30, Math.floor(rawAlertDays)) : 5,
+      updatedAt: String(rawOpexAlert.updatedAt || '')
+    };
     var rawOffb = (parsed.integrations.offboardingConfig && typeof parsed.integrations.offboardingConfig === 'object')
       ? parsed.integrations.offboardingConfig
       : {};
@@ -788,7 +822,7 @@
     } catch (e) {
       // Fall back to fresh clean state if storage is unavailable or corrupted
     }
-    state = Solari.Data.createCleanState();
+    state = normalizeState(Solari.Data.createCleanState());
     try {
       var tpBoot = global.localStorage && global.localStorage.getItem('solari_theme_pref_v1');
       if (tpBoot === 'dark' || tpBoot === 'light') state.theme = tpBoot;
@@ -3146,7 +3180,23 @@
           };
         }).filter(function (ln) { return ln.name; })
       : (prev.staffLines || []);
-    s.advanceInvoices[key] = Object.assign({}, prev, {
+    var nextAdjustments = Array.isArray(p.priorMonthAdjustments)
+      ? p.priorMonthAdjustments.map(function (row, idx) {
+          var billed = Number(row && row.priorBilledHours) || 0;
+          var actual = Number(row && row.priorActualHours) || 0;
+          var diff = Math.round((actual - billed) * 100) / 100;
+          return {
+            id: String((row && row.id) || ('adj-' + idx)),
+            serviceDescription: String((row && (row.serviceDescription || row.workflow)) || '').trim(),
+            priorBilledHours: billed,
+            priorActualHours: actual,
+            hoursDiff: diff,
+            rate: Math.max(0, Number(row && row.rate) || 0),
+            note: String((row && row.note) || '').trim()
+          };
+        }).filter(function (row) { return row.serviceDescription || Math.abs(row.priorBilledHours) > 0 || Math.abs(row.priorActualHours) > 0; })
+      : (Array.isArray(prev.priorMonthAdjustments) ? prev.priorMonthAdjustments : undefined);
+    var nextCfg = Object.assign({}, prev, {
       invoiceNumber: p.invoiceNumber !== undefined ? String(p.invoiceNumber || '').trim() : (prev.invoiceNumber || ''),
       invoiceDate: p.invoiceDate !== undefined ? String(p.invoiceDate || '').trim() : (prev.invoiceDate || ''),
       paymentDueDate: p.paymentDueDate !== undefined ? String(p.paymentDueDate || '').trim() : (prev.paymentDueDate || ''),
@@ -3163,10 +3213,927 @@
       updatedAt: nowMs(),
       updatedBy: getActiveEmployee().name
     });
+    if (nextAdjustments !== undefined) {
+      nextCfg.priorMonthAdjustments = nextAdjustments;
+    }
+    s.advanceInvoices[key] = nextCfg;
     emitAction('saveAdvanceInvoiceConfig', key + ' · ' + (s.advanceInvoices[key].invoiceNumber || 'Advance'));
     notifyListeners();
     if (isCloudSyncEnabled()) pushStateToCloud();
     return { ok: true, config: s.advanceInvoices[key] };
+  }
+
+  function saveBillablesProjectAdjustments(monthKey, clientName, rows) {
+    if (!isManagerOrUp() && !hasPermission('manage_billables')) {
+      return { ok: false, error: 'Manager+ role required to save project adjustments.' };
+    }
+    var mKey = String(monthKey || '').trim();
+    var cName = String(clientName || '').trim();
+    if (!mKey || !cName) {
+      return { ok: false, error: 'Month key and client name are required.' };
+    }
+    var s = getState();
+    s.advanceInvoices = s.advanceInvoices || {};
+    var key = mKey + '::' + cName;
+    var prev = s.advanceInvoices[key] || {};
+    var cleanRows = (Array.isArray(rows) ? rows : []).map(function (row, idx) {
+      var billed = Number(row && row.priorBilledHours) || 0;
+      var actual = Number(row && row.priorActualHours) || 0;
+      var diff = Math.round((actual - billed) * 100) / 100;
+      return {
+        id: String((row && row.id) || ('adj-' + idx)),
+        serviceDescription: String((row && (row.serviceDescription || row.workflow)) || '').trim(),
+        priorBilledHours: billed,
+        priorActualHours: actual,
+        hoursDiff: diff,
+        rate: Math.max(0, Number(row && row.rate) || 0),
+        note: String((row && row.note) || '').trim()
+      };
+    }).filter(function (row) {
+      return row.serviceDescription || Math.abs(row.priorBilledHours) > 0 || Math.abs(row.priorActualHours) > 0;
+    });
+    var netHours = Math.round(cleanRows.reduce(function (sum, r) { return sum + r.hoursDiff; }, 0) * 100) / 100;
+    var netUsd = cleanRows.reduce(function (sum, r) { return sum + (r.hoursDiff * r.rate); }, 0);
+    var weightedRate = Math.abs(netHours) > 0.001
+      ? Math.max(0, Math.round((netUsd / netHours) * 100) / 100)
+      : (prev.projectCreditRate !== undefined ? Number(prev.projectCreditRate) : 7.00);
+    s.advanceInvoices[key] = Object.assign({}, prev, {
+      priorMonthAdjustments: cleanRows,
+      projectCreditHours: netHours,
+      projectCreditRate: weightedRate,
+      projectCreditNote: cleanRows.length
+        ? ('Prior-Month True-Up (' + cleanRows.length + ' line' + (cleanRows.length === 1 ? '' : 's') + ')')
+        : (prev.projectCreditNote || 'Prior-Month Adjustments'),
+      updatedAt: nowMs(),
+      updatedBy: getActiveEmployee().name
+    });
+    emitAction('saveBillablesProjectAdjustments', key + ' · ' + (netHours >= 0 ? '+' : '') + netHours.toFixed(2) + 'h');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, adjustments: cleanRows, netHours: netHours, netUsd: Math.round(netUsd * 100) / 100 };
+  }
+
+  function parseInvoiceWithAi(payload) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is required for Gemini AI parsing.' });
+    }
+    return cloudFetchJson('/api/ai/parse-invoice', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'AI invoice parsing failed.' };
+    });
+  }
+
+  function importPreviousInvoice(record, opts) {
+    if (!isManagerOrUp() && !hasPermission('manage_billables')) {
+      return { ok: false, error: 'Manager+ role required to import or archive invoices.' };
+    }
+    var r = record || {};
+    var billingMonth = String(r.billingMonth || '').trim();
+    if (!/^\d{4}-\d{2}$/.test(billingMonth)) {
+      return { ok: false, error: 'Valid billing month (YYYY-MM) is required.' };
+    }
+    var clientName = String(r.clientName || 'iPermit').trim() || 'iPermit';
+    var invoiceNumber = String(r.invoiceNumber || ('INV-' + billingMonth.replace(/-/g, ''))).trim();
+    var allowedStatuses = { Draft: true, Sent: true, Paid: true };
+    var status = allowedStatuses[r.status] ? r.status : 'Draft';
+    var staffLines = (Array.isArray(r.staffLines) ? r.staffLines : []).map(function (ln) {
+      return {
+        name: String((ln && ln.name) || 'Staffing Service').trim(),
+        ftes: Math.max(0, Number(ln && ln.ftes) || 0),
+        regularHours: Number(ln && ln.regularHours) || 0,
+        otHours: Math.max(0, Number(ln && ln.otHours) || 0),
+        rate: Math.max(0, Number(ln && ln.rate) || 0)
+      };
+    }).filter(function (ln) { return ln.name; });
+    var projCredHrs = Number(r.projectCreditHours) || 0;
+    var projCredRate = Math.max(0, Number(r.projectCreditRate !== undefined ? r.projectCreditRate : 7.00) || 0);
+    var staffHours = staffLines.reduce(function (s, l) { return s + l.regularHours + l.otHours; }, 0);
+    var staffUsd = staffLines.reduce(function (s, l) { return s + (l.regularHours + l.otHours) * l.rate; }, 0);
+    var totalBilledHours = Math.round((staffHours + projCredHrs) * 100) / 100;
+    var totalAmountUsd = Math.round((staffUsd + (projCredHrs * projCredRate)) * 100) / 100;
+    var blobId = String(r.blobId || '').trim();
+    var rawFileData = (!blobId && typeof r.fileData === 'string' && r.fileData.length <= 250000) ? r.fileData : '';
+    var syncToBilling = !opts || opts.syncToBillingMonth !== false;
+
+    var s = getState();
+    s.invoiceArchive = Array.isArray(s.invoiceArchive) ? s.invoiceArchive : [];
+    var existingIdx = s.invoiceArchive.findIndex(function (x) {
+      if (!x) return false;
+      if (r.id && x.id === r.id) return true;
+      return String(x.invoiceNumber || '').toLowerCase() === invoiceNumber.toLowerCase() &&
+        x.billingMonth === billingMonth &&
+        String(x.clientName || '').toLowerCase() === clientName.toLowerCase();
+    });
+    var now = nowMs();
+    var actor = getActiveEmployee().name;
+    var prevRec = existingIdx !== -1 ? s.invoiceArchive[existingIdx] : null;
+    var nextRec = {
+      id: (prevRec && prevRec.id) || r.id || uid('inva'),
+      invoiceNumber: invoiceNumber,
+      billingMonth: billingMonth,
+      clientName: clientName,
+      invoiceDate: String(r.invoiceDate || (prevRec && prevRec.invoiceDate) || '').trim(),
+      paymentDueDate: String(r.paymentDueDate || (prevRec && prevRec.paymentDueDate) || '').trim(),
+      terms: String(r.terms || (prevRec && prevRec.terms) || 'Net 30 (Month-Ahead 40h/agent/wk)').trim(),
+      status: status,
+      sentAt: status === 'Sent' ? ((prevRec && prevRec.sentAt) || now) : (prevRec ? prevRec.sentAt || null : null),
+      paidAt: status === 'Paid' ? ((prevRec && prevRec.paidAt) || now) : (prevRec ? prevRec.paidAt || null : null),
+      source: String(r.source || (prevRec && prevRec.source) || 'import').trim(),
+      staffLines: staffLines,
+      projectCreditHours: projCredHrs,
+      projectCreditRate: projCredRate,
+      projectCreditNote: String(r.projectCreditNote || '').trim(),
+      totalBilledHours: totalBilledHours,
+      totalAmountUsd: totalAmountUsd,
+      notes: String(r.notes || '').trim(),
+      blobId: blobId || (prevRec && prevRec.blobId) || '',
+      fileName: String(r.fileName || (prevRec && prevRec.fileName) || '').trim(),
+      mimeType: String(r.mimeType || (prevRec && prevRec.mimeType) || '').trim(),
+      fileSize: Number(r.fileSize || (prevRec && prevRec.fileSize) || 0) || 0,
+      fileData: blobId ? '' : (rawFileData || (prevRec && !prevRec.blobId ? prevRec.fileData || '' : '')),
+      syncedToBillingMonth: Boolean(syncToBilling || (prevRec && prevRec.syncedToBillingMonth)),
+      importedAt: (prevRec && prevRec.importedAt) || now,
+      updatedAt: now,
+      importedBy: actor
+    };
+    if (existingIdx !== -1) {
+      s.invoiceArchive[existingIdx] = nextRec;
+    } else {
+      s.invoiceArchive.unshift(nextRec);
+    }
+    s.invoiceArchive.sort(function (a, b) {
+      return String((b && b.billingMonth) || '').localeCompare(String((a && a.billingMonth) || '')) ||
+        (Number((b && b.importedAt) || 0) - Number((a && a.importedAt) || 0));
+    });
+
+    if (syncToBilling) {
+      s.advanceInvoices = s.advanceInvoices || {};
+      var advKey = billingMonth + '::' + clientName;
+      var prevAdv = s.advanceInvoices[advKey] || {};
+      s.advanceInvoices[advKey] = Object.assign({}, prevAdv, {
+        invoiceNumber: invoiceNumber,
+        invoiceDate: nextRec.invoiceDate || prevAdv.invoiceDate || '',
+        paymentDueDate: nextRec.paymentDueDate || prevAdv.paymentDueDate || '',
+        terms: nextRec.terms || prevAdv.terms || 'Net 30 (Month-Ahead 40h/agent/wk)',
+        billToCompany: String(r.billToCompany || prevAdv.billToCompany || (clientName === 'iPermit' ? 'iPermit USA' : clientName)),
+        attention: String(r.attention || prevAdv.attention || ''),
+        billingEmail: String(r.billingEmail || prevAdv.billingEmail || ''),
+        address: String(r.address || prevAdv.address || ''),
+        staffLines: staffLines.length ? staffLines : (prevAdv.staffLines || []),
+        projectCreditHours: projCredHrs,
+        projectCreditRate: projCredRate,
+        projectCreditNote: nextRec.projectCreditNote || prevAdv.projectCreditNote || 'Prior-Month Adjustments',
+        updatedAt: now,
+        updatedBy: actor
+      });
+    }
+    emitAction('importPreviousInvoice', invoiceNumber + ' · ' + billingMonth + ' (' + clientName + ')');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, record: nextRec, syncedToBillingMonth: syncToBilling };
+  }
+
+  function updateArchivedInvoiceStatus(archiveId, nextStatus) {
+    if (!isManagerOrUp() && !hasPermission('manage_billables')) {
+      return { ok: false, error: 'Manager+ role required to update archived invoice status.' };
+    }
+    var allowed = { Draft: true, Sent: true, Paid: true };
+    if (!allowed[nextStatus]) return { ok: false, error: 'Invalid status.' };
+    var s = getState();
+    var rec = (s.invoiceArchive || []).find(function (x) { return x && x.id === archiveId; });
+    if (!rec) return { ok: false, error: 'Archived invoice not found.' };
+    var now = nowMs();
+    rec.status = nextStatus;
+    if (nextStatus === 'Sent') rec.sentAt = rec.sentAt || now;
+    if (nextStatus === 'Paid') rec.paidAt = rec.paidAt || now;
+    rec.updatedAt = now;
+    emitAction('updateArchivedInvoiceStatus', rec.invoiceNumber + ' → ' + nextStatus);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, record: rec };
+  }
+
+  function deleteArchivedInvoice(archiveId) {
+    if (!isManagerOrUp() && !hasPermission('manage_billables')) {
+      return { ok: false, error: 'Manager+ role required to delete archived invoices.' };
+    }
+    var s = getState();
+    var before = (s.invoiceArchive || []).length;
+    var target = (s.invoiceArchive || []).find(function (x) { return x && x.id === archiveId; });
+    s.invoiceArchive = (s.invoiceArchive || []).filter(function (x) { return x && x.id !== archiveId; });
+    if (s.invoiceArchive.length === before) return { ok: false, error: 'Archived invoice not found.' };
+    s.deletedInvoiceArchiveIds = Array.isArray(s.deletedInvoiceArchiveIds) ? s.deletedInvoiceArchiveIds : [];
+    if (s.deletedInvoiceArchiveIds.indexOf(archiveId) === -1) s.deletedInvoiceArchiveIds.push(archiveId);
+    emitAction('deleteArchivedInvoice', (target && target.invoiceNumber) || archiveId);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true };
+  }
+
+  function sanitizeBillingUrl(raw) {
+    var u = String(raw || '').trim();
+    if (!u) return '';
+    return /^https?:\/\/[^\s"'<>]+$/i.test(u) ? u : '';
+  }
+
+  function getDefaultOpexSubscriptions() {
+    var nowIso = new Date().toISOString();
+    return [
+      {
+        id: 'opex-google-antigravity',
+        name: 'Google Antigravity (AI Coding & Agent Platform)',
+        vendor: 'Google',
+        category: 'AI & Dev Tools',
+        techType: 'Agentic / AI',
+        purpose: 'Primary AI agent development account (update tier: AI Pro $19.99/mo, AI Ultra $99.99/mo, Team Standard $25/mo, or Team Premium $125/mo)',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 19.99,
+        yearlyAmount: 239.88,
+        billingDay: 1,
+        billingTime: '09:00',
+        billingTimezone: 'Asia/Manila',
+        nextDueDate: '2027-01-01',
+        paymentMethod: 'Google Pay',
+        paymentAccount: 'Google Account Billing (update plan/card)',
+        billingUrl: 'https://one.google.com/settings',
+        autoRenew: true,
+        status: 'Active',
+        notes: 'Verify exact Antigravity plan in Settings / Google One Billing (Pro $19.99/mo vs Ultra $99.99/mo vs Workspace Team).',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-hetzner-cax11',
+        name: 'Hetzner Cloud — CAX11 ARM64 (4 GB RAM)',
+        vendor: 'Hetzner',
+        category: 'Infrastructure',
+        techType: 'Host Server',
+        purpose: '24/7 Rocket.Chat 9.1 + MongoDB 7.0 + Cloudflare Tunnel (5.222.152.148, Falkenstein)',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 7.59,
+        yearlyAmount: 91.08,
+        billingDay: 29,
+        billingTime: '09:00',
+        billingTimezone: 'Europe/Berlin',
+        nextDueDate: '2027-01-29',
+        paymentMethod: 'PayPal',
+        paymentAccount: 'Manual monthly invoice via PayPal',
+        billingUrl: 'https://accounts.hetzner.com/invoice',
+        autoRenew: false,
+        status: 'Active',
+        notes: '$6.99 CAX11 + ~$0.60 IPv4. Hetzner emails monthly invoice for manual PayPal payment.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-vultr-vpn',
+        name: 'Vultr Cloud Compute — US VPN Server (1 GB)',
+        vendor: 'Vultr',
+        category: 'Infrastructure',
+        techType: 'VPN',
+        purpose: 'WireGuard VPN (149.28.85.209 · us-vpn.solaristaffing.net) + watchdog',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 6.00,
+        yearlyAmount: 72.00,
+        billingDay: 1,
+        billingTime: '08:00',
+        billingTimezone: 'UTC',
+        nextDueDate: '2027-01-01',
+        paymentMethod: 'Credit / Debit Card',
+        paymentAccount: 'Vultr Billing (confirm $5 Regular vs $6 High Perf)',
+        billingUrl: 'https://my.vultr.com/billing/',
+        autoRenew: true,
+        status: 'Active',
+        notes: 'Capped at 672 hrs/mo. Automated backups add +20% if enabled.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-us-isp-proxy',
+        name: 'US Residential ISP Proxy (Los Angeles)',
+        vendor: 'ISP Proxy Provider',
+        category: 'Networking & Proxy',
+        techType: 'Residential Proxy',
+        purpose: 'Dedicated Los Angeles SOCKS5 IP (207.97.186.236) for VBH & eTRAKiT portals',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 15.00,
+        yearlyAmount: 180.00,
+        billingDay: 1,
+        billingTime: '09:00',
+        billingTimezone: 'America/Los_Angeles',
+        nextDueDate: '2027-01-01',
+        paymentMethod: 'Credit / Debit Card',
+        paymentAccount: 'Update with provider name & card',
+        billingUrl: '',
+        autoRenew: true,
+        status: 'Active',
+        notes: 'Placeholder estimate ($15/mo) — edit with your exact proxy provider & invoice amount.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-cf-domain-solari',
+        name: 'Cloudflare Registrar — solaristaffing.net',
+        vendor: 'Cloudflare',
+        category: 'Domains & Email',
+        techType: 'Domain / DNS',
+        purpose: 'Primary ERP, QA, API, VPN & Team Chat domain registration',
+        billingCycle: 'yearly',
+        currency: 'USD',
+        monthlyAmount: 0.87,
+        yearlyAmount: 10.44,
+        billingDay: 2,
+        billingTime: '21:18',
+        billingTimezone: 'UTC',
+        nextDueDate: '2027-12-02',
+        paymentMethod: 'Credit / Debit Card',
+        paymentAccount: 'Cloudflare Billing (auto-renew ON)',
+        billingUrl: 'https://dash.cloudflare.com/9af29ef919bfeeb7ebe97a46a7300402/billing/payment-info',
+        autoRenew: true,
+        status: 'Active',
+        notes: 'Registered 2026-12-02; auto-renews 2027-12-02 at wholesale Cloudflare rate.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-cf-workers-stack',
+        name: 'Cloudflare Workers / D1 / KV / R2 / DO',
+        vendor: 'Cloudflare',
+        category: 'Infrastructure',
+        techType: 'Host Server',
+        purpose: 'Hosts solari-prod-site, solari-qa-site, solari-sync-api, D1, KV, R2, Durable Objects, Tunnels & Email',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 5.00,
+        yearlyAmount: 60.00,
+        billingDay: 1,
+        billingTime: '00:00',
+        billingTimezone: 'UTC',
+        nextDueDate: '2027-01-01',
+        paymentMethod: 'Credit / Debit Card',
+        paymentAccount: 'Cloudflare Billing',
+        billingUrl: 'https://dash.cloudflare.com/9af29ef919bfeeb7ebe97a46a7300402/billing/payment-info',
+        autoRenew: true,
+        status: 'Active',
+        notes: 'Workers Paid base plan ($5/mo). Set to $0.00 if running on Cloudflare Workers Free tier.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-google-workspace',
+        name: 'Google Workspace (@solaristaffing.com)',
+        vendor: 'Google',
+        category: 'Domains & Email',
+        techType: 'Email & Workspace',
+        purpose: 'Business email (jp@, jmansueto@, daryl@), Google Drive & Docs',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 14.40,
+        yearlyAmount: 172.80,
+        billingDay: 1,
+        billingTime: '09:00',
+        billingTimezone: 'America/Los_Angeles',
+        nextDueDate: '2027-01-01',
+        paymentMethod: 'Credit / Debit Card',
+        paymentAccount: 'Google Workspace Admin Billing',
+        billingUrl: 'https://admin.google.com/ac/billing/accounts',
+        autoRenew: true,
+        status: 'Active',
+        notes: 'Estimate based on Starter seats ($7.20/user flex) — update with exact seat count & tier.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-gemini-api',
+        name: 'Gemini API (Google AI Studio)',
+        vendor: 'Google',
+        category: 'AI & Dev Tools',
+        techType: 'Agentic / AI',
+        purpose: 'Worker GEMINI_API_KEY: ID verification, Invoice PDF parser, AI Interviews, Site Plan AI',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 5.00,
+        yearlyAmount: 60.00,
+        billingDay: 1,
+        billingTime: '00:00',
+        billingTimezone: 'America/Los_Angeles',
+        nextDueDate: '2027-01-01',
+        paymentMethod: 'Credit / Debit Card',
+        paymentAccount: 'Google Cloud Billing (Usage-Based)',
+        billingUrl: 'https://console.cloud.google.com/billing',
+        autoRenew: true,
+        status: 'Usage-Based',
+        notes: 'Pay-as-you-go token billing (mostly covered by free/low-cost gemini-2.5-flash tier).',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-clerk-auth',
+        name: 'Clerk Authentication (Prod & QA SSO)',
+        vendor: 'Clerk',
+        category: 'Auth & SaaS',
+        techType: 'Auth / SSO',
+        purpose: 'JWT auth, user invites, login & session management for ERP & QA',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 0.00,
+        yearlyAmount: 0.00,
+        billingDay: 1,
+        billingTime: '00:00',
+        billingTimezone: 'UTC',
+        nextDueDate: '',
+        paymentMethod: 'Free Tier',
+        paymentAccount: 'Hobby / Free (up to 10,000 MAU)',
+        billingUrl: 'https://dashboard.clerk.com/',
+        autoRenew: false,
+        status: 'Free Tier',
+        notes: 'No charge under 10,000 monthly active users.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-airtable-api',
+        name: 'Airtable Read-Only API (iPermit Bases)',
+        vendor: 'Airtable',
+        category: 'Auth & SaaS',
+        techType: 'Database / API',
+        purpose: 'Live City/Contractor codebook sync for Final Inspection & Permit Studio',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 0.00,
+        yearlyAmount: 0.00,
+        billingDay: 1,
+        billingTime: '00:00',
+        billingTimezone: 'UTC',
+        nextDueDate: '',
+        paymentMethod: 'Free Tier',
+        paymentAccount: 'Client-hosted (iPermit PAT)',
+        billingUrl: 'https://airtable.com/account',
+        autoRenew: false,
+        status: 'Free Tier',
+        notes: 'Billed to client workspace; Solari uses read-only PAT.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-github-repo',
+        name: 'GitHub (solaristaffing-erp/Solari)',
+        vendor: 'GitHub',
+        category: 'AI & Dev Tools',
+        techType: 'Code & CI/CD',
+        purpose: 'Source control for main (Prod) & qa branches + deployment commit tracking',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 0.00,
+        yearlyAmount: 0.00,
+        billingDay: 1,
+        billingTime: '00:00',
+        billingTimezone: 'UTC',
+        nextDueDate: '',
+        paymentMethod: 'Free Tier',
+        paymentAccount: 'GitHub Free Organization',
+        billingUrl: 'https://github.com/settings/billing',
+        autoRenew: false,
+        status: 'Free Tier',
+        notes: 'Private repositories & Git operations included free.',
+        updatedAt: nowIso
+      },
+      {
+        id: 'opex-rocketchat-jitsi',
+        name: 'Rocket.Chat Community & Jitsi Meet',
+        vendor: 'Rocket.Chat / Jitsi',
+        category: 'Auth & SaaS',
+        techType: 'Team Chat & Video',
+        purpose: 'Team messaging (self-hosted on Hetzner) & meet.jit.si video conferencing',
+        billingCycle: 'monthly',
+        currency: 'USD',
+        monthlyAmount: 0.00,
+        yearlyAmount: 0.00,
+        billingDay: 1,
+        billingTime: '00:00',
+        billingTimezone: 'UTC',
+        nextDueDate: '',
+        paymentMethod: 'Free Tier',
+        paymentAccount: 'Self-hosted OSS (no license fee)',
+        billingUrl: 'https://accounts.hetzner.com/invoice',
+        autoRenew: false,
+        status: 'Free Tier',
+        notes: 'Infrastructure cost tracked separately under Hetzner Cloud CAX11.',
+        updatedAt: nowIso
+      }
+    ];
+  }
+
+  function getOpexSubscriptions() {
+    var s = getState();
+    return Array.isArray(s.opexSubscriptions) ? s.opexSubscriptions.slice() : [];
+  }
+
+  function normalizeOpexRecord(raw, existing) {
+    var base = existing || {};
+    var cycle = String(raw.billingCycle !== undefined ? raw.billingCycle : (base.billingCycle || 'monthly')).toLowerCase() === 'yearly'
+      ? 'yearly'
+      : 'monthly';
+    var currency = String(raw.currency !== undefined ? raw.currency : (base.currency || 'USD')).toUpperCase();
+    if (['USD', 'PHP', 'EUR'].indexOf(currency) === -1) currency = 'USD';
+
+    var rawMonthly = raw.monthlyAmount !== undefined && raw.monthlyAmount !== '' ? Number(raw.monthlyAmount) : Number(base.monthlyAmount || 0);
+    var rawYearly = raw.yearlyAmount !== undefined && raw.yearlyAmount !== '' ? Number(raw.yearlyAmount) : Number(base.yearlyAmount || 0);
+    var monthlyAmt = (!isNaN(rawMonthly) && rawMonthly >= 0) ? Math.round(rawMonthly * 100) / 100 : 0;
+    var yearlyAmt = (!isNaN(rawYearly) && rawYearly >= 0) ? Math.round(rawYearly * 100) / 100 : 0;
+    if (monthlyAmt > 0 && yearlyAmt === 0) yearlyAmt = Math.round(monthlyAmt * 12 * 100) / 100;
+    if (yearlyAmt > 0 && monthlyAmt === 0) monthlyAmt = Math.round((yearlyAmt / 12) * 100) / 100;
+
+    var dayNum = Number(raw.billingDay !== undefined ? raw.billingDay : (base.billingDay || 1));
+    if (isNaN(dayNum) || dayNum < 1) dayNum = 1;
+    if (dayNum > 31) dayNum = 31;
+
+    var timeRaw = String(raw.billingTime !== undefined ? raw.billingTime : (base.billingTime || '09:00')).trim();
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(timeRaw)) timeRaw = '09:00';
+
+    var tzRaw = String(raw.billingTimezone !== undefined ? raw.billingTimezone : (base.billingTimezone || 'Asia/Manila')).trim() || 'Asia/Manila';
+    var validStatuses = ['Active', 'Free Tier', 'Usage-Based', 'Paused', 'Cancelled'];
+    var statusRaw = String(raw.status !== undefined ? raw.status : (base.status || 'Active')).trim();
+    if (validStatuses.indexOf(statusRaw) === -1) statusRaw = 'Active';
+
+    return {
+      id: String(raw.id || base.id || uid('opex')),
+      name: String(raw.name !== undefined ? raw.name : (base.name || '')).trim(),
+      vendor: String(raw.vendor !== undefined ? raw.vendor : (base.vendor || '')).trim(),
+      category: String(raw.category !== undefined ? raw.category : (base.category || 'Infrastructure')).trim() || 'Infrastructure',
+      techType: String(raw.techType !== undefined ? raw.techType : (base.techType || 'Other')).trim() || 'Other',
+      purpose: String(raw.purpose !== undefined ? raw.purpose : (base.purpose || '')).trim(),
+      billingCycle: cycle,
+      currency: currency,
+      monthlyAmount: monthlyAmt,
+      yearlyAmount: yearlyAmt,
+      billingDay: Math.floor(dayNum),
+      billingTime: timeRaw,
+      billingTimezone: tzRaw,
+      nextDueDate: String(raw.nextDueDate !== undefined ? raw.nextDueDate : (base.nextDueDate || '')).trim(),
+      paymentMethod: String(raw.paymentMethod !== undefined ? raw.paymentMethod : (base.paymentMethod || 'Credit / Debit Card')).trim() || 'Credit / Debit Card',
+      paymentAccount: String(raw.paymentAccount !== undefined ? raw.paymentAccount : (base.paymentAccount || '')).trim(),
+      billingUrl: sanitizeBillingUrl(raw.billingUrl !== undefined ? raw.billingUrl : (base.billingUrl || '')),
+      autoRenew: raw.autoRenew !== undefined ? Boolean(raw.autoRenew) : Boolean(base.autoRenew),
+      status: statusRaw,
+      notes: String(raw.notes !== undefined ? raw.notes : (base.notes || '')).trim(),
+      lastPaidDate: String(raw.lastPaidDate !== undefined ? raw.lastPaidDate : (base.lastPaidDate || '')).trim(),
+      lastPaidMode: String(raw.lastPaidMode !== undefined ? raw.lastPaidMode : (base.lastPaidMode || '')).trim(),
+      paymentHistory: Array.isArray(raw.paymentHistory) ? raw.paymentHistory.slice(0, 24) : (Array.isArray(base.paymentHistory) ? base.paymentHistory.slice(0, 24) : []),
+      updatedAt: new Date(nowMs()).toISOString()
+    };
+  }
+
+  function saveOpexSubscription(payload) {
+    if (!isManagerOrUp() && !hasPermission('view_billables')) {
+      return { ok: false, error: 'Permission denied: Manager or Finance access required.' };
+    }
+    var p = payload || {};
+    if (!String(p.name || '').trim()) {
+      return { ok: false, error: 'Service / subscription name is required.' };
+    }
+    var s = getState();
+    s.opexSubscriptions = Array.isArray(s.opexSubscriptions) ? s.opexSubscriptions : [];
+    s.opexSeeded = true;
+    var existingIdx = p.id ? s.opexSubscriptions.findIndex(function (x) { return x && x.id === p.id; }) : -1;
+    var existing = existingIdx !== -1 ? s.opexSubscriptions[existingIdx] : null;
+    var rec = normalizeOpexRecord(p, existing);
+    if (existingIdx !== -1) {
+      s.opexSubscriptions[existingIdx] = rec;
+    } else {
+      s.opexSubscriptions.unshift(rec);
+    }
+    var actor = getActiveEmployee();
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: actor ? actor.id : '',
+      action: existing ? 'OpEx Subscription Updated' : 'OpEx Subscription Added',
+      detail: rec.name + ' (' + rec.billingCycle + ' · ' + rec.currency + ' ' + (rec.billingCycle === 'yearly' ? rec.yearlyAmount : rec.monthlyAmount) + ' · ' + rec.paymentMethod + ')',
+      actor: actor ? actor.name : 'Manager',
+      at: nowMs()
+    });
+    localStateMutationSeq++;
+    markFullSyncDirty();
+    emitAction('saveOpexSubscription', rec.name);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, record: rec };
+  }
+
+  function toggleOpexBillingCycle(id, nextCycle) {
+    if (!isManagerOrUp() && !hasPermission('view_billables')) {
+      return { ok: false, error: 'Permission denied: Manager or Finance access required.' };
+    }
+    var s = getState();
+    var rec = (s.opexSubscriptions || []).find(function (x) { return x && x.id === id; });
+    if (!rec) return { ok: false, error: 'Subscription not found.' };
+    var target = (nextCycle === 'yearly' || nextCycle === 'monthly')
+      ? nextCycle
+      : (rec.billingCycle === 'yearly' ? 'monthly' : 'yearly');
+    rec.billingCycle = target;
+    rec.updatedAt = new Date(nowMs()).toISOString();
+    localStateMutationSeq++;
+    markFullSyncDirty();
+    emitAction('toggleOpexBillingCycle', rec.name + ' → ' + target);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, record: rec };
+  }
+
+  function updateOpexPaymentMethod(id, paymentMethod, paymentAccount, autoRenew, billingUrl) {
+    if (!isManagerOrUp() && !hasPermission('view_billables')) {
+      return { ok: false, error: 'Permission denied: Manager or Finance access required.' };
+    }
+    var s = getState();
+    var rec = (s.opexSubscriptions || []).find(function (x) { return x && x.id === id; });
+    if (!rec) return { ok: false, error: 'Subscription not found.' };
+    rec.paymentMethod = String(paymentMethod || rec.paymentMethod || 'Credit / Debit Card').trim();
+    if (paymentAccount !== undefined) rec.paymentAccount = String(paymentAccount || '').trim();
+    if (autoRenew !== undefined) rec.autoRenew = Boolean(autoRenew);
+    if (billingUrl !== undefined) rec.billingUrl = sanitizeBillingUrl(billingUrl);
+    rec.updatedAt = new Date(nowMs()).toISOString();
+    var actor = getActiveEmployee();
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: actor ? actor.id : '',
+      action: 'OpEx Payment Method Updated',
+      detail: rec.name + ' → ' + rec.paymentMethod + (rec.paymentAccount ? (' (' + rec.paymentAccount + ')') : ''),
+      actor: actor ? actor.name : 'Manager',
+      at: nowMs()
+    });
+    localStateMutationSeq++;
+    markFullSyncDirty();
+    emitAction('updateOpexPaymentMethod', rec.name);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, record: rec };
+  }
+
+  function isExecutiveOrUp() {
+    return isAdminOrCeo();
+  }
+
+  function getOpexAlertConfig() {
+    var s = getState();
+    var raw = (s.integrations && s.integrations.opexAlertConfig && typeof s.integrations.opexAlertConfig === 'object')
+      ? s.integrations.opexAlertConfig
+      : {};
+    var days = raw.daysBeforeDue !== undefined ? Number(raw.daysBeforeDue) : 5;
+    return {
+      enabled: raw.enabled !== false,
+      daysBeforeDue: (!isNaN(days) && days >= 1) ? Math.min(30, Math.floor(days)) : 5,
+      updatedAt: String(raw.updatedAt || '')
+    };
+  }
+
+  function setOpexAlertConfig(patch) {
+    if (!isExecutiveOrUp()) {
+      return { ok: false, error: 'Permission denied: Executive, Admin, or CEO access required.' };
+    }
+    var s = getState();
+    s.integrations = s.integrations || {};
+    var prev = getOpexAlertConfig();
+    var p = patch || {};
+    var nextDays = prev.daysBeforeDue;
+    if (p.daysBeforeDue !== undefined && p.daysBeforeDue !== '') {
+      var parsedDays = Number(p.daysBeforeDue);
+      if (!isNaN(parsedDays) && parsedDays >= 1) {
+        nextDays = Math.min(30, Math.floor(parsedDays));
+      }
+    }
+    s.integrations.opexAlertConfig = {
+      enabled: p.enabled !== undefined ? Boolean(p.enabled) : prev.enabled,
+      daysBeforeDue: nextDays,
+      updatedAt: new Date(nowMs()).toISOString()
+    };
+    localStateMutationSeq++;
+    markFullSyncDirty();
+    emitAction('setOpexAlertConfig', (s.integrations.opexAlertConfig.enabled ? 'on' : 'off') + ',' + nextDays + 'd');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, config: Object.assign({}, s.integrations.opexAlertConfig) };
+  }
+
+  function getOpexDueSoonItems(daysOverride) {
+    var s = getState();
+    var cfg = getOpexAlertConfig();
+    var threshold = daysOverride !== undefined ? Number(daysOverride) : cfg.daysBeforeDue;
+    if (isNaN(threshold) || threshold < 0) threshold = 5;
+    var fxRate = Number(s.usdToPhpRate) || 56.5;
+    var tz = s.selectedTimezone || 'Asia/Manila';
+    var todayKey = Solari.Time && Solari.Time.getDateKeyInZone ? Solari.Time.getDateKeyInZone(nowMs(), tz) : new Date(nowMs()).toISOString().slice(0, 10);
+    var todayMs = Date.parse(todayKey + 'T00:00:00Z');
+    var out = [];
+    (s.opexSubscriptions || []).forEach(function (it) {
+      if (!it || it.status === 'Free Tier' || it.status === 'Paused' || it.status === 'Cancelled') return;
+      var activeAmt = it.billingCycle === 'yearly' ? Number(it.yearlyAmount || 0) : Number(it.monthlyAmount || 0);
+      if (activeAmt <= 0) return;
+      if (!it.nextDueDate || !/^\d{4}-\d{2}-\d{2}$/.test(it.nextDueDate)) return;
+      var dueMs = Date.parse(it.nextDueDate + 'T00:00:00Z');
+      var diffDays = Math.round((dueMs - todayMs) / 86400000);
+      if (diffDays <= threshold) {
+        var cur = String(it.currency || 'USD').toUpperCase();
+        var amtUsd = cur === 'PHP' ? (activeAmt / fxRate) : (cur === 'EUR' ? (activeAmt * 1.08) : activeAmt);
+        out.push({
+          item: it,
+          dueDate: it.nextDueDate,
+          daysUntilDue: diffDays,
+          amountUsd: Math.round(amtUsd * 100) / 100,
+          amountPhp: Math.round(amtUsd * fxRate)
+        });
+      }
+    });
+    out.sort(function (a, b) {
+      if (a.daysUntilDue !== b.daysUntilDue) return a.daysUntilDue - b.daysUntilDue;
+      return String(a.item.billingTime || '09:00').localeCompare(String(b.item.billingTime || '09:00'));
+    });
+    return out;
+  }
+
+  function ensureOpexDueNotifications() {
+    if (!isExecutiveOrUp()) return [];
+    var cfg = getOpexAlertConfig();
+    if (!cfg.enabled) return [];
+    var s = getState();
+    var emp = getActiveEmployee();
+    if (!emp) return [];
+    var dueList = getOpexDueSoonItems(cfg.daysBeforeDue);
+    if (!dueList.length) return [];
+    s.notifications = Array.isArray(s.notifications) ? s.notifications : [];
+    var added = [];
+    dueList.forEach(function (entry) {
+      var it = entry.item;
+      var dedupeKey = 'opex-due::' + emp.id + '::' + it.id + '::' + entry.dueDate;
+      if (s.notifications.some(function (n) { return n && n.dedupeKey === dedupeKey; })) return;
+      var whenTxt = entry.daysUntilDue < 0
+        ? ('OVERDUE by ' + Math.abs(entry.daysUntilDue) + 'd')
+        : (entry.daysUntilDue === 0 ? 'DUE TODAY' : ('Due in ' + entry.daysUntilDue + 'd'));
+      var notif = {
+        id: uid('notif'),
+        dedupeKey: dedupeKey,
+        employeeId: emp.id,
+        employeeName: emp.name,
+        dateKey: entry.dueDate,
+        timeZone: it.billingTimezone || s.selectedTimezone || 'Asia/Manila',
+        title: 'OpEx Payable ' + whenTxt + ' — ' + it.name,
+        message: it.name + ' (' + (it.billingCycle === 'yearly' ? 'Yearly' : 'Monthly') + ') is ' + whenTxt.toLowerCase() +
+          ' on ' + entry.dueDate + ' at ' + (it.billingTime || '09:00') + ' (' + (it.billingTimezone || 'Asia/Manila') + '). Amount: $' +
+          entry.amountUsd.toFixed(2) + ' USD (≈ ₱' + entry.amountPhp.toLocaleString('en-US') + ' PHP). Payment: ' + it.paymentMethod + '.',
+        channel: 'OpEx Billing Alert',
+        read: false,
+        dispatchedAt: nowMs()
+      };
+      s.notifications.unshift(notif);
+      added.push(notif);
+    });
+    if (added.length) {
+      save();
+    }
+    return added;
+  }
+
+  function dismissOpexDueBanner(dateKey) {
+    var s = getState();
+    s.dismissedBannerKeys = s.dismissedBannerKeys || {};
+    s.dismissedBannerKeys['opex-due-banner::' + dateKey] = true;
+    notifyListeners();
+  }
+
+  function advanceOpexDueDate(currentDateKey, cycle, billingDay) {
+    var parts = String(currentDateKey || '').split('-').map(Number);
+    if (parts.length !== 3 || !parts[0] || !parts[1]) {
+      return String(currentDateKey || '');
+    }
+    var y = parts[0];
+    var m = parts[1];
+    var targetDay = Number(billingDay) || parts[2] || 1;
+    if (String(cycle || 'monthly').toLowerCase() === 'yearly') {
+      y += 1;
+    } else {
+      m += 1;
+      if (m > 12) {
+        m = 1;
+        y += 1;
+      }
+    }
+    var lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    var clampedDay = Math.max(1, Math.min(lastDay, targetDay));
+    return y + '-' + String(m).padStart(2, '0') + '-' + String(clampedDay).padStart(2, '0');
+  }
+
+  function autoAdvancePaidOpexDueDates(stateObj) {
+    var s = stateObj || getState();
+    if (!s || !Array.isArray(s.opexSubscriptions)) return [];
+    var tz = s.selectedTimezone || 'Asia/Manila';
+    var todayKey = (Solari.Time && Solari.Time.getDateKeyInZone)
+      ? Solari.Time.getDateKeyInZone(nowMs(), tz)
+      : new Date(nowMs()).toISOString().slice(0, 10);
+    var advanced = [];
+    s.opexSubscriptions.forEach(function (it) {
+      if (!it || !it.autoRenew) return;
+      if (it.status === 'Free Tier' || it.status === 'Paused' || it.status === 'Cancelled') return;
+      var activeAmt = it.billingCycle === 'yearly' ? Number(it.yearlyAmount || 0) : Number(it.monthlyAmount || 0);
+      if (activeAmt <= 0) return;
+      if (!it.nextDueDate || !/^\d{4}-\d{2}-\d{2}$/.test(it.nextDueDate)) return;
+      var guard = 0;
+      var itemChanged = false;
+      it.paymentHistory = Array.isArray(it.paymentHistory) ? it.paymentHistory : [];
+      while (it.nextDueDate < todayKey && guard < 24) {
+        var oldDue = it.nextDueDate;
+        it.paymentHistory.unshift({
+          paidAt: new Date(nowMs()).toISOString(),
+          paidDate: oldDue,
+          dueDate: oldDue,
+          cycle: it.billingCycle,
+          method: it.paymentMethod,
+          mode: 'auto-renew'
+        });
+        if (it.paymentHistory.length > 24) it.paymentHistory.length = 24;
+        it.lastPaidDate = oldDue;
+        it.lastPaidMode = 'auto-renew';
+        it.nextDueDate = advanceOpexDueDate(oldDue, it.billingCycle, it.billingDay);
+        if (Array.isArray(s.notifications)) {
+          s.notifications.forEach(function (n) {
+            if (n && typeof n.dedupeKey === 'string' && n.dedupeKey.indexOf('::' + it.id + '::' + oldDue) !== -1) {
+              n.read = true;
+            }
+          });
+        }
+        itemChanged = true;
+        guard++;
+      }
+      if (itemChanged) {
+        it.updatedAt = new Date(nowMs()).toISOString();
+        advanced.push({ id: it.id, name: it.name, nextDueDate: it.nextDueDate });
+      }
+    });
+    return advanced;
+  }
+
+  function markOpexPaid(id) {
+    if (!isManagerOrUp() && !hasPermission('view_billables')) {
+      return { ok: false, error: 'Permission denied: Manager or Finance access required.' };
+    }
+    var s = getState();
+    var rec = (s.opexSubscriptions || []).find(function (x) { return x && x.id === id; });
+    if (!rec) return { ok: false, error: 'Payable not found.' };
+    var tz = s.selectedTimezone || 'Asia/Manila';
+    var todayKey = (Solari.Time && Solari.Time.getDateKeyInZone)
+      ? Solari.Time.getDateKeyInZone(nowMs(), tz)
+      : new Date(nowMs()).toISOString().slice(0, 10);
+    var oldDue = (rec.nextDueDate && /^\d{4}-\d{2}-\d{2}$/.test(rec.nextDueDate)) ? rec.nextDueDate : todayKey;
+    var nextDue = advanceOpexDueDate(oldDue, rec.billingCycle, rec.billingDay);
+    rec.paymentHistory = Array.isArray(rec.paymentHistory) ? rec.paymentHistory : [];
+    rec.paymentHistory.unshift({
+      paidAt: new Date(nowMs()).toISOString(),
+      paidDate: todayKey,
+      dueDate: oldDue,
+      cycle: rec.billingCycle,
+      method: rec.paymentMethod,
+      mode: 'manual'
+    });
+    if (rec.paymentHistory.length > 24) rec.paymentHistory.length = 24;
+    rec.lastPaidDate = todayKey;
+    rec.lastPaidMode = 'manual';
+    rec.nextDueDate = nextDue;
+    rec.updatedAt = new Date(nowMs()).toISOString();
+    if (Array.isArray(s.notifications)) {
+      s.notifications.forEach(function (n) {
+        if (n && typeof n.dedupeKey === 'string' && n.dedupeKey.indexOf('::' + rec.id + '::' + oldDue) !== -1) {
+          n.read = true;
+        }
+      });
+    }
+    var actor = getActiveEmployee();
+    s.auditTrail = s.auditTrail || [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: actor ? actor.id : '',
+      action: 'OpEx Payable Marked Paid',
+      detail: rec.name + ' paid on ' + todayKey + ' (next due: ' + nextDue + ')',
+      actor: actor ? actor.name : 'Manager',
+      at: nowMs()
+    });
+    localStateMutationSeq++;
+    markFullSyncDirty();
+    emitAction('markOpexPaid', rec.name + ' → ' + nextDue);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, record: rec };
+  }
+
+  function deleteOpexSubscription(id) {
+    if (!isManagerOrUp() && !hasPermission('view_billables')) {
+      return { ok: false, error: 'Permission denied: Manager or Finance access required.' };
+    }
+    var s = getState();
+    var target = (s.opexSubscriptions || []).find(function (x) { return x && x.id === id; });
+    if (!target) return { ok: false, error: 'Subscription not found.' };
+    s.opexSubscriptions = (s.opexSubscriptions || []).filter(function (x) { return x && x.id !== id; });
+    s.deletedOpexIds = Array.isArray(s.deletedOpexIds) ? s.deletedOpexIds : [];
+    if (s.deletedOpexIds.indexOf(id) === -1) s.deletedOpexIds.push(id);
+    s.opexSeeded = true;
+    localStateMutationSeq++;
+    markFullSyncDirty();
+    emitAction('deleteOpexSubscription', target.name);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true };
   }
 
   function getAllHolidaysMap(year) {
@@ -5425,7 +6392,7 @@
       var prevHired = Number(r.hiredCount || 0);
       var prevRem = r.remainingOpenings !== undefined ? Number(r.remainingOpenings) : null;
       r.status = prevSt;
-      var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && (c.stage === 'Hired' || c.stage === 'Onboarding'); }).length;
+      var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && (c.stage === 'Hired' || c.stage === 'Onboarding' || Boolean(c.linkedEmployeeId)); }).length;
       var totalOpenings = Math.max(1, Number(r.openings || 1));
       var remainingOpenings = Math.max(0, totalOpenings - hiredCount);
       r.hiredCount = hiredCount;
@@ -5573,11 +6540,13 @@
     if (patch.status !== undefined) {
       r.status = normalizeRequisitionStatus(patch.status);
       if (r.status === 'Open') {
-        r.manuallyReopened = true;
-        r.autoClosedAt = null;
-        var hiredNow = (s.candidates || []).filter(function (c) { return c && c.reqId === r.id && (c.stage === 'Hired' || c.stage === 'Onboarding'); }).length;
-        if (Math.max(1, Number(r.openings || 1)) <= hiredNow) {
-          r.openings = hiredNow + 1;
+        if (prevStatus !== 'Open') {
+          r.manuallyReopened = true;
+          r.autoClosedAt = null;
+          var hiredNow = (s.candidates || []).filter(function (c) { return c && c.reqId === r.id && (c.stage === 'Hired' || c.stage === 'Onboarding' || Boolean(c.linkedEmployeeId)); }).length;
+          if (Math.max(1, Number(r.openings || 1)) <= hiredNow) {
+            r.openings = hiredNow + 1;
+          }
         }
       } else if (r.status === 'Closed' || r.status === 'Canceled') {
         r.manuallyReopened = false;
@@ -9104,6 +10073,11 @@
       monthlyBillableApprovals: s.monthlyBillableApprovals || {},
       excessHourApprovals: s.excessHourApprovals || {},
       advanceInvoices: s.advanceInvoices || {},
+      invoiceArchive: s.invoiceArchive || [],
+      deletedInvoiceArchiveIds: s.deletedInvoiceArchiveIds || [],
+      opexSubscriptions: s.opexSubscriptions || [],
+      deletedOpexIds: s.deletedOpexIds || [],
+      opexSeeded: Boolean(s.opexSeeded),
       integrations: s.integrations || {},
       deletedWorkflowIds: s.deletedWorkflowIds || []
     });
@@ -10246,6 +11220,12 @@
           return (a && a.blobId && a.data) ? Object.assign({}, a, { data: '' }) : a;
         });
         return ee;
+      });
+    }
+    if (Array.isArray(s.invoiceArchive)) {
+      clone.invoiceArchive = s.invoiceArchive.map(function (rec) {
+        if (!rec || !rec.blobId || !rec.fileData) return rec;
+        return Object.assign({}, rec, { fileData: '' });
       });
     }
     return clone;
@@ -12175,6 +13155,25 @@
     approveMonthlyExcessHours: approveMonthlyExcessHours,
     revokeMonthlyExcessHours: revokeMonthlyExcessHours,
     saveAdvanceInvoiceConfig: saveAdvanceInvoiceConfig,
+    saveBillablesProjectAdjustments: saveBillablesProjectAdjustments,
+    parseInvoiceWithAi: parseInvoiceWithAi,
+    importPreviousInvoice: importPreviousInvoice,
+    updateArchivedInvoiceStatus: updateArchivedInvoiceStatus,
+    deleteArchivedInvoice: deleteArchivedInvoice,
+    getOpexSubscriptions: getOpexSubscriptions,
+    saveOpexSubscription: saveOpexSubscription,
+    toggleOpexBillingCycle: toggleOpexBillingCycle,
+    updateOpexPaymentMethod: updateOpexPaymentMethod,
+    deleteOpexSubscription: deleteOpexSubscription,
+    isExecutiveOrUp: isExecutiveOrUp,
+    getOpexAlertConfig: getOpexAlertConfig,
+    setOpexAlertConfig: setOpexAlertConfig,
+    getOpexDueSoonItems: getOpexDueSoonItems,
+    ensureOpexDueNotifications: ensureOpexDueNotifications,
+    dismissOpexDueBanner: dismissOpexDueBanner,
+    advanceOpexDueDate: advanceOpexDueDate,
+    autoAdvancePaidOpexDueDates: autoAdvancePaidOpexDueDates,
+    markOpexPaid: markOpexPaid,
     requestMonthlyBillableSignOff: requestMonthlyBillableSignOff,
     signOffMonthlyBillable: signOffMonthlyBillable,
     overrideShiftWorkflowHours: overrideShiftWorkflowHours,

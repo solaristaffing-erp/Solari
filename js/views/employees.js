@@ -1599,7 +1599,7 @@
     var canManage = Solari.Store.hasPermission('manage_recruitment') || Solari.Store.hasPermission('add_users') || (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp());
     var reqStatusOrder = ['Open', 'On Hold', 'Canceled', 'Closed'];
     var count = cands.filter(function (c) { return c && c.reqId === r.id; }).length;
-    var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && c.stage === 'Hired'; }).length;
+    var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && (c.stage === 'Hired' || c.stage === 'Onboarding' || Boolean(c.linkedEmployeeId)); }).length;
     var totalOpenings = Math.max(1, Number(r.openings || 1));
     var remaining = Math.max(0, totalOpenings - hiredCount);
     var reqStatus = normalizeReqStatusUi(r.status);
@@ -1675,7 +1675,7 @@
     var canManage = Solari.Store.hasPermission('manage_recruitment') || Solari.Store.hasPermission('add_users') || (Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp());
 
     function getReqEffectiveStatus(r) {
-      var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && (c.stage === 'Hired' || c.stage === 'Onboarding'); }).length;
+      var hiredCount = cands.filter(function (c) { return c && c.reqId === r.id && (c.stage === 'Hired' || c.stage === 'Onboarding' || Boolean(c.linkedEmployeeId)); }).length;
       var totalOpenings = Math.max(1, Number(r.openings || 1));
       var remaining = Math.max(0, totalOpenings - hiredCount);
       var baseStatus = normalizeReqStatusUi(r.status);
@@ -1703,7 +1703,7 @@
 
     function renderSingleReqCard(r) {
       var count = cands.filter(function (c) { return c.reqId === r.id; }).length;
-      var hiredCount = cands.filter(function (c) { return c.reqId === r.id && c.stage === 'Hired'; }).length;
+      var hiredCount = cands.filter(function (c) { return c.reqId === r.id && (c.stage === 'Hired' || c.stage === 'Onboarding' || Boolean(c.linkedEmployeeId)); }).length;
       var totalOpenings = Math.max(1, Number(r.openings || 1));
       var remaining = Math.max(0, totalOpenings - hiredCount);
       var reqStatus = getReqEffectiveStatus(r);
@@ -1729,7 +1729,10 @@
           '<span class="tabular" style="font-weight:600;">' + esc(salaryStr) + '</span>' +
         '</div>' +
         '<div class="ats-card-footer">' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-req-apply-link" data-apply-url="' + esc(applyUrl) + '">Copy Link</button>' +
+          '<div style="display:flex; gap:5px; align-items:center;">' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="copy-req-apply-link" data-apply-url="' + esc(applyUrl) + '">Copy Link</button>' +
+            (canManage ? '<button type="button" class="btn btn-secondary btn-xs" data-action="open-edit-req-modal" data-req-id="' + esc(r.id) + '">Edit</button>' : '') +
+          '</div>' +
           '<button type="button" class="ats-details-link" data-action="open-req-details-modal" data-req-id="' + esc(r.id) + '">Details ↗</button>' +
         '</div>' +
       '</div>';

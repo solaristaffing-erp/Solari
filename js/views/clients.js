@@ -8,7 +8,7 @@
     billClient: 'All',
     billProject: 'All',
     billEmp: 'All',
-    billRange: '30d',
+    billRange: 'month',
     billMonth: '',
     billInvoiceClient: '',
     selectedWoId: null,
@@ -152,6 +152,43 @@
     });
   }
 
+  function formatMonthWeekHeader(weekOfMondayKey, monthKey) {
+    var mParts = String(monthKey || '').split('-').map(Number);
+    var mYear = mParts[0] || 2026;
+    var mNum = mParts[1] || 1;
+    var lastDay = new Date(Date.UTC(mYear, mNum, 0)).getUTCDate();
+    var covStart = monthKey + '-01';
+    var covEnd = monthKey + '-' + String(lastDay).padStart(2, '0');
+    var monStart = String(weekOfMondayKey || covStart);
+    var sunEnd = addDaysToDateKey(monStart, 6);
+    var dispStart = monStart < covStart ? covStart : monStart;
+    var dispEnd = sunEnd > covEnd ? covEnd : sunEnd;
+    var toMmDd = function (dk) {
+      var p = String(dk || '').split('-');
+      return p.length === 3 ? (p[1] + '/' + p[2]) : dk;
+    };
+    var shortLabel = dispStart === dispEnd ? toMmDd(dispStart) : (toMmDd(dispStart) + '–' + toMmDd(dispEnd));
+    var tooltip = 'Mon ' + toMmDd(monStart) + '–' + toMmDd(sunEnd) + (dispStart !== monStart || dispEnd !== sunEnd ? (' · Calendar month ' + shortLabel) : '');
+    return {
+      weekOf: monStart,
+      start: dispStart,
+      end: dispEnd,
+      short: shortLabel,
+      tooltip: tooltip
+    };
+  }
+
+  function normalizeWorkflowMatchKey(name) {
+    var s = String(name || '').toLowerCase().trim();
+    if (!s) return '';
+    if (s.indexOf('final') !== -1 && s.indexOf('inspect') !== -1) return 'final inspection';
+    if (s.indexOf('mailing') !== -1 || s.indexOf('mail ') !== -1) return 'mailing';
+    if (s.indexOf('permit') !== -1) return 'permit application';
+    if (s.indexOf('audit') !== -1) return 'auditing';
+    if (s.indexOf('invoice') !== -1 || s.indexOf('invoicing') !== -1) return 'invoice';
+    return s.replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+
   function computeMonthActualCore(state, monthKey, targetClient) {
     var tz = state.selectedTimezone;
     var now = Solari.Time.now();
@@ -177,11 +214,14 @@
 
     (state.shifts || []).forEach(function (sh) {
       var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
+      // Strict calendar-month scoping: shifts outside monthKey are excluded
       if (dk.slice(0, 7) !== monthKey) return;
       var emp = (state.employees || []).find(function (e) { return e.id === sh.employeeId; }) || {
         id: sh.employeeId,
+        employeeId: sh.employeeId,
         name: sh.employeeId,
         role: 'Specialist',
+        department: 'Delivery',
         hourlyRate: 0
       };
       // Auto-billability & Training/Start Date proration
@@ -198,6 +238,10 @@
       }
       var effBillTargetMs = oi ? (oi.effectiveBillableMs || 0) : (m.billableMs || 0);
       var shCapScale = (m.rawBillableMs > 0 && effBillTargetMs < m.rawBillableMs) ? (effBillTargetMs / m.rawBillableMs) : 1;
+      var shRegRatio = (oi && effBillTargetMs > 0)
+        ? Math.min(1, Math.max(0, (oi.regularBillableMs || 0) / effBillTargetMs))
+        : 1;
+      var shOtRatio = Math.max(0, 1 - shRegRatio);
       var shWfBucket = {};
 
       (sh.segments || []).forEach(function (seg) {
@@ -233,13 +277,30 @@
         var ovRec = sh.workflowHourOverrides && sh.workflowHourOverrides[wfName];
         var hasOv = Boolean(ovRec && typeof ovRec.hours === 'number' && isFinite(ovRec.hours) && ovRec.hours >= 0);
         var hrs = hasOv ? ovRec.hours : origHrs;
+        var segRegHrs = hrs * shRegRatio;
+        var segOtHrs = hrs * shOtRatio;
         var rate = b.rate;
 
         weekSet[weekOf] = true;
         if (!workflowMap[wfName]) {
-          workflowMap[wfName] = { name: wfName, client: proj.client, rate: rate, weeks: {}, shiftEntries: [], totalActualHours: 0, totalAuthorizedHours: 0, amountUsd: 0 };
+          workflowMap[wfName] = {
+            name: wfName,
+            client: proj.client,
+            rate: rate,
+            contractedFtes: Number(proj.contractedFtes) || 0,
+            empSet: {},
+            fteCount: 0,
+            weeks: {},
+            weekDetails: {},
+            shiftEntries: [],
+            totalActualHours: 0,
+            totalRegularHours: 0,
+            totalOtHours: 0,
+            totalAuthorizedHours: 0,
+            amountUsd: 0
+          };
         }
-        workflowMap[wfName].weeks[weekOf] = (workflowMap[wfName].weeks[weekOf] || 0) + hrs;
+        workflowMap[wfName].empSet[emp.id] = true;
         workflowMap[wfName].totalActualHours += hrs;
         workflowMap[wfName].shiftEntries.push({
           shiftId: sh.id,
@@ -250,6 +311,8 @@
           clockOutMs: sh.clockOutMs,
           originalHours: origHrs,
           effectiveHours: hrs,
+          regHours: segRegHrs,
+          otHours: segOtHrs,
           overrideRecord: hasOv ? ovRec : null,
           rate: rate,
           approvalStatus: sh.approvalStatus || 'Pending'
@@ -258,11 +321,15 @@
         if (!empMonthlyMap[emp.id]) {
           empMonthlyMap[emp.id] = {
             employeeId: emp.id,
+            employeeCode: emp.employeeId || emp.id,
             name: emp.name,
             role: emp.role || 'Specialist',
+            department: emp.department || 'Delivery',
             primaryClient: proj.client,
             actualHours: 0,
             authorizedHours: 0,
+            regularHours: 0,
+            otHours: 0,
             excessHours: 0,
             excessApproved: false,
             excessRecord: null,
@@ -277,26 +344,36 @@
           empMonthlyMap[emp.id].weeklyMap[weekOf] = {
             weekOf: weekOf,
             actualHours: 0,
+            rawRegHours: 0,
+            rawOtHours: 0,
             weightedRateSum: 0,
             excessHours: 0,
             excessApproved: false,
             excessRecord: null,
-            authorizedHours: 0
+            authorizedHours: 0,
+            regAuthorizedHours: 0,
+            otAuthorizedHours: 0
           };
         }
         empMonthlyMap[emp.id].weeklyMap[weekOf].actualHours += hrs;
+        empMonthlyMap[emp.id].weeklyMap[weekOf].rawRegHours += segRegHrs;
+        empMonthlyMap[emp.id].weeklyMap[weekOf].rawOtHours += segOtHrs;
         empMonthlyMap[emp.id].weeklyMap[weekOf].weightedRateSum += hrs * rate;
 
         var bKey = emp.id + '::' + wfName + '::' + weekOf;
         if (!detailBucket[bKey]) {
           detailBucket[bKey] = {
             employeeId: emp.id,
+            employeeCode: emp.employeeId || emp.id,
             name: emp.name,
             workflow: wfName,
             client: proj.client,
             role: emp.role || 'Specialist',
+            department: emp.department || wfName,
             weekOf: weekOf,
             monthLabel: monthLabel,
+            rawRegHrs: 0,
+            rawOtHrs: 0,
             regHrs: 0,
             otHrs: 0,
             slHrs: 0,
@@ -305,20 +382,23 @@
             rate: rate
           };
         }
-        detailBucket[bKey].regHrs += hrs;
+        detailBucket[bKey].rawRegHrs += segRegHrs;
+        detailBucket[bKey].rawOtHrs += segOtHrs;
         detailBucket[bKey].totalHrs += hrs;
       });
     });
 
     var excessApprovals = state.excessHourApprovals || {};
     var pendingExcessCount = 0;
-    var empWeekRatioMap = {};
+    var empWeekSplitMap = {};
     var empCaps = Object.keys(empMonthlyMap).map(function (empId) {
       var u = empMonthlyMap[empId];
       var wkKeys = Object.keys(u.weeklyMap || {}).sort();
       var empMonthRec = excessApprovals[monthKey + '::' + empId] || null;
       var totalExcess = 0;
       var totalAuth = 0;
+      var totalRegAuth = 0;
+      var totalOtAuth = 0;
       var totalAuthAmt = 0;
       var anyUnapprovedExcess = false;
       var allExcessApproved = true;
@@ -338,6 +418,9 @@
         w.authorizedHours = (w.excessHours > 0 && !w.excessApproved)
           ? Math.min(w.actualHours, allowedCapWithApprovedOt)
           : w.actualHours;
+        // Split authorized weekly hours into Regular (capped at 40h & raw regular share) vs OT
+        w.regAuthorizedHours = Math.min(w.authorizedHours, Math.min(40, w.rawRegHours));
+        w.otAuthorizedHours = Math.max(0, w.authorizedHours - w.regAuthorizedHours);
         if (w.actualHours > maxWkHrs) maxWkHrs = w.actualHours;
         if (w.excessHours > 0.001) {
           overWeekKey = overWeekKey || wk;
@@ -347,8 +430,17 @@
         var wkRate = w.actualHours > 0 ? (w.weightedRateSum / w.actualHours) : 0;
         totalExcess += w.excessHours;
         totalAuth += w.authorizedHours;
+        totalRegAuth += w.regAuthorizedHours;
+        totalOtAuth += w.otAuthorizedHours;
         totalAuthAmt += w.authorizedHours * wkRate;
-        empWeekRatioMap[empId + '::' + wk] = w.actualHours > 0 ? (w.authorizedHours / w.actualHours) : 1;
+        empWeekSplitMap[empId + '::' + wk] = {
+          ratio: w.actualHours > 0 ? (w.authorizedHours / w.actualHours) : 1,
+          rawTotal: w.actualHours,
+          rawReg: w.rawRegHours,
+          rawOt: w.rawOtHours,
+          regAuth: w.regAuthorizedHours,
+          otAuth: w.otAuthorizedHours
+        };
         return w;
       });
       if (anyUnapprovedExcess) {
@@ -366,29 +458,131 @@
       u.excessApproved = allExcessApproved;
       u.excessRecord = lastExRec;
       u.authorizedHours = totalAuth;
+      u.regularHours = totalRegAuth;
+      u.otHours = totalOtAuth;
       var avgRate = u.actualHours > 0 ? (u.weightedRateSum / u.actualHours) : 0;
       u.avgRate = avgRate;
       u.authorizedAmount = totalAuthAmt;
       return u;
     }).sort(function (a, b) { return b.actualHours - a.actualHours; });
 
+    var groupMap = {};
     var detailRows = Object.keys(detailBucket).map(function (k) {
       var row = detailBucket[k];
-      var ratio = empWeekRatioMap[row.employeeId + '::' + row.weekOf] !== undefined ? empWeekRatioMap[row.employeeId + '::' + row.weekOf] : 1;
-      row.authorizedHrs = row.totalHrs * ratio;
-      row.amountUsd = row.authorizedHrs * row.rate;
-      if (workflowMap[row.workflow]) {
-        workflowMap[row.workflow].totalAuthorizedHours += row.authorizedHrs;
-        workflowMap[row.workflow].amountUsd += row.amountUsd;
+      var split = empWeekSplitMap[row.employeeId + '::' + row.weekOf];
+      if (split) {
+        var regShare = split.rawReg > 0.0001
+          ? (row.rawRegHrs / split.rawReg)
+          : (split.rawTotal > 0.0001 ? (row.totalHrs / split.rawTotal) : 0);
+        var otShare = split.rawOt > 0.0001
+          ? (row.rawOtHrs / split.rawOt)
+          : (split.rawTotal > 0.0001 ? (row.totalHrs / split.rawTotal) : 0);
+        row.regHrs = split.regAuth * regShare;
+        row.otHrs = split.otAuth * otShare;
+        row.authorizedHrs = row.regHrs + row.otHrs;
+      } else {
+        row.regHrs = row.rawRegHrs;
+        row.otHrs = row.rawOtHrs;
+        row.authorizedHrs = row.totalHrs;
       }
+      row.amountUsd = row.authorizedHrs * row.rate;
+
+      var wf = workflowMap[row.workflow];
+      if (wf) {
+        wf.weeks[row.weekOf] = (wf.weeks[row.weekOf] || 0) + row.authorizedHrs;
+        if (!wf.weekDetails[row.weekOf]) {
+          wf.weekDetails[row.weekOf] = { regHrs: 0, otHrs: 0, totalHrs: 0 };
+        }
+        wf.weekDetails[row.weekOf].regHrs += row.regHrs;
+        wf.weekDetails[row.weekOf].otHrs += row.otHrs;
+        wf.weekDetails[row.weekOf].totalHrs += row.authorizedHrs;
+        wf.totalRegularHours += row.regHrs;
+        wf.totalOtHours += row.otHrs;
+        wf.totalAuthorizedHours += row.authorizedHrs;
+        wf.amountUsd += row.amountUsd;
+      }
+
+      if (!groupMap[row.workflow]) {
+        groupMap[row.workflow] = {
+          workflow: row.workflow,
+          department: row.workflow,
+          client: row.client,
+          rate: row.rate,
+          fteCount: 0,
+          weeks: {},
+          regHrs: 0,
+          otHrs: 0,
+          totalHrs: 0,
+          amountUsd: 0,
+          agentsMap: {},
+          agents: []
+        };
+      }
+      var grp = groupMap[row.workflow];
+      grp.weeks[row.weekOf] = (grp.weeks[row.weekOf] || 0) + row.authorizedHrs;
+      grp.regHrs += row.regHrs;
+      grp.otHrs += row.otHrs;
+      grp.totalHrs += row.authorizedHrs;
+      grp.amountUsd += row.amountUsd;
+
+      if (!grp.agentsMap[row.employeeId]) {
+        grp.agentsMap[row.employeeId] = {
+          employeeId: row.employeeId,
+          employeeCode: row.employeeCode,
+          name: row.name,
+          role: row.role,
+          department: row.department,
+          weeks: {},
+          weekDetails: {},
+          regHrs: 0,
+          otHrs: 0,
+          totalHrs: 0,
+          rate: row.rate,
+          amountUsd: 0
+        };
+      }
+      var ag = grp.agentsMap[row.employeeId];
+      ag.weeks[row.weekOf] = (ag.weeks[row.weekOf] || 0) + row.authorizedHrs;
+      if (!ag.weekDetails[row.weekOf]) {
+        ag.weekDetails[row.weekOf] = { regHrs: 0, otHrs: 0, totalHrs: 0 };
+      }
+      ag.weekDetails[row.weekOf].regHrs += row.regHrs;
+      ag.weekDetails[row.weekOf].otHrs += row.otHrs;
+      ag.weekDetails[row.weekOf].totalHrs += row.authorizedHrs;
+      ag.regHrs += row.regHrs;
+      ag.otHrs += row.otHrs;
+      ag.totalHrs += row.authorizedHrs;
+      ag.amountUsd += row.amountUsd;
       return row;
     }).sort(function (a, b) {
       return a.workflow.localeCompare(b.workflow) || a.weekOf.localeCompare(b.weekOf) || a.name.localeCompare(b.name);
     });
 
     var weeks = Object.keys(weekSet).sort();
-    var workflows = Object.keys(workflowMap).sort().map(function (k) { return workflowMap[k]; });
+    var weekLabels = {};
+    weeks.forEach(function (wk) {
+      weekLabels[wk] = formatMonthWeekHeader(wk, monthKey);
+    });
+
+    var workflows = Object.keys(workflowMap).sort().map(function (k) {
+      var wf = workflowMap[k];
+      wf.fteCount = Object.keys(wf.empSet || {}).length;
+      delete wf.empSet;
+      return wf;
+    });
+    var agentWorkflowGroups = Object.keys(groupMap).sort().map(function (k) {
+      var g = groupMap[k];
+      g.agents = Object.keys(g.agentsMap).map(function (aid) { return g.agentsMap[aid]; }).sort(function (a, b) {
+        return a.name.localeCompare(b.name);
+      });
+      g.fteCount = g.agents.length;
+      delete g.agentsMap;
+      return g;
+    });
+
     var totalActualHours = workflows.reduce(function (s, w) { return s + w.totalActualHours; }, 0);
+    var totalRegularHours = workflows.reduce(function (s, w) { return s + w.totalRegularHours; }, 0);
+    var totalOtHours = workflows.reduce(function (s, w) { return s + w.totalOtHours; }, 0);
     var totalAuthorizedHours = workflows.reduce(function (s, w) { return s + w.totalAuthorizedHours; }, 0);
     var actualInvoiceUsd = workflows.reduce(function (s, w) { return s + w.amountUsd; }, 0);
 
@@ -399,11 +593,15 @@
       coverageEnd: coverageEnd,
       coverageRangeLabel: coverageRangeLabel,
       weeks: weeks,
+      weekLabels: weekLabels,
       workflows: workflows,
+      agentWorkflowGroups: agentWorkflowGroups,
       empCaps: empCaps,
       detailRows: detailRows,
       pendingExcessCount: pendingExcessCount,
       totalActualHours: totalActualHours,
+      totalRegularHours: totalRegularHours,
+      totalOtHours: totalOtHours,
       totalAuthorizedHours: totalAuthorizedHours,
       actualInvoiceUsd: actualInvoiceUsd
     };
@@ -504,12 +702,14 @@
       };
     });
 
-    var invoicedProjectedHours = advanceLines.reduce(function (s, l) { return s + l.regularHours + l.otHours; }, 0);
+    var advanceRegularHours = advanceLines.reduce(function (s, l) { return s + l.regularHours; }, 0);
+    var advanceOtHours = advanceLines.reduce(function (s, l) { return s + l.otHours; }, 0);
+    var invoicedProjectedHours = advanceRegularHours + advanceOtHours;
     var grossProjectedUsd = advanceLines.reduce(function (s, l) { return s + l.amountUsd; }, 0);
     var totalActivePlacements = advanceLines.reduce(function (s, l) { return s + l.ftes; }, 0);
     var blendedAdvanceRate = invoicedProjectedHours > 0 ? (grossProjectedUsd / invoicedProjectedHours) : 7.00;
 
-    // Auto-calculate prior-month credit (when not explicitly overridden on this month's advance invoice)
+    // Build automatic per-workflow prior-month reconciliation (signed: + Additional Hours, - Credit)
     var prevMonthKey = shiftMonthKey(monthKey, -1);
     var prevActualCore = computeMonthActualCore(state, prevMonthKey, clientKey);
     var prevAdvCfg = advMap[prevMonthKey + '::' + clientKey] || null;
@@ -519,24 +719,120 @@
     var prevProjectedHours = prevLines.reduce(function (s, l) { return s + Number(l.regularHours || 0) + Number(l.otHours || 0); }, 0);
     var prevProjectedUsd = prevLines.reduce(function (s, l) { return s + (Number(l.regularHours || 0) + Number(l.otHours || 0)) * Number(l.rate || 0); }, 0);
     var prevBlendedRate = prevProjectedHours > 0 ? (prevProjectedUsd / prevProjectedHours) : blendedAdvanceRate;
-    var autoPriorCreditHrs = (prevActualCore.totalActualHours > 0 && prevProjectedHours > prevActualCore.totalActualHours)
-      ? -(prevProjectedHours - prevActualCore.totalActualHours)
-      : 0;
 
-    var hasExplicitCredit = Boolean(advCfg && typeof advCfg.projectCreditHours === 'number' && isFinite(advCfg.projectCreditHours));
-    var appliedCreditHours = hasExplicitCredit ? Number(advCfg.projectCreditHours) : autoPriorCreditHrs;
-    var appliedCreditRate = (advCfg && typeof advCfg.projectCreditRate === 'number' && advCfg.projectCreditRate > 0)
-      ? Number(advCfg.projectCreditRate)
+    var autoAdjBucket = {};
+    prevLines.forEach(function (ln, idx) {
+      var nm = String(ln.name || '').trim();
+      if (!nm) return;
+      var mk = normalizeWorkflowMatchKey(nm) || ('line-' + idx);
+      if (!autoAdjBucket[mk]) {
+        autoAdjBucket[mk] = {
+          id: 'auto-' + prevMonthKey + '-' + mk.replace(/\W+/g, '-'),
+          serviceDescription: nm,
+          priorBilledHours: 0,
+          priorActualHours: 0,
+          rate: Number(ln.rate) || prevBlendedRate,
+          note: 'Auto-pulled from ' + prevMonthKey + ' billed vs. actual'
+        };
+      }
+      autoAdjBucket[mk].priorBilledHours += Number(ln.regularHours || 0) + Number(ln.otHours || 0);
+    });
+    (prevActualCore.workflows || []).forEach(function (wf) {
+      var mk = normalizeWorkflowMatchKey(wf.name) || wf.name.toLowerCase();
+      if (!autoAdjBucket[mk]) {
+        autoAdjBucket[mk] = {
+          id: 'auto-' + prevMonthKey + '-' + mk.replace(/\W+/g, '-'),
+          serviceDescription: wf.name,
+          priorBilledHours: 0,
+          priorActualHours: 0,
+          rate: Number(wf.rate) || prevBlendedRate,
+          note: 'Auto-pulled from ' + prevMonthKey + ' actuals'
+        };
+      }
+      autoAdjBucket[mk].priorActualHours += Number(wf.totalAuthorizedHours || 0);
+    });
+    var autoPriorMonthAdjustments = Object.keys(autoAdjBucket).map(function (mk) {
+      var r = autoAdjBucket[mk];
+      var billed = Math.round(r.priorBilledHours * 100) / 100;
+      var actual = Math.round(r.priorActualHours * 100) / 100;
+      var diff = Math.round((actual - billed) * 100) / 100;
+      return {
+        id: r.id,
+        serviceDescription: r.serviceDescription,
+        priorBilledHours: billed,
+        priorActualHours: actual,
+        hoursDiff: diff,
+        rate: r.rate,
+        amountUsd: Math.round(diff * r.rate * 100) / 100,
+        note: r.note
+      };
+    });
+
+    var hasSavedAdjustments = Boolean(advCfg && Array.isArray(advCfg.priorMonthAdjustments));
+    var hasLegacyCredit = Boolean(!hasSavedAdjustments && advCfg && typeof advCfg.projectCreditHours === 'number' && isFinite(advCfg.projectCreditHours));
+    var priorMonthAdjustments = [];
+    var adjustmentSource = 'none';
+
+    if (hasSavedAdjustments) {
+      adjustmentSource = 'saved';
+      priorMonthAdjustments = advCfg.priorMonthAdjustments.map(function (row, idx) {
+        var billed = Number(row.priorBilledHours) || 0;
+        var actual = Number(row.priorActualHours) || 0;
+        var diff = Math.round((actual - billed) * 100) / 100;
+        var rate = Math.max(0, Number(row.rate) || 0);
+        return {
+          id: String(row.id || ('adj-' + idx)),
+          serviceDescription: String(row.serviceDescription || row.workflow || 'Prior-Month Adjustment').trim(),
+          priorBilledHours: billed,
+          priorActualHours: actual,
+          hoursDiff: diff,
+          rate: rate,
+          amountUsd: Math.round(diff * rate * 100) / 100,
+          note: String(row.note || '').trim()
+        };
+      });
+    } else if (hasLegacyCredit) {
+      adjustmentSource = 'legacy';
+      var legHrs = Number(advCfg.projectCreditHours) || 0;
+      var legRate = (typeof advCfg.projectCreditRate === 'number' && advCfg.projectCreditRate > 0) ? Number(advCfg.projectCreditRate) : prevBlendedRate;
+      if (Math.abs(legHrs) > 0.001) {
+        priorMonthAdjustments = [{
+          id: 'legacy-credit',
+          serviceDescription: String(advCfg.projectCreditNote || 'Prior-Month Adjustment'),
+          priorBilledHours: legHrs < 0 ? Math.abs(legHrs) : 0,
+          priorActualHours: legHrs > 0 ? legHrs : 0,
+          hoursDiff: legHrs,
+          rate: legRate,
+          amountUsd: Math.round(legHrs * legRate * 100) / 100,
+          note: 'Legacy credit config — click Save Adjustments to itemize per workflow'
+        }];
+      }
+    } else if (prevActualCore.totalActualHours > 0) {
+      adjustmentSource = 'auto';
+      priorMonthAdjustments = autoPriorMonthAdjustments.slice();
+    }
+
+    var adjustmentTotalBilledHours = Math.round(priorMonthAdjustments.reduce(function (s, r) { return s + r.priorBilledHours; }, 0) * 100) / 100;
+    var adjustmentTotalActualHours = Math.round(priorMonthAdjustments.reduce(function (s, r) { return s + r.priorActualHours; }, 0) * 100) / 100;
+    var appliedAdjustmentHours = Math.round(priorMonthAdjustments.reduce(function (s, r) { return s + r.hoursDiff; }, 0) * 100) / 100;
+    var appliedAdjustmentUsd = Math.round(priorMonthAdjustments.reduce(function (s, r) { return s + r.amountUsd; }, 0) * 100) / 100;
+    var appliedCreditHours = appliedAdjustmentHours;
+    var appliedCreditRate = Math.abs(appliedAdjustmentHours) > 0.001
+      ? Math.max(0, Math.round((appliedAdjustmentUsd / appliedAdjustmentHours) * 100) / 100)
       : prevBlendedRate;
-    var appliedCreditUsd = appliedCreditHours * appliedCreditRate;
+    var appliedCreditUsd = appliedAdjustmentUsd;
 
-    var netBilledHours = Math.max(0, invoicedProjectedHours + appliedCreditHours);
-    var totalAdvanceInvoiceUsd = Math.max(0, grossProjectedUsd + appliedCreditUsd);
+    var netBilledHours = Math.max(0, invoicedProjectedHours + appliedAdjustmentHours);
+    var totalAdvanceInvoiceUsd = Math.max(0, grossProjectedUsd + appliedAdjustmentUsd);
 
-    // Reconciliation once actual hours are in for THIS month -> Credit to be reflected on NEXT billing
+    // Reconciliation once actual hours are in for THIS month -> signed adjustment for NEXT billing
     var holidaysInMonth = getHolidaysInMonthList(state, monthKey);
-    var varianceHours = invoicedProjectedHours - actualCore.totalActualHours;
-    var creditForNextBillingHours = (actualCore.totalActualHours > 0 && varianceHours > 0.005) ? varianceHours : 0;
+    var varianceHours = invoicedProjectedHours - actualCore.totalAuthorizedHours;
+    var nextMonthAdjustmentHours = actualCore.totalAuthorizedHours > 0
+      ? Math.round((actualCore.totalAuthorizedHours - invoicedProjectedHours) * 100) / 100
+      : 0;
+    var nextMonthAdjustmentUsd = Math.round(nextMonthAdjustmentHours * blendedAdvanceRate * 100) / 100;
+    var creditForNextBillingHours = (actualCore.totalAuthorizedHours > 0 && varianceHours > 0.005) ? varianceHours : 0;
     var creditForNextBillingUsd = creditForNextBillingHours * blendedAdvanceRate;
     var nextMonthKey = shiftMonthKey(monthKey, 1);
 
@@ -580,24 +876,39 @@
       weekdaysInMonth: countWeekdaysInMonth(monthKey),
       holidaysInMonth: holidaysInMonth,
       weeks: actualCore.weeks,
+      weekLabels: actualCore.weekLabels,
       workflows: actualCore.workflows,
+      agentWorkflowGroups: actualCore.agentWorkflowGroups,
       empCaps: actualCore.empCaps,
       detailRows: actualCore.detailRows,
       pendingExcessCount: actualCore.pendingExcessCount,
       contractedBilledHours: contractedBilledHours,
       advanceLines: advanceLines,
+      advanceRegularHours: advanceRegularHours,
+      advanceOtHours: advanceOtHours,
       totalActivePlacements: totalActivePlacements,
       invoicedProjectedHours: invoicedProjectedHours,
       grossProjectedUsd: grossProjectedUsd,
+      priorMonthAdjustments: priorMonthAdjustments,
+      autoPriorMonthAdjustments: autoPriorMonthAdjustments,
+      adjustmentSource: adjustmentSource,
+      adjustmentTotalBilledHours: adjustmentTotalBilledHours,
+      adjustmentTotalActualHours: adjustmentTotalActualHours,
+      appliedAdjustmentHours: appliedAdjustmentHours,
+      appliedAdjustmentUsd: appliedAdjustmentUsd,
       appliedCreditHours: appliedCreditHours,
       appliedCreditRate: appliedCreditRate,
       appliedCreditUsd: appliedCreditUsd,
       netBilledHours: netBilledHours,
       totalAdvanceInvoiceUsd: totalAdvanceInvoiceUsd,
       totalActualHours: actualCore.totalActualHours,
+      totalRegularHours: actualCore.totalRegularHours,
+      totalOtHours: actualCore.totalOtHours,
       totalAuthorizedHours: actualCore.totalAuthorizedHours,
       actualInvoiceUsd: actualCore.actualInvoiceUsd,
       varianceHours: varianceHours,
+      nextMonthAdjustmentHours: nextMonthAdjustmentHours,
+      nextMonthAdjustmentUsd: nextMonthAdjustmentUsd,
       creditForNextBillingHours: creditForNextBillingHours,
       creditForNextBillingUsd: creditForNextBillingUsd,
       projectCreditHours: Math.abs(appliedCreditHours),
@@ -610,12 +921,35 @@
     var tz = state.selectedTimezone;
     var now = Solari.Time.now();
     var todayKey = Solari.Time.getDateKeyInZone(now, tz);
+
+    var availMonthsMap = {};
+    availMonthsMap[todayKey.slice(0, 7)] = true;
+    availMonthsMap[shiftMonthKey(todayKey.slice(0, 7), 1)] = true;
+    availMonthsMap['2026-12'] = true;
+    Object.keys(state.advanceInvoices || {}).forEach(function (k) {
+      var mk = String(k || '').split('::')[0];
+      if (/^\d{4}-\d{2}$/.test(mk)) availMonthsMap[mk] = true;
+    });
+    (state.invoiceArchive || []).forEach(function (arc) {
+      if (arc && /^\d{4}-\d{2}$/.test(String(arc.billingMonth || ''))) {
+        availMonthsMap[arc.billingMonth] = true;
+      }
+    });
+    state.shifts.forEach(function (sh) {
+      var dk0 = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
+      availMonthsMap[dk0.slice(0, 7)] = true;
+    });
+    var sortedMonths = Object.keys(availMonthsMap).sort().reverse();
+    if (!clientUi.billMonth || !availMonthsMap[clientUi.billMonth]) {
+      clientUi.billMonth = todayKey.slice(0, 7) || sortedMonths[0];
+    }
+
     var daysBack = clientUi.billRange === '7d' ? 7 : (clientUi.billRange === '14d' ? 14 : (clientUi.billRange === '30d' ? 30 : 3650));
     var minKey = Solari.Time.shiftDateKey(todayKey, -daysBack);
+    var useCalendarMonth = clientUi.billRange === 'month';
 
     var allProjects = Solari.Store.getAllProjects();
     var isManager = Solari.Store.isManagerOrUp();
-    var isAdminCeo = Solari.Store.isAdminOrCeo ? Solari.Store.isAdminOrCeo() : false;
     var clientList = Solari.Store.getClients ? Solari.Store.getClients() : Solari.Data.CLIENTS;
     var clientOpts = '<option value="All">All Clients</option>' + clientList.map(function (c) {
       return '<option value="' + esc(c.name) + '"' + (clientUi.billClient === c.name ? ' selected' : '') + '>' + esc(c.name) + '</option>';
@@ -627,26 +961,31 @@
       return '<option value="' + esc(e.id) + '"' + (clientUi.billEmp === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';
     }).join('');
 
+    var otMapLedger = Solari.Time.computeShiftOvertimeMap
+      ? Solari.Time.computeShiftOvertimeMap(state.shifts || [], state.employees || [], tz, now)
+      : {};
+
     var rows = [];
     var totalBillableMs = 0;
+    var totalRegularMs = 0;
+    var totalOtMs = 0;
     var totalRevenue = 0;
-    var availMonthsMap = {};
-    availMonthsMap[todayKey.slice(0, 7)] = true;
-    availMonthsMap[shiftMonthKey(todayKey.slice(0, 7), 1)] = true;
-    availMonthsMap['2026-12'] = true;
-    Object.keys(state.advanceInvoices || {}).forEach(function (k) {
-      var mk = String(k || '').split('::')[0];
-      if (/^\d{4}-\d{2}$/.test(mk)) availMonthsMap[mk] = true;
-    });
 
     state.shifts.forEach(function (sh) {
       var dk = Solari.Time.getDateKeyInZone(sh.clockInMs, tz);
-      availMonthsMap[dk.slice(0, 7)] = true;
       if (clientUi.billEmp !== 'All' && sh.employeeId !== clientUi.billEmp) return;
-      if (dk < minKey) return;
+      if (useCalendarMonth) {
+        if (dk.slice(0, 7) !== clientUi.billMonth) return;
+      } else if (dk < minKey) {
+        return;
+      }
       var emp = state.employees.find(function (e) { return e.id === sh.employeeId; }) || { name: sh.employeeId, hourlyRate: 95 };
-      var m = Solari.Time.getShiftMetrics(sh, now);
-      var shCapScale = (m.rawBillableMs > 0 && m.billableMs < m.rawBillableMs) ? (m.billableMs / m.rawBillableMs) : 1;
+      var oi = otMapLedger[sh.id] || null;
+      var m = oi ? oi.metrics : Solari.Time.getShiftMetrics(sh, now);
+      var effBillMs = oi ? (oi.effectiveBillableMs || 0) : (m.billableMs || 0);
+      var shCapScale = (m.rawBillableMs > 0 && effBillMs < m.rawBillableMs) ? (effBillMs / m.rawBillableMs) : 1;
+      var shRegRatio = (oi && effBillMs > 0) ? Math.min(1, Math.max(0, (oi.regularBillableMs || 0) / effBillMs)) : 1;
+      var shOtRatio = Math.max(0, 1 - shRegRatio);
 
       (sh.segments || []).forEach(function (seg) {
         var proj = Solari.Store.getProjectById(seg.projectId);
@@ -660,12 +999,16 @@
           segDur = segDur * (m.netWorkedMs / m.grossMs);
         }
         segDur = segDur * shCapScale;
+        var segRegMs = segDur * shRegRatio;
+        var segOtMs = segDur * shOtRatio;
         var fallbackRate = Number(emp.billableRate !== undefined ? emp.billableRate : emp.hourlyRate) || Number(seg.rate) || 0;
         var rate = Solari.Store.getEffectiveWorkflowRate
           ? Solari.Store.getEffectiveWorkflowRate(seg.projectId, fallbackRate)
           : (Number(proj && proj.rate) || fallbackRate);
         var rev = (segDur / 3600000) * rate;
         totalBillableMs += segDur;
+        totalRegularMs += segRegMs;
+        totalOtMs += segOtMs;
         totalRevenue += rev;
 
         rows.push({
@@ -676,6 +1019,8 @@
           client: proj.client,
           workflow: proj.name,
           durMs: segDur,
+          regMs: segRegMs,
+          otMs: segOtMs,
           excessMs: m.excessBillableMs,
           excessStatus: m.excessApprovalStatus,
           rate: rate,
@@ -685,10 +1030,6 @@
       });
     });
 
-    var sortedMonths = Object.keys(availMonthsMap).sort().reverse();
-    if (!clientUi.billMonth || !availMonthsMap[clientUi.billMonth]) {
-      clientUi.billMonth = todayKey.slice(0, 7) || sortedMonths[0];
-    }
     var externalClients = clientList.filter(function (c) { return c.defaultBillable !== false && c.name !== 'Solari Management'; });
     var invoiceClient = clientUi.billInvoiceClient || (clientUi.billClient !== 'All' ? clientUi.billClient : ((externalClients[0] && externalClients[0].name) || 'iPermit'));
     clientUi.billInvoiceClient = invoiceClient;
@@ -703,9 +1044,10 @@
     var invData = computeMonthlyInvoiceData(state, clientUi.billMonth, invoiceClient);
     var approvalKey = clientUi.billMonth + '::' + invoiceClient;
     var invApproval = (state.monthlyBillableApprovals || {})[approvalKey] || { status: 'Draft' };
-    var invStatusPillCls = invApproval.status === 'Approved' ? 'status-in' : (invApproval.status === 'Requested' ? 'status-break' : (invApproval.status === 'Rejected' ? 'status-late' : 'status-out'));
 
     var totalHours = totalBillableMs / 3600000;
+    var totalRegHours = totalRegularMs / 3600000;
+    var totalOtHours = totalOtMs / 3600000;
     var effectiveRate = totalHours > 0 ? totalRevenue / totalHours : 0;
 
     var rowsHtml = rows.map(function (r) {
@@ -717,8 +1059,10 @@
         '<td><strong>' + esc(r.employee) + '</strong></td>' +
         '<td>' + esc(r.client) + '</td>' +
         '<td>' + esc(r.workflow) + '</td>' +
-        '<td class="tabular">' + esc(Solari.Time.formatDuration(r.durMs, false)) + ' (' + (r.durMs / 3600000).toFixed(2) + 'h)' + excessTag + '</td>' +
-        '<td class="tabular">$' + r.rate.toFixed(2) + '/hr <span style="font-size:10.5px; color:var(--text-muted);">(Workflow)</span></td>' +
+        '<td class="tabular">' + (r.regMs / 3600000).toFixed(2) + 'h</td>' +
+        '<td class="tabular">' + (r.otMs > 0.001 ? ('<strong style="color:var(--emerald);">' + (r.otMs / 3600000).toFixed(2) + 'h</strong>') : '0.00h') + '</td>' +
+        '<td class="tabular"><strong>' + (r.durMs / 3600000).toFixed(2) + 'h</strong>' + excessTag + '</td>' +
+        '<td class="tabular">$' + r.rate.toFixed(2) + '/hr</td>' +
         '<td class="tabular"><strong>' + esc(formatUsd(r.rev)) + '</strong></td>' +
         '<td style="white-space:nowrap;">' +
           '<span class="status-pill ' + (r.status === 'Approved' ? 'status-in' : 'status-break') + '" style="margin-right:6px;">' + esc(r.status) + '</span>' +
@@ -731,19 +1075,31 @@
       '</tr>';
     }).join('');
 
+    var weekHeaderHtml = function (wk) {
+      var wl = (invData.weekLabels && invData.weekLabels[wk]) || { short: wk, tooltip: 'Mon ' + wk };
+      return '<th class="tabular" title="' + esc(wl.tooltip) + '">Wk ' + esc(wl.short) + '</th>';
+    };
+
     var wfReviewsMap = (invApproval && invApproval.workflowReviews) || {};
+    var wfPivotWeekSums = {};
+    invData.weeks.forEach(function (wk) { wfPivotWeekSums[wk] = 0; });
+    var wfPivotFteSum = 0;
     var wfPivotRowsHtml = invData.workflows.map(function (wf) {
+      wfPivotFteSum += Number(wf.fteCount || 0);
       var weekCells = invData.weeks.map(function (wk) {
         var h = wf.weeks[wk] || 0;
+        wfPivotWeekSums[wk] += h;
         return '<td class="tabular">' + h.toFixed(2) + '</td>';
       }).join('');
       var wfRev = wfReviewsMap[wf.name];
       var isWfApproved = Boolean(wfRev && wfRev.status === 'Approved');
       return '<tr' + (isWfApproved ? ' style="background:rgba(16,185,129,0.06);"' : '') + '>' +
         '<td><strong>' + esc(wf.name) + '</strong></td>' +
+        '<td class="tabular">' + esc(wf.fteCount || 0) + '</td>' +
         weekCells +
-        '<td class="tabular"><strong>' + wf.totalActualHours.toFixed(2) + 'h</strong></td>' +
-        '<td class="tabular">' + wf.totalAuthorizedHours.toFixed(2) + 'h</td>' +
+        '<td class="tabular">' + (wf.totalRegularHours || 0).toFixed(2) + 'h</td>' +
+        '<td class="tabular">' + ((wf.totalOtHours || 0) > 0.001 ? ('<strong style="color:var(--emerald);">' + (wf.totalOtHours || 0).toFixed(2) + 'h</strong>') : '0.00h') + '</td>' +
+        '<td class="tabular"><strong>' + wf.totalAuthorizedHours.toFixed(2) + 'h</strong>' + (Math.abs(wf.totalActualHours - wf.totalAuthorizedHours) > 0.01 ? ('<div style="font-size:10px; color:#b45309;">raw ' + wf.totalActualHours.toFixed(2) + 'h</div>') : '') + '</td>' +
         '<td class="tabular"><strong>' + esc(formatUsd(wf.amountUsd)) + '</strong></td>' +
         '<td>' +
           (isWfApproved
@@ -756,6 +1112,64 @@
         '</td>' +
       '</tr>';
     }).join('');
+    var wfPivotFootHtml = invData.workflows.length
+      ? '<tfoot><tr style="background:var(--surface-subtle); font-weight:700;">' +
+          '<td>TOTAL (' + invData.workflows.length + ' Workflows)</td>' +
+          '<td class="tabular">' + wfPivotFteSum + '</td>' +
+          invData.weeks.map(function (wk) { return '<td class="tabular">' + wfPivotWeekSums[wk].toFixed(2) + '</td>'; }).join('') +
+          '<td class="tabular">' + (invData.totalRegularHours || 0).toFixed(2) + 'h</td>' +
+          '<td class="tabular">' + (invData.totalOtHours || 0).toFixed(2) + 'h</td>' +
+          '<td class="tabular">' + (invData.totalAuthorizedHours || 0).toFixed(2) + 'h</td>' +
+          '<td class="tabular">' + esc(formatUsd(invData.actualInvoiceUsd)) + '</td>' +
+          '<td colspan="2"></td>' +
+        '</tr></tfoot>'
+      : '';
+
+    var agentMatrixColCount = 7 + invData.weeks.length;
+    var agentMatrixRowsHtml = (invData.agentWorkflowGroups || []).map(function (grp) {
+      var headRow = '<tr style="background:rgba(30,58,138,0.06);">' +
+        '<td colspan="' + agentMatrixColCount + '"><strong>' + esc(grp.workflow) + '</strong> <span style="font-size:11px; color:var(--text-muted);">· ' + grp.fteCount + ' FTE' + (grp.fteCount === 1 ? '' : 's') + ' · $' + Number(grp.rate || 0).toFixed(2) + '/hr</span></td>' +
+      '</tr>';
+      var agRows = (grp.agents || []).map(function (ag) {
+        var wkCells = invData.weeks.map(function (wk) {
+          var wd = ag.weekDetails && ag.weekDetails[wk];
+          var h = ag.weeks[wk] || 0;
+          var otTag = (wd && wd.otHrs > 0.005) ? ('<div style="font-size:9.5px; color:var(--emerald);">+' + wd.otHrs.toFixed(2) + ' OT</div>') : '';
+          return '<td class="tabular">' + (h > 0.001 ? h.toFixed(2) : '—') + otTag + '</td>';
+        }).join('');
+        return '<tr>' +
+          '<td style="padding-left:20px;"><strong>' + esc(ag.name) + '</strong><div style="font-size:10.5px; color:var(--text-muted);">' + esc(ag.employeeCode || '') + '</div></td>' +
+          '<td>' + esc(ag.role) + '</td>' +
+          wkCells +
+          '<td class="tabular">' + ag.regHrs.toFixed(2) + 'h</td>' +
+          '<td class="tabular">' + (ag.otHrs > 0.001 ? ('<strong style="color:var(--emerald);">' + ag.otHrs.toFixed(2) + 'h</strong>') : '0.00h') + '</td>' +
+          '<td class="tabular"><strong>' + ag.totalHrs.toFixed(2) + 'h</strong></td>' +
+          '<td class="tabular">$' + Number(ag.rate || 0).toFixed(2) + '</td>' +
+          '<td class="tabular"><strong>' + esc(formatUsd(ag.amountUsd)) + '</strong></td>' +
+        '</tr>';
+      }).join('');
+      var subRow = '<tr style="background:var(--surface-subtle); font-weight:700;">' +
+        '<td colspan="2" style="padding-left:20px;">Subtotal · ' + esc(grp.workflow) + ' (' + grp.fteCount + ' FTE)</td>' +
+        invData.weeks.map(function (wk) { return '<td class="tabular">' + (grp.weeks[wk] || 0).toFixed(2) + '</td>'; }).join('') +
+        '<td class="tabular">' + grp.regHrs.toFixed(2) + 'h</td>' +
+        '<td class="tabular">' + grp.otHrs.toFixed(2) + 'h</td>' +
+        '<td class="tabular">' + grp.totalHrs.toFixed(2) + 'h</td>' +
+        '<td class="tabular">$' + Number(grp.rate || 0).toFixed(2) + '</td>' +
+        '<td class="tabular">' + esc(formatUsd(grp.amountUsd)) + '</td>' +
+      '</tr>';
+      return headRow + agRows + subRow;
+    }).join('');
+    var agentMatrixFootHtml = (invData.agentWorkflowGroups || []).length
+      ? '<tfoot><tr style="background:#eef2f7; font-weight:800;">' +
+          '<td colspan="2">GRAND TOTAL (All Workflows)</td>' +
+          invData.weeks.map(function (wk) { return '<td class="tabular">' + wfPivotWeekSums[wk].toFixed(2) + '</td>'; }).join('') +
+          '<td class="tabular">' + (invData.totalRegularHours || 0).toFixed(2) + 'h</td>' +
+          '<td class="tabular">' + (invData.totalOtHours || 0).toFixed(2) + 'h</td>' +
+          '<td class="tabular">' + (invData.totalAuthorizedHours || 0).toFixed(2) + 'h</td>' +
+          '<td></td>' +
+          '<td class="tabular">' + esc(formatUsd(invData.actualInvoiceUsd)) + '</td>' +
+        '</tr></tfoot>'
+      : '';
 
     var empCapRowsHtml = invData.empCaps.map(function (u) {
       var over = u.excessHours > 0.001;
@@ -806,42 +1220,94 @@
         '<td class="tabular"><strong>' + esc(formatUsd(ln.amountUsd)) + '</strong></td>' +
       '</tr>';
     }).join('');
-    var appliedCreditRowHtml = Math.abs(invData.appliedCreditHours) > 0.001
-      ? '<tr style="background:#fef2f2;">' +
-          '<td><strong>Project Credit</strong> <span style="font-size:11px; color:var(--text-muted);">(' + esc(invData.invoiceMeta.projectCreditNote) + ')</span></td>' +
-          '<td class="tabular">—</td>' +
-          '<td class="tabular" style="color:#b91c1c;">' + Math.round(invData.appliedCreditHours) + 'h <span style="font-size:10.5px;">(' + invData.appliedCreditHours.toFixed(1) + 'h)</span></td>' +
-          '<td class="tabular">0h</td>' +
-          '<td class="tabular">$' + invData.appliedCreditRate.toFixed(2) + '</td>' +
-          '<td class="tabular" style="color:#b91c1c; font-weight:700;">' + (invData.appliedCreditUsd < 0 ? ('$ (' + Math.abs(invData.appliedCreditUsd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ')') : esc(formatUsd(invData.appliedCreditUsd))) + '</td>' +
-        '</tr>'
-      : '';
+
+    var adjLinesOnAdvHtml = (invData.priorMonthAdjustments || []).filter(function (adj) {
+      return Math.abs(adj.hoursDiff) > 0.001;
+    }).map(function (adj) {
+      var isPos = adj.hoursDiff > 0;
+      var bg = isPos ? 'rgba(16,185,129,0.08)' : '#fef2f2';
+      var clr = isPos ? '#047857' : '#b91c1c';
+      var lbl = isPos ? 'Prior-Month Additional Hours' : 'Project Credit';
+      var amtStr = adj.amountUsd < 0
+        ? ('$ (' + Math.abs(adj.amountUsd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ')')
+        : ('+' + formatUsd(adj.amountUsd));
+      return '<tr style="background:' + bg + ';">' +
+        '<td><strong>' + esc(lbl) + '</strong> · ' + esc(adj.serviceDescription) + (adj.note ? (' <span style="font-size:10.5px; color:var(--text-muted);">(' + esc(adj.note) + ')</span>') : '') + '</td>' +
+        '<td class="tabular">—</td>' +
+        '<td class="tabular" style="color:' + clr + '; font-weight:700;">' + (isPos ? '+' : '') + adj.hoursDiff.toFixed(2) + 'h</td>' +
+        '<td class="tabular">0h</td>' +
+        '<td class="tabular">$' + Number(adj.rate || 0).toFixed(2) + '</td>' +
+        '<td class="tabular" style="color:' + clr + '; font-weight:700;">' + esc(amtStr) + '</td>' +
+      '</tr>';
+    }).join('');
+
+    var adjTableRowsHtml = (invData.priorMonthAdjustments || []).map(function (adj, idx) {
+      var isPos = adj.hoursDiff > 0.001;
+      var isNeg = adj.hoursDiff < -0.001;
+      var diffClr = isPos ? '#047857' : (isNeg ? '#b91c1c' : 'var(--text-muted)');
+      var amtTxt = adj.amountUsd < -0.004
+        ? ('$' + ' (' + Math.abs(adj.amountUsd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ')')
+        : ((adj.amountUsd > 0.004 ? '+' : '') + formatUsd(adj.amountUsd));
+      return '<tr data-adj-idx="' + idx + '" data-adj-id="' + esc(adj.id || ('adj-' + idx)) + '">' +
+        '<td>' + (isManager
+          ? '<input class="input bill-adj-desc" type="text" value="' + esc(adj.serviceDescription) + '" style="min-width:155px;" />'
+          : '<strong>' + esc(adj.serviceDescription) + '</strong>') + '</td>' +
+        '<td class="tabular">' + (isManager
+          ? '<input class="input tabular bill-adj-billed" type="number" step="0.01" value="' + esc(adj.priorBilledHours.toFixed(2)) + '" style="width:92px;" />'
+          : adj.priorBilledHours.toFixed(2) + 'h') + '</td>' +
+        '<td class="tabular">' + (isManager
+          ? '<input class="input tabular bill-adj-actual" type="number" step="0.01" value="' + esc(adj.priorActualHours.toFixed(2)) + '" style="width:92px;" />'
+          : adj.priorActualHours.toFixed(2) + 'h') + '</td>' +
+        '<td class="tabular bill-adj-diff" style="color:' + diffClr + '; font-weight:700;">' + (adj.hoursDiff > 0 ? '+' : '') + adj.hoursDiff.toFixed(2) + 'h</td>' +
+        '<td class="tabular">' + (isManager
+          ? '<input class="input tabular bill-adj-rate" type="number" min="0" step="0.01" value="' + esc(Number(adj.rate || 0).toFixed(2)) + '" style="width:78px;" />'
+          : '$' + Number(adj.rate || 0).toFixed(2)) + '</td>' +
+        '<td class="tabular bill-adj-amt" style="color:' + diffClr + '; font-weight:700;">' + esc(amtTxt) + '</td>' +
+        '<td>' + (isManager
+          ? '<input class="input bill-adj-note" type="text" value="' + esc(adj.note || '') + '" placeholder="Reason / ref..." style="min-width:130px;" />'
+          : '<span style="font-size:11.5px; color:var(--text-muted);">' + esc(adj.note || '—') + '</span>') + '</td>' +
+        '<td>' + (isManager ? '<button type="button" class="btn-ghost btn-xs danger-text" data-action="bill-adj-del-row">×</button>' : '') + '</td>' +
+      '</tr>';
+    }).join('');
+    var netAdjPos = invData.appliedAdjustmentHours > 0.001;
+    var netAdjNeg = invData.appliedAdjustmentHours < -0.001;
+    var netAdjClr = netAdjPos ? '#047857' : (netAdjNeg ? '#b91c1c' : 'var(--text-secondary)');
+    var netAdjKindLabel = netAdjPos ? 'Additional Hours to Invoice' : (netAdjNeg ? 'Project Credit' : 'No Variance');
+    var adjSourceLabel = invData.adjustmentSource === 'saved' ? 'Saved' : (invData.adjustmentSource === 'auto' ? ('Auto-pulled from ' + invData.prevMonthKey) : (invData.adjustmentSource === 'legacy' ? 'Legacy Config' : 'Not Configured'));
+
+    var nextMonthAdjClr = invData.nextMonthAdjustmentHours > 0.001 ? '#047857' : (invData.nextMonthAdjustmentHours < -0.001 ? '#b91c1c' : 'var(--text-secondary)');
+    var nextMonthAdjLabel = invData.nextMonthAdjustmentHours > 0.001
+      ? ('+' + invData.nextMonthAdjustmentHours.toFixed(1) + 'h Additional')
+      : (invData.nextMonthAdjustmentHours < -0.001 ? (invData.nextMonthAdjustmentHours.toFixed(1) + 'h Credit') : '0.0h');
 
     return '' +
       '<div class="page-header">' +
         '<div>' +
           '<h1 class="page-title">Client Management · Billables</h1>' +
-          '<p class="page-subtitle">Month-ahead Net 30 Advance Invoicing (40h/agent/wk), Actual Logged Hours reconciliation &amp; Holiday/Absence Carry-Forward Credits</p>' +
+          '<p class="page-subtitle">Calendar-month billing (' + esc(invData.coverageRangeLabel) + '), Regular vs. OT segmentation, Monday-start weekly breakdowns &amp; Prior-Month True-Up Adjustments</p>' +
         '</div>' +
         '<div style="display:flex; gap:8px; flex-wrap:wrap;">' +
           '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="wfm-timesheets">Hourly Timesheets →</button>' +
           '<button type="button" class="btn btn-secondary btn-sm" data-view-jump="client-profiles">Edit Workflow Rates</button>' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-action="export-csv-btn">Export CSV</button>' +
+          (isManager ? '<button type="button" class="btn btn-secondary btn-sm" data-action="open-import-invoice-modal" data-client-name="' + esc(invoiceClient) + '">📥 Import Previous Invoice</button>' : '') +
+          '<button type="button" class="btn btn-secondary btn-sm" data-action="bill-export-csv" data-month-key="' + esc(invData.monthKey) + '" data-client-name="' + esc(invoiceClient) + '">Export Billables (.csv)</button>' +
+          '<button type="button" class="btn btn-primary btn-sm" data-action="bill-export-xlsx" data-month-key="' + esc(invData.monthKey) + '" data-client-name="' + esc(invoiceClient) + '">📊 Export Billables (.xlsx)</button>' +
         '</div>' +
       '</div>' +
 
-      '<div class="grid-3">' +
-        '<div class="card kpi-card"><div class="kpi-label">Actual Billable Hours</div><div class="kpi-value tabular">' + totalHours.toFixed(2) + 'h</div><div class="kpi-meta">' + rows.length + ' billable segments</div></div>' +
+      '<div class="grid-4">' +
+        '<div class="card kpi-card"><div class="kpi-label">Total Billable Hours</div><div class="kpi-value tabular">' + totalHours.toFixed(2) + 'h</div><div class="kpi-meta">' + (useCalendarMonth ? ('Calendar Month ' + esc(clientUi.billMonth)) : ('Filtered range (' + esc(clientUi.billRange) + ')')) + ' · ' + rows.length + ' segments</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Regular vs. OT Split</div><div class="kpi-value tabular" style="font-size:20px;">' + totalRegHours.toFixed(2) + 'h / <span style="color:var(--emerald);">' + totalOtHours.toFixed(2) + 'h</span></div><div class="kpi-meta">Regular Hours / Approved OT Hours</div></div>' +
         '<div class="card kpi-card"><div class="kpi-label">Effective Blended Rate</div><div class="kpi-value tabular">$' + effectiveRate.toFixed(2) + '/hr</div><div class="kpi-meta">Revenue ÷ Billable Hours</div></div>' +
-        '<div class="card kpi-card"><div class="kpi-label">Logged Billable Revenue</div><div class="kpi-value tabular">' + esc(formatUsd(totalRevenue)) + '</div><div class="kpi-meta">Filtered range (' + esc(clientUi.billRange) + ')</div></div>' +
+        '<div class="card kpi-card"><div class="kpi-label">Logged Billable Revenue</div><div class="kpi-value tabular">' + esc(formatUsd(totalRevenue)) + '</div><div class="kpi-meta">' + (useCalendarMonth ? ('Calendar Month ' + esc(clientUi.billMonth)) : ('Filtered range (' + esc(clientUi.billRange) + ')')) + '</div></div>' +
       '</div>' +
 
       '<div class="card" style="display:flex; flex-direction:column; gap:14px;">' +
         '<div class="am-toolbar">' +
           '<div class="am-toolbar-left">' +
-            '<h2 class="card-title" style="margin:0;">Advance Invoice &amp; Credit Reconciliation · ' + esc(invData.monthLabel) + ' (' + esc(invoiceClient) + ')</h2>' +
+            '<h2 class="card-title" style="margin:0;">Advance Invoice &amp; Monthly Billing · ' + esc(invData.monthLabel) + ' (' + esc(invoiceClient) + ')</h2>' +
             '<span class="status-pill ' + invBadgeCls + '" style="margin-left:8px;">' + esc(invData.invoiceMeta.invoiceNumber) + ' · Net 30</span>' +
-            '<span class="status-pill status-out tabular" style="margin-left:6px;">Period: ' + esc(invData.coverageRangeLabel) + '</span>' +
+            '<span class="status-pill status-out tabular" style="margin-left:6px;">Calendar Month: ' + esc(invData.coverageRangeLabel) + '</span>' +
           '</div>' +
           '<div class="am-toolbar-right">' +
             '<select id="bill-invoice-client" class="select" style="width:auto;">' + invClientOpts + '</select>' +
@@ -858,17 +1324,17 @@
           '<div style="padding:10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px;">' +
             '<div class="info-cell-label">Invoiced Projected Hours (Advance)</div>' +
             '<div class="tabular" style="font-size:16px; font-weight:700;">' + invData.invoicedProjectedHours.toLocaleString('en-US', { maximumFractionDigits: 1 }) + 'h</div>' +
-            '<div style="font-size:11px; color:var(--text-muted);">40h/agent/wk × ' + invData.totalActivePlacements + ' FTE (' + invData.weekdaysInMonth + ' weekdays) · Net 30 Due ' + esc(invData.invoiceMeta.paymentDueDate) + '</div>' +
+            '<div style="font-size:11px; color:var(--text-muted);">Reg: ' + invData.advanceRegularHours.toFixed(1) + 'h · OT: ' + invData.advanceOtHours.toFixed(1) + 'h · ' + invData.totalActivePlacements + ' FTE</div>' +
           '</div>' +
           '<div style="padding:10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px;">' +
-            '<div class="info-cell-label">Actual Hours Logged</div>' +
-            '<div class="tabular" style="font-size:16px; font-weight:700;">' + invData.totalActualHours.toFixed(2) + 'h</div>' +
-            '<div style="font-size:11px; color:var(--text-muted);">US/Company Holidays in ' + esc(invData.monthKey) + ': ' + invData.holidaysInMonth.length + ' (' + esc(invData.holidaysInMonth.map(function (h) { return h.name; }).slice(0, 2).join(', ') || 'None') + ')</div>' +
+            '<div class="info-cell-label">Actual Authorized Hours (' + esc(invData.monthKey) + ')</div>' +
+            '<div class="tabular" style="font-size:16px; font-weight:700;">' + invData.totalAuthorizedHours.toFixed(2) + 'h</div>' +
+            '<div style="font-size:11px; color:var(--text-muted);">Reg: ' + invData.totalRegularHours.toFixed(2) + 'h · OT: ' + invData.totalOtHours.toFixed(2) + 'h · ' + invData.holidaysInMonth.length + ' holiday(s)</div>' +
           '</div>' +
           '<div style="padding:10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px;">' +
-            '<div class="info-cell-label">Credit Applied / Next Billing Credit</div>' +
-            '<div class="tabular" style="font-size:16px; font-weight:700; color:#b91c1c;">' + invData.appliedCreditHours.toFixed(1) + 'h / ' + invData.creditForNextBillingHours.toFixed(1) + 'h</div>' +
-            '<div style="font-size:11px; color:var(--text-muted);">Deducted here: ' + esc(formatUsd(invData.appliedCreditUsd)) + ' · Next (' + esc(invData.nextMonthKey) + '): ' + esc(formatUsd(invData.creditForNextBillingUsd)) + '</div>' +
+            '<div class="info-cell-label">Prior-Mo Adjustment / Next (' + esc(invData.nextMonthKey) + ')</div>' +
+            '<div class="tabular" style="font-size:16px; font-weight:700; color:' + netAdjClr + ';">' + (invData.appliedAdjustmentHours > 0 ? '+' : '') + invData.appliedAdjustmentHours.toFixed(1) + 'h <span style="font-size:12px; color:' + nextMonthAdjClr + ';">/ ' + esc(nextMonthAdjLabel) + '</span></div>' +
+            '<div style="font-size:11px; color:var(--text-muted);">Applied here: ' + (invData.appliedAdjustmentUsd > 0 ? '+' : '') + esc(formatUsd(invData.appliedAdjustmentUsd)) + '</div>' +
           '</div>' +
           '<div style="padding:10px; background:var(--surface-subtle); border:1px solid var(--border); border-radius:8px;">' +
             '<div class="info-cell-label">Advance Net Invoice Total</div>' +
@@ -877,17 +1343,118 @@
           '</div>' +
         '</div>' +
         '<div>' +
-          '<div class="form-label" style="margin-bottom:6px;">Advance Month-Ahead Staffing Breakdown (40h/agent/wk · Deducting Prior Project Credit)</div>' +
+          '<div class="form-label" style="margin-bottom:6px;">Advance Month-Ahead Staffing Breakdown (40h/agent/wk · Includes Prior-Month Adjustments)</div>' +
           '<div class="table-wrap"><table><thead><tr><th>Service Description</th><th class="tabular">Assigned (FTE)</th><th class="tabular">Regular Hours</th><th class="tabular">OT Hours</th><th class="tabular">Hourly Rate</th><th class="tabular">Total Amount</th></tr></thead>' +
-            '<tbody>' + (advanceLinesRowsHtml || '<tr><td colspan="6" class="empty-state">No advance staffing lines configured for this client/month.</td></tr>') + appliedCreditRowHtml + '</tbody>' +
+            '<tbody>' + (advanceLinesRowsHtml || '<tr><td colspan="6" class="empty-state">No advance staffing lines configured for this client/month.</td></tr>') + adjLinesOnAdvHtml + '</tbody>' +
+            '<tfoot><tr style="background:#eef2f7; font-weight:800;"><td>NET INVOICE TOTAL</td><td class="tabular">' + invData.totalActivePlacements + '</td><td class="tabular">' + invData.netBilledHours.toFixed(1) + 'h</td><td class="tabular">' + invData.advanceOtHours.toFixed(1) + 'h</td><td></td><td class="tabular">' + esc(formatUsd(invData.totalAdvanceInvoiceUsd)) + '</td></tr></tfoot>' +
+          '</table></div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="card" id="bill-project-adjustments-card" data-month-key="' + esc(invData.monthKey) + '" data-client-name="' + esc(invoiceClient) + '" style="display:flex; flex-direction:column; gap:10px; border-left:4px solid var(--primary);">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
+          '<div>' +
+            '<h2 class="card-title" style="margin:0;">Project Adjustments &amp; Prior-Month True-Up (' + esc(invData.prevMonthKey) + ' Billed vs. Actual → ' + esc(invData.monthKey) + ' Invoice)</h2>' +
+            '<div style="font-size:12px; color:var(--text-secondary); margin-top:2px;">Hours Difference = Actual Hours − Billed Hours. Positive (+) bills Additional Hours from previous month; Negative (−) applies Project Credit. <span class="status-pill status-out" style="font-size:10px; margin-left:4px;">' + esc(adjSourceLabel) + '</span></div>' +
+          '</div>' +
+          (isManager
+            ? '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="bill-adj-autopull" data-month-key="' + esc(invData.monthKey) + '" data-client-name="' + esc(invoiceClient) + '">↻ Auto-Pull ' + esc(invData.prevMonthKey) + '</button>' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="bill-adj-add-row">+ Add Adjustment Row</button>' +
+                '<button type="button" class="btn btn-primary btn-xs" data-action="bill-adj-save" data-month-key="' + esc(invData.monthKey) + '" data-client-name="' + esc(invoiceClient) + '">💾 Save Adjustments</button>' +
+              '</div>'
+            : '') +
+        '</div>' +
+        '<div class="table-wrap"><table>' +
+          '<thead><tr><th>Workflow / Service Description</th><th class="tabular">Billed Hrs (' + esc(invData.prevMonthKey) + ')</th><th class="tabular">Actual Hrs (' + esc(invData.prevMonthKey) + ')</th><th class="tabular">Hours Difference</th><th class="tabular">Rate ($/hr)</th><th class="tabular">Adjustment ($USD)</th><th>Note</th><th></th></tr></thead>' +
+          '<tbody id="bill-adj-tbody">' + (adjTableRowsHtml || '<tr class="bill-adj-empty"><td colspan="8" class="empty-state">No prior-month adjustment rows. Click "Auto-Pull ' + esc(invData.prevMonthKey) + '" or "+ Add Adjustment Row".</td></tr>') + '</tbody>' +
+          '<tfoot><tr style="background:var(--surface-subtle); font-weight:700;">' +
+            '<td>NET ADJUSTMENT (<span id="bill-adj-kind">' + esc(netAdjKindLabel) + '</span>)</td>' +
+            '<td class="tabular" id="bill-adj-tot-billed">' + invData.adjustmentTotalBilledHours.toFixed(2) + 'h</td>' +
+            '<td class="tabular" id="bill-adj-tot-actual">' + invData.adjustmentTotalActualHours.toFixed(2) + 'h</td>' +
+            '<td class="tabular" id="bill-adj-tot-diff" style="color:' + netAdjClr + ';">' + (invData.appliedAdjustmentHours > 0 ? '+' : '') + invData.appliedAdjustmentHours.toFixed(2) + 'h</td>' +
+            '<td></td>' +
+            '<td class="tabular" id="bill-adj-tot-usd" style="color:' + netAdjClr + ';">' + (invData.appliedAdjustmentUsd < -0.004 ? ('$ (' + Math.abs(invData.appliedAdjustmentUsd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ')') : ((invData.appliedAdjustmentUsd > 0.004 ? '+' : '') + formatUsd(invData.appliedAdjustmentUsd))) + '</td>' +
+            '<td colspan="2"></td>' +
+          '</tr></tfoot>' +
+        '</table></div>' +
+      '</div>' +
+
+      (function () {
+        var archiveList = (state.invoiceArchive || []).slice().sort(function (a, b) {
+          return String((b && b.billingMonth) || '').localeCompare(String((a && a.billingMonth) || '')) ||
+            (Number((b && b.importedAt) || 0) - Number((a && a.importedAt) || 0));
+        });
+        var archiveRowsHtml = archiveList.map(function (rec) {
+          var st = rec.status || 'Draft';
+          var stCls = st === 'Paid' ? 'status-in' : (st === 'Sent' ? 'status-billable' : 'status-out');
+          var regSum = (rec.staffLines || []).reduce(function (s, l) { return s + (Number(l && l.regularHours) || 0); }, 0);
+          var otSum = (rec.staffLines || []).reduce(function (s, l) { return s + (Number(l && l.otHours) || 0); }, 0);
+          var adjSum = Number(rec.projectCreditHours || 0);
+          var totHrs = Number(rec.totalBilledHours !== undefined ? rec.totalBilledHours : (regSum + otSum + adjSum));
+          var hrsMeta = 'Reg ' + regSum.toFixed(1) + 'h' + (otSum > 0.001 ? (' · OT ' + otSum.toFixed(1) + 'h') : '') + (Math.abs(adjSum) > 0.001 ? (' · Adj ' + (adjSum > 0 ? '+' : '') + adjSum.toFixed(1) + 'h') : '');
+          var hasFile = Boolean(rec.blobId || rec.fileData);
+          var fileCell = hasFile
+            ? '<button type="button" class="btn btn-secondary btn-xs" data-action="bill-archive-open-file" data-archive-id="' + esc(rec.id) + '">📎 ' + esc(rec.fileName || 'View File') + '</button>'
+            : '<span style="font-size:11.5px; color:var(--text-muted);">' + esc(rec.source === 'generated' ? 'ERP Snapshot' : 'Manual Entry') + '</span>';
+          var statusCell = isManager
+            ? '<select class="select" style="width:auto; padding:3px 6px; font-size:11.5px;" data-action="bill-archive-status" data-archive-id="' + esc(rec.id) + '">' +
+                '<option value="Draft"' + (st === 'Draft' ? ' selected' : '') + '>Draft</option>' +
+                '<option value="Sent"' + (st === 'Sent' ? ' selected' : '') + '>Sent (Manual)</option>' +
+                '<option value="Paid"' + (st === 'Paid' ? ' selected' : '') + '>Paid</option>' +
+              '</select>'
+            : '<span class="status-pill ' + stCls + '">' + esc(st === 'Sent' ? 'Sent (Manual)' : st) + '</span>';
+          return '<tr>' +
+            '<td><strong>' + esc(rec.invoiceNumber || '—') + '</strong>' + (rec.syncedToBillingMonth ? ' <span class="status-pill status-in" style="font-size:9.5px; padding:1px 5px;" title="Synced as billing baseline for prior-month Auto-Pull">Baseline</span>' : '') + '</td>' +
+            '<td class="tabular">' + esc(rec.billingMonth || '—') + '</td>' +
+            '<td>' + esc(rec.clientName || 'iPermit') + '</td>' +
+            '<td class="tabular"><strong>' + totHrs.toFixed(2) + 'h</strong><div style="font-size:10.5px; color:var(--text-muted);">' + esc(hrsMeta) + '</div></td>' +
+            '<td class="tabular"><strong>' + esc(formatUsd(rec.totalAmountUsd || 0)) + '</strong></td>' +
+            '<td>' + fileCell + '</td>' +
+            '<td>' + statusCell + '</td>' +
+            '<td style="white-space:nowrap;">' +
+              (rec.billingMonth ? '<button type="button" class="btn btn-secondary btn-xs" data-action="bill-archive-load-month" data-month-key="' + esc(rec.billingMonth) + '" data-client-name="' + esc(rec.clientName || invoiceClient) + '">View Month</button> ' : '') +
+              (isManager ? '<button type="button" class="btn-ghost btn-xs danger-text" data-action="bill-archive-delete" data-archive-id="' + esc(rec.id) + '">Delete</button>' : '') +
+            '</td>' +
+          '</tr>';
+        }).join('');
+        return '<div class="card" id="bill-invoice-archive-card" style="display:flex; flex-direction:column; gap:10px;">' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
+            '<div>' +
+              '<h2 class="card-title" style="margin:0;">Invoice Archive &amp; Historical Storage (' + archiveList.length + ')</h2>' +
+              '<div style="font-size:12px; color:var(--text-secondary); margin-top:2px;">Import previous invoices (PDF / Image / CSV) with Gemini AI parsing &amp; R2 file storage, or snapshot the current month to track manual sending &amp; payment status.</div>' +
+            '</div>' +
+            (isManager
+              ? '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+                  '<button type="button" class="btn btn-secondary btn-sm" data-action="bill-archive-snapshot" data-month-key="' + esc(invData.monthKey) + '" data-client-name="' + esc(invoiceClient) + '">📌 Archive Current (' + esc(invData.monthKey) + ')</button>' +
+                  '<button type="button" class="btn btn-primary btn-sm" data-action="open-import-invoice-modal" data-client-name="' + esc(invoiceClient) + '">📥 Import Previous Invoice</button>' +
+                '</div>'
+              : '') +
+          '</div>' +
+          '<div class="table-wrap"><table>' +
+            '<thead><tr><th>Invoice #</th><th>Billing Month</th><th>Client</th><th class="tabular">Billed Hours</th><th class="tabular">Total USD</th><th>Original File</th><th>Status</th><th>Actions</th></tr></thead>' +
+            '<tbody>' + (archiveRowsHtml || '<tr><td colspan="8" class="empty-state">No archived invoices yet. Click "Import Previous Invoice" to upload &amp; parse past invoices (e.g., IP-0001, IP-0002), or "Archive Current" to save a snapshot.</td></tr>') + '</tbody>' +
+          '</table></div>' +
+        '</div>';
+      })() +
+
+      '<div class="card" style="display:flex; flex-direction:column; gap:14px;">' +
+        '<div>' +
+          '<div class="form-label" style="margin-bottom:6px;">Monthly Breakdown per Workflow / Department (' + invData.workflows.length + ' · Calendar Month ' + esc(invData.monthKey) + ' · Monday Week Start)</div>' +
+          '<div class="table-wrap"><table><thead><tr><th>Service Description (Workflow)</th><th class="tabular">FTE</th>' +
+            invData.weeks.map(weekHeaderHtml).join('') +
+            '<th class="tabular">Regular Hours</th><th class="tabular">OT Hours</th><th class="tabular">Total Billable Hours</th><th class="tabular">Invoice Amt</th><th>Review</th><th>Action</th></tr></thead>' +
+            '<tbody>' + (wfPivotRowsHtml || '<tr><td colspan="' + (8 + invData.weeks.length) + '" class="empty-state">No monthly workflow hours found for ' + esc(invData.monthKey) + '.</td></tr>') + '</tbody>' +
+            wfPivotFootHtml +
           '</table></div>' +
         '</div>' +
         '<div>' +
-          '<div class="form-label" style="margin-bottom:6px;">Monthly Breakdown per Workflow (' + invData.workflows.length + ')</div>' +
-          '<div class="table-wrap"><table><thead><tr><th>Workflow (Department)</th>' +
-            invData.weeks.map(function (wk) { return '<th class="tabular">Wk ' + esc(wk) + '</th>'; }).join('') +
-            '<th class="tabular">Actual Hrs</th><th class="tabular">Authorized Hrs</th><th class="tabular">Invoice Amt</th><th>Review</th><th>Action</th></tr></thead>' +
-            '<tbody>' + (wfPivotRowsHtml || '<tr><td colspan="' + (6 + invData.weeks.length) + '" class="empty-state">No monthly workflow hours found for ' + esc(invData.monthKey) + '.</td></tr>') + '</tbody>' +
+          '<div class="form-label" style="margin-bottom:6px;">Department &amp; Per-Agent Weekly Breakdown (Segregated per Workflow · Calendar Month ' + esc(invData.monthKey) + ')</div>' +
+          '<div class="table-wrap"><table><thead><tr><th>Workflow / Agent</th><th>Role</th>' +
+            invData.weeks.map(weekHeaderHtml).join('') +
+            '<th class="tabular">Regular Hours</th><th class="tabular">OT Hours</th><th class="tabular">Total Billable Hours</th><th class="tabular">Rate</th><th class="tabular">Total USD</th></tr></thead>' +
+            '<tbody>' + (agentMatrixRowsHtml || '<tr><td colspan="' + agentMatrixColCount + '" class="empty-state">No per-agent workflow hours recorded for ' + esc(invData.monthKey) + '.</td></tr>') + '</tbody>' +
+            agentMatrixFootHtml +
           '</table></div>' +
         '</div>' +
         '<div>' +
@@ -906,6 +1473,7 @@
             '<select id="bill-filter-project" class="select" style="width:auto;">' + projOpts + '</select>' +
             '<select id="bill-filter-emp" class="select" style="width:auto;">' + empOpts + '</select>' +
             '<select id="bill-filter-range" class="select" style="width:auto;">' +
+              '<option value="month"' + (clientUi.billRange === 'month' ? ' selected' : '') + '>Calendar Month (' + esc(clientUi.billMonth) + ')</option>' +
               '<option value="7d"' + (clientUi.billRange === '7d' ? ' selected' : '') + '>Last 7 Days</option>' +
               '<option value="14d"' + (clientUi.billRange === '14d' ? ' selected' : '') + '>Last 14 Days</option>' +
               '<option value="30d"' + (clientUi.billRange === '30d' ? ' selected' : '') + '>Last 30 Days</option>' +
@@ -915,8 +1483,8 @@
         '</div>' +
         '<div class="table-wrap">' +
           '<table>' +
-            '<thead><tr><th>Date</th><th>Employee</th><th>Client</th><th>Workflow</th><th>Logged Hours</th><th>Billable Rate</th><th>Total Revenue</th><th>Timesheet</th></tr></thead>' +
-            '<tbody>' + (rowsHtml || '<tr><td colspan="8" class="empty-state">No billable entries match the selected filters.</td></tr>') + '</tbody>' +
+            '<thead><tr><th>Date</th><th>Employee</th><th>Client</th><th>Workflow</th><th class="tabular">Reg Hrs</th><th class="tabular">OT Hrs</th><th class="tabular">Total Hours</th><th class="tabular">Billable Rate</th><th class="tabular">Total Revenue</th><th>Timesheet</th></tr></thead>' +
+            '<tbody>' + (rowsHtml || '<tr><td colspan="10" class="empty-state">No billable entries match the selected filters.</td></tr>') + '</tbody>' +
           '</table>' +
         '</div>' +
       '</div>';
