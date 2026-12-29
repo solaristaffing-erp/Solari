@@ -7,22 +7,14 @@
     subTab: 'directory',
     selectedEmpId: null,
     profileTab: 'overview',
-    search: '',
+    employeeFilter: 'All',
     clientFilter: 'All',
+    deptFilter: 'All',
+    workflowFilter: 'All',
+    managerFilter: 'All',
     statusFilter: 'Active',
     showActiveOnly: true,
-    asOfDate: '',
-    colFilters: {
-      firstName: '',
-      lastName: '',
-      employeeId: '',
-      email: '',
-      location: '',
-      department: '',
-      manager: '',
-      hireDate: '',
-      workerType: ''
-    }
+    asOfDate: ''
   };
 
   function esc(str) {
@@ -250,7 +242,20 @@
             '<div><div class="info-cell-label">Active Phone</div><div class="info-cell-val tabular">' + esc(emp.phone || emp.activePhone || '—') + '</div></div>' +
             '<div><div class="info-cell-label">Reporting Manager</div><div class="info-cell-val">' + esc(emp.manager || '—') + '</div></div>' +
             '<div><div class="info-cell-label">Assigned Client</div><div class="info-cell-val">' + esc(emp.assignedClient || 'iPermit') + '</div></div>' +
-            '<div><div class="info-cell-label">Wise Account</div><div class="info-cell-val">' + esc(emp.wiseAccount || 'Not set') + (emp.wiseAccountHolder ? ('<div class="muted" style="font-size:11px;">Holder: ' + esc(emp.wiseAccountHolder) + '</div>') : '') + '</div></div>' +
+            '<div><div class="info-cell-label">Wise Payout (Phase 2)</div><div class="info-cell-val">' + (function () {
+              var wMode = String(emp.wisePayoutMode || '').toLowerCase();
+              if (wMode === 'exclude' || emp.wiseRecipientStatus === 'excluded') {
+                return '<span class="status-pill status-out" style="font-size:10.5px;">⊘ Excluded from Wise Batch</span>';
+              }
+              var wMasked = emp.wiseAccountNumber ? ('••••' + String(emp.wiseAccountNumber).replace(/\D+/g, '').slice(-4)) : '';
+              var wBadge = emp.wiseRecipientId
+                ? '<span class="status-pill status-in" style="font-size:10px;">✓ Verified · ' + esc(emp.wiseRecipientId) + '</span>'
+                : '<span class="status-pill status-break" style="font-size:10px;">⚠ Unverified</span>';
+              var wDetail = emp.wisePayoutMode === 'ph_bank'
+                ? (esc(emp.wiseBankCode || 'PH Bank') + (wMasked ? (' ' + wMasked) : ''))
+                : esc(emp.wiseEmail || emp.wiseAccount || 'Not set');
+              return wDetail + ' <span class="muted" style="font-size:11px;">(' + esc(emp.wiseTargetCurrency || 'PHP') + ')</span> ' + wBadge;
+            })() + (emp.wiseAccountHolder ? ('<div class="muted" style="font-size:11px;">Holder: ' + esc(emp.wiseAccountHolder) + '</div>') : '') + '</div></div>' +
             '<div><div class="info-cell-label">Location / Country</div><div class="info-cell-val">' + esc(emp.location) + ' · ' + esc(emp.country || 'Philippines') + '</div></div>' +
             '<div><div class="info-cell-label">Department</div><div class="info-cell-val">' + esc(emp.department) + '</div></div>' +
             '<div><div class="info-cell-label">Role Profile</div><div class="info-cell-val">' + esc(emp.role) + '</div></div>' +
@@ -314,6 +319,57 @@
                   '<label class="form-label" for="eo-backup-isp">Backup ISP / Power Plan</label>' +
                   '<input id="eo-backup-isp" class="input" type="text" value="' + esc(emp.backupIspNote || '') + '" placeholder="e.g., Globe prepaid + UPS" />' +
                 '</div>' +
+              '</div>' +
+              '<div class="card" style="margin-top:12px; padding:12px; background:var(--surface-subtle); border:1px solid var(--border);">' +
+                '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;">' +
+                  '<strong style="font-size:12.5px;">💸 Wise Payout Recipient Profile (Phase 2)</strong>' +
+                  '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+                    (emp.wisePayoutMode === 'exclude'
+                      ? '<span class="status-pill status-out" style="font-size:10px;">⊘ Excluded</span>'
+                      : (emp.wiseRecipientId
+                          ? '<span class="status-pill status-in" style="font-size:10px;">✓ Verified: ' + esc(emp.wiseRecipientId) + '</span>'
+                          : '<span class="status-pill status-break" style="font-size:10px;">⚠ Needs Sync / Verification</span>')) +
+                    '<button type="button" class="btn btn-emerald btn-xs" data-action="emp-sync-wise-single" data-emp-id="' + esc(emp.id) + '">✓ Sync &amp; Verify Wise Recipient</button>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="grid-3">' +
+                  '<div class="form-group" style="margin:0;">' +
+                    '<label class="form-label" for="eo-wise-mode">Payout Mode</label>' +
+                    '<select id="eo-wise-mode" class="select">' +
+                      '<option value="wise_email"' + ((!emp.wisePayoutMode || emp.wisePayoutMode === 'wise_email') ? ' selected' : '') + '>Wise Account Email</option>' +
+                      '<option value="ph_bank"' + (emp.wisePayoutMode === 'ph_bank' ? ' selected' : '') + '>PH Bank / e-Wallet (via Wise)</option>' +
+                      '<option value="exclude"' + (emp.wisePayoutMode === 'exclude' ? ' selected' : '') + '>Exclude from Wise Payroll</option>' +
+                    '</select>' +
+                  '</div>' +
+                  '<div class="form-group" style="margin:0;">' +
+                    '<label class="form-label" for="eo-wise-email">Wise Account Email</label>' +
+                    '<input id="eo-wise-email" class="input" type="email" value="' + esc(emp.wiseEmail || (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emp.wiseAccount || '') ? emp.wiseAccount : '')) + '" placeholder="employee@email.com" />' +
+                  '</div>' +
+                  '<div class="form-group" style="margin:0;">' +
+                    '<label class="form-label" for="eo-wise-currency">Target Currency</label>' +
+                    '<select id="eo-wise-currency" class="select">' +
+                      '<option value="PHP"' + ((emp.wiseTargetCurrency || 'PHP') === 'PHP' ? ' selected' : '') + '>PHP (Philippine Peso)</option>' +
+                      '<option value="USD"' + (emp.wiseTargetCurrency === 'USD' ? ' selected' : '') + '>USD (Wise USD Balance)</option>' +
+                    '</select>' +
+                  '</div>' +
+                  '<div class="form-group" style="margin:0;">' +
+                    '<label class="form-label" for="eo-wise-bank">PH Bank / e-Wallet</label>' +
+                    '<select id="eo-wise-bank" class="select"><option value="">— Select Bank / e-Wallet —</option>' +
+                      ((Solari.Store && Solari.Store.WISE_PH_BANKS) || []).map(function (b) {
+                        return '<option value="' + esc(b.code) + '"' + (emp.wiseBankCode === b.code ? ' selected' : '') + '>' + esc(b.label) + '</option>';
+                      }).join('') +
+                    '</select>' +
+                  '</div>' +
+                  '<div class="form-group" style="margin:0;">' +
+                    '<label class="form-label" for="eo-wise-acct-num">Account / Mobile Number</label>' +
+                    '<input id="eo-wise-acct-num" class="input tabular" type="text" value="' + esc(emp.wiseAccountNumber || '') + '" placeholder="e.g., 001234567890" />' +
+                  '</div>' +
+                  '<div class="form-group" style="margin:0;">' +
+                    '<label class="form-label" for="eo-wise">Wise Tag / Legacy Ref</label>' +
+                    '<input id="eo-wise" class="input" type="text" value="' + esc(emp.wiseAccount || '') + '" placeholder="e.g., @wisetag" />' +
+                  '</div>' +
+                '</div>' +
+                (emp.wiseLastError ? '<div style="margin-top:6px; font-size:11.5px; color:#b91c1c;">⚠ ' + esc(emp.wiseLastError) + '</div>' : '') +
               '</div>' +
               '<div class="form-group" style="margin-top:10px;">' +
                 '<span class="form-label">Assigned Workflows (Multiple Choice)</span>' +
@@ -820,31 +876,25 @@
 
   function getFilteredDirectoryEmployees(state) {
     var st = state || (Solari.Store && Solari.Store.getState ? Solari.Store.getState() : {});
-    var q = (dirState.search || '').trim().toLowerCase();
-    var cf = dirState.colFilters || {};
+    var empFilter = dirState.employeeFilter || 'All';
     var clientFilter = dirState.clientFilter || 'All';
+    var deptFilter = dirState.deptFilter || 'All';
+    var wfFilter = dirState.workflowFilter || 'All';
+    var mgrFilter = dirState.managerFilter || 'All';
     var statusFilter = dirState.statusFilter || (dirState.showActiveOnly ? 'Active' : 'All');
     return (st.employees || []).filter(function (emp) {
       if (!emp) return false;
       var empSt = String(emp.status || 'Active').trim();
       if (statusFilter && statusFilter !== 'All' && empSt.toLowerCase() !== statusFilter.toLowerCase()) return false;
       if (dirState.asOfDate && emp.hireDate && emp.hireDate > dirState.asOfDate) return false;
-      if (clientFilter && clientFilter !== 'All') {
-        if (String(emp.assignedClient || '').trim() !== clientFilter) return false;
+      if (empFilter && empFilter !== 'All' && emp.id !== empFilter) return false;
+      if (clientFilter && clientFilter !== 'All' && String(emp.assignedClient || '').trim() !== clientFilter) return false;
+      if (deptFilter && deptFilter !== 'All' && String(emp.department || '').trim() !== deptFilter) return false;
+      if (mgrFilter && mgrFilter !== 'All' && String(emp.manager || '—').trim() !== mgrFilter) return false;
+      if (wfFilter && wfFilter !== 'All') {
+        var wfs = Array.isArray(emp.assignedWorkflows) ? emp.assignedWorkflows : [];
+        if (wfs.indexOf(wfFilter) === -1) return false;
       }
-      if (q) {
-        var hay = (emp.name + ' ' + emp.employeeId + ' ' + emp.email + ' ' + (emp.department || '') + ' ' + (emp.assignedClient || '')).toLowerCase();
-        if (hay.indexOf(q) === -1) return false;
-      }
-      if (cf.firstName && (emp.firstName || '').toLowerCase().indexOf(cf.firstName.toLowerCase()) === -1) return false;
-      if (cf.lastName && (emp.lastName || '').toLowerCase().indexOf(cf.lastName.toLowerCase()) === -1) return false;
-      if (cf.employeeId && (emp.employeeId || '').toLowerCase().indexOf(cf.employeeId.toLowerCase()) === -1) return false;
-      if (cf.email && (emp.email || '').toLowerCase().indexOf(cf.email.toLowerCase()) === -1) return false;
-      if (cf.location && (emp.location || '').toLowerCase().indexOf(cf.location.toLowerCase()) === -1) return false;
-      if (cf.department && (emp.department || '').toLowerCase().indexOf(cf.department.toLowerCase()) === -1) return false;
-      if (cf.manager && (emp.manager || '').toLowerCase().indexOf(cf.manager.toLowerCase()) === -1) return false;
-      if (cf.hireDate && (formatDateSlash(emp.hireDate) || '').indexOf(cf.hireDate) === -1) return false;
-      if (cf.workerType && (emp.workerType || '').toLowerCase().indexOf(cf.workerType.toLowerCase()) === -1) return false;
       return true;
     });
   }
@@ -957,14 +1007,58 @@
         '<div class="table-wrap"><table><thead><tr><th>Timestamp</th><th>Employee</th><th>Event</th><th>Details</th><th>Actor</th></tr></thead><tbody>' + (audRows || '<tr><td colspan="5" class="empty-state">No audit history recorded yet.</td></tr>') + '</tbody></table></div></div>';
     }
 
-    // Employee Directory Table
-    var cf = dirState.colFilters;
+    // Employee Directory Table (Pure Dropdown Filters — no type-in boxes)
+    var allEmpsList = (state.employees || []).filter(Boolean);
     var filtered = getFilteredDirectoryEmployees(state);
+
+    var wfNameMap = {};
+    var allProjsDir = (Solari.Store.getAllProjects ? Solari.Store.getAllProjects() : (Solari.Data.PROJECTS || [])).concat(
+      Solari.Store.getSolariManagementWorkflows ? Solari.Store.getSolariManagementWorkflows() : []
+    );
+    allProjsDir.forEach(function (p) {
+      if (p && p.id) wfNameMap[p.id] = p.name || p.id;
+    });
+
+    var empOptsDir = '<option value="All"' + ((!dirState.employeeFilter || dirState.employeeFilter === 'All') ? ' selected' : '') + '>All Employees (' + allEmpsList.length + ')</option>' +
+      allEmpsList.slice().sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || '')); }).map(function (e) {
+        return '<option value="' + esc(e.id) + '"' + (dirState.employeeFilter === e.id ? ' selected' : '') + '>' + esc(e.name || e.id) + (e.employeeId ? (' · ' + esc(e.employeeId)) : '') + '</option>';
+      }).join('');
+
+    var deptSet = {};
+    var mgrSet = {};
+    var wfSet = {};
+    allEmpsList.forEach(function (e) {
+      if (e.department) deptSet[String(e.department).trim()] = true;
+      var mgrVal = String(e.manager || '—').trim();
+      if (mgrVal) mgrSet[mgrVal] = true;
+      (Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : []).forEach(function (wfId) {
+        if (wfId) wfSet[wfId] = true;
+      });
+    });
+    allProjsDir.forEach(function (p) { if (p && p.id) wfSet[p.id] = true; });
+
+    var deptOptsDir = '<option value="All"' + ((!dirState.deptFilter || dirState.deptFilter === 'All') ? ' selected' : '') + '>All Departments</option>' +
+      Object.keys(deptSet).sort().map(function (d) {
+        return '<option value="' + esc(d) + '"' + (dirState.deptFilter === d ? ' selected' : '') + '>' + esc(d) + '</option>';
+      }).join('');
+
+    var mgrOptsDir = '<option value="All"' + ((!dirState.managerFilter || dirState.managerFilter === 'All') ? ' selected' : '') + '>All Managers</option>' +
+      Object.keys(mgrSet).sort().map(function (m) {
+        return '<option value="' + esc(m) + '"' + (dirState.managerFilter === m ? ' selected' : '') + '>' + esc(m) + '</option>';
+      }).join('');
+
+    var wfOptsDir = '<option value="All"' + ((!dirState.workflowFilter || dirState.workflowFilter === 'All') ? ' selected' : '') + '>All Workflows</option>' +
+      Object.keys(wfSet).sort(function (a, b) {
+        return String(wfNameMap[a] || a).localeCompare(String(wfNameMap[b] || b));
+      }).map(function (wfId) {
+        return '<option value="' + esc(wfId) + '"' + (dirState.workflowFilter === wfId ? ' selected' : '') + '>' + esc(wfNameMap[wfId] || wfId) + '</option>';
+      }).join('');
+
     var clientOptsDir = '<option value="All"' + ((!dirState.clientFilter || dirState.clientFilter === 'All') ? ' selected' : '') + '>All Clients</option>';
     var seenClientDir = { All: true };
     var dirClientsPool = (Solari.Store.getClients ? Solari.Store.getClients() : (Solari.Data.CLIENTS || [])).map(function (c) { return c.name; });
     dirClientsPool.push('Solari Staffing');
-    (state.employees || []).forEach(function (e) {
+    allEmpsList.forEach(function (e) {
       if (e && e.assignedClient) dirClientsPool.push(e.assignedClient);
     });
     dirClientsPool.forEach(function (cName) {
@@ -975,86 +1069,105 @@
     });
 
     var statusPool = ['Active', 'Training', 'Probationary', 'Suspended', 'Resigned', 'Terminated', 'Inactive'];
-    (state.employees || []).forEach(function (e) {
+    allEmpsList.forEach(function (e) {
       var stVal = String((e && e.status) || '').trim();
       if (stVal && statusPool.indexOf(stVal) === -1) statusPool.push(stVal);
     });
     var curStatusFilter = dirState.statusFilter || 'Active';
     var statusOptsDir = '<option value="All"' + (curStatusFilter === 'All' ? ' selected' : '') + '>All Statuses</option>' +
       statusPool.map(function (stVal) {
-        var cnt = (state.employees || []).filter(function (e) { return e && String(e.status || 'Active').trim().toLowerCase() === stVal.toLowerCase(); }).length;
+        var cnt = allEmpsList.filter(function (e) { return e && String(e.status || 'Active').trim().toLowerCase() === stVal.toLowerCase(); }).length;
         return '<option value="' + esc(stVal) + '"' + (curStatusFilter === stVal ? ' selected' : '') + '>' + esc(stVal) + ' (' + cnt + ')</option>';
       }).join('');
 
+    var hasNonDefaultFilter = (
+      (dirState.employeeFilter && dirState.employeeFilter !== 'All') ||
+      (dirState.deptFilter && dirState.deptFilter !== 'All') ||
+      (dirState.clientFilter && dirState.clientFilter !== 'All') ||
+      (dirState.workflowFilter && dirState.workflowFilter !== 'All') ||
+      (dirState.managerFilter && dirState.managerFilter !== 'All') ||
+      curStatusFilter !== 'Active' ||
+      Boolean(dirState.asOfDate)
+    );
+
     var rowsHtml = filtered.map(function (emp) {
       var onLeave = Solari.Time.isDateOnApprovedPto(state.ptoRequests, emp.id, Solari.Time.getDateKeyInZone(Solari.Time.now(), tz));
+      var wfs = Array.isArray(emp.assignedWorkflows) ? emp.assignedWorkflows.filter(Boolean) : [];
+      var wfBadges = wfs.length
+        ? wfs.slice(0, 3).map(function (wfId) {
+            return '<span class="status-pill status-out" style="font-size:10px; padding:1px 6px;">' + esc(wfNameMap[wfId] || wfId) + '</span>';
+          }).join(' ') + (wfs.length > 3 ? ' <span class="muted" style="font-size:10px;">+' + (wfs.length - 3) + '</span>' : '')
+        : '<span class="muted" style="font-size:11px;">—</span>';
+      var wiseCellHtml = emp.wisePayoutMode === 'exclude' || emp.wiseRecipientStatus === 'excluded'
+        ? '<span class="status-pill status-out" style="font-size:10px;">⊘ Excluded</span>'
+        : (emp.wiseRecipientId
+            ? '<span class="status-pill status-in" style="font-size:10px;">✓ Verified</span>'
+            : '<span class="status-pill status-break" style="font-size:10px;">⚠ Unverified</span>');
       return '<tr class="emp-row-clickable" data-action="emp-open-profile" data-emp-id="' + esc(emp.id) + '">' +
         '<td><div style="display:flex; align-items:center; gap:8px;">' +
           (emp.avatarUrl ? '<img src="' + esc(emp.avatarUrl) + '" alt="" class="emp-dir-avatar-img" onerror="this.style.display=\'none\';" />' : '') +
-          '<strong>' + esc(emp.firstName) + '</strong></div></td>' +
-        '<td><strong>' + esc(emp.lastName) + '</strong></td>' +
-        '<td class="tabular">' + esc(emp.employeeId) + '</td>' +
-        '<td>' + esc(emp.email) + '</td>' +
-        '<td>' + esc(emp.location) + '</td>' +
-        '<td>' + esc(emp.department) + '</td>' +
-        '<td>' + esc(emp.manager) + '</td>' +
+          '<div><strong>' + esc(emp.name || (emp.firstName + ' ' + emp.lastName)) + '</strong><div class="muted" style="font-size:11px;">' + esc(emp.email || '') + '</div></div></div></td>' +
+        '<td class="tabular">' + esc(emp.employeeId || '—') + '</td>' +
+        '<td>' + esc(emp.department || '—') + '</td>' +
+        '<td><span class="status-pill status-billable" style="font-size:10.5px;">' + esc(emp.assignedClient || '—') + '</span></td>' +
+        '<td><div style="display:flex; gap:3px; flex-wrap:wrap; max-width:260px;">' + wfBadges + '</div></td>' +
+        '<td>' + esc(emp.manager || '—') + '</td>' +
         '<td class="tabular">' + esc(formatDateSlash(emp.hireDate)) + '</td>' +
-        '<td><span class="status-pill status-billable" style="font-size:11px;">' + esc(emp.workerType) + '</span></td>' +
+        '<td>' + wiseCellHtml + '</td>' +
         '<td>' +
-          (onLeave ? '<span class="status-pill status-break" style="font-size:11px; margin-bottom:2px;">On Leave</span> ' : '') +
-          '<span class="status-pill ' + statusPillClass(emp.status) + '" style="font-size:11px;">' + esc(emp.status) + '</span>' +
+          (onLeave ? '<span class="status-pill status-break" style="font-size:10.5px; margin-bottom:2px;">On Leave</span> ' : '') +
+          '<span class="status-pill ' + statusPillClass(emp.status) + '" style="font-size:10.5px;">' + esc(emp.status) + '</span>' +
         '</td>' +
       '</tr>';
     }).join('');
 
     var canBulkProfileUpdate = Boolean((Solari.Store.isManagerOrUp && Solari.Store.isManagerOrUp()) || Solari.Store.hasPermission('edit_employees') || Solari.Store.hasPermission('add_users'));
-    var incompleteActiveCount = (state.employees || []).filter(function (e) {
+    var incompleteActiveCount = allEmpsList.filter(function (e) {
       return Boolean(Solari.Store.isEmployeeProfileIncomplete && Solari.Store.isEmployeeProfileIncomplete(e));
     }).length;
 
     return headerHtml +
       '<div class="card">' +
-        '<div class="am-toolbar">' +
-          '<div class="am-toolbar-left">' +
-            '<input type="search" id="emp-dir-search" class="input" style="width:240px;" placeholder="Search by name or Employee ID.." value="' + esc(dirState.search) + '" />' +
-            '<label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px;">' +
-              'Employment Status: <select id="emp-dir-status" class="select" style="width:auto; padding:4px 8px;">' + statusOptsDir + '</select>' +
+        '<div class="am-toolbar" style="flex-wrap:wrap; gap:10px;">' +
+          '<div class="am-toolbar-left" style="flex-wrap:wrap; gap:8px;">' +
+            '<label style="display:inline-flex; align-items:center; gap:5px; font-size:12px;">' +
+              'Employee: <select id="emp-dir-employee" class="select" style="width:auto; max-width:210px; padding:4px 8px; font-size:12px;">' + empOptsDir + '</select>' +
             '</label>' +
-            '<label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px;">' +
-              'Client: <select id="emp-dir-client" class="select" style="width:auto; padding:4px 8px;">' + clientOptsDir + '</select>' +
+            '<label style="display:inline-flex; align-items:center; gap:5px; font-size:12px;">' +
+              'Status: <select id="emp-dir-status" class="select" style="width:auto; padding:4px 8px; font-size:12px;">' + statusOptsDir + '</select>' +
             '</label>' +
-            '<label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px;">' +
-              'As of Date: <input type="date" id="emp-dir-asof" class="input" style="width:auto; padding:4px 8px;" value="' + esc(dirState.asOfDate) + '" />' +
+            '<label style="display:inline-flex; align-items:center; gap:5px; font-size:12px;">' +
+              'Department: <select id="emp-dir-dept" class="select" style="width:auto; padding:4px 8px; font-size:12px;">' + deptOptsDir + '</select>' +
             '</label>' +
+            '<label style="display:inline-flex; align-items:center; gap:5px; font-size:12px;">' +
+              'Client: <select id="emp-dir-client" class="select" style="width:auto; padding:4px 8px; font-size:12px;">' + clientOptsDir + '</select>' +
+            '</label>' +
+            '<label style="display:inline-flex; align-items:center; gap:5px; font-size:12px;">' +
+              'Workflow: <select id="emp-dir-workflow" class="select" style="width:auto; max-width:210px; padding:4px 8px; font-size:12px;">' + wfOptsDir + '</select>' +
+            '</label>' +
+            '<label style="display:inline-flex; align-items:center; gap:5px; font-size:12px;">' +
+              'Manager: <select id="emp-dir-manager" class="select" style="width:auto; padding:4px 8px; font-size:12px;">' + mgrOptsDir + '</select>' +
+            '</label>' +
+            (hasNonDefaultFilter
+              ? '<button type="button" class="btn btn-ghost btn-xs" data-action="emp-dir-reset">↺ Reset</button>'
+              : '') +
           '</div>' +
           '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
             (canBulkProfileUpdate
               ? '<button type="button" class="btn btn-emerald btn-xs" data-action="emp-bulk-profile-update" title="Generate or bulk-email 2-step Profile &amp; Policy Update links to incomplete active employees">📨 Bulk Profile &amp; Policy Update (' + incompleteActiveCount + ' Incomplete)</button>'
               : '') +
             '<button type="button" class="btn btn-secondary btn-xs" data-action="emp-export-csv">⬇ Export CSV (' + filtered.length + ')</button>' +
-            '<span class="status-pill status-out tabular">' + filtered.length + ' of ' + state.employees.length + ' shown</span>' +
+            '<span class="status-pill status-out tabular">' + filtered.length + ' of ' + allEmpsList.length + ' shown</span>' +
           '</div>' +
         '</div>' +
         '<div class="table-wrap">' +
           '<table>' +
             '<thead>' +
               '<tr>' +
-                '<th>First Name</th><th>Last Name</th><th>Employee ID</th><th>Work Email</th><th>Location</th><th>Department</th><th>Manager</th><th>Hire Date</th><th>Worker Type</th><th>Status</th>' +
-              '</tr>' +
-              '<tr>' +
-                '<th><input class="col-filter-input" data-emp-col="firstName" placeholder="Filter.." value="' + esc(cf.firstName) + '" /></th>' +
-                '<th><input class="col-filter-input" data-emp-col="lastName" placeholder="Filter.." value="' + esc(cf.lastName) + '" /></th>' +
-                '<th><input class="col-filter-input" data-emp-col="employeeId" placeholder="Filter.." value="' + esc(cf.employeeId) + '" /></th>' +
-                '<th><input class="col-filter-input" data-emp-col="email" placeholder="Filter.." value="' + esc(cf.email) + '" /></th>' +
-                '<th><input class="col-filter-input" data-emp-col="location" placeholder="Filter.." value="' + esc(cf.location) + '" /></th>' +
-                '<th><input class="col-filter-input" data-emp-col="department" placeholder="Filter.." value="' + esc(cf.department) + '" /></th>' +
-                '<th><input class="col-filter-input" data-emp-col="manager" placeholder="Filter.." value="' + esc(cf.manager) + '" /></th>' +
-                '<th><input class="col-filter-input" data-emp-col="hireDate" placeholder="Filter.." value="' + esc(cf.hireDate) + '" /></th>' +
-                '<th><input class="col-filter-input" data-emp-col="workerType" placeholder="Filter.." value="' + esc(cf.workerType) + '" /></th>' +
-                '<th></th>' +
+                '<th>Employee</th><th>Employee ID</th><th>Department</th><th>Client</th><th>Workflows</th><th>Manager</th><th>Hire Date</th><th>Wise Payout</th><th>Status</th>' +
               '</tr>' +
             '</thead>' +
-            '<tbody>' + (rowsHtml || '<tr><td colspan="10" class="empty-state">No employees match the directory filters.</td></tr>') + '</tbody>' +
+            '<tbody>' + (rowsHtml || '<tr><td colspan="9" class="empty-state">No employees match the selected dropdown filters.</td></tr>') + '</tbody>' +
           '</table>' +
         '</div>' +
       '</div>' +
@@ -2876,6 +2989,27 @@
     setProfileTab: function (t) { dirState.profileTab = t; },
     setSearch: function (q) { dirState.search = q; },
     setClientFilter: function (c) { dirState.clientFilter = c || 'All'; },
+    setDirDropdownFilter: function (key, val) {
+      if (key === 'employee') dirState.employeeFilter = val || 'All';
+      else if (key === 'dept') dirState.deptFilter = val || 'All';
+      else if (key === 'workflow') dirState.workflowFilter = val || 'All';
+      else if (key === 'manager') dirState.managerFilter = val || 'All';
+      else if (key === 'client') dirState.clientFilter = val || 'All';
+      else if (key === 'status') {
+        dirState.statusFilter = val || 'Active';
+        dirState.showActiveOnly = dirState.statusFilter === 'Active';
+      }
+    },
+    resetDirFilters: function () {
+      dirState.employeeFilter = 'All';
+      dirState.deptFilter = 'All';
+      dirState.clientFilter = 'All';
+      dirState.workflowFilter = 'All';
+      dirState.managerFilter = 'All';
+      dirState.statusFilter = 'Active';
+      dirState.showActiveOnly = true;
+      dirState.asOfDate = '';
+    },
     setStatusFilter: function (st) {
       dirState.statusFilter = st || 'Active';
       dirState.showActiveOnly = dirState.statusFilter === 'Active';
@@ -2885,7 +3019,10 @@
       dirState.statusFilter = dirState.showActiveOnly ? 'Active' : 'All';
     },
     setAsOfDate: function (d) { dirState.asOfDate = d; },
-    setColFilter: function (col, val) { dirState.colFilters[col] = val; },
+    setColFilter: function (col, val) {
+      if (!dirState.colFilters) dirState.colFilters = {};
+      dirState.colFilters[col] = val;
+    },
     updateOnboardDraft: updateOnboardDraft,
     setOnboardDraft: setOnboardDraft,
     getOnboardDraft: function () { return onboardDraft; },

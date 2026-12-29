@@ -1078,8 +1078,22 @@
                     : '🧪 Sandbox Dry-Run Simulator active (add <code>WISE_API_TOKEN</code>, <code>WISE_PROFILE_ID</code> &amp; <code>WISE_SCA_PRIVATE_KEY_PEM</code> to switch to live Wise Sandbox)') +
                 '</div>' +
               '</div>' +
-              '<button type="button" class="btn btn-secondary btn-xs" data-action="pr-refresh-wise">↻ Refresh Wise</button>' +
+              '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
+                '<button type="button" class="btn btn-primary btn-xs" data-action="pr-open-wise-recipients">🔄 Manage &amp; Sync Recipients</button>' +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="pr-refresh-wise">↻ Refresh Wise</button>' +
+              '</div>' +
             '</div>' +
+            (function () {
+              var rs = (Solari.Store && Solari.Store.getWiseReadinessSummary) ? Solari.Store.getWiseReadinessSummary(state) : null;
+              if (!rs) return '';
+              return '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; padding:8px 10px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:11.5px; align-items:center;">' +
+                '<strong>Phase 2 Recipient Readiness:</strong>' +
+                '<span class="status-pill status-in">✓ ' + rs.verifiedCount + ' Verified</span>' +
+                '<span class="status-pill status-billable">⚡ ' + rs.readyToSyncCount + ' Ready to Sync</span>' +
+                '<span class="status-pill ' + (rs.missingCount > 0 ? 'status-break' : 'status-out') + '">⚠ ' + rs.missingCount + ' Missing Info</span>' +
+                '<span class="status-pill status-out">⊘ ' + rs.excludedCount + ' Excluded</span>' +
+              '</div>';
+            })() +
             '<div class="table-wrap"><table>' +
               '<thead><tr><th>Batch ID</th><th>Mode</th><th>Cut-Off</th><th>Transfers</th><th>Total PHP</th><th>Source Debit</th><th>Status</th></tr></thead>' +
               '<tbody>' + ((payrollState.wiseBatches || []).length

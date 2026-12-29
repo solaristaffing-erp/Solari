@@ -4402,6 +4402,14 @@
     if (payload.assignedClient !== undefined) emp.assignedClient = String(payload.assignedClient || getDefaultClientName()).trim();
     if (payload.wiseAccount !== undefined) emp.wiseAccount = String(payload.wiseAccount || '').trim();
     if (payload.wiseAccountHolder !== undefined) emp.wiseAccountHolder = String(payload.wiseAccountHolder || '').trim();
+    if (payload.wisePayoutMode !== undefined) emp.wisePayoutMode = String(payload.wisePayoutMode || '').trim();
+    if (payload.wiseEmail !== undefined) emp.wiseEmail = String(payload.wiseEmail || '').trim();
+    if (payload.wiseTargetCurrency !== undefined) emp.wiseTargetCurrency = String(payload.wiseTargetCurrency || 'PHP').toUpperCase() === 'USD' ? 'USD' : 'PHP';
+    if (payload.wiseBankCode !== undefined) emp.wiseBankCode = String(payload.wiseBankCode || '').trim();
+    if (payload.wiseAccountNumber !== undefined) emp.wiseAccountNumber = String(payload.wiseAccountNumber || '').trim();
+    if (payload.wiseRecipientId !== undefined) emp.wiseRecipientId = String(payload.wiseRecipientId || '').trim();
+    if (payload.wiseRecipientStatus !== undefined) emp.wiseRecipientStatus = String(payload.wiseRecipientStatus || '').trim();
+    if (payload.wiseVerifiedAt !== undefined) emp.wiseVerifiedAt = payload.wiseVerifiedAt;
     if (payload.phone !== undefined) {
       var cleanPhone = String(payload.phone || '').trim();
       emp.phone = cleanPhone;
@@ -12642,6 +12650,129 @@
     });
   }
 
+  var WISE_PH_BANKS = [
+    { code: 'BDO', label: 'BDO Unibank' },
+    { code: 'BPI', label: 'Bank of the Philippine Islands (BPI)' },
+    { code: 'UBP', label: 'UnionBank of the Philippines' },
+    { code: 'MBTC', label: 'Metrobank' },
+    { code: 'LBP', label: 'LandBank' },
+    { code: 'SECB', label: 'Security Bank' },
+    { code: 'RCBC', label: 'RCBC' },
+    { code: 'PNB', label: 'PNB' },
+    { code: 'CBC', label: 'China Bank' },
+    { code: 'EWB', label: 'EastWest Bank' },
+    { code: 'GCASH', label: 'GCash (e-Wallet)' },
+    { code: 'MAYA', label: 'Maya / PayMaya (e-Wallet)' },
+    { code: 'SEABANK', label: 'SeaBank' },
+    { code: 'GOTYME', label: 'GoTyme Bank' }
+  ];
+
+  function updateEmployeeWiseProfile(empId, patch) {
+    var st = state;
+    var emp = (st.employees || []).find(function (e) { return e && e.id === empId; });
+    if (!emp) return null;
+    var p = patch || {};
+    if (p.wisePayoutMode !== undefined) emp.wisePayoutMode = String(p.wisePayoutMode || '').trim();
+    if (p.wiseEmail !== undefined) emp.wiseEmail = String(p.wiseEmail || '').trim();
+    if (p.wiseAccount !== undefined) emp.wiseAccount = String(p.wiseAccount || '').trim();
+    if (p.wiseAccountHolder !== undefined) emp.wiseAccountHolder = String(p.wiseAccountHolder || '').trim();
+    if (p.wiseTargetCurrency !== undefined) emp.wiseTargetCurrency = String(p.wiseTargetCurrency || 'PHP').toUpperCase() === 'USD' ? 'USD' : 'PHP';
+    if (p.wiseBankCode !== undefined) emp.wiseBankCode = String(p.wiseBankCode || '').trim();
+    if (p.wiseAccountNumber !== undefined) emp.wiseAccountNumber = String(p.wiseAccountNumber || '').trim();
+    if (p.wiseRecipientId !== undefined) emp.wiseRecipientId = String(p.wiseRecipientId || '').trim();
+    if (p.wiseRecipientStatus !== undefined) emp.wiseRecipientStatus = String(p.wiseRecipientStatus || '').trim();
+    if (p.wiseVerifiedAt !== undefined) emp.wiseVerifiedAt = p.wiseVerifiedAt;
+    if (p.wiseLastError !== undefined) emp.wiseLastError = String(p.wiseLastError || '').trim();
+    markFullSyncDirty();
+    persist();
+    return emp;
+  }
+
+  function getWiseReadinessSummary(targetState) {
+    var st = targetState || state;
+    var activeEmps = (st.employees || []).filter(function (e) {
+      return e && String(e.status || 'Active').toLowerCase() === 'active';
+    });
+    var emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    var verifiedCount = 0;
+    var readyToSyncCount = 0;
+    var missingCount = 0;
+    var excludedCount = 0;
+    var items = activeEmps.map(function (emp) {
+      var mode = String(emp.wisePayoutMode || '').trim().toLowerCase();
+      var wiseEmail = String(emp.wiseEmail || '').trim();
+      var legacyAcct = String(emp.wiseAccount || '').trim();
+      if (!wiseEmail && emailRe.test(legacyAcct)) wiseEmail = legacyAcct;
+      var bankCode = String(emp.wiseBankCode || '').trim();
+      var acctNum = String(emp.wiseAccountNumber || '').replace(/\D+/g, '');
+      var rcptId = String(emp.wiseRecipientId || '').trim();
+      var stKey = 'missing';
+      var reason = 'No Wise email or PH bank/e-wallet details yet';
+      if (mode === 'exclude' || emp.wiseRecipientStatus === 'excluded') {
+        stKey = 'excluded';
+        reason = 'Excluded from Wise payroll batch';
+        excludedCount++;
+      } else if (rcptId) {
+        stKey = 'verified';
+        reason = 'Recipient ID ' + rcptId;
+        verifiedCount++;
+      } else if (mode === 'ph_bank' && bankCode && acctNum.length >= 8) {
+        stKey = 'ready_to_sync';
+        reason = 'PH Bank ready to verify';
+        readyToSyncCount++;
+      } else if ((mode === 'wise_email' || !mode) && emailRe.test(wiseEmail)) {
+        stKey = 'ready_to_sync';
+        reason = 'Wise email ready to verify';
+        readyToSyncCount++;
+      } else if (legacyAcct && !emailRe.test(legacyAcct)) {
+        stKey = 'missing';
+        reason = 'Raw Wisetag (' + legacyAcct + ') — add email or PH bank';
+        missingCount++;
+      } else {
+        missingCount++;
+      }
+      return {
+        employeeId: emp.id,
+        name: emp.name || emp.id,
+        employeeCode: emp.employeeId || emp.id,
+        status: stKey,
+        reason: reason,
+        wiseRecipientId: rcptId,
+        wisePayoutMode: mode || (bankCode ? 'ph_bank' : 'wise_email'),
+        wiseEmail: wiseEmail,
+        wiseTargetCurrency: emp.wiseTargetCurrency || 'PHP',
+        wiseBankCode: bankCode,
+        wiseAccountNumber: emp.wiseAccountNumber || ''
+      };
+    });
+    return {
+      totalActive: activeEmps.length,
+      verifiedCount: verifiedCount,
+      readyToSyncCount: readyToSyncCount,
+      missingCount: missingCount,
+      excludedCount: excludedCount,
+      items: items
+    };
+  }
+
+  function fetchWiseRecipients() {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/payroll/wise/recipients', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to fetch Wise recipients.' };
+    });
+  }
+
+  function syncWiseRecipients(payload) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/payroll/wise/recipients/sync', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to sync Wise recipients.' };
+    });
+  }
+
   function scanFiGuidebookWithAi(payload) {
     if (!isCloudSyncEnabled()) {
       return Promise.resolve({ ok: false, reason: 'disabled', usedGemini: false, alerts: [] });
@@ -13158,6 +13289,11 @@
     getWisePayrollStatus: getWisePayrollStatus,
     previewWisePayrollBatch: previewWisePayrollBatch,
     executeWisePayrollBatch: executeWisePayrollBatch,
-    getWisePayrollBatches: getWisePayrollBatches
+    getWisePayrollBatches: getWisePayrollBatches,
+    WISE_PH_BANKS: WISE_PH_BANKS,
+    updateEmployeeWiseProfile: updateEmployeeWiseProfile,
+    getWiseReadinessSummary: getWiseReadinessSummary,
+    fetchWiseRecipients: fetchWiseRecipients,
+    syncWiseRecipients: syncWiseRecipients
   };
 })(window);

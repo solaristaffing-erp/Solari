@@ -5506,6 +5506,86 @@
         return Solari.UI.showToast('Wise Payroll Transfer is restricted to Executive / CEO / Admin access.');
       }
       openWisePayrollBatchModal();
+    } else if (action === 'pr-open-wise-recipients' && Solari.Views.Payroll) {
+      if (!(Solari.Store.isExecutiveOrUp && Solari.Store.isExecutiveOrUp())) {
+        return Solari.UI.showToast('Wise Recipient Sync is restricted to Executive / CEO / Admin access.');
+      }
+      openWiseRecipientsModal();
+    } else if (action === 'emp-sync-wise-single') {
+      var wsEmpId = target.dataset.empId;
+      if (!wsEmpId || !Solari.Store.syncWiseRecipients) return;
+      var wsPayload = {
+        employeeId: wsEmpId,
+        wisePayoutMode: (document.getElementById('eo-wise-mode') || {}).value || 'wise_email',
+        wiseEmail: ((document.getElementById('eo-wise-email') || {}).value || '').trim(),
+        wiseTargetCurrency: (document.getElementById('eo-wise-currency') || {}).value || 'PHP',
+        wiseBankCode: (document.getElementById('eo-wise-bank') || {}).value || '',
+        wiseAccountNumber: ((document.getElementById('eo-wise-acct-num') || {}).value || '').trim(),
+        wiseAccount: ((document.getElementById('eo-wise') || {}).value || '').trim(),
+        wiseAccountHolder: ((document.getElementById('eo-wise-holder') || {}).value || '').trim()
+      };
+      if (Solari.Store.updateEmployeeWiseProfile) {
+        Solari.Store.updateEmployeeWiseProfile(wsEmpId, wsPayload);
+      }
+      var wsOrigTxt = target.textContent;
+      target.disabled = true;
+      target.textContent = '⏳ Syncing…';
+      Solari.Store.syncWiseRecipients({ employees: [wsPayload] }).then(function (sRes) {
+        target.disabled = false;
+        target.textContent = wsOrigTxt;
+        if (sRes && sRes.ok && Array.isArray(sRes.results) && sRes.results[0]) {
+          var r0 = sRes.results[0];
+          if (Solari.Store.updateEmployeeWiseProfile) {
+            Solari.Store.updateEmployeeWiseProfile(wsEmpId, {
+              wisePayoutMode: r0.wisePayoutMode !== undefined ? r0.wisePayoutMode : wsPayload.wisePayoutMode,
+              wiseEmail: r0.wiseEmail !== undefined ? r0.wiseEmail : wsPayload.wiseEmail,
+              wiseTargetCurrency: r0.wiseTargetCurrency || wsPayload.wiseTargetCurrency,
+              wiseBankCode: r0.wiseBankCode !== undefined ? r0.wiseBankCode : wsPayload.wiseBankCode,
+              wiseAccountNumber: r0.wiseAccountNumber !== undefined ? r0.wiseAccountNumber : wsPayload.wiseAccountNumber,
+              wiseRecipientId: r0.wiseRecipientId || '',
+              wiseRecipientStatus: r0.status || '',
+              wiseVerifiedAt: r0.wiseVerifiedAt || null,
+              wiseLastError: r0.error || ''
+            });
+          }
+          if (typeof refreshWisePayrollState === 'function') refreshWisePayrollState();
+          Solari.UI.renderAll();
+          if (r0.ok) {
+            Solari.UI.showToast(
+              r0.status === 'excluded'
+                ? 'Employee marked excluded from Wise payroll.'
+                : ('Wise recipient verified' + (r0.wiseRecipientId ? ' (' + r0.wiseRecipientId + ')' : '') + ' · ' + (sRes.liveSandboxConfigured ? 'Wise Sandbox API' : 'Simulator'))
+            );
+          } else {
+            Solari.UI.showToast(r0.error || 'Wise recipient verification needs valid email or PH bank details.');
+          }
+        } else {
+          Solari.UI.showToast((sRes && sRes.error) || 'Failed to sync Wise recipient.');
+        }
+      });
+    } else if (action === 'dash-hc-refresh') {
+      if (Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
+        Solari.Store.fetchCloudState({ full: true, forceRender: true }).then(function () {
+          Solari.UI.renderAll();
+          Solari.UI.showToast('Headcount metrics refreshed.');
+        });
+      } else {
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Headcount metrics refreshed.');
+      }
+    } else if (action === 'dash-hc-drill' && Solari.Views.Dashboards) {
+      Solari.Views.Dashboards.openDrilldownModal(Solari.Store.getState(), target.dataset.kind, target.dataset.key);
+    } else if (action === 'dash-hc-open-emp' && Solari.Views.Employees) {
+      var dEmpId = target.dataset.empId;
+      Solari.UI.closeModal();
+      Solari.UI.setView('emp-directory');
+      Solari.Views.Employees.openProfile(dEmpId);
+      Solari.UI.renderAll();
+    } else if (action === 'emp-dir-reset' && Solari.Views.Employees) {
+      if (Solari.Views.Employees.resetDirFilters) {
+        Solari.Views.Employees.resetDirFilters();
+        Solari.UI.renderAll();
+      }
     } else if (action === 'pr-toggle-client' && Solari.Views.Payroll) {
       Solari.Views.Payroll.toggleClient(target.dataset.prKey);
       Solari.UI.renderAll();
@@ -9140,6 +9220,133 @@
     });
   }
 
+  function openWiseRecipientsModal() {
+    var escH = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    Solari.UI.openModal('🔄 Wise Recipients — Sync & Validate (Phase 2)', '<div class="muted" style="padding:18px; text-align:center;">Loading active employee Wise payout profiles…</div>', { wide: true });
+    var fetchFn = Solari.Store.fetchWiseRecipients ? Solari.Store.fetchWiseRecipients() : Promise.resolve({ ok: false });
+    fetchFn.then(function (rRes) {
+      var st = Solari.Store.getState();
+      var banks = (Solari.Store && Solari.Store.WISE_PH_BANKS) || [];
+      var isLiveSb = Boolean(rRes && rRes.liveSandboxConfigured);
+      var remoteList = (rRes && Array.isArray(rRes.recipients)) ? rRes.recipients : [];
+      var emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      var activeEmps = (st.employees || []).filter(function (e) {
+        return e && String(e.status || 'Active').toLowerCase() === 'active';
+      }).slice().sort(function (a, b) {
+        return String(a.name || a.id).localeCompare(String(b.name || b.id));
+      });
+      var rs = Solari.Store.getWiseReadinessSummary ? Solari.Store.getWiseReadinessSummary(st) : null;
+      var rowsHtml = activeEmps.map(function (emp) {
+        var legacyAcct = String(emp.wiseAccount || '').trim();
+        var curEmail = String(emp.wiseEmail || (emailRe.test(legacyAcct) ? legacyAcct : '')).trim();
+        var curMode = String(emp.wisePayoutMode || (emp.wiseBankCode ? 'ph_bank' : 'wise_email')).trim();
+        if (curMode !== 'wise_email' && curMode !== 'ph_bank' && curMode !== 'exclude') curMode = 'wise_email';
+        var curCurr = String(emp.wiseTargetCurrency || 'PHP').toUpperCase() === 'USD' ? 'USD' : 'PHP';
+        var curBank = String(emp.wiseBankCode || '').trim();
+        var curAcct = String(emp.wiseAccountNumber || '').trim();
+        var rcptId = String(emp.wiseRecipientId || '').trim();
+        var statusHtml = curMode === 'exclude'
+          ? '<span class="status-pill status-out" style="font-size:10px;">⊘ Excluded</span>'
+          : (rcptId
+              ? '<span class="status-pill status-in" style="font-size:10px;" title="' + escH(rcptId) + '">✓ ' + escH(rcptId.length > 14 ? rcptId.slice(0, 14) + '…' : rcptId) + '</span>'
+              : (emp.wiseLastError
+                  ? '<span class="status-pill status-late" style="font-size:10px;" title="' + escH(emp.wiseLastError) + '">⚠ Error</span>'
+                  : ((curMode === 'ph_bank' && curBank && curAcct.replace(/\D+/g, '').length >= 8) || (curMode === 'wise_email' && emailRe.test(curEmail))
+                      ? '<span class="status-pill status-billable" style="font-size:10px;">⚡ Ready</span>'
+                      : '<span class="status-pill status-break" style="font-size:10px;">Missing</span>')));
+        var bankOpts = '<option value="">— Select —</option>' + banks.map(function (b) {
+          return '<option value="' + escH(b.code) + '"' + (curBank === b.code ? ' selected' : '') + '>' + escH(b.label) + '</option>';
+        }).join('');
+        return '<tr class="wr-row" data-emp-id="' + escH(emp.id) + '">' +
+          '<td><strong>' + escH(emp.name || emp.id) + '</strong><div class="muted" style="font-size:11px;">' + escH(emp.employeeId || emp.id) + (legacyAcct && !emailRe.test(legacyAcct) ? ' · Tag: <code>' + escH(legacyAcct) + '</code>' : '') + '</div></td>' +
+          '<td><select class="select wr-mode" style="padding:4px 6px; font-size:11.5px; min-width:128px;">' +
+            '<option value="wise_email"' + (curMode === 'wise_email' ? ' selected' : '') + '>Wise Email</option>' +
+            '<option value="ph_bank"' + (curMode === 'ph_bank' ? ' selected' : '') + '>PH Bank / e-Wallet</option>' +
+            '<option value="exclude"' + (curMode === 'exclude' ? ' selected' : '') + '>Exclude</option>' +
+          '</select></td>' +
+          '<td><input type="email" class="input wr-email" value="' + escH(curEmail) + '" placeholder="email@domain.com" style="padding:4px 6px; font-size:11.5px; min-width:165px;" /></td>' +
+          '<td><select class="select wr-currency" style="padding:4px 6px; font-size:11.5px; width:68px;">' +
+            '<option value="PHP"' + (curCurr === 'PHP' ? ' selected' : '') + '>PHP</option>' +
+            '<option value="USD"' + (curCurr === 'USD' ? ' selected' : '') + '>USD</option>' +
+          '</select></td>' +
+          '<td><select class="select wr-bank" style="padding:4px 6px; font-size:11.5px; min-width:140px;">' + bankOpts + '</select></td>' +
+          '<td><input type="text" class="input tabular wr-acct" value="' + escH(curAcct) + '" placeholder="Account / Mobile #" style="padding:4px 6px; font-size:11.5px; min-width:120px;" /></td>' +
+          '<td>' + statusHtml + '</td>' +
+        '</tr>';
+      }).join('');
+
+      var html = '<form id="form-wise-recipients-sync" style="display:flex; flex-direction:column; gap:12px;">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 12px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:12px;">' +
+          '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
+            '<span class="status-pill ' + (isLiveSb ? 'status-in' : 'status-billable') + '" style="font-size:11px;">' + (isLiveSb ? '🟢 Wise Sandbox API Connected' : '🧪 Sandbox Dry-Run Simulator') + '</span>' +
+            (rs ? '<span>✓ <strong>' + rs.verifiedCount + '</strong> Verified · ⚡ <strong>' + rs.readyToSyncCount + '</strong> Ready · ⚠ <strong>' + rs.missingCount + '</strong> Missing · ⊘ <strong>' + rs.excludedCount + '</strong> Excluded</span>' : '') +
+          '</div>' +
+          '<span class="muted" style="font-size:11px;">' + (isLiveSb ? ('Wise API accounts found: ' + remoteList.length) : 'Wise API accepts Email or PH Bank/e-Wallet (not raw @wisetag).') + '</span>' +
+        '</div>' +
+        '<div class="table-wrap" style="max-height:380px; overflow-y:auto;"><table>' +
+          '<thead><tr><th>Employee</th><th>Mode</th><th>Wise Email</th><th>Cur.</th><th>PH Bank / e-Wallet</th><th>Account #</th><th>Status</th></tr></thead>' +
+          '<tbody>' + (rowsHtml || '<tr><td colspan="7" class="empty-state">No active employees found.</td></tr>') + '</tbody>' +
+        '</table></div>' +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-secondary" data-action="close-modal">Close</button>' +
+          '<button type="submit" class="btn btn-emerald">✓ Save &amp; Validate Eligible Recipients</button>' +
+        '</div>' +
+      '</form>';
+      Solari.UI.openModal('🔄 Wise Recipients — Sync & Validate (Phase 2)', html, { wide: true });
+      var formEl = document.getElementById('form-wise-recipients-sync');
+      if (formEl) {
+        formEl.addEventListener('submit', function (ev) {
+          ev.preventDefault();
+          var empRows = Array.prototype.map.call(formEl.querySelectorAll('tr.wr-row'), function (tr) {
+            return {
+              employeeId: tr.dataset.empId,
+              wisePayoutMode: (tr.querySelector('.wr-mode') || {}).value || 'wise_email',
+              wiseEmail: ((tr.querySelector('.wr-email') || {}).value || '').trim(),
+              wiseTargetCurrency: (tr.querySelector('.wr-currency') || {}).value || 'PHP',
+              wiseBankCode: (tr.querySelector('.wr-bank') || {}).value || '',
+              wiseAccountNumber: ((tr.querySelector('.wr-acct') || {}).value || '').trim()
+            };
+          });
+          var submitBtn = formEl.querySelector('button[type="submit"]');
+          if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '⏳ Saving & Validating…'; }
+          empRows.forEach(function (row) {
+            if (Solari.Store.updateEmployeeWiseProfile) Solari.Store.updateEmployeeWiseProfile(row.employeeId, row);
+          });
+          Solari.Store.syncWiseRecipients({ employees: empRows }).then(function (sRes) {
+            if (!sRes || !sRes.ok) {
+              if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '✓ Save & Validate Eligible Recipients'; }
+              Solari.UI.showToast((sRes && sRes.error) || 'Failed to sync Wise recipients.');
+              return;
+            }
+            (sRes.results || []).forEach(function (r) {
+              if (Solari.Store.updateEmployeeWiseProfile) {
+                Solari.Store.updateEmployeeWiseProfile(r.employeeId, {
+                  wisePayoutMode: r.wisePayoutMode,
+                  wiseEmail: r.wiseEmail,
+                  wiseTargetCurrency: r.wiseTargetCurrency,
+                  wiseBankCode: r.wiseBankCode,
+                  wiseAccountNumber: r.wiseAccountNumber,
+                  wiseRecipientId: r.wiseRecipientId || '',
+                  wiseRecipientStatus: r.status || '',
+                  wiseVerifiedAt: r.wiseVerifiedAt || null,
+                  wiseLastError: r.error || ''
+                });
+              }
+            });
+            refreshWisePayrollState();
+            Solari.UI.renderAll();
+            Solari.UI.showToast(
+              'Wise Recipients synced: ' + (sRes.verifiedCount || 0) + ' verified, ' +
+              (sRes.excludedCount || 0) + ' excluded, ' +
+              (sRes.failedCount || 0) + ' missing/invalid.'
+            );
+            openWiseRecipientsModal();
+          });
+        });
+      }
+    });
+  }
+
   function openWisePayrollBatchModal() {
     var st = Solari.Store.getState();
     var prSt = Solari.Views.Payroll.getState ? Solari.Views.Payroll.getState() : {};
@@ -9164,6 +9371,12 @@
             employeeCode: u.emp.employeeId || u.emp.id,
             employeeName: u.emp.name || u.emp.id,
             wiseAccount: String(u.emp.wiseAccount || '').trim(),
+            wisePayoutMode: String(u.emp.wisePayoutMode || '').trim(),
+            wiseEmail: String(u.emp.wiseEmail || '').trim(),
+            wiseTargetCurrency: String(u.emp.wiseTargetCurrency || 'PHP').trim(),
+            wiseBankCode: String(u.emp.wiseBankCode || '').trim(),
+            wiseAccountNumber: String(u.emp.wiseAccountNumber || '').trim(),
+            wiseRecipientId: String(u.emp.wiseRecipientId || '').trim(),
             amountPhp: Math.round(amt * 100) / 100
           });
         });
@@ -9185,19 +9398,36 @@
         }
         var escH = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
         var isLiveSb = Boolean(res.liveSandboxConfigured);
+        var needsRecipientSync = false;
         var rowsHtml = (res.items || []).map(function (it) {
           var disabled = !it.eligible;
+          var hasDest = Boolean(it.wiseRecipientId || it.wiseEmail || (it.wiseBankCode && it.wiseAccountNumber) || it.wiseAccount);
+          var isExcluded = Boolean(it.excluded || it.wisePayoutMode === 'exclude');
+          if (!isExcluded && (!it.wiseRecipientId || !hasDest)) needsRecipientSync = true;
           var statusBadge = it.alreadyPaid
             ? '<span class="status-pill status-in" style="font-size:10px;">Already Paid</span>'
-            : (!it.wiseAccount
-                ? '<span class="status-pill status-late" style="font-size:10px;">Missing Wise Info</span>'
-                : (Number(it.amountPhp || 0) <= 0
-                    ? '<span class="status-pill status-out" style="font-size:10px;">₱0.00</span>'
-                    : '<span class="status-pill status-in" style="font-size:10px;">Ready</span>'));
+            : (isExcluded
+                ? '<span class="status-pill status-out" style="font-size:10px;">⊘ Excluded</span>'
+                : (!hasDest
+                    ? '<span class="status-pill status-late" style="font-size:10px;">Missing Wise Info</span>'
+                    : (Number(it.amountPhp || 0) <= 0
+                        ? '<span class="status-pill status-out" style="font-size:10px;">₱0.00</span>'
+                        : (it.wiseRecipientId
+                            ? '<span class="status-pill status-in" style="font-size:10px;">✓ Verified</span>'
+                            : '<span class="status-pill status-break" style="font-size:10px;">Unverified</span>'))));
+          var destLabel = isExcluded
+            ? '<span class="muted">Excluded from batch</span>'
+            : (it.wiseRecipientId
+                ? '<strong>' + escH(it.wiseEmail || (it.wiseBankCode ? (it.wiseBankCode + ' ••' + String(it.wiseAccountNumber || '').slice(-4)) : it.wiseAccount) || it.wiseRecipientId) + '</strong><div class="muted" style="font-size:10.5px;">ID: <code>' + escH(it.wiseRecipientId) + '</code></div>'
+                : (it.wiseEmail
+                    ? escH(it.wiseEmail)
+                    : (it.wiseBankCode && it.wiseAccountNumber
+                        ? escH(it.wiseBankCode + ' · ' + it.wiseAccountNumber)
+                        : (it.wiseAccount ? escH(it.wiseAccount) : '<span class="muted">—</span>'))));
           return '<tr>' +
             '<td><input type="checkbox" class="wise-emp-chk" value="' + escH(it.paystubId) + '"' + (disabled ? ' disabled' : ' checked') + ' /></td>' +
             '<td><strong>' + escH(it.employeeName) + '</strong><div class="muted" style="font-size:11px;">' + escH(it.employeeCode) + '</div></td>' +
-            '<td style="font-size:12px;">' + (it.wiseAccount ? escH(it.wiseAccount) : '<span class="muted">—</span>') + '</td>' +
+            '<td style="font-size:12px;">' + destLabel + '</td>' +
             '<td class="tabular">₱' + Number(it.amountPhp || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</td>' +
             '<td class="tabular">' + escH(res.sourceCurrency) + ' ' + Number(it.sourceAmount || 0).toFixed(2) + '</td>' +
             '<td>' + statusBadge + '</td>' +
@@ -9230,6 +9460,7 @@
             '<span>I confirm this <strong>' + (isLiveSb ? 'Wise Sandbox API' : 'Sandbox Dry-Run Simulation') + '</strong> batch for cut-off <strong>' + escH(co.cutoffLabel || co.cutoffKey) + '</strong>. (Idempotency locked by <code>paystubId</code>)</span>' +
           '</label>' +
           '<div class="modal-actions">' +
+            (needsRecipientSync ? '<button type="button" class="btn btn-primary" data-action="pr-open-wise-recipients" style="margin-right:auto;">🔄 Manage Recipients</button>' : '') +
             '<button type="button" class="btn btn-secondary" data-action="close-modal">Cancel</button>' +
             '<button type="submit" class="btn btn-emerald"' + (res.eligibleCount === 0 ? ' disabled' : '') + '>💸 Confirm &amp; Send Wise Batch</button>' +
           '</div>' +
@@ -9746,6 +9977,11 @@
           assignedClient: document.getElementById('eo-client') ? document.getElementById('eo-client').value : undefined,
           wiseAccount: document.getElementById('eo-wise') ? document.getElementById('eo-wise').value : undefined,
           wiseAccountHolder: document.getElementById('eo-wise-holder') ? document.getElementById('eo-wise-holder').value : undefined,
+          wisePayoutMode: document.getElementById('eo-wise-mode') ? document.getElementById('eo-wise-mode').value : undefined,
+          wiseEmail: document.getElementById('eo-wise-email') ? document.getElementById('eo-wise-email').value : undefined,
+          wiseTargetCurrency: document.getElementById('eo-wise-currency') ? document.getElementById('eo-wise-currency').value : undefined,
+          wiseBankCode: document.getElementById('eo-wise-bank') ? document.getElementById('eo-wise-bank').value : undefined,
+          wiseAccountNumber: document.getElementById('eo-wise-acct-num') ? document.getElementById('eo-wise-acct-num').value : undefined,
           phone: document.getElementById('eo-phone') ? document.getElementById('eo-phone').value : undefined,
           address: document.getElementById('eo-address') ? document.getElementById('eo-address').value : undefined,
           backupIspNote: document.getElementById('eo-backup-isp') ? document.getElementById('eo-backup-isp').value : undefined,
@@ -10640,6 +10876,26 @@
       } else if (t.id === 'emp-dir-active') {
         Solari.Views.Employees.setShowActiveOnly(t.checked);
         Solari.UI.renderAll();
+      } else if (t.id === 'emp-dir-employee') {
+        if (Solari.Views.Employees && Solari.Views.Employees.setDirDropdownFilter) {
+          Solari.Views.Employees.setDirDropdownFilter('employee', t.value || 'All');
+          Solari.UI.renderAll();
+        }
+      } else if (t.id === 'emp-dir-dept') {
+        if (Solari.Views.Employees && Solari.Views.Employees.setDirDropdownFilter) {
+          Solari.Views.Employees.setDirDropdownFilter('dept', t.value || 'All');
+          Solari.UI.renderAll();
+        }
+      } else if (t.id === 'emp-dir-workflow') {
+        if (Solari.Views.Employees && Solari.Views.Employees.setDirDropdownFilter) {
+          Solari.Views.Employees.setDirDropdownFilter('workflow', t.value || 'All');
+          Solari.UI.renderAll();
+        }
+      } else if (t.id === 'emp-dir-manager') {
+        if (Solari.Views.Employees && Solari.Views.Employees.setDirDropdownFilter) {
+          Solari.Views.Employees.setDirDropdownFilter('manager', t.value || 'All');
+          Solari.UI.renderAll();
+        }
       } else if (t.id === 'emp-dir-client') {
         if (Solari.Views.Employees && Solari.Views.Employees.setClientFilter) {
           Solari.Views.Employees.setClientFilter(t.value || 'All');
