@@ -12480,7 +12480,7 @@
         : (fiVals.disposition || 'Final Scheduled');
       var chosenDisp = String(chosenDispRaw || '').toLowerCase() === 'invoiced' ? 'Final Scheduled' : chosenDispRaw;
       if (!fiVals.jobNumber) {
-        if (chosenDisp === 'No Details Provided') {
+        if (chosenDisp === 'No Details Provided' || chosenDisp === 'General Inquiry') {
           fiVals.jobNumber = 'NA';
         } else {
           Solari.UI.showToast('Please enter Job# (or NA) before saving.');

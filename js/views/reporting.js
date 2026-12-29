@@ -1642,7 +1642,7 @@
     var dispLow = String(tx.disposition || tx.rawDisposition || '').trim().toLowerCase();
     var refLow = String(tx.refNumber || tx.jobNumber || tx.caseNumber || '').trim().toLowerCase();
     var noteLow = String(tx.notes || '').trim().toLowerCase();
-    if (dispLow === 'no details provided') return true;
+    if (dispLow === 'no details provided' || dispLow === 'general inquiry') return true;
     if (!refLow || refLow === 'na' || refLow === 'n/a' || refLow === '—' || refLow === '-') return true;
     if (refLow.indexOf('n/a') === 0 || refLow.indexOf('na ') === 0 || refLow.indexOf('wrong number') !== -1 || refLow.indexOf('hang up') !== -1 || refLow.indexOf('hung up') !== -1) return true;
     if (noteLow.indexOf('wrong number') !== -1 && !/^\d{5,}$/.test(refLow)) return true;

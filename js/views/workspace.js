@@ -1157,11 +1157,42 @@
     var schedDate = String(v.preferredDate || '').trim() || '[INSPECTION DATE SCHEDULED]';
     // Future date reminder comes from Follow-Up Due Date (never Backup Date, which is H/O 2nd availability)
     var futureDate = String(v.followUpDueDate || v.preferredDate || '').trim() || '[FOLLOW-UP DUE DATE]';
-    var schedSite = (matchedCity && matchedCity.city)
-      ? String(matchedCity.city).toUpperCase()
-      : (String(v.schedulingChannel || 'Portal Scheduling').trim().toUpperCase() || '[SCHEDULING SITE]');
+    var permRaw = String(v.permitStatus || 'On Hand (Ready)').trim();
+    var permitConfText = /on hand/i.test(permRaw)
+      ? 'H/O HAS PERMIT DOCS'
+      : (/online pdf/i.test(permRaw)
+          ? 'PERMIT DOCS SENT VIA EMAIL'
+          : (/og physical/i.test(permRaw)
+              ? 'OG PHYSICAL PERMIT REQUIRED'
+              : (/needs mailing/i.test(permRaw)
+                  ? 'WILL MAIL PERMIT DOCS'
+                  : (/lost og|duplicate/i.test(permRaw)
+                      ? 'LOST OG PERMIT - DUPLICATE NEEDED'
+                      : (/expired|hold|unpaid/i.test(permRaw)
+                          ? 'PERMIT EXPIRED/HOLD'
+                          : (permRaw ? permRaw.toUpperCase() : 'H/O HAS PERMIT DOCS'))))));
+    var chanRaw = String(v.schedulingChannel || 'Portal Scheduling').trim();
+    var schedChannelText = /portal/i.test(chanRaw)
+      ? 'VIA CITY PORTAL'
+      : (/phone/i.test(chanRaw)
+          ? 'VIA PHONE SCHEDULING'
+          : (/email/i.test(chanRaw)
+              ? 'VIA EMAIL'
+              : (/voicemail/i.test(chanRaw)
+                  ? 'VIA VOICEMAIL'
+                  : (/text|sms/i.test(chanRaw)
+                      ? 'VIA TEXT'
+                      : (chanRaw ? ('VIA ' + chanRaw.toUpperCase()) : 'VIA CITY PORTAL')))));
     var ladderRaw = String(v.ladder || 'No Ladder Needed').trim();
-    var ladderStatus = /no ladder/i.test(ladderRaw) ? 'NO LADDER NEEDED' : 'LADDER IS NEEDED';
+    var ladderStatus = /no ladder/i.test(ladderRaw)
+      ? 'NO LADDER NEEDED'
+      : (/homeowner|h\/o/i.test(ladderRaw)
+          ? 'H/O WILL PROVIDE LADDER'
+          : (/contractor/i.test(ladderRaw)
+              ? 'CONTRACTOR WILL PROVIDE LADDER'
+              : (/ipermit/i.test(ladderRaw)
+                  ? 'IPERMIT WILL PROVIDE LADDER'
+                  : ladderRaw.toUpperCase())));
     var gateRaw = String(v.gateCode || '').trim();
     var confChoice = String(v.confirmationMethod || 'TEXT CONF - PHONE NUMBER').trim();
     var confText = confChoice === 'EMAIL CONF - EMAIL ADDRESS'
@@ -1172,7 +1203,7 @@
       return 'PER JOTFORM, HOMEOWNER (' + nameVal + ', ' + addrVal + ', ' + emailVal + ') WILL SCHEDULE THE INSPECTION FOR ' + (String(v.preferredDate || '').trim() || '[INSPECTION SCHEDULED DATE]') + ' WHEN DATE IS AVAILABLE. SET FUTURE DATE ' + futureDate + ', WILL SEND THE PERMIT VIA EMAIL (' + emailVal + '), ' + ladderStatus + ', ' + gateStatusFuture + ', ' + confText + '.';
     }
     var gateValPhone = gateRaw ? gateRaw.toUpperCase() : 'NONE';
-    return 'PER PHONE CALL, (' + nameVal + ', ' + addrVal + ', ' + phoneVal + '), SCHED ' + inspTypeUpper + ' INSPECTION ' + schedDate + ' (' + schedSite + '), ' + ladderStatus + ', GATE CODE ' + gateValPhone + ', WILL SEND CONF: ' + confText + '.';
+    return 'PER PHONE CALL, (' + nameVal + ', ' + addrVal + ', ' + phoneVal + '), ' + permitConfText + ', SCHED ' + inspTypeUpper + ' INSPECTION ' + schedDate + ' (' + schedChannelText + '), ' + ladderStatus + ', GATE CODE ' + gateValPhone + ', WILL SEND CONF: ' + confText + '.';
   }
 
   function buildFiInspectionSummaryText(vals) {
@@ -2624,6 +2655,7 @@
         followUpDueDate: curFuDateVal,
         confirmationMethod: curConfVal,
         schedulingChannel: curSchedChanVal,
+        permitStatus: curPermStVal,
         ladder: curLadderVal,
         gateCode: fiEditingLog ? (fiEditingLog.gateCode || '') : ''
       }, fiCompliance.matchedCity);
@@ -3337,9 +3369,10 @@
                 '<label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer;"><input id="ws-mc-exit-after" type="checkbox" /><span>Go on Break after completing this item</span></label>' +
                 '<button type="button" class="fi-instance-copy-btn tabular" data-action="ws-mc-copy-instance" title="Click to copy instance ID">ID: ' + esc(shortInst) + ' ⧉</button>' +
               '</div>' +
-              '<div class="fi-disp-row-4">' +
+              '<div class="fi-disp-row-5">' +
                 '<button type="button" class="fi-footer-btn fi-btn-hold" data-action="ws-mc-submit-disp" data-disp="OG / Permit Issue (Needs Attention)">⚠ Hold</button>' +
                 '<button type="button" class="fi-footer-btn fi-btn-followup" data-action="ws-mc-submit-disp" data-disp="Follow-Up Required">🔔 Follow-Up</button>' +
+                '<button type="button" class="fi-footer-btn fi-btn-inquiry" data-action="ws-mc-submit-disp" data-disp="General Inquiry">💬 General Inquiry</button>' +
                 '<button type="button" class="fi-footer-btn fi-btn-nodetails" data-action="ws-mc-submit-disp" data-disp="No Details Provided">⊘ No Details Provided</button>' +
                 '<button type="button" id="ws-fi-save-primary-btn" class="fi-footer-btn fi-btn-primary-save" data-action="ws-mc-submit-disp" data-disp="">✓ Save: ' + esc(fiSelectedDispLabel) + ' &amp; Next</button>' +
               '</div>' +

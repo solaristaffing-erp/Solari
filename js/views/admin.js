@@ -1033,7 +1033,8 @@
     var kbCards = (kb && Array.isArray(kb.cards)) ? kb.cards : [];
     var pendingQa = (kb && kb.pendingQa) || null;
     var pendingCommits = (pendingQa && Array.isArray(pendingQa.commits)) ? pendingQa.commits : [];
-    var qaAhead = (pendingQa && typeof pendingQa.aheadCount === 'number') ? pendingQa.aheadCount : pendingCommits.length;
+    var qaAhead = (pendingQa && typeof pendingQa.aheadCount === 'number') ? pendingQa.aheadCount : pendingCommits.filter(function (c) { return c && c.cardColumn !== 'planned'; }).length;
+    var plannedCount = (pendingQa && typeof pendingQa.plannedCount === 'number') ? pendingQa.plannedCount : pendingCommits.filter(function (c) { return c && c.cardColumn === 'planned'; }).length;
     var qaHeadSha = (pendingQa && pendingQa.qaHeadSha) ? String(pendingQa.qaHeadSha) : '';
     var prodShaForKb = (pendingQa && pendingQa.prodSha) ? String(pendingQa.prodSha) : ((sch && sch.activeRelease && sch.activeRelease.sha) || '');
     var dismissedCount = (pendingQa && typeof pendingQa.dismissedCount === 'number') ? pendingQa.dismissedCount : 0;
@@ -1071,7 +1072,7 @@
 
     var kbCols = [
       { id: 'backlog', label: '📦 Backlog', accent: '#64748b' },
-      { id: 'planned', label: '🗓️ Planned', accent: '#8b5cf6' },
+      { id: 'planned', label: '💡 Idea / Planned', accent: '#8b5cf6' },
       { id: 'in_qa', label: '🧪 In QA / Testing', accent: '#6366f1' },
       { id: 'ready_for_prod', label: '✅ Ready for Prod', accent: '#059669' },
       { id: 'scheduled', label: '🕒 Scheduled for Prod', accent: '#d97706' },
@@ -1139,6 +1140,7 @@
               'Live Prod SHA: <code>' + esc((prodShaForKb || activeRel.sha || '—').slice(0, 7)) + '</code>' +
               ' · GitHub <code>qa</code> HEAD: <code>' + esc((qaHeadSha || '—').slice(0, 7)) + '</code>' +
               ' · <strong>' + qaAhead + ' item(s) pending</strong>' +
+              (plannedCount > 0 ? (' · <strong>' + plannedCount + ' idea/planned</strong>') : '') +
               (pendingQa && pendingQa.note
                 ? (/403|rate limit/i.test(pendingQa.note)
                   ? (' · <span class="status-pill status-break" style="font-size:10px; padding:1px 6px;">⚠ ' + esc(pendingQa.note) + '</span>')
@@ -1158,11 +1160,13 @@
                 var isBoardCard = cm.origin === 'board_card';
                 var shaShort = cm.sha ? String(cm.sha).slice(0, 7) : '';
                 var stageCol = cm.cardColumn || 'in_qa';
-                var stageLabel = stageCol === 'ready_for_prod' ? '✅ Ready for Prod' : (stageCol === 'scheduled' ? '🕒 Scheduled' : '🧪 In QA');
-                var stageCls = stageCol === 'ready_for_prod' ? 'status-in' : (stageCol === 'scheduled' ? 'status-break' : 'status-billable');
+                var stageLabel = stageCol === 'planned' ? '💡 Idea / Planned' : (stageCol === 'ready_for_prod' ? '✅ Ready for Prod' : (stageCol === 'scheduled' ? '🕒 Scheduled' : '🧪 In QA'));
+                var stageCls = stageCol === 'planned' ? 'status-out' : (stageCol === 'ready_for_prod' ? 'status-in' : (stageCol === 'scheduled' ? 'status-break' : 'status-billable'));
                 var quickBtn = '';
                 if (cm.cardId) {
-                  if (stageCol === 'in_qa') {
+                  if (stageCol === 'planned') {
+                    quickBtn = '<button type="button" class="btn btn-secondary btn-xs" style="padding:1px 7px; font-size:10.5px;" data-action="sysctl-kanban-move" data-card-id="' + esc(cm.cardId) + '" data-target-col="in_qa" title="Move to In QA">🧪 To QA</button>';
+                  } else if (stageCol === 'in_qa') {
                     quickBtn = '<button type="button" class="btn btn-secondary btn-xs" style="padding:1px 7px; font-size:10.5px;" data-action="sysctl-kanban-move" data-card-id="' + esc(cm.cardId) + '" data-target-col="ready_for_prod" title="Promote card to Ready for Prod">✅ Ready</button>';
                   } else if (stageCol === 'ready_for_prod') {
                     quickBtn = '<button type="button" class="btn btn-emerald btn-xs" style="padding:1px 7px; font-size:10.5px;" data-action="sysctl-kanban-prefill-push" data-card-id="' + esc(cm.cardId) + '" data-card-title="' + esc(cm.message || '') + '" data-card-sha="' + esc(cm.sha || '') + '">🕒 Push</button>';
@@ -1198,7 +1202,7 @@
         '</div>' +
         '<form id="form-cc-kanban-add" style="display:grid; grid-template-columns:2fr 1fr 0.7fr 1fr 1.5fr auto; gap:8px; align-items:end; padding-top:10px; border-top:1px solid var(--border);">' +
           '<div class="form-group" style="margin:0;"><label class="form-label" for="kb-title" style="font-size:11px;">+ Add Sprint Card</label><input id="kb-title" class="input" type="text" placeholder="e.g., AI Onboarding v2.2 QA Rollout" required /></div>' +
-          '<div class="form-group" style="margin:0;"><label class="form-label" for="kb-col" style="font-size:11px;">Column</label><select id="kb-col" class="select"><option value="backlog">Backlog</option><option value="planned">Planned</option><option value="in_qa" selected>In QA</option><option value="ready_for_prod">Ready for Prod</option><option value="scheduled">Scheduled</option><option value="live_prod">Live in Prod</option></select></div>' +
+          '<div class="form-group" style="margin:0;"><label class="form-label" for="kb-col" style="font-size:11px;">Column</label><select id="kb-col" class="select"><option value="backlog">Backlog</option><option value="planned">Idea / Planned</option><option value="in_qa" selected>In QA</option><option value="ready_for_prod">Ready for Prod</option><option value="scheduled">Scheduled</option><option value="live_prod">Live in Prod</option></select></div>' +
           '<div class="form-group" style="margin:0;"><label class="form-label" for="kb-prio" style="font-size:11px;">Priority</label><select id="kb-prio" class="select"><option value="P0">P0</option><option value="P1" selected>P1</option><option value="P2">P2</option></select></div>' +
           '<div class="form-group" style="margin:0;"><label class="form-label" for="kb-sha" style="font-size:11px;">Commit SHA</label><input id="kb-sha" class="input tabular" type="text" placeholder="optional" /></div>' +
           '<div class="form-group" style="margin:0;"><label class="form-label" for="kb-notes" style="font-size:11px;">Notes</label><input id="kb-notes" class="input" type="text" placeholder="Short release note" /></div>' +
