@@ -11928,10 +11928,21 @@
     });
   }
 
-  function getReleaseKanban() {
+  function getReleaseKanban(opts) {
     if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
-    return cloudFetchJson('/api/system/release-kanban', 'GET').catch(function (err) {
+    var qs = (opts && opts.force) ? '?force=1' : '';
+    return cloudFetchJson('/api/system/release-kanban' + qs, 'GET').catch(function (err) {
       return { ok: false, error: (err && err.message) || 'Failed to load release kanban.' };
+    });
+  }
+
+  function syncReleaseKanban(opts) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/system/release-kanban/sync', 'POST', {
+      force: true,
+      restoreDismissed: Boolean(opts && opts.restoreDismissed)
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to sync release kanban.' };
     });
   }
 
@@ -12329,6 +12340,7 @@
     cancelScheduledProdPush: cancelScheduledProdPush,
     rollbackProdPush: rollbackProdPush,
     getReleaseKanban: getReleaseKanban,
+    syncReleaseKanban: syncReleaseKanban,
     saveReleaseKanbanCard: saveReleaseKanbanCard,
     deleteReleaseKanbanCard: deleteReleaseKanbanCard,
     scheduleQaRolloutPush: scheduleQaRolloutPush,

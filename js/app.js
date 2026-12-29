@@ -5919,15 +5919,58 @@
           }
         } else if (nextSysTab === 'security-deploy') {
           refreshSecurityAndScheduledPush();
+          startKanbanAutoSyncPoll();
+        }
+        if (nextSysTab !== 'security-deploy') {
+          stopKanbanAutoSyncPoll();
         }
       } else if (action === 'sysctl-sec-refresh') {
         refreshSecurityAndScheduledPush();
+      } else if (action === 'sysctl-kanban-sync') {
+        if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+          Solari.Views.Admin.setSystemControlState({ kanbanSyncing: true });
+        }
+        Solari.UI.renderAll();
+        Solari.Store.syncReleaseKanban({ force: true }).then(function (res) {
+          if (res && res.ok) {
+            applyReleaseKanbanPayload(res, { announceNew: false });
+            var pqCount = (res.pendingQa && typeof res.pendingQa.aheadCount === 'number') ? res.pendingQa.aheadCount : 0;
+            var parts = ['QA Rollout & Sprint Board synced (' + pqCount + ' pending'];
+            if (res.syncedCreated > 0) parts.push('+' + res.syncedCreated + ' new card(s)');
+            if (res.syncedPromoted > 0) parts.push(res.syncedPromoted + ' auto-moved to Live');
+            Solari.UI.showToast(parts.join(' · ') + ').');
+          } else {
+            if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+              Solari.Views.Admin.setSystemControlState({ kanbanSyncing: false });
+            }
+            Solari.UI.renderAll();
+            Solari.UI.showToast((res && res.error) || 'Failed to sync QA Rollout & Sprint Board.');
+          }
+        });
+      } else if (action === 'sysctl-kanban-restore-dismissed') {
+        if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+          Solari.Views.Admin.setSystemControlState({ kanbanSyncing: true });
+        }
+        Solari.UI.renderAll();
+        Solari.Store.syncReleaseKanban({ force: true, restoreDismissed: true }).then(function (res) {
+          if (res && res.ok) {
+            applyReleaseKanbanPayload(res, { announceNew: false });
+            Solari.UI.showToast('Restored dismissed QA commits (' + (res.syncedCreated || 0) + ' card(s) re-synced).');
+          } else {
+            if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+              Solari.Views.Admin.setSystemControlState({ kanbanSyncing: false });
+            }
+            Solari.UI.renderAll();
+            Solari.UI.showToast((res && res.error) || 'Failed to restore dismissed commits.');
+          }
+        });
       } else if (action === 'sysctl-open-scheduled-push') {
         if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
           Solari.Views.Admin.setSystemControlState({ tab: 'security-deploy' });
         }
         Solari.UI.renderAll();
         refreshSecurityAndScheduledPush();
+        startKanbanAutoSyncPoll();
         setTimeout(function () {
           var cardEl = document.getElementById('cc-scheduled-push-card');
           if (cardEl && cardEl.scrollIntoView) cardEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -5964,8 +6007,12 @@
         Solari.Store.saveReleaseKanbanCard({ id: mvId, column: mvCol }).then(function (res) {
           target.disabled = false;
           if (res && res.ok) {
-            Solari.UI.showToast('Moved card to ' + mvCol.replace(/_/g, ' ') + '.');
-            refreshSecurityAndScheduledPush();
+            if (res.pendingQa && Array.isArray(res.cards)) {
+              applyReleaseKanbanPayload(res, { announceNew: false });
+            } else {
+              refreshSecurityAndScheduledPush();
+            }
+            Solari.UI.showToast('Moved card to ' + mvCol.replace(/_/g, ' ') + (mvCol === 'live_prod' ? ' (removed from Pending QA).' : '.'));
           } else {
             Solari.UI.showToast((res && res.error) || 'Failed to move card.');
           }
@@ -5977,8 +6024,12 @@
         Solari.Store.deleteReleaseKanbanCard(delId).then(function (res) {
           target.disabled = false;
           if (res && res.ok) {
-            Solari.UI.showToast('Deleted Kanban card.');
-            refreshSecurityAndScheduledPush();
+            if (res.pendingQa && Array.isArray(res.cards)) {
+              applyReleaseKanbanPayload(res, { announceNew: false });
+            } else {
+              refreshSecurityAndScheduledPush();
+            }
+            Solari.UI.showToast('Deleted Kanban card & synced Pending QA box.');
           } else {
             Solari.UI.showToast((res && res.error) || 'Failed to delete card.');
           }
@@ -8468,6 +8519,108 @@
     Solari.UI.openModal('⏱ Payroll & Timeclock Monitor Agent', bodyHtml, '');
   }
 
+  function isUserEditingKanbanForm() {
+    var ae = document.activeElement;
+    if (!ae || !ae.closest) return false;
+    return Boolean(ae.closest('#form-cc-kanban-add, #form-cc-schedule-push, #form-cc-hardening'));
+  }
+
+  function computeKanbanSignature(kbRes) {
+    if (!kbRes) return '';
+    try {
+      return JSON.stringify({
+        c: (kbRes.cards || []).map(function (x) { return [x.id, x.column, x.title, x.sha, x.priority, x.category, x.updatedAt]; }),
+        p: kbRes.pendingQa ? {
+          a: kbRes.pendingQa.aheadCount,
+          h: kbRes.pendingQa.qaHeadSha,
+          d: kbRes.pendingQa.dismissedCount,
+          items: (kbRes.pendingQa.commits || []).map(function (m) { return [m.sha, m.cardId, m.cardColumn, m.origin, m.message]; })
+        } : null,
+        s: kbRes.scheduledJob ? [kbRes.scheduledJob.id, kbRes.scheduledJob.status, kbRes.scheduledJob.scheduledForIso] : null
+      });
+    } catch (_sigE) {
+      return String(Date.now());
+    }
+  }
+
+  function applyReleaseKanbanPayload(kbRes, opts) {
+    if (!kbRes || !kbRes.ok) return;
+    var patch = {
+      kanbanLoading: false,
+      kanbanSyncing: false,
+      kanbanLastSyncedAt: Date.now(),
+      releaseKanban: kbRes
+    };
+    if (kbRes.scheduledJob !== undefined) {
+      var curSc = (Solari.Views.Admin && Solari.Views.Admin.getSystemControlState) ? (Solari.Views.Admin.getSystemControlState().scheduledPush || {}) : {};
+      patch.scheduledPush = Object.assign({}, curSc, {
+        activeRelease: kbRes.activeRelease || curSc.activeRelease || null,
+        scheduledJob: kbRes.scheduledJob,
+        openShiftCount: typeof kbRes.openShiftCount === 'number' ? kbRes.openShiftCount : curSc.openShiftCount,
+        openShiftAgents: Array.isArray(kbRes.openShiftAgents) ? kbRes.openShiftAgents : curSc.openShiftAgents
+      });
+    }
+    if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+      Solari.Views.Admin.setSystemControlState(patch);
+    }
+    global._solariKanbanLastSig = computeKanbanSignature(kbRes);
+    Solari.UI.renderAll();
+    if (opts && opts.announceNew) {
+      var notes = [];
+      if (kbRes.syncedCreated > 0) notes.push('🔄 Synced ' + kbRes.syncedCreated + ' new QA commit(s) to Sprint Board');
+      if (kbRes.syncedPromoted > 0) notes.push('🚀 Auto-moved ' + kbRes.syncedPromoted + ' deployed card(s) to Live in Prod');
+      if (notes.length) Solari.UI.showToast(notes.join(' · '));
+    }
+  }
+
+  function runSilentKanbanSync(force) {
+    if (!(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())) return;
+    if (!(Solari.UI && Solari.UI.getView && Solari.UI.getView() === 'system-control')) {
+      stopKanbanAutoSyncPoll();
+      return;
+    }
+    var scSt = Solari.Views.Admin && Solari.Views.Admin.getSystemControlState ? Solari.Views.Admin.getSystemControlState() : {};
+    if (scSt.tab !== 'security-deploy') {
+      stopKanbanAutoSyncPoll();
+      return;
+    }
+    if (document.visibilityState === 'hidden' || scSt.kanbanSyncing || scSt.kanbanLoading || isUserEditingKanbanForm()) return;
+    if (!Solari.Store.getReleaseKanban) return;
+    Solari.Store.getReleaseKanban(force ? { force: true } : undefined).then(function (kbRes) {
+      if (!kbRes || !kbRes.ok) return;
+      if (isUserEditingKanbanForm()) return;
+      var nextSig = computeKanbanSignature(kbRes);
+      if (nextSig !== global._solariKanbanLastSig || kbRes.syncedCreated > 0 || kbRes.syncedPromoted > 0) {
+        applyReleaseKanbanPayload(kbRes, { announceNew: true });
+      } else if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+        Solari.Views.Admin.setSystemControlState({ kanbanLastSyncedAt: Date.now() });
+      }
+    });
+  }
+
+  function stopKanbanAutoSyncPoll() {
+    if (global._solariKanbanPollTimer) {
+      global.clearInterval(global._solariKanbanPollTimer);
+      global._solariKanbanPollTimer = null;
+    }
+  }
+
+  function startKanbanAutoSyncPoll() {
+    stopKanbanAutoSyncPoll();
+    if (!global._solariKanbanFocusBound) {
+      global._solariKanbanFocusBound = true;
+      global.addEventListener('focus', function () {
+        runSilentKanbanSync(true);
+      });
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') runSilentKanbanSync(true);
+      });
+    }
+    global._solariKanbanPollTimer = global.setInterval(function () {
+      runSilentKanbanSync(false);
+    }, 20000);
+  }
+
   function refreshSecurityAndScheduledPush() {
     if (!(Solari.Store.isCommandCenterOwner && Solari.Store.isCommandCenterOwner())) return;
     if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
@@ -8477,7 +8630,7 @@
     Promise.all([
       Solari.Store.getSecurityPosture ? Solari.Store.getSecurityPosture() : Promise.resolve({ ok: false }),
       Solari.Store.getScheduledProdPush ? Solari.Store.getScheduledProdPush() : Promise.resolve({ ok: false }),
-      Solari.Store.getReleaseKanban ? Solari.Store.getReleaseKanban() : Promise.resolve({ ok: false })
+      Solari.Store.getReleaseKanban ? Solari.Store.getReleaseKanban({ force: true }) : Promise.resolve({ ok: false })
     ]).then(function (arr) {
       var spRes = arr[0];
       var schRes = arr[1];
@@ -8486,13 +8639,19 @@
         Solari.Views.Admin.setSystemControlState({
           secLoading: false,
           kanbanLoading: false,
+          kanbanSyncing: false,
+          kanbanLastSyncedAt: (kbRes && kbRes.ok) ? Date.now() : 0,
           securityPosture: spRes && spRes.ok ? spRes : null,
           scheduledPush: schRes && schRes.ok ? schRes : null,
           releaseKanban: kbRes && kbRes.ok ? kbRes : null,
           secError: (!spRes || !spRes.ok) ? ((spRes && spRes.error) || '') : ''
         });
       }
+      if (kbRes && kbRes.ok) {
+        global._solariKanbanLastSig = computeKanbanSignature(kbRes);
+      }
       Solari.UI.renderAll();
+      startKanbanAutoSyncPoll();
     });
   }
 
@@ -8968,8 +9127,12 @@
         if (!kbPayload.title) return Solari.UI.showToast('Enter a card title.');
         Solari.Store.saveReleaseKanbanCard(kbPayload).then(function (res) {
           if (res && res.ok) {
+            if (res.pendingQa && Array.isArray(res.cards)) {
+              applyReleaseKanbanPayload(res, { announceNew: false });
+            } else {
+              refreshSecurityAndScheduledPush();
+            }
             Solari.UI.showToast('Added sprint card: ' + kbPayload.title);
-            refreshSecurityAndScheduledPush();
           } else {
             Solari.UI.showToast((res && res.error) || 'Failed to add card.');
           }
