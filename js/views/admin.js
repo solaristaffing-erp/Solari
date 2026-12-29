@@ -1071,12 +1071,13 @@
 
     var kbCols = [
       { id: 'backlog', label: '📦 Backlog', accent: '#64748b' },
+      { id: 'planned', label: '🗓️ Planned', accent: '#8b5cf6' },
       { id: 'in_qa', label: '🧪 In QA / Testing', accent: '#6366f1' },
       { id: 'ready_for_prod', label: '✅ Ready for Prod', accent: '#059669' },
       { id: 'scheduled', label: '🕒 Scheduled for Prod', accent: '#d97706' },
       { id: 'live_prod', label: '🚀 Live in Prod', accent: '#2563eb' }
     ];
-    var colOrder = ['backlog', 'in_qa', 'ready_for_prod', 'scheduled', 'live_prod'];
+    var colOrder = ['backlog', 'planned', 'in_qa', 'ready_for_prod', 'scheduled', 'live_prod'];
     var prioCls = function (p) {
       var u = String(p || 'P1').toUpperCase();
       return u === 'P0' ? 'status-late' : (u === 'P2' ? 'status-out' : 'status-break');
@@ -1192,12 +1193,12 @@
           '</div>' +
           '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-kanban-sync"' + ((sysCtlUi.secLoading || sysCtlUi.kanbanSyncing) ? ' disabled' : '') + '>' + (sysCtlUi.kanbanSyncing ? '↻ Syncing…' : '↻ Refresh Board') + '</button>' +
         '</div>' +
-        '<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(195px, 1fr)); gap:10px; margin-bottom:12px;">' +
+        '<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px; margin-bottom:12px;">' +
           kanbanColsHtml +
         '</div>' +
         '<form id="form-cc-kanban-add" style="display:grid; grid-template-columns:2fr 1fr 0.7fr 1fr 1.5fr auto; gap:8px; align-items:end; padding-top:10px; border-top:1px solid var(--border);">' +
           '<div class="form-group" style="margin:0;"><label class="form-label" for="kb-title" style="font-size:11px;">+ Add Sprint Card</label><input id="kb-title" class="input" type="text" placeholder="e.g., AI Onboarding v2.2 QA Rollout" required /></div>' +
-          '<div class="form-group" style="margin:0;"><label class="form-label" for="kb-col" style="font-size:11px;">Column</label><select id="kb-col" class="select"><option value="backlog">Backlog</option><option value="in_qa" selected>In QA</option><option value="ready_for_prod">Ready for Prod</option><option value="scheduled">Scheduled</option><option value="live_prod">Live in Prod</option></select></div>' +
+          '<div class="form-group" style="margin:0;"><label class="form-label" for="kb-col" style="font-size:11px;">Column</label><select id="kb-col" class="select"><option value="backlog">Backlog</option><option value="planned">Planned</option><option value="in_qa" selected>In QA</option><option value="ready_for_prod">Ready for Prod</option><option value="scheduled">Scheduled</option><option value="live_prod">Live in Prod</option></select></div>' +
           '<div class="form-group" style="margin:0;"><label class="form-label" for="kb-prio" style="font-size:11px;">Priority</label><select id="kb-prio" class="select"><option value="P0">P0</option><option value="P1" selected>P1</option><option value="P2">P2</option></select></div>' +
           '<div class="form-group" style="margin:0;"><label class="form-label" for="kb-sha" style="font-size:11px;">Commit SHA</label><input id="kb-sha" class="input tabular" type="text" placeholder="optional" /></div>' +
           '<div class="form-group" style="margin:0;"><label class="form-label" for="kb-notes" style="font-size:11px;">Notes</label><input id="kb-notes" class="input" type="text" placeholder="Short release note" /></div>' +
