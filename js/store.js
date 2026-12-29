@@ -5277,10 +5277,10 @@
     } else if (stage === 'Offer') {
       c.interviewStatus = 'Offer Extended (' + ((c.contract && c.contract.status) || 'Draft') + ')';
     } else if (stage === 'Hired') {
-      c.interviewStatus = 'Hired · Ready for AI Onboarding';
+      c.interviewStatus = 'Hired · Onboarding Completed & Active';
     } else if (stage === 'Onboarding') {
       c.interviewStatus = (c.aiOnboarding && c.aiOnboarding.status === 'activated')
-        ? 'Activated · ERP User Active'
+        ? 'Activated · Ready to Mark Hired'
         : 'Onboarding · Completing 4-Step Portal';
     } else {
       c.interviewStatus = 'Moved to ' + stage;
@@ -12079,6 +12079,20 @@
     });
   }
 
+  function archiveTimeclockFinding(payload) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, reason: 'disabled', error: 'Cloud sync is not active.' });
+    }
+    var p = payload || {};
+    return cloudFetchJson('/api/monitor/timeclock-repair', 'POST', {
+      action: p.action || 'archive_finding',
+      findingId: p.findingId || '',
+      finding: p.finding || null
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to update timeclock archive.' };
+    });
+  }
+
   function getAiInterviewOrigin() {
     if (typeof global !== 'undefined' && global.location && global.location.origin && global.location.origin.indexOf('http') === 0) {
       return global.location.origin;
@@ -13346,6 +13360,7 @@
     runTimeclockMonitorAudit: runTimeclockMonitorAudit,
     runTimeclockMonitorRepair: runTimeclockMonitorRepair,
     toggleTimeclockMonitorAutoHeal: toggleTimeclockMonitorAutoHeal,
+    archiveTimeclockFinding: archiveTimeclockFinding,
     inferAiInterviewLevel: inferAiInterviewLevel,
     createAiInterviewSession: createAiInterviewSession,
     sendAiInterviewInviteEmail: sendAiInterviewInviteEmail,

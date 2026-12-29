@@ -1506,11 +1506,19 @@
     var runs = (mon && Array.isArray(mon.runs)) ? mon.runs : [];
     var latestRun = sysCtlUi.tcMonitorLastRun || runs[0] || null;
     var findings = (audit && Array.isArray(audit.findings)) ? audit.findings : [];
+    var archivedFindings = (mon && Array.isArray(mon.archivedFindings)) ? mon.archivedFindings : ((audit && Array.isArray(audit.archivedFindings)) ? audit.archivedFindings : []);
 
     var curFilter = sysCtlUi.tcMonitorFilter || 'all';
     var searchQ = String(sysCtlUi.tcMonitorSearch || '').trim().toLowerCase();
 
-    var filteredFindings = findings.filter(function (f) {
+    var filteredFindings = curFilter === 'archived'
+      ? archivedFindings.filter(function (f) {
+          if (!f) return false;
+          if (!searchQ) return true;
+          var hayA = (String(f.employeeName || '') + ' ' + String(f.dateKey || '') + ' ' + String(f.shiftId || '') + ' ' + String(f.title || '') + ' ' + String(f.detail || '') + ' ' + String(f.reason || '')).toLowerCase();
+          return hayA.indexOf(searchQ) !== -1;
+        })
+      : findings.filter(function (f) {
       if (!f) return false;
       if (curFilter === 'safe' && !f.autoSafe) return false;
       else if (curFilter === 'duplicates' && f.category !== 'exact_duplicate_shift' && f.category !== 'zero_or_inverted_shift') return false;
@@ -1576,9 +1584,14 @@
           '</div>' +
         '</div>' +
         '<div style="display:flex; align-items:flex-start; gap:6px; flex-shrink:0; flex-wrap:wrap; justify-content:flex-end;">' +
-          ((f.autoSafe || f.oneClickFix)
-            ? '<button type="button" class="btn ' + (f.autoSafe ? 'btn-emerald' : 'btn-primary') + ' btn-xs" data-action="sysctl-tcmon-fix-one" data-finding-id="' + esc(f.id) + '"' + (sysCtlUi.tcMonitorRepairing ? ' disabled' : '') + '>🛠 Fix Now</button>'
-            : '') +
+          (curFilter === 'archived'
+            ? '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-tcmon-restore" data-finding-id="' + esc(f.id) + '"' + (sysCtlUi.tcMonitorRepairing ? ' disabled' : '') + '>↺ Restore</button>'
+            : (
+                ((f.autoSafe || f.oneClickFix)
+                  ? '<button type="button" class="btn ' + (f.autoSafe ? 'btn-emerald' : 'btn-primary') + ' btn-xs" data-action="sysctl-tcmon-fix-one" data-finding-id="' + esc(f.id) + '"' + (sysCtlUi.tcMonitorRepairing ? ' disabled' : '') + '>🛠 Fix Now</button>'
+                  : '') +
+                '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-tcmon-archive-one" data-finding-id="' + esc(f.id) + '"' + (sysCtlUi.tcMonitorRepairing ? ' disabled' : '') + ' title="Mark resolved and move to Archived / Fixed">✓ Mark Fixed</button>'
+              )) +
           (f.employeeId
             ? '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-tcmon-jump-ts" data-emp-id="' + esc(f.employeeId) + '">📅 Timesheets</button>'
             : '') +
@@ -1637,7 +1650,7 @@
                 '<h2 class="card-title" style="margin:0;">⏱ Payroll &amp; Timeclock Monitor Agent</h2>' +
                 '<span class="status-pill ' + pillCls + '">' + esc(statusLabel) + '</span>' +
               '</div>' +
-              '<p style="font-size:12px; color:var(--text-muted); margin:3px 0 0;">Continuously reviews timeclocks &amp; payroll records for duplicates, break/segment overflows, runaway shifts (&gt;14h), overlaps, and OT anomalies — auto-healing structural errors with full audit logging.</p>' +
+              '<p style="font-size:12px; color:var(--text-muted); margin:3px 0 0;">Showing <strong>current cut-off unresolved issues only</strong>. Past cut-off &amp; resolved findings are automatically archived with full audit logging.</p>' +
             '</div>' +
           '</div>' +
           '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
@@ -1652,6 +1665,9 @@
             '</button>' +
             '<button type="button" class="btn btn-primary btn-xs" data-action="sysctl-tcmon-repair-all"' + ((sysCtlUi.tcMonitorRepairing || !stats.oneClickFixCount) ? ' disabled' : '') + ' title="Repair all safe structural errors PLUS cap runaway missed clock-out shifts (&gt;14h) and trim overlaps to scheduled hours">' +
               '⚡ Fix All Detected (' + stats.oneClickFixCount + ')' +
+            '</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="sysctl-tcmon-archive-past"' + (sysCtlUi.tcMonitorRepairing ? ' disabled' : '') + ' title="Archive any remaining past cut-off historical findings">' +
+              '📦 Archive Past Issues' +
             '</button>' +
           '</div>' +
         '</div>' +
@@ -1676,6 +1692,7 @@
             '<button type="button" class="am-tab' + (curFilter === 'runaway' ? ' active' : '') + '" data-action="sysctl-tcmon-filter" data-filter="runaway">Runaway &gt;14h (' + runCount + ')</button>' +
             '<button type="button" class="am-tab' + (curFilter === 'overlaps' ? ' active' : '') + '" data-action="sysctl-tcmon-filter" data-filter="overlaps">Overlaps (' + ovlCount + ')</button>' +
             '<button type="button" class="am-tab' + (curFilter === 'payroll' ? ' active' : '') + '" data-action="sysctl-tcmon-filter" data-filter="payroll">Payroll (' + payCount + ')</button>' +
+            '<button type="button" class="am-tab' + (curFilter === 'archived' ? ' active' : '') + '" data-action="sysctl-tcmon-filter" data-filter="archived">📦 Archived / Fixed (' + archivedFindings.length + ')</button>' +
           '</div>' +
           '<input type="search" id="sysctl-tcmon-search" class="input" style="width:230px; padding:6px 10px;" placeholder="Search employee, date, shift…" value="' + esc(sysCtlUi.tcMonitorSearch || '') + '" />' +
         '</div>' +

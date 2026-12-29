@@ -6653,6 +6653,33 @@
           }
           renderTimeclockMonitorEverywhere();
         });
+      } else if (action === 'sysctl-tcmon-archive-one' || action === 'sysctl-tcmon-archive-past' || action === 'sysctl-tcmon-restore') {
+        var arcAction = action === 'sysctl-tcmon-restore' ? 'restore_finding' : (action === 'sysctl-tcmon-archive-past' ? 'archive_past' : 'archive_finding');
+        var arcFid = target.dataset.findingId || '';
+        var curTcSt = (Solari.Views.Admin && Solari.Views.Admin.getSystemControlState) ? Solari.Views.Admin.getSystemControlState() : {};
+        var curFindingsArr = (curTcSt.tcMonitor && curTcSt.tcMonitor.audit && Array.isArray(curTcSt.tcMonitor.audit.findings)) ? curTcSt.tcMonitor.audit.findings : [];
+        var arcObj = arcFid ? curFindingsArr.find(function (x) { return x && x.id === arcFid; }) : null;
+        if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+          Solari.Views.Admin.setSystemControlState({ tcMonitorRepairing: true, tcMonitorError: '' });
+        }
+        renderTimeclockMonitorEverywhere();
+        Solari.Store.archiveTimeclockFinding({ action: arcAction, findingId: arcFid, finding: arcObj }).then(function (res) {
+          if (Solari.Views.Admin && Solari.Views.Admin.setSystemControlState) {
+            if (res && res.ok) {
+              Solari.Views.Admin.setSystemControlState({ tcMonitorRepairing: false, tcMonitor: res });
+            } else {
+              Solari.Views.Admin.setSystemControlState({ tcMonitorRepairing: false, tcMonitorError: (res && res.error) || 'Archive update failed.' });
+            }
+          }
+          if (res && res.ok) {
+            var arcMsg = arcAction === 'restore_finding' ? 'Restored issue back to active list.'
+              : (arcAction === 'archive_past' ? ('Archived ' + (res.archivedCount || 0) + ' past/resolved issue(s).') : 'Marked fixed & archived.');
+            Solari.UI.showToast(arcMsg);
+          } else {
+            Solari.UI.showToast((res && res.error) || 'Archive update failed.');
+          }
+          renderTimeclockMonitorEverywhere();
+        });
       } else if (action === 'sysctl-tcmon-jump-ts') {
         var jmpEmpId = target.dataset.empId || '';
         if (Solari.UI && Solari.UI.closeModal) Solari.UI.closeModal();
