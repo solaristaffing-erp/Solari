@@ -10,7 +10,7 @@
     worker: null,
     workerBlobUrl: '',
     coreBlobUrl: '',
-    wasmBlobUrl: '',
+    wasmBytes: null,
     coreLoaded: false,
     msgSeq: 0,
     pending: {},
@@ -53,6 +53,7 @@
     return [
       "'use strict';",
       'var core = null;',
+      'var recentLogs = [];',
       'self.onmessage = async function (ev) {',
       '  var d = ev.data || {};',
       '  var id = d.id;',
@@ -62,12 +63,15 @@
       "    if (type === 'LOAD') {",
       '      if (!core) {',
       '        importScripts(payload.coreBlobUrl);',
-      '        var cfgJson = JSON.stringify({ wasmURL: payload.wasmBlobUrl });',
-      '        var mainScriptUrlOrBlob = payload.coreBlobUrl + "#" + btoa(cfgJson);',
-      '        core = await self.createFFmpegCore({ mainScriptUrlOrBlob: mainScriptUrlOrBlob });',
+      '        var coreOpts = payload.wasmBinary ? { wasmBinary: payload.wasmBinary } : { mainScriptUrlOrBlob: payload.coreBlobUrl };',
+      '        core = await self.createFFmpegCore(coreOpts);',
       '        if (core && typeof core.setLogger === "function") {',
       '          core.setLogger(function (entry) {',
-      '            self.postMessage({ type: "LOG", message: entry && entry.message ? entry.message : String(entry || "") });',
+      '            var msg = entry && entry.message ? String(entry.message) : String(entry || "");',
+      '            if (msg) {',
+      '              recentLogs.push(msg);',
+      '              if (recentLogs.length > 15) recentLogs.shift();',
+      '            }',
       '          });',
       '        }',
       '        if (core && typeof core.setProgress === "function") {',
@@ -86,11 +90,13 @@
       '      return;',
       '    }',
       "    if (type === 'EXEC') {",
+      '      recentLogs = [];',
       '      if (typeof core.setTimeout === "function") core.setTimeout(payload.timeout || -1);',
       '      core.exec.apply(core, payload.args || []);',
       '      var ret = core.ret;',
+      '      var lastLog = recentLogs.length ? recentLogs.slice(-3).join(" | ") : "";',
       '      if (typeof core.reset === "function") core.reset();',
-      '      self.postMessage({ id: id, ok: true, ret: ret });',
+      '      self.postMessage({ id: id, ok: true, ret: ret, lastLog: lastLog });',
       '      return;',
       '    }',
       "    if (type === 'READ_FILE') {",
@@ -180,12 +186,26 @@
   }
 
   function fetchBytesWithProgress(url, onPct) {
+    var lastReportedPct = -1;
+    var emitPct = function (pct) {
+      if (!onPct) return;
+      var n = Math.max(0, Math.min(100, Math.round(pct)));
+      if (n !== lastReportedPct) {
+        lastReportedPct = n;
+        onPct(n);
+      }
+    };
     return fetch(url).then(function (res) {
-      if (!res.ok) throw new Error('Failed to fetch ' + url + ' (HTTP ' + res.status + ')');
+      if (!res.ok) {
+        if (res.status === 403 && String(url || '').indexOf('/api/interviews/media/playback') !== -1) {
+          throw new Error('Signed playback URL expired — click "↻ Refresh Playback Links" and try again.');
+        }
+        throw new Error('Failed to fetch ' + url + ' (HTTP ' + res.status + ')');
+      }
       var total = Number(res.headers.get('content-length') || 0);
       if (!res.body || typeof res.body.getReader !== 'function') {
         return res.arrayBuffer().then(function (ab) {
-          if (onPct) onPct(100);
+          emitPct(100);
           return new Uint8Array(ab);
         });
       }
@@ -205,13 +225,13 @@
               out.set(chunks[i], offset);
               offset += chunks[i].byteLength;
             }
-            if (onPct) onPct(100);
+            emitPct(100);
             return out;
           }
           chunks.push(r.value);
           received += r.value.byteLength;
           if (onPct && total > 0) {
-            onPct(Math.min(99, Math.round((received / total) * 100)));
+            emitPct(Math.min(99, Math.round((received / total) * 100)));
           }
           return pump();
         });
@@ -233,23 +253,25 @@
         });
       });
     }
-    if (!engineState.wasmBlobUrl) {
+    if (!engineState.wasmBytes) {
       chain = chain.then(function () {
         if (onProgress) onProgress({ stage: 'Downloading video engine (0%)…', percent: 4, detail: 'Cached in your browser for future exports' });
         return fetchBytesWithProgress(CORE_WASM_URL, function (pct) {
           var scaled = 4 + Math.round((pct / 100) * 18);
           if (onProgress) onProgress({ stage: 'Downloading video engine (' + pct + '%)…', percent: scaled, detail: 'Cached in your browser for future exports' });
         }).then(function (bytes) {
-          engineState.wasmBlobUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/wasm' }));
+          engineState.wasmBytes = bytes;
         });
       });
     }
     return chain.then(function () {
       if (onProgress) onProgress({ stage: 'Initializing video engine…', percent: 23, detail: 'Starting local WebAssembly encoder' });
+      var wasmCopy = new Uint8Array(engineState.wasmBytes.byteLength);
+      wasmCopy.set(engineState.wasmBytes);
       return sendWorker('LOAD', {
         coreBlobUrl: engineState.coreBlobUrl,
-        wasmBlobUrl: engineState.wasmBlobUrl
-      }).then(function () {
+        wasmBinary: wasmCopy
+      }, [wasmCopy.buffer]).then(function () {
         engineState.coreLoaded = true;
       });
     });
@@ -533,7 +555,9 @@
       })
       .then(function (res) {
         return sendWorker('DELETE_FILE', { path: pngName }).then(function () {
-          if (res.ret !== 0) throw new Error('Failed to encode title card (' + outTsName + ', code ' + res.ret + ')');
+          if (res.ret !== 0) {
+            throw new Error('Failed to encode title card (' + outTsName + ', code ' + res.ret + (res.lastLog ? (': ' + res.lastLog) : '') + ')');
+          }
         });
       });
   }
@@ -568,7 +592,9 @@
       })
       .then(function (res) {
         return sendWorker('DELETE_FILE', { path: inName }).then(function () {
-          if (res.ret !== 0) throw new Error('Failed to transcode clip (' + inName + ', code ' + res.ret + ')');
+          if (res.ret !== 0) {
+            throw new Error('Failed to transcode clip (' + inName + ', code ' + res.ret + (res.lastLog ? (': ' + res.lastLog) : '') + ')');
+          }
         });
       });
   }
@@ -642,7 +668,7 @@
       return chain;
     };
 
-    return ensureCoreLoaded(report)
+    return ensureCoreLoaded(onProgress)
       .then(function () {
         if (engineState.cancelled) throw makeAbortError();
         report('Rendering intro cover card…', 25, 'Solari Staffing branded cover (3s)');
@@ -742,7 +768,7 @@
           })
           .then(function (res) {
             if (res.ret !== 0) {
-              throw new Error('Final MP4 muxing failed (code ' + res.ret + ').');
+              throw new Error('Final MP4 muxing failed (code ' + res.ret + (res.lastLog ? (': ' + res.lastLog) : '') + ').');
             }
           });
       })
