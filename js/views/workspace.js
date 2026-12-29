@@ -364,6 +364,7 @@
     var portals = getPortalsForWorkflow(wsUi.selectedWfId);
     wsUi.activePortalUrl = (portals[0] && portals[0].url) || '';
     if (wsUi.selectedWfId === 'ipermit-final-inspection') {
+      wsUi.fiSubWorkflow = 'standard';
       resetFiDrafts();
       wsUi.fiCodebookTab = 'overview';
       wsUi.rightMode = 'airtable';
@@ -559,6 +560,7 @@
 
   function exitMission() {
     pauseAht();
+    wsUi.fiSubWorkflow = 'standard';
     wsUi.mode = 'queue';
   }
 

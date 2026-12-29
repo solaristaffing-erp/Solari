@@ -1348,10 +1348,12 @@
     if (isSameWsView) {
       var paneBodies = main.querySelectorAll('.mc-pane-body');
       var ledgerEl = main.querySelector('[data-ws-ledger-scroll="1"]');
+      var arsQEl = main.querySelector('.ars-q-list');
       wsScrollSnap = {
         mainTop: main.scrollTop,
         paneTops: Array.prototype.map.call(paneBodies, function (el) { return el.scrollTop; }),
-        ledgerTop: ledgerEl ? ledgerEl.scrollTop : 0
+        ledgerTop: ledgerEl ? ledgerEl.scrollTop : 0,
+        arsQueueTop: arsQEl ? arsQEl.scrollTop : null
       };
       if (!global.__solariWsResetDraft) {
         wsDraftSnap = {
@@ -1428,6 +1430,17 @@
           });
           var nextLedger = main.querySelector('[data-ws-ledger-scroll="1"]');
           if (nextLedger) nextLedger.scrollTop = wsScrollSnap.ledgerTop;
+          if (wsScrollSnap.arsQueueTop !== null && wsScrollSnap.arsQueueTop !== undefined) {
+            var savedArsTop = wsScrollSnap.arsQueueTop;
+            var nextArsQ = main.querySelector('.ars-q-list');
+            if (nextArsQ) nextArsQ.scrollTop = savedArsTop;
+            if (typeof global.requestAnimationFrame === 'function') {
+              global.requestAnimationFrame(function () {
+                var rafArsQ = main.querySelector('.ars-q-list');
+                if (rafArsQ) rafArsQ.scrollTop = savedArsTop;
+              });
+            }
+          }
         }
       }
     } else if (currentView === 'client-reporting' && Solari.Views.Reporting) {
