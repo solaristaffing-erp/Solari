@@ -162,7 +162,21 @@
     return list[0];
   }
 
+  function isBlockedProdLocalBridge() {
+    var env = String(global.SOLARI_ENV || '').toLowerCase();
+    if (env !== 'prod') return false;
+    var base = lpGetBridgeBase();
+    return /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(base);
+  }
+
   function lpFetchJson(path, opts) {
+    if (isBlockedProdLocalBridge()) {
+      return Promise.resolve({
+        ok: false,
+        offline: true,
+        error: 'Local GPU bridge (127.0.0.1) is disabled on Production CSP. Use QA or an HTTPS tunnel URL.'
+      });
+    }
     var url = lpGetBridgeBase() + path;
     return fetch(url, opts || {}).then(function (res) {
       return res.json().catch(function () { return { ok: false, detail: 'Invalid JSON response' }; }).then(function (data) {
@@ -1936,7 +1950,11 @@
             studioState.stitchingSessionId = stSid;
             studioState.stitchProgress = { stage: 'Starting full interview export…', percent: 1, detail: '' };
             var updateStitchProgressDom = function (p) {
-              studioState.stitchProgress = p;
+              var safeStage = (p && typeof p.stage === 'string') ? p.stage : 'Processing…';
+              var safeDetail = (p && typeof p.detail === 'string') ? p.detail : '';
+              var rawPct = (p && p.percent != null) ? Number(p.percent) : 0;
+              var safePct = isFinite(rawPct) ? Math.max(0, Math.min(100, Math.round(rawPct))) : 0;
+              studioState.stitchProgress = { stage: safeStage, percent: safePct, detail: safeDetail };
               var card = document.getElementById('studio-stitch-progress-card');
               var stgEl = document.getElementById('studio-stitch-stage');
               var dtlEl = document.getElementById('studio-stitch-detail');
@@ -1944,10 +1962,10 @@
               var barEl = document.getElementById('studio-stitch-bar');
               var btnEl = document.getElementById('btn-studio-stitch');
               if (card) card.hidden = false;
-              if (stgEl) stgEl.textContent = (p && p.stage) || 'Processing…';
-              if (dtlEl) dtlEl.textContent = (p && p.detail) || '';
-              if (pctEl) pctEl.textContent = ((p && p.percent != null) ? p.percent : 0) + '%';
-              if (barEl) barEl.style.width = ((p && p.percent != null) ? p.percent : 0) + '%';
+              if (stgEl) stgEl.textContent = safeStage;
+              if (dtlEl) dtlEl.textContent = safeDetail;
+              if (pctEl) pctEl.textContent = safePct + '%';
+              if (barEl) barEl.style.width = safePct + '%';
               if (btnEl) {
                 btnEl.disabled = true;
                 btnEl.textContent = '⏳ Stitching Full Video…';
@@ -1970,6 +1988,9 @@
               if (err && err.aborted) {
                 showToast('Full interview export cancelled.');
               } else {
+                if (global.console && typeof global.console.error === 'function') {
+                  global.console.error('[Solari Video Stitcher]', err);
+                }
                 showToast('Video export failed: ' + ((err && err.message) || 'Unknown error.'));
               }
               renderStudio();
