@@ -1980,7 +1980,11 @@
               studioState.stitchingSessionId = '';
               studioState.stitchProgress = null;
               var mb = dlInfo && dlInfo.sizeBytes ? (' (' + (dlInfo.sizeBytes / (1024 * 1024)).toFixed(1) + ' MB)') : '';
-              showToast('Full interview MP4 downloaded!' + mb);
+              var skipped = (dlInfo && Array.isArray(dlInfo.skippedQuestions)) ? dlInfo.skippedQuestions : [];
+              var skipMsg = skipped.length
+                ? (' · Note: ' + skipped.join(', ') + ' had no playable video and used a placeholder card.')
+                : '';
+              showToast('Full interview MP4 downloaded!' + mb + skipMsg);
               renderStudio();
             }).catch(function (err) {
               studioState.stitchingSessionId = '';
