@@ -10318,6 +10318,35 @@ body.view-emp-chat-locked .rc-embed-foot {
   align-items: stretch;
 }
 
+.fi-disp-row-5 {
+  display: grid;
+  grid-template-columns: auto auto auto auto 1fr;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.fi-btn-inquiry {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.fi-btn-inquiry:hover {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+html[data-theme="dark"] .fi-btn-inquiry {
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+  border-color: rgba(96, 165, 250, 0.38);
+}
+
+html[data-theme="dark"] .fi-btn-inquiry:hover {
+  background: rgba(59, 130, 246, 0.28);
+  color: #bfdbfe;
+}
+
 .fi-btn-nodetails {
   background: var(--surface-subtle);
   color: var(--text-secondary);
@@ -11061,7 +11090,8 @@ html[data-theme="dark"] .fi-gb-ai-pill {
     grid-template-columns: 1fr 1fr;
   }
   .fi-disp-row-3,
-  .fi-disp-row-4 {
+  .fi-disp-row-4,
+  .fi-disp-row-5 {
     grid-template-columns: 1fr 1fr;
   }
   .fi-btn-primary-save {

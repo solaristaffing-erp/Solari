@@ -3931,7 +3931,7 @@
           tplSel45.dispatchEvent(new Event('change', { bubbles: true }));
         }
         templatesOk45 = Boolean(
-          tpl1Text45.indexOf('PER PHONE CALL, (Jane Doe, 34250 East St, Beverly Hills, CA, (310) 555-0199), SCHED FINAL INSPECTION 2026-12-22 (BEVERLY HILLS, CA), LADDER IS NEEDED, GATE CODE 78221, WILL SEND CONF: TEXT CONF - (310) 555-0199.') !== -1 &&
+          tpl1Text45.indexOf('PER PHONE CALL, (Jane Doe, 34250 East St, Beverly Hills, CA, (310) 555-0199), H/O HAS PERMIT DOCS, SCHED FINAL INSPECTION 2026-12-22 (VIA CITY PORTAL), CONTRACTOR WILL PROVIDE LADDER, GATE CODE 78221, WILL SEND CONF: TEXT CONF - (310) 555-0199.') !== -1 &&
           tpl2Text45.indexOf('PER JOTFORM, HOMEOWNER (Jane Doe, 34250 East St, Beverly Hills, CA, jane@example.com) WILL SCHEDULE THE INSPECTION FOR 2026-12-22 WHEN DATE IS AVAILABLE. SET FUTURE DATE 2026-12-29, WILL SEND THE PERMIT VIA EMAIL (jane@example.com), NO LADDER NEEDED, NO GATE CODE, TEXT CONF - (310) 555-0199.') !== -1 &&
           editedPersisted45 &&
           document.getElementById('ws-fi-summary-notes') &&
