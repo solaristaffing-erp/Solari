@@ -821,6 +821,49 @@
     });
   }
 
+  function canEditLedger() {
+    return Boolean(Solari.Store && Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp());
+  }
+
+  function getPendingCorrectionMap(state, ledgerType) {
+    var map = {};
+    var canEdit = canEditLedger();
+    var emp = (Solari.Store && Solari.Store.getActiveEmployee) ? Solari.Store.getActiveEmployee() : null;
+    var empId = emp ? emp.id : '';
+    ((state && state.ledgerCorrectionRequests) || []).forEach(function (r) {
+      if (!r || r.status !== 'Pending') return;
+      if (ledgerType && r.ledgerType !== ledgerType) return;
+      if (!canEdit && r.requestedById && r.requestedById !== empId) return;
+      map[r.recordId] = r;
+    });
+    return map;
+  }
+
+  function renderCorrectionQueueBar(state, ledgerType, emp) {
+    var canEdit = canEditLedger();
+    var me = emp || ((Solari.Store && Solari.Store.getActiveEmployee) ? Solari.Store.getActiveEmployee() : null);
+    var myId = me ? me.id : '';
+    var allReqs = (state && Array.isArray(state.ledgerCorrectionRequests)) ? state.ledgerCorrectionRequests : [];
+    var relevant = canEdit ? allReqs : allReqs.filter(function (r) { return r && r.requestedById === myId; });
+    var ledgerPending = relevant.filter(function (r) { return r && r.status === 'Pending' && r.ledgerType === ledgerType; }).length;
+    var totalPending = relevant.filter(function (r) { return r && r.status === 'Pending'; }).length;
+    var totalCount = relevant.length;
+    if (!canEdit && totalCount === 0) {
+      return '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding:6px 10px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border); font-size:11.5px;">' +
+        '<span class="muted">🔒 Direct ledger edits &amp; removals are restricted to <strong>Supervisor, QA &amp; up</strong>. Use <strong>Request</strong> on any row to propose a correction.</span>' +
+      '</div>';
+    }
+    var btnLabel = canEdit
+      ? ('📝 Review Correction Requests (' + ledgerPending + ' here' + (totalPending !== ledgerPending ? (' · ' + totalPending + ' total') : '') + ')')
+      : ('📝 My Correction Requests (' + totalPending + ' pending · ' + totalCount + ' total)');
+    return '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding:6px 10px; border-radius:8px; background:' + (ledgerPending > 0 ? 'rgba(245,158,11,0.10)' : 'var(--surface-subtle)') + '; border:1px solid ' + (ledgerPending > 0 ? 'rgba(245,158,11,0.45)' : 'var(--border)') + '; font-size:11.5px;">' +
+      '<span class="muted">' + (canEdit
+        ? '✓ <strong>Supervisor / QA Edit Access</strong> — use <strong>✎ Edit</strong> on any row for audited corrections.'
+        : '🔒 Direct edits are restricted to <strong>Supervisor, QA &amp; up</strong>. Track your submitted requests here.') + '</span>' +
+      '<button type="button" class="btn ' + (ledgerPending > 0 ? 'btn-primary' : 'btn-secondary') + ' btn-xs" data-action="ws-open-correction-queue" data-ledger-type="' + esc(ledgerType) + '">' + esc(btnLabel) + '</button>' +
+    '</div>';
+  }
+
   function renderInvoicingLedger(state) {
     var filtered = getFilteredInvoicingRecords(state);
     var allInv = state.invoicingTracker || [];
@@ -866,6 +909,8 @@
     var dateOptions = Object.keys(uniqueDates).sort().reverse().map(function (d) {
       return '<option value="' + esc(d) + '"' + (wsUi.invDate === d ? ' selected' : '') + '>' + esc(d) + '</option>';
     }).join('');
+    var invCanEdit = canEditLedger();
+    var invPendingMap = getPendingCorrectionMap(state, 'invoicing');
     var limit = wsUi.invShowAll ? filtered.length : 50;
     var visibleRows = filtered.slice(0, limit);
 
@@ -873,33 +918,41 @@
       var st = (!r.status || r.status === 'Completed') ? 'Invoiced' : r.status;
       var stCls = st === 'Invoiced' ? 'status-in' : (st.indexOf('Fees') !== -1 || st === 'On Hold' ? 'status-late' : 'status-break');
       var isRev = Boolean(r.needsReview || r.heldForJenReview);
+      var pendReq = invPendingMap[r.id];
+      var corrHistCnt = Array.isArray(r.correctionHistory) ? r.correctionHistory.length : 0;
       var flagsHtml = [];
       if (isRev) flagsHtml.push('<span class="status-pill status-late" style="font-size:10px; background:#fef3c7; color:#92400e; border-color:#f59e0b;">&#128681; Review</span>');
       if (r.feesInExt) flagsHtml.push('<span class="status-pill status-late" style="font-size:10px;">fees in ext</span>');
       if (r.heldForJenReview && !r.needsReview) flagsHtml.push('<span class="status-pill status-pto" style="font-size:10px;">Jen Review</span>');
       if (r.zohoPriceVerified) flagsHtml.push('<span class="status-pill status-in" style="font-size:10px;">Price ✓</span>');
       if (r.qboEmailsChecked) flagsHtml.push('<span class="status-pill status-billable" style="font-size:10px;">Email ✓</span>');
-      return '<tr' + (isRev ? ' style="background:rgba(245, 158, 11, 0.06);"' : '') + '>' +
-        '<td class="tabular"><strong>' + esc(r.jobId || '—') + '</strong></td>' +
-        '<td class="tabular">' + esc(r.date || '—') + '</td>' +
-        '<td style="max-width:190px;"><button type="button" class="btn-ghost" data-action="open-business-summary" data-business="' + esc(r.company || 'Unspecified') + '" data-scope="ledger" style="padding:0; text-align:left; font-weight:700; color:var(--primary, #2563eb); text-decoration:underline; white-space:normal;" title="Click to summarize invoices filed for ' + esc(r.company || 'Unspecified') + '">' + esc(r.company || '—') + '</button><div style="font-size:10.5px; color:var(--text-muted);">' + esc(r.agentName || 'Jeneza Gallego') + '</div></td>' +
-        '<td class="tabular">' + (r.qbInvoiceNumber ? '<strong>' + esc(r.qbInvoiceNumber) + '</strong>' : '<span style="color:var(--text-muted);">Pending</span>') + '</td>' +
-        '<td>' +
-          '<select class="select ws-inv-row-status" data-inv-id="' + esc(r.id) + '" style="padding:3px 6px; font-size:11.5px; min-width:126px;">' +
+      if (corrHistCnt > 0) flagsHtml.push('<span class="status-pill status-billable" style="font-size:10px;" title="Edited ' + corrHistCnt + ' time(s)">✎ ' + corrHistCnt + '</span>');
+      var statusCellHtml = invCanEdit
+        ? '<select class="select ws-inv-row-status" data-inv-id="' + esc(r.id) + '" style="padding:3px 6px; font-size:11.5px; min-width:126px;">' +
             '<option value="Invoiced"' + (st === 'Invoiced' ? ' selected' : '') + '>Invoiced</option>' +
             '<option value="On Hold"' + (st === 'On Hold' ? ' selected' : '') + '>On Hold</option>' +
             '<option value="Fees in Ext — Needs Review"' + (st === 'Fees in Ext — Needs Review' ? ' selected' : '') + '>Fees in Ext — Needs Review</option>' +
             '<option value="Pending"' + (st === 'Pending' ? ' selected' : '') + '>Pending</option>' +
           '</select>' +
-          '<div style="margin-top:2px;"><span class="status-pill ' + stCls + '" style="font-size:10px;">' + esc(st) + '</span></div>' +
-        '</td>' +
+          '<div style="margin-top:2px;"><span class="status-pill ' + stCls + '" style="font-size:10px;">' + esc(st) + '</span></div>'
+        : '<span class="status-pill ' + stCls + '" style="font-size:10.5px;">' + esc(st) + '</span>';
+      var actionCellHtml = invCanEdit
+        ? '<button type="button" class="btn btn-primary btn-xs" data-action="ws-ledger-edit" data-ledger-type="invoicing" data-record-id="' + esc(r.id) + '">✎ Edit</button>' +
+          (pendReq ? '<button type="button" class="btn-ghost btn-xs" style="color:#b45309; font-weight:700;" data-action="ws-open-correction-queue" data-ledger-type="invoicing">⏳ Pending Req</button>' : '') +
+          '<button type="button" class="btn ' + (isRev ? 'btn-primary' : 'btn-secondary') + ' btn-xs" data-action="ws-inv-toggle-review" data-inv-id="' + esc(r.id) + '" title="Flag important Job ID for review in Operations Hub & EOD report">' + (isRev ? '&#128681; Flagged' : '&#128681; Review') + '</button>' +
+          '<button type="button" class="btn-ghost btn-xs danger-text" data-action="ws-inv-delete" data-inv-id="' + esc(r.id) + '">Remove</button>'
+        : '<button type="button" class="btn ' + (pendReq ? 'btn-secondary' : 'btn-primary') + ' btn-xs" data-action="ws-ledger-request-edit" data-ledger-type="invoicing" data-record-id="' + esc(r.id) + '">' + (pendReq ? '⏳ Pending' : '📝 Request') + '</button>' +
+          '<button type="button" class="btn ' + (isRev ? 'btn-primary' : 'btn-secondary') + ' btn-xs" data-action="ws-inv-toggle-review" data-inv-id="' + esc(r.id) + '" title="Flag important Job ID for review in Operations Hub & EOD report">' + (isRev ? '&#128681; Flagged' : '&#128681; Review') + '</button>';
+      return '<tr' + (isRev ? ' style="background:rgba(245, 158, 11, 0.06);"' : '') + '>' +
+        '<td class="tabular"><strong>' + esc(r.jobId || '—') + '</strong></td>' +
+        '<td class="tabular">' + esc(r.date || '—') + '</td>' +
+        '<td style="max-width:190px;"><button type="button" class="btn-ghost" data-action="open-business-summary" data-business="' + esc(r.company || 'Unspecified') + '" data-scope="ledger" style="padding:0; text-align:left; font-weight:700; color:var(--primary, #2563eb); text-decoration:underline; white-space:normal;" title="Click to summarize invoices filed for ' + esc(r.company || 'Unspecified') + '">' + esc(r.company || '—') + '</button><div style="font-size:10.5px; color:var(--text-muted);">' + esc(r.agentName || 'Jeneza Gallego') + '</div></td>' +
+        '<td class="tabular">' + (r.qbInvoiceNumber ? '<strong>' + esc(r.qbInvoiceNumber) + '</strong>' : '<span style="color:var(--text-muted);">Pending</span>') + '</td>' +
+        '<td>' + statusCellHtml + '</td>' +
         '<td><div style="display:flex; flex-wrap:wrap; gap:3px;">' + (flagsHtml.join('') || 'Standard') + '</div>' + (r.reviewNote ? '<div style="font-size:10.5px; color:#92400e; margin-top:2px;">Note: ' + esc(r.reviewNote) + '</div>' : '') + '</td>' +
         '<td class="tabular">' + (Number(r.handlingSec) > 0 ? formatMmSs(r.handlingSec) : '—') + '</td>' +
         '<td style="max-width:160px; font-size:11.5px;">' + esc(r.notes || '—') + '</td>' +
-        '<td><div style="display:flex; flex-direction:column; gap:4px; align-items:flex-end;">' +
-          '<button type="button" class="btn ' + (isRev ? 'btn-primary' : 'btn-secondary') + ' btn-xs" data-action="ws-inv-toggle-review" data-inv-id="' + esc(r.id) + '" title="Flag important Job ID for review in Operations Hub & EOD report">' + (isRev ? '&#128681; Flagged' : '&#128681; Review') + '</button>' +
-          '<button type="button" class="btn-ghost btn-xs danger-text" data-action="ws-inv-delete" data-inv-id="' + esc(r.id) + '">Remove</button>' +
-        '</div></td>' +
+        '<td><div style="display:flex; flex-direction:column; gap:4px; align-items:flex-end;">' + actionCellHtml + '</div></td>' +
       '</tr>';
     }).join('');
 
@@ -922,6 +975,7 @@
           '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-inv-export-csv">📤 CSV</button>' +
         '</div>' +
       '</div>' +
+      renderCorrectionQueueBar(state, 'invoicing') +
       bizReportHtml +
       '<div class="table-wrap" style="flex:1 1 auto;">' +
         '<table>' +
@@ -1018,11 +1072,14 @@
     var all = (state.fiOutboundQueue || []).filter(function (j) {
       return j && (!Solari.Store.isCaliforniaAssignedCityRow || Solari.Store.isCaliforniaAssignedCityRow(j.streetAddress, j.assignedCity));
     });
+    var obCanEdit = canEditLedger();
+    var obPendingMap = getPendingCorrectionMap(state, 'ars-outbound');
     var filtered = getFilteredFiOutboundQueue(state, emp);
     var visible = wsUi.fiObShowAll ? filtered : filtered.slice(0, 50);
     var rows = visible.map(function (j) {
       var calls = Number(j.numberOfCalls || 0);
       var st = String(j.queueStatus || 'Queued');
+      var pendReq = obPendingMap[j.id];
       var cls = st === 'Scheduled' ? 'status-in'
         : (st === 'In Progress' ? 'status-billable'
         : (st === 'Hold / Not Ready' ? 'status-late'
@@ -1032,16 +1089,22 @@
         : (calls === 0 && st === 'Queued'
             ? '<button type="button" class="btn btn-primary btn-xs" data-action="ws-fi-ob-claim" data-job-id="' + esc(j.id) + '">Claim</button>'
             : '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-ob-requeue" data-job-id="' + esc(j.id) + '">Requeue</button>');
+      var corrBtn = obCanEdit
+        ? '<button type="button" class="btn btn-primary btn-xs" data-action="ws-ledger-edit" data-ledger-type="ars-outbound" data-record-id="' + esc(j.id) + '">✎ Edit</button>'
+        : ((calls > 0 || st !== 'Queued')
+            ? '<button type="button" class="btn ' + (pendReq ? 'btn-secondary' : 'btn-primary') + ' btn-xs" data-action="ws-ledger-request-edit" data-ledger-type="ars-outbound" data-record-id="' + esc(j.id) + '">' + (pendReq ? '⏳ Pending' : '📝 Request') + '</button>'
+            : '');
       return '<tr>' +
         '<td class="tabular"><strong>' + esc(j.jobNumber) + '</strong>' + (j.cityType ? '<div class="muted" style="font-size:10.5px;">' + esc(j.cityType) + '</div>' : '') + '</td>' +
         '<td><strong>' + esc(j.assignedCity) + '</strong><div class="muted" style="font-size:10.5px; max-width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + esc(j.streetAddress) + '</div></td>' +
         '<td>' + esc(j.homeowner || '—') + '<div class="muted" style="font-size:10.5px;">' + esc(j.company || '') + '</div></td>' +
         '<td>' + esc(j.jobType || '—') + '<div class="muted" style="font-size:10.5px;">Permit: ' + esc(j.permitStatus || '—') + (j.hersStatus ? (' · HERS: ' + esc(j.hersStatus)) : '') + '</div></td>' +
         '<td><span class="status-pill ' + cls + '" style="font-size:10.5px;">' + esc(st) + '</span><div class="muted tabular" style="font-size:10.5px;">Calls: ' + calls + (j.claimedByName ? (' · ' + esc(j.claimedByName)) : '') + '</div></td>' +
-        '<td style="text-align:right; white-space:nowrap;">' + actBtn + '</td>' +
+        '<td style="text-align:right; white-space:nowrap;"><div style="display:flex; gap:4px; justify-content:flex-end; flex-wrap:wrap;">' + actBtn + corrBtn + '</div></td>' +
       '</tr>';
     }).join('');
     return '<div data-ws-ledger-scroll="1" style="padding:12px; display:flex; flex-direction:column; gap:10px; overflow-y:auto; flex:1 1 auto;">' +
+      renderCorrectionQueueBar(state, 'ars-outbound', emp) +
       '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">' +
         '<div><strong style="font-size:13px;">📞 CA Final Inspection Outbound Queue (' + filtered.length + ' shown / ' + all.length + ' CA total)</strong></div>' +
         '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">' +
@@ -2169,6 +2232,8 @@
       return true;
     });
     var expandedMap = wsUi.fiLedgerExpandedIds || {};
+    var fiCanEdit = canEditLedger();
+    var fiPendingMap = getPendingCorrectionMap(state, 'final-inspection');
 
     var rows = logs.map(function (l) {
       var st = String(l.disposition || l.status || 'Completed');
@@ -2179,9 +2244,12 @@
       var tagHtml = tags.slice(0, 2).map(function (tg) {
         return '<span class="status-pill status-out" style="font-size:10px; padding:1px 6px; margin-right:4px;">' + esc(tg) + '</span>';
       }).join('') + (tags.length > 2 ? ('<span class="muted" style="font-size:10.5px;">+' + (tags.length - 2) + ' more</span>') : '');
+      var fiPend = fiPendingMap[l.id];
+      var fiCorrCnt = Array.isArray(l.correctionHistory) ? l.correctionHistory.length : 0;
       var fuHtml = (l.needsFollowUp && !l.followUpResolved)
         ? ('<div style="font-size:11px; margin-top:4px; color:' + (isDue ? '#b91c1c' : '#92400e') + '; font-weight:700;">🔔 ' + (isDue ? 'OVERDUE / DUE' : ('Due ' + esc(l.followUpDueDate))) + '</div>')
         : (l.followUpResolved ? '<div style="font-size:11px; margin-top:4px; color:#047857;">✓ Resolved</div>' : '');
+      if (fiCorrCnt > 0) fuHtml += '<div style="margin-top:3px;"><span class="status-pill status-billable" style="font-size:9.5px; padding:1px 5px;" title="Edited ' + fiCorrCnt + ' time(s)">✎ Corrected ' + fiCorrCnt + 'x</span></div>';
 
       var mainRow = '<tr class="' + (isDue ? 'is-overdue-row' : '') + '">' +
         '<td class="tabular" style="white-space:nowrap;">' +
@@ -2205,7 +2273,10 @@
         '</td>' +
         '<td style="white-space:nowrap; text-align:right;">' +
           '<div style="display:flex; gap:5px; justify-content:flex-end; flex-wrap:wrap;">' +
-            '<button type="button" class="btn btn-primary btn-xs" data-action="ws-fi-load-log" data-log-id="' + esc(l.id) + '">Load</button>' +
+            ((fiCanEdit || (l.needsFollowUp && !l.followUpResolved)) ? '<button type="button" class="btn btn-primary btn-xs" data-action="ws-fi-load-log" data-log-id="' + esc(l.id) + '">Load</button>' : '') +
+            (fiCanEdit
+              ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-ledger-edit" data-ledger-type="final-inspection" data-record-id="' + esc(l.id) + '">✎ Edit</button>'
+              : '<button type="button" class="btn ' + (fiPend ? 'btn-secondary' : 'btn-primary') + ' btn-xs" data-action="ws-ledger-request-edit" data-ledger-type="final-inspection" data-record-id="' + esc(l.id) + '">' + (fiPend ? '⏳ Pending' : '📝 Request') + '</button>') +
             ((l.needsFollowUp && !l.followUpResolved) ? '<button type="button" class="btn btn-emerald btn-xs" data-action="ws-fi-resolve-followup" data-log-id="' + esc(l.id) + '">✓ Resolve</button>' : '') +
             '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-ledger-toggle-detail" data-log-id="' + esc(l.id) + '">' + (isExp ? 'Hide ▴' : 'Details ▾') + '</button>' +
           '</div>' +
@@ -2223,9 +2294,9 @@
               '<div><span class="fi-kv-label">Backup Date &amp; AHT</span><div class="fi-kv-val tabular">' + esc(l.backupDate || '—') + ' · ' + (Number(l.handlingSec) > 0 ? formatMmSs(l.handlingSec) : '—') + '</div></div>' +
               '<div style="grid-column:1 / -1;"><span class="fi-kv-label">Call Notes</span><div class="fi-kv-val">' + esc(l.notes || '—') + '</div></div>' +
             '</div>' +
-            '<div style="display:flex; justify-content:flex-end; margin-top:8px;">' +
+            (fiCanEdit ? ('<div style="display:flex; justify-content:flex-end; margin-top:8px;">' +
               '<button type="button" class="btn-ghost btn-xs danger-text" data-action="ws-delete-log" data-log-id="' + esc(l.id) + '">Remove Entry</button>' +
-            '</div>' +
+            '</div>') : '') +
           '</td></tr>'
         : '';
 
@@ -2243,6 +2314,7 @@
 
     var rootAttr = isModal ? ' id="ws-fi-ledger-modal-root" class="fi-fu-modal-wrap"' : ' data-ws-ledger-scroll="1" style="padding:14px; display:flex; flex-direction:column; gap:12px; overflow-y:auto; flex:1 1 auto;"';
     return '<div' + rootAttr + '>' +
+      renderCorrectionQueueBar(state, 'final-inspection', emp) +
       '<div class="fi-fu-kpi-strip">' +
         '<span class="fi-fu-kpi-pill tabular">Total Logs: ' + allLogs.length + '</span>' +
         '<span class="fi-fu-kpi-pill is-warn tabular">🔔 Open Follow-Ups: ' + openFuCount + '</span>' +
@@ -2266,22 +2338,33 @@
   function renderStandardLedger(state, emp, currentProj) {
     var tz = state.selectedTimezone || 'America/Los_Angeles';
     var now = Solari.Time.now();
+    var stdCanEdit = canEditLedger();
+    var stdPendingMap = getPendingCorrectionMap(state, 'standard');
     var logs = (state.workspaceLogs || []).filter(function (l) {
-      return l && l.workflowId === currentProj.id && (Solari.Store.isSupervisorOrUp() || l.employeeId === emp.id);
+      return l && l.workflowId === currentProj.id && (stdCanEdit || l.employeeId === emp.id);
     });
     var rows = logs.map(function (l) {
       var stCls = l.status === 'Completed' || l.status === 'Submitted' ? 'status-in' : 'status-break';
+      var stdPend = stdPendingMap[l.id];
+      var stdCorrCnt = Array.isArray(l.correctionHistory) ? l.correctionHistory.length : 0;
+      var actHtml = stdCanEdit
+        ? '<div style="display:flex; gap:5px; justify-content:flex-end; flex-wrap:wrap;">' +
+            '<button type="button" class="btn btn-primary btn-xs" data-action="ws-ledger-edit" data-ledger-type="standard" data-record-id="' + esc(l.id) + '">✎ Edit</button>' +
+            '<button type="button" class="btn-ghost btn-xs danger-text" data-action="ws-delete-log" data-log-id="' + esc(l.id) + '">Remove</button>' +
+          '</div>'
+        : '<button type="button" class="btn ' + (stdPend ? 'btn-secondary' : 'btn-primary') + ' btn-xs" data-action="ws-ledger-request-edit" data-ledger-type="standard" data-record-id="' + esc(l.id) + '">' + (stdPend ? '⏳ Pending' : '📝 Request') + '</button>';
       return '<tr>' +
-        '<td class="tabular"><strong>' + esc(l.caseNumber) + '</strong></td>' +
+        '<td class="tabular"><strong>' + esc(l.caseNumber) + '</strong>' + (stdCorrCnt > 0 ? '<div class="muted" style="font-size:10px;">✎ Edited ' + stdCorrCnt + 'x</div>' : '') + '</td>' +
         '<td>' + esc(l.municipality || '—') + '</td>' +
         '<td class="tabular">' + (Number(l.handlingSec) > 0 ? formatMmSs(l.handlingSec) : '—') + '</td>' +
         '<td><span class="status-pill ' + stCls + '">' + esc(l.status) + '</span></td>' +
         '<td class="tabular">' + esc(Solari.Time.formatTimeInZone(l.createdAt || now, tz, false)) + '</td>' +
         '<td>' + esc(l.notes || '—') + '</td>' +
-        '<td><button type="button" class="btn-ghost btn-xs danger-text" data-action="ws-delete-log" data-log-id="' + esc(l.id) + '">Remove</button></td>' +
+        '<td style="text-align:right; white-space:nowrap;">' + actHtml + '</td>' +
       '</tr>';
     }).join('');
     return '<div data-ws-ledger-scroll="1" style="padding:12px; display:flex; flex-direction:column; gap:10px; overflow-y:auto; flex:1 1 auto;">' +
+      renderCorrectionQueueBar(state, 'standard', emp) +
       '<strong style="font-size:13px;">' + esc(currentProj.client + ' · ' + currentProj.name) + ' Queue Ledger (' + logs.length + ')</strong>' +
       '<div class="table-wrap"><table><thead><tr><th>Reference #</th><th>Account / Muni</th><th>AHT</th><th>Status</th><th>Logged</th><th>Notes</th><th></th></tr></thead><tbody>' +
         (rows || '<tr><td colspan="7" class="empty-state">No items logged yet in this workflow queue.</td></tr>') +

@@ -7274,12 +7274,59 @@
       }
       Solari.UI.showToast('Active workflow set to ' + wsProj.name + '.');
     } else if (action === 'ws-delete-log') {
-      Solari.Store.deleteWorkspaceLog(target.dataset.logId);
+      if (!(Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp())) {
+        return Solari.UI.showToast('Only Supervisor, QA, or above can remove ledger entries. Use Request Correction instead.');
+      }
+      var delWsRes = Solari.Store.deleteWorkspaceLog(target.dataset.logId);
       if (document.getElementById('ws-fi-ledger-modal-root') && Solari.Views.Workspace && Solari.Views.Workspace.renderFinalInspectionLedgerModal) {
         var mbDel = document.getElementById('modal-body');
         if (mbDel) mbDel.innerHTML = Solari.Views.Workspace.renderFinalInspectionLedgerModal(Solari.Store.getState());
       }
-      Solari.UI.showToast('Removed workspace entry.');
+      Solari.UI.showToast(delWsRes && delWsRes.ok ? 'Removed workspace entry.' : ((delWsRes && delWsRes.error) || 'Could not remove entry.'));
+    } else if (action === 'ws-ledger-edit') {
+      if (!(Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp())) {
+        return Solari.UI.showToast('Only Supervisor, QA, or above can edit ledger entries directly. Use Request Correction instead.');
+      }
+      openLedgerCorrectionModal(target.dataset.ledgerType || 'standard', target.dataset.recordId || '', 'edit');
+    } else if (action === 'ws-ledger-request-edit') {
+      openLedgerCorrectionModal(target.dataset.ledgerType || 'standard', target.dataset.recordId || '', 'request');
+    } else if (action === 'ws-open-correction-queue') {
+      openCorrectionRequestsQueueModal(target.dataset.ledgerType || 'all');
+    } else if (action === 'ws-corr-approve') {
+      if (!(Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp())) {
+        return Solari.UI.showToast('Only Supervisor, QA, or above can approve correction requests.');
+      }
+      var appReqId = target.dataset.reqId || '';
+      var appNoteEl = document.getElementById('ws-corr-note-' + appReqId);
+      var appRes = Solari.Store.resolveLedgerCorrectionRequest(appReqId, 'Approved', appNoteEl ? appNoteEl.value : '');
+      if (appRes && appRes.ok) {
+        Solari.UI.showToast('Approved & applied correction for ' + ((appRes.request && appRes.request.refLabel) || 'record') + '.');
+        openCorrectionRequestsQueueModal(target.dataset.filterType || 'all');
+        Solari.UI.renderAll();
+      } else {
+        Solari.UI.showToast((appRes && appRes.error) || 'Failed to approve correction.');
+      }
+    } else if (action === 'ws-corr-edit-approve') {
+      if (!(Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp())) {
+        return Solari.UI.showToast('Only Supervisor, QA, or above can edit & approve correction requests.');
+      }
+      var eaReqId = target.dataset.reqId || '';
+      var eaReq = (Solari.Store.getState().ledgerCorrectionRequests || []).find(function (r) { return r && r.id === eaReqId; });
+      if (eaReq) openLedgerCorrectionModal(eaReq.ledgerType, eaReq.recordId, 'edit', eaReq);
+    } else if (action === 'ws-corr-reject') {
+      if (!(Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp())) {
+        return Solari.UI.showToast('Only Supervisor, QA, or above can reject correction requests.');
+      }
+      var rejReqId = target.dataset.reqId || '';
+      var rejNoteEl = document.getElementById('ws-corr-note-' + rejReqId);
+      var rejRes = Solari.Store.resolveLedgerCorrectionRequest(rejReqId, 'Rejected', rejNoteEl ? rejNoteEl.value : '');
+      if (rejRes && rejRes.ok) {
+        Solari.UI.showToast('Rejected correction request for ' + ((rejRes.request && rejRes.request.refLabel) || 'record') + '.');
+        openCorrectionRequestsQueueModal(target.dataset.filterType || 'all');
+        Solari.UI.renderAll();
+      } else {
+        Solari.UI.showToast((rejRes && rejRes.error) || 'Failed to reject correction.');
+      }
     } else if (action === 'ws-inv-open-all') {
       var tools = (Solari.Data && Solari.Data.INVOICING_TOOLS) ? Solari.Data.INVOICING_TOOLS : [];
       if (tools[0] && tools[0].url) {
@@ -7316,6 +7363,9 @@
           : ('Cleared Review flag on Job #' + (revTog.record.jobId || '—') + '.'));
       }
     } else if (action === 'ws-inv-delete') {
+      if (!(Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp())) {
+        return Solari.UI.showToast('Only Supervisor, QA, or above can remove invoicing entries. Use Request Correction instead.');
+      }
       var delInv = Solari.Store.deleteInvoicingRecord(target.dataset.invId);
       Solari.UI.showToast(delInv && delInv.ok ? 'Removed invoicing entry.' : ((delInv && delInv.error) || 'Could not remove entry.'));
     } else if (action === 'ws-inv-export-csv') {
@@ -7454,6 +7504,10 @@
     } else if (action === 'ws-fi-load-log') {
       var loadLogId = target.dataset.logId || '';
       var loadedLog = (Solari.Store.getState().workspaceLogs || []).find(function (l) { return l && l.id === loadLogId; });
+      if (loadedLog && !(Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp()) && !(loadedLog.needsFollowUp && !loadedLog.followUpResolved)) {
+        openLedgerCorrectionModal('final-inspection', loadedLog.id, 'request');
+        return Solari.UI.showToast('Closed FI records require Supervisor/QA approval to edit — submit a Correction Request.');
+      }
       if (loadedLog && Solari.Views.Workspace) {
         if (document.getElementById('ws-fi-ledger-modal-root') && Solari.UI.closeModal) {
           Solari.UI.closeModal();
@@ -10510,6 +10564,10 @@
         Solari.Views.WFM.setEmployeeFilter(t.value);
         Solari.UI.renderAll();
       } else if (t.classList && t.classList.contains('ws-inv-row-status')) {
+        if (!(Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp())) {
+          Solari.UI.renderAll();
+          return Solari.UI.showToast('Only Supervisor, QA, or above can edit invoice status directly.');
+        }
         Solari.Store.updateInvoicingRecord(t.dataset.invId, { status: t.value });
         Solari.UI.showToast('Updated invoice status to ' + t.value + '.');
       } else if (t.id === 'ws-inv-filter-status') {
@@ -13279,6 +13337,261 @@
         Solari.UI.renderAll();
       });
     }
+  }
+
+  var LEDGER_FIELD_META = {
+    'invoicing': [
+      { key: 'jobId', label: 'Job ID', type: 'text' },
+      { key: 'date', label: 'Date', type: 'date' },
+      { key: 'company', label: 'Company', type: 'text' },
+      { key: 'qbInvoiceNumber', label: 'QB Invoice #', type: 'text' },
+      { key: 'status', label: 'Status', type: 'select', options: ['Invoiced', 'On Hold', 'Fees in Ext — Needs Review', 'Pending'] },
+      { key: 'reviewNote', label: 'Review Note', type: 'text' },
+      { key: 'notes', label: 'Notes', type: 'textarea', full: true }
+    ],
+    'final-inspection': [
+      { key: 'jobNumber', label: 'Job #', type: 'text' },
+      { key: 'contractorCode', label: 'Contractor Code', type: 'text' },
+      { key: 'homeownerName', label: 'Homeowner', type: 'text' },
+      { key: 'phoneNumber', label: 'Phone #', type: 'text' },
+      { key: 'preferredDate', label: 'Preferred Date', type: 'date' },
+      { key: 'permitNumber', label: 'Permit #', type: 'text' },
+      { key: 'ladder', label: 'Ladder Prep', type: 'select', options: ['No Ladder Needed', 'H/O Will Provide Ladder', 'Contractor Will Provide Ladder', 'iPermit Will Provide Ladder', 'Ladder Needed'] },
+      { key: 'disposition', label: 'Disposition', type: 'select', options: ['Final Scheduled', 'Rough Scheduled', 'Re Scheduled', 'Follow-Up Needed', 'Awaiting Homeowner', 'Awaiting City / Inspector', 'Voicemail / No Answer', 'General Inquiry', 'No Details Provided', 'Hold / Not Ready', 'Cancelled / Exception', 'Completed'] },
+      { key: 'address', label: 'Property Address', type: 'text', full: true },
+      { key: 'notes', label: 'Call Notes', type: 'textarea', full: true }
+    ],
+    'ars-outbound': [
+      { key: 'jobNumber', label: 'Job #', type: 'text' },
+      { key: 'homeowner', label: 'Homeowner', type: 'text' },
+      { key: 'assignedCity', label: 'Assigned City', type: 'text' },
+      { key: 'queueStatus', label: 'Queue Status', type: 'select', options: ['Queued', 'In Progress', 'Scheduled', 'Scheduled by Other', 'Portal Blocked', 'Certified Mail', 'Hold / Not Ready', 'No Answer', 'Completed'] },
+      { key: 'lastDisposition', label: 'Last Disposition', type: 'text' },
+      { key: 'scheduledDate', label: 'Scheduled / Callback Date', type: 'date' },
+      { key: 'numberOfCalls', label: '# of Calls', type: 'number' },
+      { key: 'callNote', label: 'Call / Disposition Note', type: 'textarea', full: true }
+    ],
+    'standard': [
+      { key: 'caseNumber', label: 'Reference / Case #', type: 'text' },
+      { key: 'municipality', label: 'Account / Municipality', type: 'text' },
+      { key: 'status', label: 'Status', type: 'select', options: ['Completed', 'Submitted', 'In Progress', 'On Hold', 'Pending', 'Cancelled'] },
+      { key: 'notes', label: 'Notes', type: 'textarea', full: true }
+    ]
+  };
+
+  function ledgerTypeLabel(t) {
+    if (t === 'invoicing') return 'Invoicing';
+    if (t === 'final-inspection') return 'Final Inspection (Standard)';
+    if (t === 'ars-outbound') return 'FI — ARS Outbound';
+    return 'Operations Workflow';
+  }
+
+  function openLedgerCorrectionModal(ledgerType, recordId, mode, linkedReq) {
+    var escH = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    var canEdit = Boolean(Solari.Store && Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp());
+    var effectiveMode = (mode === 'edit' && canEdit) ? 'edit' : 'request';
+    var snap = Solari.Store && Solari.Store.getLedgerRecordSnapshot ? Solari.Store.getLedgerRecordSnapshot(ledgerType, recordId) : null;
+    if (!snap || !snap.record) {
+      return Solari.UI.showToast('Ledger record not found.');
+    }
+    var st = Solari.Store.getState();
+    var me = Solari.Store.getActiveEmployee ? Solari.Store.getActiveEmployee() : null;
+    var existingPend = (!linkedReq && effectiveMode === 'request')
+      ? (st.ledgerCorrectionRequests || []).find(function (r) {
+          return r && r.status === 'Pending' && r.ledgerType === snap.ledgerType && r.recordId === recordId && me && r.requestedById === me.id;
+        })
+      : null;
+    var prefillPatch = (linkedReq && linkedReq.proposedChanges) || (existingPend && existingPend.proposedChanges) || {};
+    var fieldDefs = LEDGER_FIELD_META[snap.ledgerType] || LEDGER_FIELD_META['standard'];
+
+    var inputsHtml = fieldDefs.map(function (fd) {
+      var curVal = snap.fields[fd.key] != null ? String(snap.fields[fd.key]) : '';
+      var hasProp = prefillPatch[fd.key] !== undefined && String(prefillPatch[fd.key]) !== curVal;
+      var val = prefillPatch[fd.key] !== undefined ? String(prefillPatch[fd.key]) : curVal;
+      var wrapStyle = fd.full ? 'grid-column:1 / -1; margin:0;' : 'margin:0;';
+      var badge = hasProp ? ' <span class="status-pill status-break" style="font-size:9.5px; padding:1px 5px;">Proposed</span>' : '';
+      var ctrl;
+      if (fd.type === 'select') {
+        var opts = (fd.options || []).slice();
+        if (val && opts.indexOf(val) === -1) opts.unshift(val);
+        ctrl = '<select class="select lc-field" data-field="' + escH(fd.key) + '">' + opts.map(function (o) {
+          return '<option value="' + escH(o) + '"' + (val === o ? ' selected' : '') + '>' + escH(o) + '</option>';
+        }).join('') + '</select>';
+      } else if (fd.type === 'textarea') {
+        ctrl = '<textarea class="input lc-field" data-field="' + escH(fd.key) + '" rows="2">' + escH(val) + '</textarea>';
+      } else if (fd.type === 'number') {
+        ctrl = '<input type="number" min="0" step="1" class="input tabular lc-field" data-field="' + escH(fd.key) + '" value="' + escH(val) + '" />';
+      } else {
+        ctrl = '<input type="' + escH(fd.type || 'text') + '" class="input lc-field" data-field="' + escH(fd.key) + '" value="' + escH(val) + '" />';
+      }
+      return '<div class="form-group" style="' + wrapStyle + '">' +
+        '<label class="form-label">' + escH(fd.label) + badge + (hasProp ? (' <span class="muted" style="font-size:10px; font-weight:400;">(was: ' + escH(curVal || '—') + ')</span>') : '') + '</label>' +
+        ctrl +
+      '</div>';
+    }).join('');
+
+    var hist = Array.isArray(snap.record.correctionHistory) ? snap.record.correctionHistory : [];
+    var histHtml = hist.length
+      ? '<div style="margin-top:8px; padding:10px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border);">' +
+          '<strong style="font-size:11.5px;">✎ Correction Audit History (' + hist.length + ')</strong>' +
+          '<div style="display:flex; flex-direction:column; gap:6px; margin-top:6px; max-height:140px; overflow-y:auto;">' +
+            hist.slice(0, 8).map(function (h) {
+              var dt = h.at ? new Date(h.at).toLocaleString() : '';
+              var chTxt = (h.changes || []).map(function (c) { return escH(c.field) + ': "' + escH(c.from) + '" → "' + escH(c.to) + '"'; }).join(' · ');
+              return '<div style="font-size:11px; border-bottom:1px solid var(--border); padding-bottom:5px;">' +
+                '<strong>' + escH(h.byName || 'QA') + '</strong> <span class="muted">(' + escH(h.byRole || '') + ' · ' + escH(dt) + ')</span>' +
+                '<div>' + chTxt + '</div>' +
+                '<div class="muted">Reason: ' + escH(h.reason || '') + '</div>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+        '</div>'
+      : '';
+
+    var title = effectiveMode === 'edit'
+      ? (linkedReq ? ('✎ Review & Approve Correction · ' + snap.refLabel) : ('✎ Edit Ledger Entry · ' + snap.refLabel))
+      : ('📝 Request Ledger Correction · ' + snap.refLabel);
+
+    var banner = effectiveMode === 'edit'
+      ? '<div style="padding:8px 10px; border-radius:8px; background:rgba(16,185,129,0.10); border:1px solid rgba(16,185,129,0.35); font-size:12px;">' +
+          '<strong>' + escH(ledgerTypeLabel(snap.ledgerType)) + '</strong> · Direct edit enabled for <strong>Supervisor, QA &amp; up</strong>.' +
+          (linkedReq ? (' Reviewing request from <strong>' + escH(linkedReq.requestedByName || 'Agent') + '</strong>: "' + escH(linkedReq.reason || '') + '"') : ' Every change is logged to the audit trail.') +
+        '</div>'
+      : '<div style="padding:8px 10px; border-radius:8px; background:rgba(245,158,11,0.10); border:1px solid rgba(245,158,11,0.4); font-size:12px;">' +
+          '<strong>' + escH(ledgerTypeLabel(snap.ledgerType)) + '</strong> · Agents cannot edit ledger entries directly. Propose your changes below for <strong>Supervisor / QA</strong> review.' +
+          (existingPend ? ' <em>(Updating your existing pending request.)</em>' : '') +
+        '</div>';
+
+    var reasonDefault = linkedReq ? (linkedReq.reason || '') : (existingPend ? (existingPend.reason || '') : '');
+    var html = '<form id="form-ledger-correction" style="display:flex; flex-direction:column; gap:12px;">' +
+      banner +
+      '<div style="display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:10px;">' + inputsHtml + '</div>' +
+      '<div class="form-group" style="margin:0;">' +
+        '<label class="form-label" for="lc-reason">' + (effectiveMode === 'edit' ? 'Correction Reason (required for audit log)' : 'Why is this correction needed? (required)') + '</label>' +
+        '<input id="lc-reason" class="input" type="text" required minlength="3" placeholder="e.g., Typo in Job ID / wrong homeowner phone / updated disposition per QA" value="' + escH(reasonDefault) + '" />' +
+      '</div>' +
+      (linkedReq ? '<div class="form-group" style="margin:0;"><label class="form-label" for="lc-review-note">Reviewer Note (optional)</label><input id="lc-review-note" class="input" type="text" placeholder="Visible to requesting agent" /></div>' : '') +
+      histHtml +
+      '<div class="modal-actions">' +
+        '<button type="button" class="btn btn-secondary" data-action="close-modal">Cancel</button>' +
+        '<button type="submit" class="btn ' + (effectiveMode === 'edit' ? 'btn-emerald' : 'btn-primary') + '">' +
+          (effectiveMode === 'edit'
+            ? (linkedReq ? '✓ Apply Changes & Approve Request' : '✓ Save Audited Correction')
+            : (existingPend ? '📝 Update Pending Request' : '📝 Submit Correction Request')) +
+        '</button>' +
+      '</div>' +
+    '</form>';
+
+    Solari.UI.openModal(title, html, { wide: true });
+    var formEl = document.getElementById('form-ledger-correction');
+    if (formEl) {
+      formEl.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var patch = {};
+        Array.prototype.forEach.call(formEl.querySelectorAll('.lc-field'), function (el) {
+          patch[el.dataset.field] = el.value;
+        });
+        var reasonVal = ((document.getElementById('lc-reason') || {}).value || '').trim();
+        var revNoteVal = ((document.getElementById('lc-review-note') || {}).value || '').trim();
+        var res;
+        if (effectiveMode === 'edit') {
+          res = linkedReq
+            ? Solari.Store.resolveLedgerCorrectionRequest(linkedReq.id, 'Approved', revNoteVal || reasonVal, patch)
+            : Solari.Store.applyLedgerCorrection(snap.ledgerType, recordId, patch, reasonVal);
+        } else {
+          res = Solari.Store.submitLedgerCorrectionRequest({
+            ledgerType: snap.ledgerType,
+            recordId: recordId,
+            proposedChanges: patch,
+            reason: reasonVal
+          });
+        }
+        if (!res || !res.ok) {
+          return Solari.UI.showToast((res && res.error) || 'Could not save correction.');
+        }
+        Solari.UI.closeModal();
+        if (linkedReq) {
+          openCorrectionRequestsQueueModal(linkedReq.ledgerType || 'all');
+        }
+        Solari.UI.renderAll();
+        Solari.UI.showToast(
+          effectiveMode === 'edit'
+            ? (linkedReq ? ('Approved & applied correction for ' + snap.refLabel + '.') : ('Saved audited correction for ' + snap.refLabel + '.'))
+            : ('Correction request submitted for ' + snap.refLabel + ' — Supervisor/QA notified.')
+        );
+      });
+    }
+  }
+
+  function openCorrectionRequestsQueueModal(initialFilter) {
+    var escH = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    var canEdit = Boolean(Solari.Store && Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp());
+    var st = Solari.Store.getState();
+    var me = Solari.Store.getActiveEmployee ? Solari.Store.getActiveEmployee() : null;
+    var myId = me ? me.id : '';
+    var flt = initialFilter || 'all';
+    var allReqs = (Array.isArray(st.ledgerCorrectionRequests) ? st.ledgerCorrectionRequests : []).filter(function (r) {
+      if (!r) return false;
+      if (!canEdit && r.requestedById !== myId) return false;
+      if (flt !== 'all' && r.ledgerType !== flt) return false;
+      return true;
+    }).slice().sort(function (a, b) {
+      var aP = a.status === 'Pending' ? 0 : 1;
+      var bP = b.status === 'Pending' ? 0 : 1;
+      if (aP !== bP) return aP - bP;
+      return Number(b.requestedAt || 0) - Number(a.requestedAt || 0);
+    });
+
+    var filterTabs = [
+      ['all', 'All Workflows'],
+      ['invoicing', 'Invoicing'],
+      ['final-inspection', 'FI Standard'],
+      ['ars-outbound', 'ARS Outbound'],
+      ['standard', 'Standard']
+    ].map(function (pair) {
+      return '<button type="button" class="am-tab' + (flt === pair[0] ? ' active' : '') + '" data-action="ws-open-correction-queue" data-ledger-type="' + pair[0] + '" style="font-size:11.5px; padding:4px 10px;">' + escH(pair[1]) + '</button>';
+    }).join('');
+
+    var rowsHtml = allReqs.map(function (r) {
+      var stCls = r.status === 'Approved' ? 'status-in' : (r.status === 'Rejected' ? 'status-late' : 'status-break');
+      var diffLines = Object.keys(r.proposedChanges || {}).map(function (k) {
+        var oldV = (r.currentSnapshot && r.currentSnapshot[k] != null) ? r.currentSnapshot[k] : '';
+        return '<div><code>' + escH(k) + '</code>: <span class="muted">"' + escH(oldV) + '"</span> → <strong>"' + escH(r.proposedChanges[k]) + '"</strong></div>';
+      }).join('');
+      var dt = r.requestedAt ? new Date(r.requestedAt).toLocaleString() : '';
+      var actionCol;
+      if (canEdit && r.status === 'Pending') {
+        actionCol = '<div style="display:flex; flex-direction:column; gap:5px; min-width:175px;">' +
+          '<input id="ws-corr-note-' + escH(r.id) + '" class="input" type="text" placeholder="Reviewer note (optional)" style="padding:4px 6px; font-size:11px;" />' +
+          '<div style="display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end;">' +
+            '<button type="button" class="btn btn-emerald btn-xs" data-action="ws-corr-approve" data-req-id="' + escH(r.id) + '" data-filter-type="' + escH(flt) + '">✓ Approve</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-corr-edit-approve" data-req-id="' + escH(r.id) + '">✎ Edit</button>' +
+            '<button type="button" class="btn btn-ghost btn-xs danger-text" data-action="ws-corr-reject" data-req-id="' + escH(r.id) + '" data-filter-type="' + escH(flt) + '">Reject</button>' +
+          '</div>' +
+        '</div>';
+      } else {
+        actionCol = '<span class="status-pill ' + stCls + '" style="font-size:10px;">' + escH(r.status) + '</span>' +
+          (r.reviewedByName ? '<div class="muted" style="font-size:10.5px; margin-top:3px;">by ' + escH(r.reviewedByName) + '</div>' : '') +
+          (r.reviewNote ? '<div style="font-size:10.5px; margin-top:2px;">Note: ' + escH(r.reviewNote) + '</div>' : '');
+      }
+      return '<tr>' +
+        '<td style="white-space:nowrap;"><strong>' + escH(r.refLabel || r.recordId) + '</strong><div class="muted" style="font-size:10.5px;">' + escH(ledgerTypeLabel(r.ledgerType)) + '</div><div class="muted" style="font-size:10px;">' + escH(dt) + '</div></td>' +
+        '<td>' + escH(r.requestedByName || 'Agent') + '<div class="muted" style="font-size:11px; margin-top:2px;">Reason: ' + escH(r.reason || '') + '</div></td>' +
+        '<td style="font-size:11.5px;">' + (diffLines || '<span class="muted">—</span>') + '</td>' +
+        '<td style="text-align:right; vertical-align:top;">' + actionCol + '</td>' +
+      '</tr>';
+    }).join('');
+
+    var html = '<div style="display:flex; flex-direction:column; gap:10px;">' +
+      '<div class="am-tabs" style="margin:0; flex-wrap:wrap;">' + filterTabs + '</div>' +
+      '<div class="table-wrap" style="max-height:58vh; overflow-y:auto;"><table>' +
+        '<thead><tr><th>Record</th><th>Requester &amp; Reason</th><th>Proposed Changes</th><th style="text-align:right;">' + (canEdit ? 'Review' : 'Status') + '</th></tr></thead>' +
+        '<tbody>' + (rowsHtml || '<tr><td colspan="4" class="empty-state" style="padding:24px;">No ledger correction requests in this view.</td></tr>') + '</tbody>' +
+      '</table></div>' +
+      '<div class="modal-actions"><button type="button" class="btn btn-secondary" data-action="close-modal">Close</button></div>' +
+    '</div>';
+
+    Solari.UI.openModal(canEdit ? '📝 Ledger Correction Requests Queue' : '📝 My Ledger Correction Requests', html, { wide: true });
   }
 
   function openQaInspectorModal(txId) {
