@@ -736,7 +736,12 @@
     var wfsSet = {};
     allEmps.forEach(function (e) {
       clientsSet[normalizeClientLabel(e.assignedClient)] = true;
-      deptsSet[String(e.department || 'Unassigned').trim() || 'Unassigned'] = true;
+    });
+    if (dashUi.absClient !== 'All' && !clientsSet[dashUi.absClient]) dashUi.absClient = 'All';
+    var clientScopedAbs = allEmps.filter(function (e) {
+      return dashUi.absClient === 'All' || normalizeClientLabel(e.assignedClient) === dashUi.absClient;
+    });
+    clientScopedAbs.forEach(function (e) {
       if (isSolariInternalEmployee(e)) {
         var sb = getSolariManagementBucket(e);
         wfsSet[sb.key] = sb.label;
@@ -746,19 +751,22 @@
         });
       }
     });
+    if (dashUi.absWorkflow !== 'All' && !wfsSet[dashUi.absWorkflow]) dashUi.absWorkflow = 'All';
+    var wfScopedAbs = clientScopedAbs.filter(function (e) {
+      if (dashUi.absWorkflow === 'All') return true;
+      if (isSolariInternalEmployee(e)) return getSolariManagementBucket(e).key === dashUi.absWorkflow;
+      var wfs = (Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : []).filter(isClientWorkflowId);
+      return wfs.indexOf(dashUi.absWorkflow) !== -1;
+    });
+    wfScopedAbs.forEach(function (e) {
+      deptsSet[String(e.department || 'Unassigned').trim() || 'Unassigned'] = true;
+    });
+    if (dashUi.absDept !== 'All' && !deptsSet[dashUi.absDept]) dashUi.absDept = 'All';
+    if (dashUi.absEmp !== 'All' && !wfScopedAbs.some(function (e) { return e.id === dashUi.absEmp; })) dashUi.absEmp = 'All';
 
-    var filteredEmps = allEmps.filter(function (e) {
-      if (dashUi.absClient !== 'All' && normalizeClientLabel(e.assignedClient) !== dashUi.absClient) return false;
+    var filteredEmps = wfScopedAbs.filter(function (e) {
       if (dashUi.absDept !== 'All' && (String(e.department || 'Unassigned').trim() || 'Unassigned') !== dashUi.absDept) return false;
       if (dashUi.absEmp !== 'All' && e.id !== dashUi.absEmp) return false;
-      if (dashUi.absWorkflow !== 'All') {
-        if (isSolariInternalEmployee(e)) {
-          if (getSolariManagementBucket(e).key !== dashUi.absWorkflow) return false;
-        } else {
-          var wfs = (Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : []).filter(isClientWorkflowId);
-          if (wfs.indexOf(dashUi.absWorkflow) === -1) return false;
-        }
-      }
       return true;
     });
 
@@ -854,7 +862,7 @@
         clients: Object.keys(clientsSet).sort(),
         depts: Object.keys(deptsSet).sort(),
         wfs: Object.keys(wfsSet).map(function (k) { return { id: k, label: wfsSet[k] }; }).sort(function (a, b) { return a.label.localeCompare(b.label); }),
-        emps: allEmps.slice().sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); })
+        emps: wfScopedAbs.slice().sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); })
       }
     };
   }
@@ -953,19 +961,29 @@
     var supsSet = {};
     allEmps.forEach(function (e) {
       clientsSet[normalizeClientLabel(e.assignedClient)] = true;
-      if (e.manager && e.manager !== '—') supsSet[e.manager] = true;
+    });
+    if (dashUi.scClient !== 'All' && !clientsSet[dashUi.scClient]) dashUi.scClient = 'All';
+    var clientScopedSc = allEmps.filter(function (e) {
+      return dashUi.scClient === 'All' || normalizeClientLabel(e.assignedClient) === dashUi.scClient;
+    });
+    clientScopedSc.forEach(function (e) {
       (Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : []).filter(isClientWorkflowId).forEach(function (id) {
         wfsSet[id] = wfMap[id] || id;
       });
     });
+    if (dashUi.scWorkflow !== 'All' && !wfsSet[dashUi.scWorkflow]) dashUi.scWorkflow = 'All';
+    var wfScopedSc = clientScopedSc.filter(function (e) {
+      if (dashUi.scWorkflow === 'All') return true;
+      var wfs = (Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : []).filter(isClientWorkflowId);
+      return wfs.indexOf(dashUi.scWorkflow) !== -1;
+    });
+    wfScopedSc.forEach(function (e) {
+      if (e.manager && e.manager !== '—') supsSet[e.manager] = true;
+    });
+    if (dashUi.scSupervisor !== 'All' && !supsSet[dashUi.scSupervisor]) dashUi.scSupervisor = 'All';
 
-    var filteredEmps = allEmps.filter(function (e) {
-      if (dashUi.scClient !== 'All' && normalizeClientLabel(e.assignedClient) !== dashUi.scClient) return false;
+    var filteredEmps = wfScopedSc.filter(function (e) {
       if (dashUi.scSupervisor !== 'All' && String(e.manager || '') !== dashUi.scSupervisor) return false;
-      if (dashUi.scWorkflow !== 'All') {
-        var wfs = (Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : []).filter(isClientWorkflowId);
-        if (wfs.indexOf(dashUi.scWorkflow) === -1) return false;
-      }
       return true;
     });
 

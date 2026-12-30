@@ -291,6 +291,7 @@
           '</button>' +
         '</div>' +
         '<div class="ars-topbar-right">' +
+          (Solari.RingCentral && Solari.RingCentral.renderTopPill ? Solari.RingCentral.renderTopPill() : '') +
           '<button type="button" id="ars-rc-heartbeat" class="ars-rc-pill ' + (rcStale ? 'is-stale' : 'is-live') + '" data-action="ars-rc-ping" title="Click to confirm RingCentral presence &amp; reset 15-min timer">' +
             '<span class="ars-rc-dot"></span>' +
             '<span class="tabular">' + (rcStale ? 'Ping RingCentral — JJ Monitoring' : ('RC Active · ' + (rcElapsedMin === 0 ? 'just now' : (rcElapsedMin + 'm ago')))) + '</span>' +

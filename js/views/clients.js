@@ -951,13 +951,26 @@
     var allProjects = Solari.Store.getAllProjects();
     var isManager = Solari.Store.isManagerOrUp();
     var clientList = Solari.Store.getClients ? Solari.Store.getClients() : Solari.Data.CLIENTS;
-    var clientOpts = '<option value="All">All Clients</option>' + clientList.map(function (c) {
-      return '<option value="' + esc(c.name) + '"' + (clientUi.billClient === c.name ? ' selected' : '') + '>' + esc(c.name) + '</option>';
+    var cascBill = (Solari.Store.getCascadingFilterOptions)
+      ? Solari.Store.getCascadingFilterOptions(state, {
+          client: clientUi.billClient || 'All',
+          workflow: clientUi.billProject || 'All',
+          employee: clientUi.billEmp || 'All',
+          projects: allProjects,
+          includeProjectsWithoutEmps: true,
+          matchShiftWorkflows: true
+        })
+      : { clients: clientList.map(function (c) { return c.name; }), workflows: allProjects.map(function (p) { return { id: p.id, label: p.client + ' · ' + p.name }; }), employees: state.employees, resolvedClient: clientUi.billClient || 'All', resolvedWorkflow: clientUi.billProject || 'All', resolvedEmployee: clientUi.billEmp || 'All' };
+    clientUi.billClient = cascBill.resolvedClient;
+    clientUi.billProject = cascBill.resolvedWorkflow;
+    clientUi.billEmp = cascBill.resolvedEmployee;
+    var clientOpts = '<option value="All">All Clients</option>' + cascBill.clients.map(function (cName) {
+      return '<option value="' + esc(cName) + '"' + (clientUi.billClient === cName ? ' selected' : '') + '>' + esc(cName) + '</option>';
     }).join('');
-    var projOpts = '<option value="All">All Projects / Workflows</option>' + allProjects.map(function (p) {
-      return '<option value="' + esc(p.id) + '"' + (clientUi.billProject === p.id ? ' selected' : '') + '>' + esc(p.client) + ' · ' + esc(p.name) + '</option>';
+    var projOpts = '<option value="All">All Projects / Workflows</option>' + cascBill.workflows.map(function (w) {
+      return '<option value="' + esc(w.id) + '"' + (clientUi.billProject === w.id ? ' selected' : '') + '>' + esc(w.label) + '</option>';
     }).join('');
-    var empOpts = '<option value="All">All Employees</option>' + state.employees.map(function (e) {
+    var empOpts = '<option value="All">All Employees</option>' + cascBill.employees.map(function (e) {
       return '<option value="' + esc(e.id) + '"' + (clientUi.billEmp === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';
     }).join('');
 

@@ -387,10 +387,8 @@
       visibleEmployees = visibleEmployees.filter(function (e) {
         if (!e) return false;
         var hasAssigned = Array.isArray(e.assignedWorkflows) && e.assignedWorkflows.indexOf(wfmFilter.scheduleWorkflowId) !== -1;
-        var hasShiftWf = (state.shifts || []).some(function (sh) {
-          return sh && sh.employeeId === e.id && (sh.segments || []).some(function (sg) { return sg && sg.projectId === wfmFilter.scheduleWorkflowId; });
-        });
-        return hasAssigned || hasShiftWf;
+        var hasAlloc = Array.isArray(e.allocations) && e.allocations.some(function (a) { return a && a.projectId === wfmFilter.scheduleWorkflowId; });
+        return hasAssigned || hasAlloc;
       });
     }
     if (wfmFilter.scheduleSort === 'workflow') {
@@ -774,8 +772,18 @@
     });
 
     var activeAutoBillable = Solari.Time.isEmployeeAutoBillable ? Solari.Time.isEmployeeAutoBillable(activeEmp) : true;
-    var empOpts = '<option value="All"' + (wfmFilter.tsEmployeeId === 'All' ? ' selected' : '') + '>All Users (' + (state.employees || []).length + ')</option>' +
-      (state.employees || []).slice().sort(function (a, b) {
+    var tsEmpPool = (state.employees || []).filter(function (e) {
+      if (!e) return false;
+      if (!wfmFilter.tsWorkflowId || wfmFilter.tsWorkflowId === 'All') return true;
+      var assigned = Array.isArray(e.assignedWorkflows) && e.assignedWorkflows.indexOf(wfmFilter.tsWorkflowId) !== -1;
+      var alloc = Array.isArray(e.allocations) && e.allocations.some(function (a) { return a && a.projectId === wfmFilter.tsWorkflowId; });
+      return assigned || alloc;
+    });
+    if (wfmFilter.tsEmployeeId !== 'All' && !tsEmpPool.some(function (e) { return e.id === wfmFilter.tsEmployeeId; })) {
+      wfmFilter.tsEmployeeId = 'All';
+    }
+    var empOpts = '<option value="All"' + (wfmFilter.tsEmployeeId === 'All' ? ' selected' : '') + '>All Users (' + tsEmpPool.length + ')</option>' +
+      tsEmpPool.slice().sort(function (a, b) {
         return String(a.name || '').localeCompare(String(b.name || ''));
       }).map(function (e) {
         return '<option value="' + esc(e.id) + '"' + (wfmFilter.tsEmployeeId === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';

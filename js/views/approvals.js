@@ -122,17 +122,19 @@
           if (String(e.assignedClient || '') === approvalFilter.billableClient) syncedEmpIds[e.id] = true;
         }
       });
-      billableShifts.forEach(function (sh) {
-        if (!sh) return;
-        var segs = sh.segments || [];
-        var match = segs.some(function (sg) {
-          if (!sg || !sg.projectId) return false;
-          if (hasWfScope) return sg.projectId === approvalFilter.billableWorkflowId;
-          var p = Solari.Store.getProjectById(sg.projectId);
-          return p && p.client === approvalFilter.billableClient;
+      if (!Object.keys(syncedEmpIds).length) {
+        billableShifts.forEach(function (sh) {
+          if (!sh) return;
+          var segs = sh.segments || [];
+          var match = segs.some(function (sg) {
+            if (!sg || !sg.projectId) return false;
+            if (hasWfScope) return sg.projectId === approvalFilter.billableWorkflowId;
+            var p = Solari.Store.getProjectById(sg.projectId);
+            return p && p.client === approvalFilter.billableClient;
+          });
+          if (match) syncedEmpIds[sh.employeeId] = true;
         });
-        if (match) syncedEmpIds[sh.employeeId] = true;
-      });
+      }
       (state.schedules || []).forEach(function (sc) {
         if (!sc || !sc.employeeId) return;
         if (hasWfScope) {

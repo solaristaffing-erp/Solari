@@ -7,6 +7,7 @@
 
   var qaUi = {
     tab: 'queue', // 'queue' | 'unaudited' | 'disputes' | 'rubrics'
+    filterClient: 'All',
     filterWf: 'All',
     filterStatus: 'All',
     filterGrade: 'All',
@@ -59,6 +60,21 @@
     if (s === 'overridden') return 'status-billable';
     if (s === 'disputed') return 'status-late';
     return 'status-break';
+  }
+
+  function parseJsonObj(raw) {
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
+    try {
+      var p = JSON.parse(String(raw || '{}'));
+      return (p && typeof p === 'object' && !Array.isArray(p)) ? p : {};
+    } catch (e) { return {}; }
+  }
+
+  function sourceTypeToWorkflowId(src) {
+    if (src === 'fi-standard' || src === 'ars-outbound') return 'ipermit-final-inspection';
+    if (src === 'invoicing') return 'ipermit-invoice';
+    if (src === 'permit-app') return 'ipermit-permit-application';
+    return '';
   }
 
   function parseJsonArr(raw) {
@@ -133,25 +149,69 @@
     var canReview = isQaSup();
     var me = Solari.Store && Solari.Store.getActiveEmployee ? Solari.Store.getActiveEmployee() : null;
     var myId = me ? me.id : '';
+    var empMap = {};
+    var empObjMap = {};
+    (state.employees || []).forEach(function (e) { if (e && e.id) { empMap[e.id] = e.name || e.id; empObjMap[e.id] = e; } });
+    var wfClientMap = { 'fi-standard': 'iPermit', 'ars-outbound': 'iPermit', 'invoicing': 'iPermit', 'permit-app': 'iPermit', 'standard': 'All' };
+    var clientsSet = {};
+    (state.employees || []).forEach(function (e) {
+      if (e && String(e.status || 'Active').toLowerCase() === 'active' && e.assignedClient && String(e.assignedClient).toLowerCase() !== 'all') {
+        clientsSet[String(e.assignedClient).trim()] = true;
+      }
+    });
+    clientsSet['iPermit'] = true;
+    var clientList = Object.keys(clientsSet).sort();
+    if (qaUi.filterClient !== 'All' && !clientsSet[qaUi.filterClient]) qaUi.filterClient = 'All';
+
+    var wfChoices = [
+      { id: 'fi-standard', label: 'FI Standard', client: 'iPermit' },
+      { id: 'ars-outbound', label: 'ARS Outbound', client: 'iPermit' },
+      { id: 'invoicing', label: 'Invoicing', client: 'iPermit' },
+      { id: 'permit-app', label: 'Permit Application', client: 'iPermit' },
+      { id: 'standard', label: 'Standard', client: 'All' }
+    ].filter(function (w) { return qaUi.filterClient === 'All' || w.client === qaUi.filterClient || w.client === 'All'; });
+    if (qaUi.filterWf !== 'All' && !wfChoices.some(function (w) { return w.id === qaUi.filterWf; })) qaUi.filterWf = 'All';
+
+    var scopedEmps = (state.employees || []).filter(function (e) {
+      if (!e || String(e.status || 'Active').toLowerCase() !== 'active') return false;
+      if (qaUi.filterClient !== 'All' && String(e.assignedClient || '').trim() !== qaUi.filterClient) return false;
+      if (qaUi.filterWf !== 'All') {
+        var reqWf = sourceTypeToWorkflowId(qaUi.filterWf);
+        if (reqWf) {
+          var wfs = Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : [];
+          if (wfs.indexOf(reqWf) === -1) return false;
+        }
+      }
+      return true;
+    }).slice().sort(function (a, b) {
+      return String(a.name || '').localeCompare(String(b.name || ''));
+    });
+    if (qaUi.filterEmp !== 'All' && !scopedEmps.some(function (e) { return e.id === qaUi.filterEmp; })) qaUi.filterEmp = 'All';
+
+    var empOpts = scopedEmps.map(function (e) {
+      return '<option value="' + esc(e.id) + '"' + (qaUi.filterEmp === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';
+    }).join('');
+    var clientOpts = clientList.map(function (c) {
+      return '<option value="' + esc(c) + '"' + (qaUi.filterClient === c ? ' selected' : '') + '>' + esc(c) + '</option>';
+    }).join('');
+    var wfOpts = wfChoices.map(function (w) {
+      return '<option value="' + esc(w.id) + '"' + (qaUi.filterWf === w.id ? ' selected' : '') + '>' + esc(w.label) + '</option>';
+    }).join('');
+
     var all = (qaUi.evaluations || []).filter(function (ev) {
       if (!ev) return false;
       if (!canReview && ev.employee_id && ev.employee_id !== myId) return false;
+      if (qaUi.filterClient !== 'All') {
+        var evEmp = empObjMap[ev.employee_id];
+        var evCli = (evEmp && evEmp.assignedClient) ? String(evEmp.assignedClient).trim() : (wfClientMap[ev.source_type] || '');
+        if (evCli && evCli !== qaUi.filterClient) return false;
+      }
       if (qaUi.filterWf !== 'All' && ev.source_type !== qaUi.filterWf) return false;
       if (qaUi.filterStatus !== 'All' && String(ev.status || 'Pending Review') !== qaUi.filterStatus) return false;
       if (qaUi.filterGrade !== 'All' && String(ev.grade || '') !== qaUi.filterGrade) return false;
       if (qaUi.filterEmp !== 'All' && String(ev.employee_id || '') !== qaUi.filterEmp) return false;
       return true;
     });
-
-    var empMap = {};
-    (state.employees || []).forEach(function (e) { if (e && e.id) empMap[e.id] = e.name || e.id; });
-    var empOpts = (state.employees || []).filter(function (e) {
-      return e && String(e.status || 'Active').toLowerCase() === 'active';
-    }).slice().sort(function (a, b) {
-      return String(a.name || '').localeCompare(String(b.name || ''));
-    }).map(function (e) {
-      return '<option value="' + esc(e.id) + '"' + (qaUi.filterEmp === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>';
-    }).join('');
 
     var rowsHtml = all.map(function (ev) {
       var defects = parseJsonArr(ev.defects_json);
@@ -186,14 +246,8 @@
     }).join('');
 
     return '<div class="card dash-filter-bar" style="margin-bottom:12px;">' +
-      '<label>Workflow <select id="qapod-filter-wf" class="select">' +
-        '<option value="All">All Workflows</option>' +
-        '<option value="fi-standard"' + (qaUi.filterWf === 'fi-standard' ? ' selected' : '') + '>FI Standard</option>' +
-        '<option value="ars-outbound"' + (qaUi.filterWf === 'ars-outbound' ? ' selected' : '') + '>ARS Outbound</option>' +
-        '<option value="invoicing"' + (qaUi.filterWf === 'invoicing' ? ' selected' : '') + '>Invoicing</option>' +
-        '<option value="permit-app"' + (qaUi.filterWf === 'permit-app' ? ' selected' : '') + '>Permit Application</option>' +
-        '<option value="standard"' + (qaUi.filterWf === 'standard' ? ' selected' : '') + '>Standard</option>' +
-      '</select></label>' +
+      (canReview ? '<label>Client <select id="qapod-filter-client" class="select"><option value="All">All Clients</option>' + clientOpts + '</select></label>' : '') +
+      '<label>Workflow <select id="qapod-filter-wf" class="select"><option value="All">All Workflows</option>' + wfOpts + '</select></label>' +
       '<label>Status <select id="qapod-filter-status" class="select">' +
         '<option value="All">All Statuses</option>' +
         '<option value="Pending Review"' + (qaUi.filterStatus === 'Pending Review' ? ' selected' : '') + '>Pending Review</option>' +
@@ -298,7 +352,7 @@
 
   function renderRubricsTab() {
     var rubrics = [
-      { wf: 'Final Inspection — Standard', phase: 'Phase 1 (Shadow Mode + Auto-Audit)', det: 'Missing Job#, Phone, Address, Homeowner, Contractor Code, or Ladder; unfilled [PLACEHOLDER] tokens in notes; Scheduled disposition without preferred date; unacknowledged Airtable guidebook alert.', ai: 'Gemini 2.5 Flash checks note accuracy, permit docs confirmation wording, channel phrasing (VIA CITY PORTAL / PHONE / EMAIL / TEXT), and ladder provider specificity.' },
+      { wf: 'Final Inspection — Standard', phase: 'Phase 1–3 (Process + Live Airtable)', det: 'Status Tagging (e.g. Scheduled vs Hold/Undecided contradiction, missing date, linked Correction Requests); Live Airtable Data (unknown contractor code, contractor ladder rule mismatch, city portal vs phone channel mismatch, missed Hot Tip / MUST DO); SOP Template ([PLACEHOLDER] tokens, ambiguous ladder wording).', ai: 'Gemini 2.5 Flash receives the matched Airtable City & Contractor records + SOP checklist and outputs 4 process pillars: Status Tagging, Airtable Data, SOP / Process, and Documentation.' },
       { wf: 'Final Inspection — ARS Outbound', phase: 'Phase 3 (Expanded Workflows)', det: 'Disposition logged with 0 calls; missing call note or homeowner; missing scheduled date on Scheduled status; Mail Certified Letter escalation check.', ai: 'Gemini 2.5 Flash evaluates call note completeness (attempt #, next step, escalation accuracy) and homeowner outcome alignment.' },
       { wf: 'Invoicing (iPermit · Invoice)', phase: 'Phase 3 (Multimodal + Expanded)', det: 'Missing QB Invoice # on Invoiced status; missing Company or Job ID; Fees in Ext flag inconsistency; Zoho price / QBO email checklist.', ai: 'Gemini 2.5 Flash checks invoice notes clarity and (when proof screenshot/PDF is attached via R2) verifies scope/amount accuracy.' },
       { wf: 'Permit Application', phase: 'Phase 3 (Multimodal + Expanded)', det: 'Missing Case/Job ID or Municipality; missing notes; missing required status confirmation.', ai: 'Gemini 2.5 Flash evaluates scope wording, attachment/proof screenshot accuracy, and readiness checklist quality.' }
@@ -370,15 +424,53 @@
     var strengths = parseJsonArr(ev.strengths_json);
     var effScore = ev.reviewer_score != null ? Number(ev.reviewer_score) : Number(ev.final_score || 0);
 
+    var pb = parseJsonObj(ev.process_breakdown_json);
+    var atCtx = parseJsonObj(ev.airtable_context_json);
+    var hasBreakdown = pb && (pb.statusAccuracy != null || pb.airtableAccuracy != null || pb.sopCompliance != null || pb.documentationQuality != null);
+    var breakdownHtml = hasBreakdown
+      ? '<div class="grid-4" style="gap:8px;">' +
+          [
+            { k: 'statusAccuracy', lbl: 'Status Tagging' },
+            { k: 'airtableAccuracy', lbl: 'Airtable Data' },
+            { k: 'sopCompliance', lbl: 'SOP / Process' },
+            { k: 'documentationQuality', lbl: 'Documentation' }
+          ].map(function (p) {
+            var val = pb[p.k] != null ? Number(pb[p.k]) : 100;
+            var col = val >= 90 ? '#10b981' : (val >= 75 ? '#f59e0b' : '#ef4444');
+            return '<div class="card" style="margin:0; padding:8px 10px;">' +
+              '<div style="display:flex; justify-content:space-between; font-size:10.5px; font-weight:700;"><span>' + esc(p.lbl) + '</span><span class="tabular" style="color:' + col + ';">' + val + '%</span></div>' +
+              '<div style="height:6px; border-radius:999px; background:var(--surface-subtle); overflow:hidden; margin-top:5px;"><div style="width:' + Math.max(0, Math.min(100, val)) + '%; height:100%; background:' + col + ';"></div></div>' +
+            '</div>';
+          }).join('') +
+        '</div>'
+      : '';
+    var airtableCardHtml = (atCtx && (atCtx.matchedCity || atCtx.matchedContractor || atCtx.linkedCorrection || atCtx.airtableChecked))
+      ? '<div class="card" style="margin:0; padding:10px 12px; border-left:3px solid #2563eb;">' +
+          '<strong>🔗 Live Airtable Source-of-Truth Match</strong>' +
+          '<div style="display:flex; flex-direction:column; gap:4px; font-size:11.5px; margin-top:6px;">' +
+            (atCtx.matchedCity
+              ? '<div><strong>City:</strong> ' + esc(atCtx.matchedCity.city || '') + ' · Channel: <code>' + esc(atCtx.matchedCity.channel || 'portal') + '</code>' + (atCtx.matchedCity.scheduleBy ? ' · By: ' + esc(atCtx.matchedCity.scheduleBy) : '') + (atCtx.matchedCity.mustDo ? ' · <span style="color:#b45309;">MUST DO: ' + esc(String(atCtx.matchedCity.mustDo).slice(0, 120)) + '</span>' : '') + '</div>'
+              : '<div class="muted"><strong>City:</strong> No matching city row in Airtable cache.</div>') +
+            (atCtx.matchedContractor
+              ? '<div><strong>Contractor:</strong> ' + esc(atCtx.matchedContractor.contractor || '') + ' · Provide Ladder: <code>' + esc(atCtx.matchedContractor.provideLadder || 'N/A') + '</code>' + (atCtx.matchedContractor.onsiteAvailability ? ' · Onsite: ' + esc(atCtx.matchedContractor.onsiteAvailability) : '') + (atCtx.matchedContractor.hotTip ? ' · <span style="color:#b91c1c;">Tip: ' + esc(String(atCtx.matchedContractor.hotTip).slice(0, 120)) + '</span>' : '') + '</div>'
+              : '') +
+            (atCtx.linkedCorrection
+              ? '<div style="color:#b91c1c;"><strong>⚠ Correction Request Found:</strong> ' + esc(atCtx.linkedCorrection.refLabel || '') + ' — ' + esc(atCtx.linkedCorrection.reason || '') + '</div>'
+              : '') +
+          '</div>' +
+        '</div>'
+      : '';
     var defectsHtml = defects.length
       ? defects.map(function (d) {
           var cls = d.severity === 'critical' ? 'status-late' : (d.severity === 'major' ? 'status-break' : 'status-out');
           return '<div style="display:flex; gap:8px; align-items:flex-start; padding:6px 8px; border:1px solid var(--border); border-radius:6px; font-size:12px;">' +
             '<span class="status-pill ' + cls + '" style="font-size:9.5px; text-transform:uppercase; flex-shrink:0;">' + esc(d.severity || 'minor') + '</span>' +
-            '<div><strong>' + esc(d.code || d.rule || 'Check') + '</strong> <span class="muted">(' + esc(d.source || 'rule') + ')</span><div>' + esc(d.message || '') + '</div></div>' +
+            '<div style="flex:1;"><strong>' + esc(d.code || d.rule || 'Check') + '</strong>' + (d.category ? ' <span class="status-pill status-out" style="font-size:9.5px; padding:0 5px;">' + esc(d.category) + '</span>' : '') + ' <span class="muted">(' + esc(d.source || 'rule') + ')</span><div>' + esc(d.message || '') + '</div>' +
+              ((d.expected || d.actual) ? '<div style="font-size:11px; margin-top:3px; color:var(--text-muted);">' + (d.expected ? '<span><strong>Expected:</strong> ' + esc(d.expected) + '</span> ' : '') + (d.actual ? '<span><strong>Actual:</strong> ' + esc(d.actual) + '</span>' : '') + '</div>' : '') +
+            '</div>' +
           '</div>';
         }).join('')
-      : '<div class="muted" style="font-size:12px;">✓ No accuracy defects detected.</div>';
+      : '<div class="muted" style="font-size:12px;">✓ No process or Airtable accuracy defects detected.</div>';
 
     var html = '<div style="display:flex; flex-direction:column; gap:12px;">' +
       '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 12px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border);">' +
@@ -391,6 +483,8 @@
         '<div class="card kpi-card" style="margin:0; padding:8px 10px;"><div class="kpi-label">Gemini AI Score (60%)</div><div class="kpi-value tabular" style="font-size:18px;">' + (ev.ai_score != null ? (Number(ev.ai_score) + '%') : 'N/A') + '</div></div>' +
         '<div class="card kpi-card" style="margin:0; padding:8px 10px;"><div class="kpi-label">Status</div><div style="margin-top:4px;"><span class="status-pill ' + statusClass(ev.status) + '">' + esc(ev.status || 'Pending Review') + '</span></div></div>' +
       '</div>' +
+      breakdownHtml +
+      airtableCardHtml +
       '<div class="card" style="margin:0; padding:10px 12px;"><strong>AI QA Summary</strong><div style="font-size:12.5px; margin-top:4px;">' + esc(ev.ai_summary || 'Evaluated by deterministic rule engine.') + '</div></div>' +
       '<div class="card" style="margin:0; padding:10px 12px;"><strong>Defects Found (' + defects.length + ')</strong><div style="display:flex; flex-direction:column; gap:6px; margin-top:6px;">' + defectsHtml + '</div></div>' +
       (strengths.length ? '<div class="card" style="margin:0; padding:10px 12px;"><strong>✓ Strengths</strong><ul style="margin:4px 0 0 18px; font-size:12px;">' + strengths.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ul></div>' : '') +
@@ -508,7 +602,8 @@
     render: render,
     setTab: function (t) { qaUi.tab = t || 'queue'; },
     setFilter: function (k, v) {
-      if (k === 'wf') qaUi.filterWf = v || 'All';
+      if (k === 'client') { qaUi.filterClient = v || 'All'; qaUi.filterWf = 'All'; qaUi.filterEmp = 'All'; }
+      else if (k === 'wf') { qaUi.filterWf = v || 'All'; qaUi.filterEmp = 'All'; }
       else if (k === 'status') qaUi.filterStatus = v || 'All';
       else if (k === 'grade') qaUi.filterGrade = v || 'All';
       else if (k === 'emp') qaUi.filterEmp = v || 'All';
