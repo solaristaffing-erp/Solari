@@ -12725,7 +12725,7 @@
     if (p.wiseVerifiedAt !== undefined) emp.wiseVerifiedAt = p.wiseVerifiedAt;
     if (p.wiseLastError !== undefined) emp.wiseLastError = String(p.wiseLastError || '').trim();
     markFullSyncDirty();
-    persist();
+    notifyListeners();
     return emp;
   }
 
@@ -13102,13 +13102,31 @@
 
   function isSolariDummyEmp(e) {
     if (!e) return true;
+    if (e.isDummy === true) return true;
     var id = String(e.id || '').trim().toLowerCase();
+    var code = String(e.employeeId || '').trim().toLowerCase();
     var em = String(e.email || '').trim().toLowerCase();
     var nm = String(e.name || '').trim().toLowerCase();
-    return id === 'emp-mxe10j4y-9mrz' || em === 'zapantajp@gmail.com' || nm === 'solari staffing';
+    return (
+      id === 'emp-mxe10j4y-9mrz' ||
+      id === 'emp-jaypee' ||
+      code === 'emp-2026-0002' ||
+      em === 'zapantajp@gmail.com' ||
+      em === 'zapanta.jaypee@gmail.com' ||
+      nm === 'solari staffing' ||
+      nm === 'jaypee zapanta'
+    );
   }
 
-  function normalizeClientFilterLabel(raw) {
+  function isSolariForcedInternalEmp(e) {
+    if (!e) return false;
+    var id = String(e.id || '').trim().toLowerCase();
+    var em = String(e.email || '').trim().toLowerCase();
+    return id === 'emp-mx6tfyfp-pcun' || em === 'jmansueto@solaristaffing.com';
+  }
+
+  function normalizeClientFilterLabel(raw, emp) {
+    if (emp && isSolariForcedInternalEmp(emp)) return 'Solari Staffing';
     var c = String(raw || '').trim();
     if (!c || /^all$/i.test(c) || /^solari$/i.test(c) || /solari staffing/i.test(c) || /solari management/i.test(c)) {
       return 'Solari Staffing';
@@ -13155,7 +13173,7 @@
 
     var clientsMap = {};
     baseEmps.forEach(function (e) {
-      var c = normalizeClientFilterLabel(e.assignedClient);
+      var c = normalizeClientFilterLabel(e.assignedClient, e);
       if (c) clientsMap[c] = true;
     });
     if (o.includeProjectsWithoutEmps !== false) {
@@ -13173,7 +13191,8 @@
 
     var empMatchesClient = function (e, clientName) {
       if (!clientName || clientName === 'All') return true;
-      var ec = normalizeClientFilterLabel(e.assignedClient);
+      if (isSolariForcedInternalEmp(e)) return clientName === 'Solari Staffing';
+      var ec = normalizeClientFilterLabel(e.assignedClient, e);
       if (ec === clientName) return true;
       if (clientName === 'Solari Staffing') {
         var rawC = String(e.assignedClient || '').trim().toLowerCase();
@@ -13211,9 +13230,10 @@
         addWf(p.id, (resolvedClient === 'All' ? (pClient + ' · ') : '') + (p.name || p.id), pClient);
       });
       clientEmps.forEach(function (e) {
-        if (o.includeSolariRoles && normalizeClientFilterLabel(e.assignedClient) === 'Solari Staffing') {
+        if (o.includeSolariRoles && normalizeClientFilterLabel(e.assignedClient, e) === 'Solari Staffing') {
           var sb = getSolariRoleBucketForEmp(e);
           addWf(sb.key, sb.label, 'Solari Staffing');
+          if (isSolariForcedInternalEmp(e)) return;
         }
         var eWfs = (Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : []).concat(
           Array.isArray(e.allocations) ? e.allocations.map(function (a) { return a && a.projectId; }) : []
@@ -13244,7 +13264,7 @@
       ? clientEmps.slice()
       : clientEmps.filter(function (e) {
           if (resolvedWorkflow.indexOf('solari-role:') === 0) {
-            return normalizeClientFilterLabel(e.assignedClient) === 'Solari Staffing' && getSolariRoleBucketForEmp(e).key === resolvedWorkflow;
+            return normalizeClientFilterLabel(e.assignedClient, e) === 'Solari Staffing' && getSolariRoleBucketForEmp(e).key === resolvedWorkflow;
           }
           var eWfs = (Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : []).concat(
             Array.isArray(e.allocations) ? e.allocations.map(function (a) { return a && a.projectId; }) : []
