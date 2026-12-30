@@ -1268,6 +1268,7 @@
     openScorecardDetailModal: openScorecardDetailModal,
     exportScorecardCsv: exportScorecardCsv,
     setHcTab: function (t) { dashUi.hcTab = t === 'attrition' ? 'attrition' : 'headcount'; },
+    setHeadcountTab: function (t) { dashUi.hcTab = t === 'attrition' ? 'attrition' : 'headcount'; },
     setAbsFilter: function (k, v) {
       if (k === 'period') dashUi.absPeriod = v || 'current-cutoff';
       else if (k === 'client') dashUi.absClient = v || 'All';

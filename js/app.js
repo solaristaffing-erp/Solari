@@ -5845,11 +5845,18 @@
         Solari.UI.showToast((scrRes && scrRes.error) || 'Failed to reject correction.');
       }
     } else if (action === 'dash-hc-tab' && Solari.Views.Dashboards) {
-      Solari.Views.Dashboards.setHeadcountTab(target.dataset.tab || 'headcount');
+      Solari.Views.Dashboards.setHcTab(target.dataset.tab || 'headcount');
       Solari.UI.renderAll();
-    } else if (action === 'dash-hc-export-attrition' && Solari.Views.Dashboards) {
-      Solari.Views.Dashboards.exportAttritionCsv(Solari.Store.getState());
-      Solari.UI.showToast('Exported Attrition CSV.');
+    } else if (action === 'dash-abs-refresh') {
+      if (Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
+        Solari.Store.fetchCloudState({ full: true, forceRender: true }).then(function () {
+          Solari.UI.renderAll();
+          Solari.UI.showToast('Absenteeism & Undertime metrics refreshed.');
+        });
+      } else {
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Absenteeism & Undertime metrics refreshed.');
+      }
     } else if (action === 'dash-abs-export-csv' && Solari.Views.Dashboards) {
       Solari.Views.Dashboards.exportAbsenteeismCsv(Solari.Store.getState());
       Solari.UI.showToast('Exported Absenteeism & Undertime CSV.');
