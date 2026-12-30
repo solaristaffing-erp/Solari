@@ -15,6 +15,10 @@
 
   var dashUi = {
     hcTab: 'headcount',
+    hcClient: 'All',
+    hcWorkflow: 'All',
+    hcDept: 'All',
+    hcEmp: 'All',
     absPeriod: 'current-cutoff',
     absClient: 'All',
     absWorkflow: 'All',
@@ -37,12 +41,21 @@
   function isDummyEmployee(emp) {
     if (!emp) return true;
     if (emp.isDummy === true) return true;
-    if (emp.id === 'emp-mxe10j4y-9mrz') return true;
+    var idLow = String(emp.id || '').trim().toLowerCase();
+    var codeUp = String(emp.employeeId || '').trim().toUpperCase();
+    if (idLow === 'emp-mxe10j4y-9mrz' || idLow === 'emp-jaypee' || codeUp === 'EMP-2026-0002') return true;
     var nameLow = String(emp.name || '').trim().toLowerCase();
-    if (nameLow === 'solari staffing' || nameLow === 'dummy user' || nameLow === 'test user') return true;
+    if (nameLow === 'solari staffing' || nameLow === 'jaypee zapanta' || nameLow === 'dummy user' || nameLow === 'test user') return true;
     var emailLow = String(emp.email || '').trim().toLowerCase();
-    if (emailLow === 'zapantajp@gmail.com') return true;
+    if (emailLow === 'zapantajp@gmail.com' || emailLow === 'zapanta.jaypee@gmail.com') return true;
     return false;
+  }
+
+  function isSolariForcedInternal(emp) {
+    if (!emp) return false;
+    var idLow = String(emp.id || '').trim().toLowerCase();
+    var emailLow = String(emp.email || '').trim().toLowerCase();
+    return idLow === 'emp-mx6tfyfp-pcun' || emailLow === 'jmansueto@solaristaffing.com';
   }
 
   function isActiveLikeStatus(status) {
@@ -77,11 +90,12 @@
     return true;
   }
 
-  function normalizeClientLabel(rawClient) {
+  function normalizeClientLabel(rawClient, emp) {
+    if (emp && isSolariForcedInternal(emp)) return 'Solari';
     var c = String(rawClient || '').trim();
     if (!c) return 'Unassigned';
     var low = c.toLowerCase();
-    if (low === 'solari staffing' || low === 'solari management' || low === 'internal' || low === 'solari') {
+    if (low === 'all' || low === 'solari staffing' || low === 'solari management' || low === 'internal' || low === 'solari') {
       return 'Solari';
     }
     return c;
@@ -89,7 +103,8 @@
 
   function isSolariInternalEmployee(emp) {
     if (!emp) return false;
-    var clientNorm = normalizeClientLabel(emp.assignedClient);
+    if (isSolariForcedInternal(emp)) return true;
+    var clientNorm = normalizeClientLabel(emp.assignedClient, emp);
     if (clientNorm === 'Solari') return true;
     var deptLow = String(emp.department || '').trim().toLowerCase();
     if (deptLow === 'executive' || deptLow === 'executives') return true;
@@ -272,7 +287,8 @@
     if (!total || !items.length) {
       return '<svg viewBox="0 0 ' + size + ' ' + size + '" class="hc-donut-svg" aria-hidden="true">' +
         '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="var(--border)" stroke-width="22" />' +
-        '<text x="' + cx + '" y="' + (cy + 5) + '" text-anchor="middle" font-size="14" font-weight="700" fill="var(--text-muted)">0</text>' +
+        '<text x="' + cx + '" y="' + (cy - 1) + '" text-anchor="middle" font-size="22" font-weight="800" fill="var(--text-muted)">0</text>' +
+        '<text x="' + cx + '" y="' + (cy + 15) + '" text-anchor="middle" font-size="9.5" font-weight="700" fill="var(--text-muted)" letter-spacing="0.06em">TOTAL</text>' +
       '</svg>';
     }
     var offset = 0;
@@ -285,9 +301,13 @@
       offset += len;
       return svgSlice;
     }).join('');
+    var dispTotal = Number.isInteger(total) ? String(total) : String(Math.round(total * 10) / 10);
+    var fontSize = dispTotal.length >= 5 ? 16 : (dispTotal.length >= 4 ? 19 : 22);
     return '<svg viewBox="0 0 ' + size + ' ' + size + '" class="hc-donut-svg" role="img" aria-label="Distribution chart">' +
       slices +
       '<circle cx="' + cx + '" cy="' + cy + '" r="38" fill="var(--surface)" />' +
+      '<text x="' + cx + '" y="' + (cy - 1) + '" text-anchor="middle" font-size="' + fontSize + '" font-weight="800" fill="var(--text)">' + esc(dispTotal) + '</text>' +
+      '<text x="' + cx + '" y="' + (cy + 15) + '" text-anchor="middle" font-size="9.5" font-weight="700" fill="var(--text-muted)" letter-spacing="0.06em">TOTAL</text>' +
     '</svg>';
   }
 
@@ -445,12 +465,58 @@
   // 1. HEADCOUNT & ATTRITION REPORTING
   // =========================================================================
   function computeHeadcountMetrics(state) {
-    var employees = (state && Array.isArray(state.employees)) ? state.employees.filter(function (e) { return e && !isDummyEmployee(e); }) : [];
+    var allEmps = (state && Array.isArray(state.employees)) ? state.employees.filter(function (e) { return e && !isDummyEmployee(e); }) : [];
     var tz = (state && state.selectedTimezone) || 'Asia/Manila';
     var wfMap = getWorkflowNameMap();
     var months = buildTrailing12Months(tz);
     var windowStart = months[0].startKey;
     var windowEnd = months[months.length - 1].endKey;
+
+    var clientsSet = {};
+    var wfsSet = {};
+    var deptsSet = {};
+    allEmps.forEach(function (e) {
+      clientsSet[normalizeClientLabel(e.assignedClient, e)] = true;
+    });
+    if (dashUi.hcClient !== 'All' && !clientsSet[dashUi.hcClient]) dashUi.hcClient = 'All';
+    var clientScoped = allEmps.filter(function (e) {
+      return dashUi.hcClient === 'All' || normalizeClientLabel(e.assignedClient, e) === dashUi.hcClient;
+    });
+    clientScoped.forEach(function (e) {
+      if (isSolariInternalEmployee(e)) {
+        var sb = getSolariManagementBucket(e);
+        wfsSet[sb.key] = sb.label;
+      } else {
+        var cw = (Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : []).filter(isClientWorkflowId);
+        if (!cw.length) {
+          wfsSet.__unassigned = 'Unassigned Client Workflow';
+        } else {
+          cw.forEach(function (wfId) {
+            wfsSet[wfId] = wfMap[wfId] || wfId;
+          });
+        }
+      }
+    });
+    if (dashUi.hcWorkflow !== 'All' && !wfsSet[dashUi.hcWorkflow]) dashUi.hcWorkflow = 'All';
+    var wfScoped = clientScoped.filter(function (e) {
+      if (dashUi.hcWorkflow === 'All') return true;
+      if (isSolariInternalEmployee(e)) return getSolariManagementBucket(e).key === dashUi.hcWorkflow;
+      var cw = (Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : []).filter(isClientWorkflowId);
+      if (dashUi.hcWorkflow === '__unassigned') return cw.length === 0;
+      return cw.indexOf(dashUi.hcWorkflow) !== -1;
+    });
+    wfScoped.forEach(function (e) {
+      deptsSet[String(e.department || 'Unassigned').trim() || 'Unassigned'] = true;
+    });
+    if (dashUi.hcDept !== 'All' && !deptsSet[dashUi.hcDept]) dashUi.hcDept = 'All';
+    var deptScoped = wfScoped.filter(function (e) {
+      return dashUi.hcDept === 'All' || (String(e.department || 'Unassigned').trim() || 'Unassigned') === dashUi.hcDept;
+    });
+    if (dashUi.hcEmp !== 'All' && !deptScoped.some(function (e) { return e.id === dashUi.hcEmp; })) dashUi.hcEmp = 'All';
+
+    var employees = deptScoped.filter(function (e) {
+      return dashUi.hcEmp === 'All' || e.id === dashUi.hcEmp;
+    });
 
     var activeEmps = employees.filter(function (e) { return isActiveLikeStatus(e.status); });
     var totalActive = activeEmps.length;
@@ -465,7 +531,7 @@
       deptBuckets[dept].count++;
       deptBuckets[dept].employees.push(e);
 
-      var client = normalizeClientLabel(e.assignedClient);
+      var client = normalizeClientLabel(e.assignedClient, e);
       if (!clientBuckets[client]) clientBuckets[client] = { key: client, label: client, count: 0, employees: [] };
       clientBuckets[client].count++;
       clientBuckets[client].employees.push(e);
@@ -583,6 +649,12 @@
       byWorkflow: toSortedBucketArray(wfBuckets),
       months: months,
       wfMap: wfMap,
+      filterOptions: {
+        clients: Object.keys(clientsSet).sort(),
+        wfs: Object.keys(wfsSet).map(function (k) { return { id: k, label: wfsSet[k] }; }).sort(function (a, b) { return a.label.localeCompare(b.label); }),
+        depts: Object.keys(deptsSet).sort(),
+        emps: deptScoped.slice().sort(function (a, b) { return String(a.name || a.id).localeCompare(String(b.name || b.id)); })
+      },
       attrition: {
         avgHeadcount12m: Math.round(avgHeadcount12m * 10) / 10,
         attritionRate12m: Math.round(attritionRate12m * 10) / 10,
@@ -610,6 +682,24 @@
       '<button type="button" class="am-tab' + (activeTab === 'attrition' ? ' active' : '') + '" data-action="dash-hc-tab" data-tab="attrition">📉 Attrition (' + m.separations12m + ')</button>' +
     '</div>';
 
+    var opts = m.filterOptions;
+    var hasHcFilter = dashUi.hcClient !== 'All' || dashUi.hcWorkflow !== 'All' || dashUi.hcDept !== 'All' || dashUi.hcEmp !== 'All';
+    var filterBarHtml = '<div class="card dash-filter-bar">' +
+      '<label>Client <select id="dash-hc-client" class="select"><option value="All">All Clients</option>' +
+        opts.clients.map(function (c) { return '<option value="' + esc(c) + '"' + (dashUi.hcClient === c ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') +
+      '</select></label>' +
+      '<label>Workflow / Role <select id="dash-hc-workflow" class="select"><option value="All">All</option>' +
+        opts.wfs.map(function (w) { return '<option value="' + esc(w.id) + '"' + (dashUi.hcWorkflow === w.id ? ' selected' : '') + '>' + esc(w.label) + '</option>'; }).join('') +
+      '</select></label>' +
+      '<label>Department <select id="dash-hc-dept" class="select"><option value="All">All Departments</option>' +
+        opts.depts.map(function (d) { return '<option value="' + esc(d) + '"' + (dashUi.hcDept === d ? ' selected' : '') + '>' + esc(d) + '</option>'; }).join('') +
+      '</select></label>' +
+      '<label>Employee <select id="dash-hc-emp" class="select"><option value="All">All Employees</option>' +
+        opts.emps.map(function (e) { return '<option value="' + esc(e.id) + '"' + (dashUi.hcEmp === e.id ? ' selected' : '') + '>' + esc(e.name || e.id) + '</option>'; }).join('') +
+      '</select></label>' +
+      (hasHcFilter ? '<button type="button" class="btn btn-secondary btn-xs" data-action="dash-hc-reset-filters">✕ Clear Filters</button>' : '') +
+    '</div>';
+
     var bodyHtml;
     if (activeTab === 'attrition') {
       var att = m.attrition;
@@ -623,7 +713,7 @@
         return '<tr>' +
           '<td><strong>' + esc(e.name || e.id) + '</strong><div class="muted" style="font-size:11px;">' + esc(e.employeeId || e.id) + '</div></td>' +
           '<td>' + esc(e.department || '—') + '</td>' +
-          '<td>' + esc(normalizeClientLabel(e.assignedClient)) + '</td>' +
+          '<td>' + esc(normalizeClientLabel(e.assignedClient, e)) + '</td>' +
           '<td><span class="status-pill ' + (String(e.status).toLowerCase() === 'resigned' ? 'status-break' : 'status-late') + '" style="font-size:10.5px;">' + esc(e.status || 'Separated') + '</span></td>' +
           '<td class="tabular">' + esc(hk || '—') + '</td>' +
           '<td class="tabular">' + esc(sk || '—') + '</td>' +
@@ -688,6 +778,7 @@
         '<button type="button" class="btn btn-primary btn-sm" data-action="dash-hc-refresh">↻ Refresh Metrics</button>' +
       '</div>' +
       tabBarHtml +
+      filterBarHtml +
       bodyHtml +
     '</div>';
   }
@@ -705,7 +796,7 @@
         '<td><strong>' + esc(e.name || e.id) + '</strong><div class="muted" style="font-size:11px;">' + esc(e.employeeId || e.id) + '</div></td>' +
         '<td>' + esc(e.role || '—') + '</td>' +
         '<td>' + esc(e.department || '—') + '</td>' +
-        '<td>' + esc(normalizeClientLabel(e.assignedClient)) + '</td>' +
+        '<td>' + esc(normalizeClientLabel(e.assignedClient, e)) + '</td>' +
         '<td class="tabular">' + esc(getHireDateKey(e) || '—') + '</td>' +
         '<td style="text-align:right;"><button type="button" class="btn btn-secondary btn-xs" data-action="dash-hc-open-emp" data-emp-id="' + esc(e.id) + '">View Profile →</button></td>' +
       '</tr>';
@@ -735,11 +826,11 @@
     var deptsSet = {};
     var wfsSet = {};
     allEmps.forEach(function (e) {
-      clientsSet[normalizeClientLabel(e.assignedClient)] = true;
+      clientsSet[normalizeClientLabel(e.assignedClient, e)] = true;
     });
     if (dashUi.absClient !== 'All' && !clientsSet[dashUi.absClient]) dashUi.absClient = 'All';
     var clientScopedAbs = allEmps.filter(function (e) {
-      return dashUi.absClient === 'All' || normalizeClientLabel(e.assignedClient) === dashUi.absClient;
+      return dashUi.absClient === 'All' || normalizeClientLabel(e.assignedClient, e) === dashUi.absClient;
     });
     clientScopedAbs.forEach(function (e) {
       if (isSolariInternalEmployee(e)) {
@@ -807,7 +898,7 @@
       totalLateDays += lDays;
       totalLateMins += lMins;
 
-      var cLbl = normalizeClientLabel(emp.assignedClient);
+      var cLbl = normalizeClientLabel(emp.assignedClient, emp);
       if (!clientIssueBuckets[cLbl]) clientIssueBuckets[cLbl] = { key: cLbl, label: cLbl, count: 0, absent: 0, ut: 0 };
       clientIssueBuckets[cLbl].absent += absD;
       clientIssueBuckets[cLbl].ut += utHrs;
@@ -960,11 +1051,11 @@
     var wfsSet = {};
     var supsSet = {};
     allEmps.forEach(function (e) {
-      clientsSet[normalizeClientLabel(e.assignedClient)] = true;
+      clientsSet[normalizeClientLabel(e.assignedClient, e)] = true;
     });
     if (dashUi.scClient !== 'All' && !clientsSet[dashUi.scClient]) dashUi.scClient = 'All';
     var clientScopedSc = allEmps.filter(function (e) {
-      return dashUi.scClient === 'All' || normalizeClientLabel(e.assignedClient) === dashUi.scClient;
+      return dashUi.scClient === 'All' || normalizeClientLabel(e.assignedClient, e) === dashUi.scClient;
     });
     clientScopedSc.forEach(function (e) {
       (Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : []).filter(isClientWorkflowId).forEach(function (id) {
@@ -1084,7 +1175,7 @@
 
       return {
         emp: emp,
-        client: normalizeClientLabel(emp.assignedClient),
+        client: normalizeClientLabel(emp.assignedClient, emp),
         wfLabel: wfLabels,
         overall: overall,
         tier: tier,
@@ -1269,6 +1360,18 @@
     exportScorecardCsv: exportScorecardCsv,
     setHcTab: function (t) { dashUi.hcTab = t === 'attrition' ? 'attrition' : 'headcount'; },
     setHeadcountTab: function (t) { dashUi.hcTab = t === 'attrition' ? 'attrition' : 'headcount'; },
+    setHcFilter: function (k, v) {
+      if (k === 'client') dashUi.hcClient = v || 'All';
+      else if (k === 'workflow') dashUi.hcWorkflow = v || 'All';
+      else if (k === 'dept') dashUi.hcDept = v || 'All';
+      else if (k === 'emp') dashUi.hcEmp = v || 'All';
+    },
+    resetHcFilters: function () {
+      dashUi.hcClient = 'All';
+      dashUi.hcWorkflow = 'All';
+      dashUi.hcDept = 'All';
+      dashUi.hcEmp = 'All';
+    },
     setAbsFilter: function (k, v) {
       if (k === 'period') dashUi.absPeriod = v || 'current-cutoff';
       else if (k === 'client') dashUi.absClient = v || 'All';

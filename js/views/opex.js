@@ -143,9 +143,28 @@
 
   function isNonBillableEmployee(emp) {
     if (!emp || String(emp.status || 'Active').toLowerCase() !== 'active') return false;
+    if (emp.isDummy === true) return false;
+    var idLow = String(emp.id || '').trim().toLowerCase();
+    var codeUp = String(emp.employeeId || '').trim().toUpperCase();
+    var emailLow = String(emp.email || '').trim().toLowerCase();
+    var nameLow = String(emp.name || '').trim().toLowerCase();
+    if (
+      idLow === 'emp-mxe10j4y-9mrz' ||
+      idLow === 'emp-jaypee' ||
+      codeUp === 'EMP-2026-0002' ||
+      emailLow === 'zapantajp@gmail.com' ||
+      emailLow === 'zapanta.jaypee@gmail.com' ||
+      nameLow === 'solari staffing' ||
+      nameLow === 'jaypee zapanta'
+    ) {
+      return false;
+    }
     if (isExecutiveEmployee(emp)) return false;
+    if (idLow === 'emp-mx6tfyfp-pcun' || emailLow === 'jmansueto@solaristaffing.com') {
+      return true;
+    }
     var clientLow = String(emp.assignedClient || '').trim().toLowerCase();
-    if (clientLow === 'solari staffing' || clientLow === 'solari management' || clientLow === 'internal') {
+    if (clientLow === 'solari' || clientLow === 'solari staffing' || clientLow === 'solari management' || clientLow === 'internal') {
       return true;
     }
     var wfs = Array.isArray(emp.assignedWorkflows) ? emp.assignedWorkflows.filter(Boolean) : [];

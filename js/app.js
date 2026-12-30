@@ -5860,6 +5860,9 @@
     } else if (action === 'dash-abs-export-csv' && Solari.Views.Dashboards) {
       Solari.Views.Dashboards.exportAbsenteeismCsv(Solari.Store.getState());
       Solari.UI.showToast('Exported Absenteeism & Undertime CSV.');
+    } else if (action === 'dash-hc-reset-filters' && Solari.Views.Dashboards && Solari.Views.Dashboards.resetHcFilters) {
+      Solari.Views.Dashboards.resetHcFilters();
+      Solari.UI.renderAll();
     } else if (action === 'dash-hc-refresh') {
       if (Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
         Solari.Store.fetchCloudState({ full: true, forceRender: true }).then(function () {
@@ -11337,6 +11340,14 @@
           Solari.Views.Employees.setStatusFilter(t.value || 'Active');
           Solari.UI.renderAll();
         }
+      } else if (t.id === 'dash-hc-client' && Solari.Views.Dashboards && Solari.Views.Dashboards.setHcFilter) {
+        Solari.Views.Dashboards.setHcFilter('client', t.value); Solari.UI.renderAll();
+      } else if (t.id === 'dash-hc-workflow' && Solari.Views.Dashboards && Solari.Views.Dashboards.setHcFilter) {
+        Solari.Views.Dashboards.setHcFilter('workflow', t.value); Solari.UI.renderAll();
+      } else if (t.id === 'dash-hc-dept' && Solari.Views.Dashboards && Solari.Views.Dashboards.setHcFilter) {
+        Solari.Views.Dashboards.setHcFilter('dept', t.value); Solari.UI.renderAll();
+      } else if (t.id === 'dash-hc-emp' && Solari.Views.Dashboards && Solari.Views.Dashboards.setHcFilter) {
+        Solari.Views.Dashboards.setHcFilter('emp', t.value); Solari.UI.renderAll();
       } else if (t.id === 'dash-abs-period' && Solari.Views.Dashboards) {
         Solari.Views.Dashboards.setAbsFilter('period', t.value); Solari.UI.renderAll();
       } else if (t.id === 'dash-abs-client' && Solari.Views.Dashboards) {
