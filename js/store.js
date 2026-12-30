@@ -314,6 +314,13 @@
         topic: 'Supervisors & Managers+', isPrivate: true, leadOnly: true, source: 'solari', createdAt: nowMs()
       });
     }
+    if (!parsed.chatChannels.some(function (c) { return c && c.slug === 'jobcorrections'; })) {
+      parsed.chatChannels.push({
+        id: 'ch-jobcorrections', slug: 'jobcorrections', name: 'jobcorrections',
+        description: 'Operations Hub ledger correction requests (Supervisor, QA & up only)',
+        topic: 'Ledger Correction Alerts', isPrivate: true, leadOnly: true, source: 'solari', createdAt: nowMs()
+      });
+    }
     if (parsed.deletedShiftIds.length && Array.isArray(parsed.shifts)) {
       var delShMap = {};
       parsed.deletedShiftIds.forEach(function (id) { delShMap[id] = true; });

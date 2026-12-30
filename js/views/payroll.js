@@ -924,6 +924,16 @@
               '<td>' + statusPill + '</td>' +
               '<td style="white-space:nowrap;">' +
                 '<button type="button" class="btn btn-primary btn-xs" data-action="pr-open-payslip" data-emp-id="' + esc(u.emp.id) + '" data-cutoff-key="' + esc(co.cutoffKey) + '">🧾 Payslip</button> ' +
+                (function () {
+                  if (!(Solari.Store.isExecutiveOrUp && Solari.Store.isExecutiveOrUp())) return '';
+                  var psKeyRow = (u.emp.employeeId || u.emp.id) + '-' + (co.endKey || '');
+                  var wpRow = (payrollState.wisePaidMap && (payrollState.wisePaidMap[psKeyRow] || payrollState.wisePaidMap[u.emp.id + '::' + co.cutoffKey])) || null;
+                  if (wpRow && !['failed', 'bounced_back', 'cancelled'].includes(String(wpRow.status || '').toLowerCase())) {
+                    return '<span class="status-pill status-in" style="font-size:10px; padding:2px 6px; margin-right:3px;">✓ Paid</span>';
+                  }
+                  var amtRow = Number(u.totalEmpCutoffPayoutPhp !== undefined ? u.totalEmpCutoffPayoutPhp : u.payoutPhp || 0);
+                  return '<button type="button" class="btn btn-emerald btn-xs" data-action="pr-wise-pay-single" data-emp-id="' + esc(u.emp.id) + '" data-cutoff-key="' + esc(co.cutoffKey) + '" data-paystub-id="' + esc(psKeyRow) + '" data-amount-php="' + esc(amtRow.toFixed(2)) + '" title="1-Click Wise transfer for this agent">💸 Wise Pay</button> ';
+                })() +
                 '<button type="button" class="btn btn-secondary btn-xs" data-action="wfm-sched-drill" data-emp-id="' + esc(u.emp.id) + '">📅 Drill-Down</button>' +
               '</td>' +
             '</tr>'
@@ -1153,6 +1163,14 @@
           '<button type="button" class="btn btn-secondary btn-xs" data-action="ps-load-saved" data-ps-id="' + esc(ps.paystubId) + '">Edit</button> ' +
           '<button type="button" class="btn btn-primary btn-xs" data-action="ps-print-saved" data-ps-id="' + esc(ps.paystubId) + '">🖨 PDF</button> ' +
           (isMgrPs ? '<button type="button" class="btn btn-emerald btn-xs" data-action="ps-final-approve-saved" data-ps-id="' + esc(ps.paystubId) + '">' + (ps.emailSent ? '↻ Re-Email' : '✅ Final Approval') + '</button> ' : '') +
+          (function () {
+            if (!(Solari.Store.isExecutiveOrUp && Solari.Store.isExecutiveOrUp())) return '';
+            var wpPs = payrollState.wisePaidMap && payrollState.wisePaidMap[ps.paystubId];
+            if (wpPs && !['failed', 'bounced_back', 'cancelled'].includes(String(wpPs.status || '').toLowerCase())) {
+              return '<span class="status-pill status-in" style="font-size:10px; padding:2px 6px; margin-right:3px;">✓ Wise Paid</span>';
+            }
+            return '<button type="button" class="btn btn-emerald btn-xs" data-action="pr-wise-pay-saved" data-ps-id="' + esc(ps.paystubId) + '">💸 Wise Pay</button> ';
+          })() +
           '<button type="button" class="btn-ghost btn-xs danger-text" data-action="ps-delete-saved" data-ps-id="' + esc(ps.paystubId) + '">Del</button>' +
         '</td>' +
       '</tr>';
@@ -1220,6 +1238,7 @@
               '<button type="button" class="btn btn-primary btn-sm" data-action="ps-print-pdf">🖨️ Download / Print PDF</button>' +
               '<button type="button" class="btn btn-secondary btn-sm" data-action="ps-save-draft">💾 Save Draft</button>' +
               (isMgrPs ? '<button type="button" class="btn btn-emerald btn-sm" data-action="ps-final-approve">✅ Final Approval &amp; Email Employee</button>' : '') +
+              ((Solari.Store.isExecutiveOrUp && Solari.Store.isExecutiveOrUp()) ? '<button type="button" class="btn btn-emerald btn-sm" data-action="pr-wise-pay-draft">💸 1-Click Wise Transfer</button>' : '') +
             '</div>'
           ) : '<div class="empty-state">No employees available.</div>') +
         '</div>' +

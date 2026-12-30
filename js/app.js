@@ -5511,6 +5511,46 @@
         return Solari.UI.showToast('Wise Recipient Sync is restricted to Executive / CEO / Admin access.');
       }
       openWiseRecipientsModal();
+    } else if (action === 'pr-wise-pay-single' && Solari.Views.Payroll) {
+      if (!(Solari.Store.isExecutiveOrUp && Solari.Store.isExecutiveOrUp())) {
+        return Solari.UI.showToast('Wise Payroll Transfer is restricted to Executive / CEO / Admin access.');
+      }
+      openWiseSingleTransferModal({
+        empId: target.dataset.empId || '',
+        cutoffKey: target.dataset.cutoffKey || '',
+        paystubId: target.dataset.paystubId || '',
+        amountPhp: Number(target.dataset.amountPhp || 0)
+      });
+    } else if (action === 'pr-wise-pay-draft' && Solari.Views.Payroll) {
+      if (!(Solari.Store.isExecutiveOrUp && Solari.Store.isExecutiveOrUp())) {
+        return Solari.UI.showToast('Wise Payroll Transfer is restricted to Executive / CEO / Admin access.');
+      }
+      var wd = Solari.Views.Payroll.getState().psDraft;
+      if (!wd) return Solari.UI.showToast('No payslip draft loaded.');
+      var wdTot = Solari.Views.Payroll.computePayslipTotals(wd);
+      openWiseSingleTransferModal({
+        empId: wd.employeeId || '',
+        cutoffKey: wd.cutoffKey || '',
+        cutoffLabel: wd.payPeriod || wd.cutoffKey || '',
+        paystubId: wd.paystubId || '',
+        amountPhp: Number(wdTot.netPay || 0),
+        draftRef: wd
+      });
+    } else if (action === 'pr-wise-pay-saved' && Solari.Views.Payroll) {
+      if (!(Solari.Store.isExecutiveOrUp && Solari.Store.isExecutiveOrUp())) {
+        return Solari.UI.showToast('Wise Payroll Transfer is restricted to Executive / CEO / Admin access.');
+      }
+      var wpPs = (Solari.Store.getState().payslips || []).find(function (p) { return p && p.paystubId === target.dataset.psId; });
+      if (!wpPs) return Solari.UI.showToast('Saved payslip not found.');
+      var wpTot = Solari.Views.Payroll.computePayslipTotals(wpPs);
+      openWiseSingleTransferModal({
+        empId: wpPs.employeeId || '',
+        cutoffKey: wpPs.cutoffKey || '',
+        cutoffLabel: wpPs.payPeriod || wpPs.cutoffKey || '',
+        paystubId: wpPs.paystubId || '',
+        amountPhp: Number(wpTot.netPay || 0),
+        savedPayslipRef: wpPs
+      });
     } else if (action === 'emp-sync-wise-single') {
       var wsEmpId = target.dataset.empId;
       if (!wsEmpId || !Solari.Store.syncWiseRecipients) return;
@@ -7259,6 +7299,14 @@
     } else if (action === 'ws-mc-view-ledger') {
       Solari.Views.Workspace.setRightMode('ledger');
       Solari.UI.renderAll();
+    } else if (action === 'ws-ars-open-ledger-modal') {
+      if (Solari.Views.Workspace && Solari.Views.Workspace.renderFiOutboundLedgerModal) {
+        Solari.UI.openModal(
+          'ARS Outbound · Queue & Worked Ledger',
+          Solari.Views.Workspace.renderFiOutboundLedgerModal(Solari.Store.getState()),
+          { wide: true }
+        );
+      }
     } else if (action === 'ws-mc-complete-next') {
       submitMissionControlDisposition('');
     } else if (action === 'ws-mc-flag-review') {
@@ -9399,6 +9447,129 @@
         });
       }
     });
+  }
+
+  function openWiseSingleTransferModal(opts) {
+    var o = opts || {};
+    var st = Solari.Store.getState();
+    var emp = (st.employees || []).find(function (e) { return e && e.id === o.empId; });
+    if (!emp) return Solari.UI.showToast('Employee not found for Wise transfer.');
+    var cutoffKey = o.cutoffKey || (Solari.Views.Payroll.getState && Solari.Views.Payroll.getState().cutoffKey) || '';
+    var cutoffLabel = o.cutoffLabel || cutoffKey || 'Current Pay Period';
+    var paystubId = o.paystubId || ((emp.employeeId || emp.id) + '-' + (cutoffKey.split('::')[1] || new Date().toISOString().slice(0, 10)));
+    var amountPhp = Math.max(0, Math.round(Number(o.amountPhp || 0) * 100) / 100);
+    var item = {
+      paystubId: paystubId,
+      employeeId: emp.id,
+      employeeCode: emp.employeeId || emp.id,
+      employeeName: emp.name || emp.id,
+      wiseAccount: String(emp.wiseAccount || '').trim(),
+      wisePayoutMode: String(emp.wisePayoutMode || '').trim(),
+      wiseEmail: String(emp.wiseEmail || '').trim(),
+      wiseTargetCurrency: String(emp.wiseTargetCurrency || 'PHP').trim(),
+      wiseBankCode: String(emp.wiseBankCode || '').trim(),
+      wiseAccountNumber: String(emp.wiseAccountNumber || '').trim(),
+      wiseRecipientId: String(emp.wiseRecipientId || '').trim(),
+      amountPhp: amountPhp
+    };
+    Solari.UI.openModal('💸 1-Click Wise Transfer · ' + (emp.name || emp.id), '<div class="muted" style="padding:18px; text-align:center;">Preparing Wise quote &amp; recipient verification check…</div>');
+    var renderSingle = function (cur) {
+      Solari.Store.previewWisePayrollBatch({
+        cutoffKey: cutoffKey,
+        cutoffLabel: cutoffLabel,
+        sourceCurrency: cur,
+        items: [item]
+      }).then(function (res) {
+        if (!res || !res.ok || !res.items || !res.items[0]) {
+          return Solari.UI.openModal('💸 Wise Transfer Error', '<div style="padding:14px; color:var(--rose);">' + String((res && res.error) || 'Failed to preview transfer.').replace(/</g, '&lt;') + '</div>');
+        }
+        var escH = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+        var it = res.items[0];
+        var isLiveSb = Boolean(res.liveSandboxConfigured);
+        var hasDest = Boolean(it.wiseRecipientId || it.wiseEmail || (it.wiseBankCode && it.wiseAccountNumber) || it.wiseAccount);
+        var isExcluded = Boolean(it.excluded || it.wisePayoutMode === 'exclude');
+        var badge = it.alreadyPaid
+          ? '<span class="status-pill status-in">✓ Already Paid (Locked)</span>'
+          : (isExcluded
+              ? '<span class="status-pill status-out">⊘ Excluded from Wise Payroll</span>'
+              : (!hasDest
+                  ? '<span class="status-pill status-late">⚠ Missing Wise Recipient Info</span>'
+                  : (amountPhp <= 0
+                      ? '<span class="status-pill status-out">₱0.00 Net Payout</span>'
+                      : (it.wiseRecipientId
+                          ? '<span class="status-pill status-in">✓ Verified Recipient</span>'
+                          : '<span class="status-pill status-break">Unverified Recipient</span>'))));
+        var destText = isExcluded
+          ? 'Excluded'
+          : (it.wiseRecipientId
+              ? ((it.wiseEmail || (it.wiseBankCode ? (it.wiseBankCode + ' ••' + String(it.wiseAccountNumber || '').slice(-4)) : it.wiseAccount) || '') + ' (ID: ' + it.wiseRecipientId + ')')
+              : (it.wiseEmail || (it.wiseBankCode && it.wiseAccountNumber ? (it.wiseBankCode + ' · ' + it.wiseAccountNumber) : it.wiseAccount) || 'Not configured yet'));
+        var html = '<form id="form-wise-single-send" style="display:flex; flex-direction:column; gap:12px;">' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:9px 12px; border-radius:8px; background:var(--surface-subtle); border:1px solid var(--border);">' +
+            '<span class="status-pill ' + (isLiveSb ? 'status-in' : 'status-billable') + '" style="font-size:11px;">' + (isLiveSb ? '🟢 Wise Sandbox API Connected' : '🧪 Sandbox Dry-Run Simulator') + '</span>' +
+            '<label style="display:flex; gap:6px; align-items:center; font-size:12px;">Source: <select id="wise-single-src-cur" class="select" style="width:auto; padding:4px 8px; font-size:12px;">' +
+              '<option value="USD"' + (res.sourceCurrency === 'USD' ? ' selected' : '') + '>USD</option>' +
+              '<option value="PHP"' + (res.sourceCurrency === 'PHP' ? ' selected' : '') + '>PHP</option>' +
+            '</select></label>' +
+          '</div>' +
+          '<div class="card" style="margin:0; padding:12px; display:flex; flex-direction:column; gap:6px; font-size:12.5px;">' +
+            '<div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;"><strong>' + escH(it.employeeName) + ' (' + escH(it.employeeCode) + ')</strong>' + badge + '</div>' +
+            '<div class="muted" style="font-size:11.5px;">Paystub ID (Idempotency Key): <code>' + escH(paystubId) + '</code></div>' +
+            '<div style="font-size:12px;"><strong>Destination:</strong> ' + escH(destText) + '</div>' +
+            '<div style="font-size:12px;"><strong>Pay Period:</strong> ' + escH(cutoffLabel) + '</div>' +
+          '</div>' +
+          '<div class="grid-3" style="display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:8px;">' +
+            '<div class="card kpi-card" style="margin:0; padding:8px 10px;"><div class="kpi-label">Net Payout (PHP)</div><div class="kpi-value tabular" style="font-size:17px;">₱' + amountPhp.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</div></div>' +
+            '<div class="card kpi-card" style="margin:0; padding:8px 10px;"><div class="kpi-label">FX / Est. Fee</div><div class="kpi-value tabular" style="font-size:14px;">' + escH(res.fxRate) + ' · ' + escH(res.sourceCurrency) + ' ' + Number(res.estimatedFee || 0).toFixed(2) + '</div></div>' +
+            '<div class="card kpi-card" style="margin:0; padding:8px 10px;"><div class="kpi-label">Total Debit</div><div class="kpi-value tabular" style="font-size:17px; color:var(--emerald);">' + escH(res.sourceCurrency) + ' ' + Number(res.totalSourceDebit || 0).toFixed(2) + '</div></div>' +
+          '</div>' +
+          '<label style="display:flex; gap:8px; align-items:center; font-size:12px; cursor:pointer; padding:8px 10px; border:1px solid var(--border); border-radius:8px;">' +
+            '<input type="checkbox" id="wise-single-confirm" required />' +
+            '<span>I confirm sending this <strong>' + (isLiveSb ? 'Wise Sandbox API' : 'Sandbox Dry-Run Simulation') + '</strong> transfer for <strong>' + escH(it.employeeName) + '</strong>.</span>' +
+          '</label>' +
+          '<div class="modal-actions">' +
+            ((!it.wiseRecipientId || !hasDest) && !isExcluded ? '<button type="button" class="btn btn-primary" data-action="pr-open-wise-recipients" style="margin-right:auto;">🔄 Manage Recipients</button>' : '') +
+            '<button type="button" class="btn btn-secondary" data-action="close-modal">Cancel</button>' +
+            '<button type="submit" class="btn btn-emerald"' + (!it.eligible ? ' disabled' : '') + '>💸 Confirm &amp; Send Transfer</button>' +
+          '</div>' +
+        '</form>';
+        Solari.UI.openModal('💸 1-Click Wise Transfer · ' + (emp.name || emp.id), html);
+        var cSel = document.getElementById('wise-single-src-cur');
+        if (cSel) cSel.addEventListener('change', function () { renderSingle(cSel.value || 'USD'); });
+        var fEl = document.getElementById('form-wise-single-send');
+        if (fEl) {
+          fEl.addEventListener('submit', function (ev) {
+            ev.preventDefault();
+            var btn = fEl.querySelector('button[type="submit"]');
+            if (btn) { btn.disabled = true; btn.textContent = '⏳ Sending…'; }
+            Solari.Store.executeWisePayrollBatch({
+              cutoffKey: cutoffKey,
+              cutoffLabel: cutoffLabel,
+              sourceCurrency: res.sourceCurrency,
+              fxRate: res.fxRate,
+              items: [it]
+            }).then(function (exRes) {
+              if (exRes && exRes.ok) {
+                if (o.savedPayslipRef && Solari.Store.savePayslip) {
+                  var updatedPs = Object.assign({}, o.savedPayslipRef, { paymentStatus: 'Processed & Paid' });
+                  Solari.Store.savePayslip(updatedPs);
+                } else if (o.draftRef && Solari.Store.savePayslip) {
+                  o.draftRef.paymentStatus = 'Processed & Paid';
+                  Solari.Store.savePayslip(o.draftRef);
+                }
+                Solari.UI.closeModal();
+                Solari.UI.showToast('Wise transfer sent for ' + (emp.name || emp.id) + ' (' + ((exRes.batch && exRes.batch.id) || '') + ').');
+                refreshWisePayrollState();
+              } else {
+                if (btn) { btn.disabled = false; btn.textContent = '💸 Confirm & Send Transfer'; }
+                Solari.UI.showToast((exRes && exRes.error) || 'Wise transfer failed.');
+              }
+            });
+          });
+        }
+      });
+    };
+    renderSingle('USD');
   }
 
   function openWisePayrollBatchModal() {

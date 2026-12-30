@@ -3241,6 +3241,7 @@
               '<option value="standard" selected>Standard</option>' +
               '<option value="outbound">📞 ARS Outbound (' + fiObQueuedTotal + ')</option>' +
             '</select>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting" data-report-wf-id="' + esc(currentProj.id) + '" data-report-client="' + esc(currentProj.client || 'iPermit') + '" title="Open Final Inspection Reporting">📊 Reporting</button>' +
           '</div>' +
           '<div class="fi-top-center">' +
             (isClockedHere
@@ -3264,7 +3265,7 @@
               '<span class="tabular">' + (fiFuTotalCount > 0 ? ('Follow-Ups: ' + fiFuTotalCount + ' Due') : 'Follow-Ups (0)') + '</span>' +
             '</button>' +
             '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-jump-sop" title="Open Script & SOP in right sidecar">📖 SOP</button>' +
-            '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting" data-report-wf-id="' + esc(currentProj.id) + '" data-report-client="' + esc(currentProj.client || 'iPermit') + '" title="Open Final Inspection Reporting">📊 Reporting</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-open-followup-modal" title="Open Final Inspection Tracking Ledger">📋 Ledger</button>' +
             '<div class="fi-layout-wrap">' +
               '<button type="button" id="ws-fi-layout-btn" class="btn btn-secondary btn-xs fi-gear-btn" data-action="ws-fi-layout-toggle" aria-expanded="false" aria-controls="ws-fi-layout-popover" title="Pane layout &amp; sidecar settings">⚙</button>' +
               '<div id="ws-fi-layout-popover" class="fi-layout-popover" hidden>' +
@@ -3393,7 +3394,7 @@
               '<button type="button" class="btn-ghost btn-xs" style="padding:0 3px;" data-action="ws-aht-reset" title="Reset item timer">&#8635;</button>' +
             '</div>' +
             '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-new">+ New</button>' +
-            '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting" data-report-wf-id="' + esc(currentProj.id) + '" data-report-client="' + esc(currentProj.client || 'iPermit') + '" title="Open ' + esc(currentProj.name) + ' Reporting">📊 Reporting</button>' +
+            '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-mc-view-ledger" title="Open Tracker Ledger">📋 Ledger</button>' +
           '</div>' +
         '</div>' +
 
@@ -3406,6 +3407,7 @@
                   '<option value="outbound"' + (wsUi.fiSubWorkflow === 'outbound' ? ' selected' : '') + '>📞 ARS Outbound (' + fiObQueuedTotal + ' left)</option>' +
                 '</select>'
               : '<span style="font-size:11.5px; font-weight:700; color:var(--text-muted);">Workflow: <strong style="color:var(--text);">' + esc(currentProj.name) + '</strong></span>') +
+            '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting" data-report-wf-id="' + esc(currentProj.id) + '" data-report-client="' + esc(currentProj.client || 'iPermit') + '" title="Open ' + esc(currentProj.name) + ' Reporting">📊 Reporting</button>' +
             '<button type="button" id="ws-mc-sop-top-btn" class="btn btn-secondary btn-xs" data-action="ws-mc-toggle-sop" title="Auto-detected SOP Cheat Sheet for ' + esc(sopInfo.label) + '">📋 SOP Cheat Sheet (' + (wsUi.sopVisible ? 'Hide ▾' : 'Show ▸') + ')</button>' +
           '</div>' +
           '<div class="mc-seg-group">' +
@@ -3681,6 +3683,9 @@
     },
     renderFinalInspectionLedgerModal: function (state) {
       return renderFinalInspectionLedger(state || (Solari.Store && Solari.Store.getState ? Solari.Store.getState() : {}), Solari.Store.getActiveEmployee(), { isModal: true });
+    },
+    renderFiOutboundLedgerModal: function (state) {
+      return renderFiOutboundLedger(state || (Solari.Store && Solari.Store.getState ? Solari.Store.getState() : {}), Solari.Store.getActiveEmployee());
     },
     toggleFiFollowUps: function () { wsUi.fiFollowUpExpanded = !wsUi.fiFollowUpExpanded; },
     findMatchedContractorsByCode: findMatchedContractorsByCode,

@@ -276,6 +276,7 @@
             '<option value="standard">Standard Final Inspection</option>' +
             '<option value="outbound" selected>📞 ARS Outbound (' + counts.zero + ')</option>' +
           '</select>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting" data-report-wf-id="' + esc((currentProj && currentProj.id) || 'ipermit-final-inspection') + '" data-report-client="iPermit">📊 Reporting</button>' +
         '</div>' +
         '<div class="ars-topbar-center">' +
           '<div class="ars-quota-pill' + (quotaMet ? ' is-met' : '') + '" title="Daily ARS Outbound Quota Target: ' + telemetry.dailyTarget + '+ jobs">' +
@@ -302,7 +303,7 @@
             if (!canEdArs && pendArs === 0) return '';
             return '<button type="button" class="btn ' + (pendArs > 0 ? 'btn-primary' : 'btn-secondary') + ' btn-xs" data-action="ws-open-correction-queue" data-ledger-type="ars-outbound">📝 Corrections (' + pendArs + ')</button>';
           })() +
-          '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting" data-report-wf-id="' + esc((currentProj && currentProj.id) || 'ipermit-final-inspection') + '" data-report-client="iPermit">📊 Reporting</button>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-ars-open-ledger-modal" title="Open ARS Outbound Queue &amp; Worked Ledger">📋 Ledger</button>' +
         '</div>' +
       '</header>';
 
