@@ -355,6 +355,20 @@
     syncRequisitionOpenings(null, parsed);
     syncCandidateTrainingArchives(parsed);
     normalizeAllContractsCeo(parsed);
+    if (Array.isArray(parsed.employees)) {
+      parsed.employees.forEach(function (e) {
+        if (!e) return;
+        var idLow = String(e.id || '').trim().toLowerCase();
+        var codeUp = String(e.employeeId || '').trim().toUpperCase();
+        var emLow = String(e.email || '').trim().toLowerCase();
+        if (idLow === 'emp-mx6tfyfp-pcun' || emLow === 'jmansueto@solaristaffing.com') {
+          e.assignedClient = 'Solari Staffing';
+        }
+        if (idLow === 'emp-jaypee' || codeUp === 'EMP-2026-0002' || emLow === 'zapanta.jaypee@gmail.com' || idLow === 'emp-mxe10j4y-9mrz' || emLow === 'zapantajp@gmail.com') {
+          e.isDummy = true;
+        }
+      });
+    }
     if (Array.isArray(parsed.announcements)) {
       parsed.announcements.forEach(function (an) {
         if (an && an.category === 'Message from the CEO') {

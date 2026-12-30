@@ -6979,8 +6979,8 @@
       } else if (action === 'sysctl-tcmon-jump-ts') {
         var jmpEmpId = target.dataset.empId || '';
         if (Solari.UI && Solari.UI.closeModal) Solari.UI.closeModal();
-        if (Solari.Views.WFM && Solari.Views.WFM.setFilter && jmpEmpId) {
-          Solari.Views.WFM.setFilter('employeeId', jmpEmpId);
+        if (Solari.Views.WFM && Solari.Views.WFM.setEmployeeFilter && jmpEmpId) {
+          Solari.Views.WFM.setEmployeeFilter(jmpEmpId);
         }
         Solari.UI.setView('wfm-timesheets');
       }
