@@ -5628,6 +5628,62 @@
     } else if (action === 'dash-sc-export-csv' && Solari.Views.Dashboards) {
       Solari.Views.Dashboards.exportScorecardCsv(Solari.Store.getState());
       Solari.UI.showToast('Exported Agent Scorecard CSV.');
+    } else if (action === 'qapod-tab' && Solari.Views.QaPod) {
+      Solari.Views.QaPod.setTab(target.dataset.tab || 'queue');
+      Solari.UI.renderAll();
+    } else if (action === 'qapod-refresh' && Solari.Views.QaPod) {
+      refreshQaPodData();
+    } else if (action === 'qapod-export-csv' && Solari.Views.QaPod) {
+      Solari.Views.QaPod.exportCsv();
+      Solari.UI.showToast('Exported QA Pod evaluations CSV.');
+    } else if (action === 'qapod-inspect' && Solari.Views.QaPod) {
+      Solari.Views.QaPod.openEvalDetailModal(target.dataset.evalId || '');
+    } else if (action === 'qapod-open-multimodal' && Solari.Views.QaPod) {
+      Solari.Views.QaPod.openMultimodalUploadModal(target.dataset.sourceType || 'fi-standard', target.dataset.recordId || '', target.dataset.refLabel || '');
+    } else if (action === 'qapod-open-coach') {
+      openQaPodCoachModal(target.dataset.evalId || '');
+    } else if (action === 'qapod-open-dispute') {
+      openQaPodDisputeModal(target.dataset.evalId || '');
+    } else if (action === 'qapod-quick-approve' && Solari.Views.QaPod) {
+      var qaAppId = target.dataset.evalId || '';
+      var qaAppEv = (Solari.Views.QaPod.getData().evaluations || []).find(function (x) { return x && x.id === qaAppId; });
+      Solari.Store.reviewQaEvaluation({ id: qaAppId, decision: 'Approved', reviewerScore: qaAppEv ? qaAppEv.final_score : undefined, reviewerNote: 'Approved AI score.' }).then(function (r) {
+        Solari.UI.showToast(r && r.ok ? 'Approved AI QA evaluation.' : ((r && r.error) || 'Failed to approve.'));
+        if (r && r.ok) refreshQaPodData();
+      });
+    } else if (action === 'qapod-eval-one' && Solari.Views.QaPod) {
+      var eSrc = target.dataset.sourceType || 'fi-standard';
+      var eRec = target.dataset.recordId || '';
+      Solari.Views.QaPod.setBusyId(eRec);
+      Solari.UI.renderAll();
+      Solari.Store.runAiQaEvaluation({ items: [{ sourceType: eSrc, recordId: eRec }] }).then(function (r) {
+        Solari.Views.QaPod.setBusyId('');
+        if (r && r.ok) {
+          Solari.UI.showToast('AI QA evaluation completed (' + (r.evaluatedCount || 0) + ' record).');
+          refreshQaPodData();
+        } else {
+          Solari.UI.renderAll();
+          Solari.UI.showToast((r && r.error) || 'AI QA evaluation failed.');
+        }
+      });
+    } else if (action === 'qapod-run-batch' && Solari.Views.QaPod) {
+      if (!(Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp())) {
+        return Solari.UI.showToast('Only QA, Supervisor, or above can run batch AI QA audits.');
+      }
+      var batchItems = Solari.Views.QaPod.buildUnauditedCandidates(Solari.Store.getState()).slice(0, 10).map(function (c) {
+        return { sourceType: c.sourceType, recordId: c.recordId };
+      });
+      if (!batchItems.length) return Solari.UI.showToast('All recent logs have already been evaluated!');
+      Solari.UI.showToast('Running Gemini 2.5 Flash AI QA batch on ' + batchItems.length + ' record(s)…');
+      Solari.Store.runAiQaEvaluation({ items: batchItems }).then(function (r) {
+        if (r && r.ok) {
+          Solari.UI.showToast('Batch complete: ' + (r.evaluatedCount || 0) + ' evaluated (Gemini used: ' + (r.geminiUsedCount || 0) + ').');
+          Solari.Views.QaPod.setTab('queue');
+          refreshQaPodData();
+        } else {
+          Solari.UI.showToast((r && r.error) || 'Batch AI QA failed.');
+        }
+      });
     } else if (action === 'dash-sc-detail' && Solari.Views.Dashboards) {
       Solari.Views.Dashboards.openScorecardDetailModal(Solari.Store.getState(), target.dataset.empId || '');
     } else if (action === 'dash-hc-refresh') {
@@ -11132,6 +11188,14 @@
       } else if (t.id === 'emp-dir-active') {
         Solari.Views.Employees.setShowActiveOnly(t.checked);
         Solari.UI.renderAll();
+      } else if (t.id === 'qapod-filter-wf' && Solari.Views.QaPod) {
+        Solari.Views.QaPod.setFilter('wf', t.value); Solari.UI.renderAll();
+      } else if (t.id === 'qapod-filter-status' && Solari.Views.QaPod) {
+        Solari.Views.QaPod.setFilter('status', t.value); Solari.UI.renderAll();
+      } else if (t.id === 'qapod-filter-grade' && Solari.Views.QaPod) {
+        Solari.Views.QaPod.setFilter('grade', t.value); Solari.UI.renderAll();
+      } else if (t.id === 'qapod-filter-emp' && Solari.Views.QaPod) {
+        Solari.Views.QaPod.setFilter('emp', t.value); Solari.UI.renderAll();
       } else if (t.id === 'dash-abs-period' && Solari.Views.Dashboards) {
         Solari.Views.Dashboards.setAbsFilter('period', t.value); Solari.UI.renderAll();
       } else if (t.id === 'dash-abs-client' && Solari.Views.Dashboards) {
@@ -13808,6 +13872,83 @@
     '</div>';
 
     Solari.UI.openModal(canEdit ? '📝 Ledger Correction Requests Queue' : '📝 My Ledger Correction Requests', html, { wide: true });
+  }
+
+  function refreshQaPodData() {
+    if (!Solari.Store || !Solari.Store.fetchQaEvaluations || !Solari.Views.QaPod) return;
+    Solari.Views.QaPod.setLoading(true);
+    Solari.Store.fetchQaEvaluations().then(function (res) {
+      Solari.Views.QaPod.setData(res || { evaluations: [] });
+      Solari.UI.renderAll();
+    });
+  }
+  global.__solariRefreshQaPod = refreshQaPodData;
+
+  function openQaPodCoachModal(evalId) {
+    var ev = ((Solari.Views.QaPod && Solari.Views.QaPod.getData().evaluations) || []).find(function (x) { return x && x.id === evalId; });
+    if (!ev) return;
+    var escH = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    var effScore = ev.reviewer_score != null ? ev.reviewer_score : ev.final_score;
+    var defaultMsg = 'Hi ' + (ev.employee_name || 'there') + ', quick QA coaching note on ' + (ev.ref_label || ev.log_id) + ' (Score: ' + effScore + '/100, Grade ' + ev.grade + '): ' + (ev.ai_summary || 'Please review the noted QA accuracy items and reach out if you have any questions.');
+    var html = '<form id="form-qapod-coach" style="display:flex; flex-direction:column; gap:10px;">' +
+      '<div class="muted" style="font-size:12px;">Sends a private <strong>Rocket.Chat DM</strong> to <strong>' + escH(ev.employee_name || ev.employee_id) + '</strong>.</div>' +
+      '<textarea id="qapod-coach-msg" class="input" rows="4" required>' + escH(defaultMsg) + '</textarea>' +
+      '<div class="modal-actions">' +
+        '<button type="button" class="btn btn-secondary" data-action="close-modal">Cancel</button>' +
+        '<button type="submit" class="btn btn-primary">💬 Send Coaching DM</button>' +
+      '</div>' +
+    '</form>';
+    Solari.UI.openModal('💬 Send QA Coaching DM · ' + (ev.ref_label || ev.log_id), html);
+    var f = document.getElementById('form-qapod-coach');
+    if (f) {
+      f.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var msg = ((document.getElementById('qapod-coach-msg') || {}).value || '').trim();
+        var btn = f.querySelector('button[type="submit"]');
+        if (btn) { btn.disabled = true; btn.textContent = '⏳ Sending…'; }
+        Solari.Store.sendQaCoachingDm({ id: ev.id, message: msg }).then(function (res) {
+          if (res && res.ok) {
+            Solari.UI.closeModal();
+            Solari.UI.showToast('Coaching DM sent to ' + (ev.employee_name || ev.employee_id) + ' via Rocket.Chat!');
+            refreshQaPodData();
+          } else {
+            if (btn) { btn.disabled = false; btn.textContent = '💬 Send Coaching DM'; }
+            Solari.UI.showToast((res && res.error) || 'Failed to send Coaching DM.');
+          }
+        });
+      });
+    }
+  }
+
+  function openQaPodDisputeModal(evalId) {
+    var ev = ((Solari.Views.QaPod && Solari.Views.QaPod.getData().evaluations) || []).find(function (x) { return x && x.id === evalId; });
+    if (!ev) return;
+    var escH = function (v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    var html = '<form id="form-qapod-dispute" style="display:flex; flex-direction:column; gap:10px;">' +
+      '<div class="muted" style="font-size:12px;">Explain why you are disputing the score for <strong>' + escH(ev.ref_label || ev.log_id) + '</strong>. QA / Supervisor will review and resolve.</div>' +
+      '<textarea id="qapod-dispute-reason" class="input" rows="3" required minlength="5" placeholder="Provide evidence or context for QA review..."></textarea>' +
+      '<div class="modal-actions">' +
+        '<button type="button" class="btn btn-secondary" data-action="close-modal">Cancel</button>' +
+        '<button type="submit" class="btn btn-primary">🚩 Submit Dispute</button>' +
+      '</div>' +
+    '</form>';
+    Solari.UI.openModal('🚩 Dispute AI QA Score · ' + (ev.ref_label || ev.log_id), html);
+    var f = document.getElementById('form-qapod-dispute');
+    if (f) {
+      f.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var reason = ((document.getElementById('qapod-dispute-reason') || {}).value || '').trim();
+        Solari.Store.disputeQaEvaluation({ id: ev.id, reason: reason }).then(function (res) {
+          if (res && res.ok) {
+            Solari.UI.closeModal();
+            Solari.UI.showToast('Dispute submitted for QA review.');
+            refreshQaPodData();
+          } else {
+            Solari.UI.showToast((res && res.error) || 'Failed to submit dispute.');
+          }
+        });
+      });
+    }
   }
 
   function openQaInspectorModal(txId) {

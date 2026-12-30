@@ -13219,6 +13219,84 @@
     return entry;
   }
 
+  var _qaEvaluationsCache = [];
+
+  function getCachedQaEvaluations() {
+    return _qaEvaluationsCache.slice();
+  }
+
+  function fetchQaEvaluations(params) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, evaluations: _qaEvaluationsCache.slice(), error: 'Cloud sync is not active.' });
+    }
+    var qs = '';
+    if (params && typeof params === 'object') {
+      var parts = [];
+      Object.keys(params).forEach(function (k) {
+        if (params[k] !== undefined && params[k] !== '' && params[k] !== 'All') {
+          parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(params[k]));
+        }
+      });
+      if (parts.length) qs = '?' + parts.join('&');
+    }
+    return cloudFetchJson('/api/qa-eval/list' + qs, 'GET').then(function (res) {
+      if (res && res.ok && Array.isArray(res.evaluations)) {
+        _qaEvaluationsCache = res.evaluations.slice();
+      }
+      return res;
+    }).catch(function (err) {
+      return { ok: false, evaluations: _qaEvaluationsCache.slice(), error: (err && err.message) || 'Failed to fetch AI QA evaluations.' };
+    });
+  }
+
+  function runAiQaEvaluation(payload) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/qa-eval/run', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to run AI QA evaluation.' };
+    });
+  }
+
+  function reviewQaEvaluation(payload) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/qa-eval/review', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to save QA review.' };
+    });
+  }
+
+  function disputeQaEvaluation(payload) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/qa-eval/dispute', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to submit dispute.' };
+    });
+  }
+
+  function sendQaCoachingDm(payload) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/qa-eval/coach', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to send Rocket.Chat coaching DM.' };
+    });
+  }
+
+  function uploadQaEvidenceBlob(file) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, error: 'Cloud sync is not active.' });
+    return new Promise(function (resolve) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var dataUrl = String(reader.result || '');
+        var base64 = dataUrl.indexOf(',') !== -1 ? dataUrl.split(',')[1] : dataUrl;
+        cloudFetchJson('/api/qa-eval/evidence-upload', 'POST', {
+          filename: file.name || 'evidence.png',
+          mimeType: file.type || 'image/png',
+          dataBase64: base64
+        }).then(resolve).catch(function (err) {
+          resolve({ ok: false, error: (err && err.message) || 'Evidence upload failed.' });
+        });
+      };
+      reader.onerror = function () { resolve({ ok: false, error: 'Could not read selected file.' }); };
+      reader.readAsDataURL(file);
+    });
+  }
+
   function getWisePayrollStatus() {
     if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, error: 'Cloud sync is not active.' });
     return cloudFetchJson('/api/payroll/wise/status', 'GET').catch(function (err) {
@@ -13615,6 +13693,13 @@
     getLedgerRecordSnapshot: getLedgerRecordSnapshot,
     applyLedgerCorrection: applyLedgerCorrection,
     submitLedgerCorrectionRequest: submitLedgerCorrectionRequest,
-    resolveLedgerCorrectionRequest: resolveLedgerCorrectionRequest
+    resolveLedgerCorrectionRequest: resolveLedgerCorrectionRequest,
+    getCachedQaEvaluations: getCachedQaEvaluations,
+    fetchQaEvaluations: fetchQaEvaluations,
+    runAiQaEvaluation: runAiQaEvaluation,
+    reviewQaEvaluation: reviewQaEvaluation,
+    disputeQaEvaluation: disputeQaEvaluation,
+    sendQaCoachingDm: sendQaCoachingDm,
+    uploadQaEvidenceBlob: uploadQaEvidenceBlob
   };
 })(window);

@@ -1021,7 +1021,16 @@
         return cr && cr.status === 'Approved' && cr.requestedById === emp.id && inRangeDateKey(cr.requestedAt);
       }).length;
       var unackAlerts = empWs.filter(function (l) { return Number(l.guidebookAlertsCount || 0) > 0 && !l.guidebookAlertsAcknowledged; }).length;
-      var qualityScore = Math.max(0, Math.min(100, 100 - (reviewFlags * 8) - ((corrHits + reqApprovedHits) * 10) - (unackAlerts * 5)));
+      var ruleQualityScore = Math.max(0, Math.min(100, 100 - (reviewFlags * 8) - ((corrHits + reqApprovedHits) * 10) - (unackAlerts * 5)));
+      var qaPodEvals = ((Solari.Store && Solari.Store.getCachedQaEvaluations) ? Solari.Store.getCachedQaEvaluations() : []).filter(function (ev) {
+        return ev && ev.employee_id === emp.id && inRangeDateKey(ev.created_at);
+      });
+      var qaPodAvg = qaPodEvals.length
+        ? Math.round(qaPodEvals.reduce(function (acc, ev) {
+            return acc + Number(ev.reviewer_score != null ? ev.reviewer_score : (ev.final_score || 0));
+          }, 0) / qaPodEvals.length)
+        : null;
+      var qualityScore = qaPodAvg !== null ? Math.round((qaPodAvg * 0.7) + (ruleQualityScore * 0.3)) : ruleQualityScore;
 
       // Attendance & Adherence (20%)
       var overbreaks = 0;
@@ -1069,6 +1078,8 @@
         targetTotal: targetTotal,
         reviewFlags: reviewFlags,
         corrHits: corrHits + reqApprovedHits,
+        qaPodCount: qaPodEvals.length,
+        qaPodAvg: qaPodAvg,
         absentDays: absentD,
         undertimeHours: utHrs,
         lateDays: lateD,
@@ -1113,7 +1124,7 @@
         '<td class="tabular" style="font-weight:800; text-align:center;">#' + (idx + 1) + '</td>' +
         '<td><strong>' + esc(r.emp.name || r.emp.id) + '</strong><div class="muted" style="font-size:11px;">' + esc(r.client) + ' · ' + esc(r.wfLabel) + '</div></td>' +
         '<td>' + renderPillarMini(r.productivityScore) + '<div class="muted" style="font-size:10px;">' + r.jobsCompleted + ' / ' + r.targetTotal + ' jobs</div></td>' +
-        '<td>' + renderPillarMini(r.qualityScore) + '<div class="muted" style="font-size:10px;">' + r.reviewFlags + ' flags · ' + r.corrHits + ' corr</div></td>' +
+        '<td>' + renderPillarMini(r.qualityScore) + '<div class="muted" style="font-size:10px;">' + (r.qaPodCount ? ('🤖 ' + r.qaPodCount + ' AI eval(s) · ') : '') + r.reviewFlags + ' flags · ' + r.corrHits + ' corr</div></td>' +
         '<td>' + renderPillarMini(r.attendanceScore) + '<div class="muted" style="font-size:10px;">' + r.absentDays + 'd abs · ' + r.undertimeHours.toFixed(1) + 'h UT</div></td>' +
         '<td>' + renderPillarMini(r.slaScore) + '<div class="muted" style="font-size:10px;">' + r.overdueFu + ' overdue FU</div></td>' +
         '<td class="tabular" style="text-align:center;"><strong style="font-size:16px;">' + r.overall + '</strong><span class="muted" style="font-size:11px;">/100</span></td>' +

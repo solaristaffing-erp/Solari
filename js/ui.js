@@ -451,7 +451,7 @@
   }
 
   function isViewAllowed(view) {
-    if (view === 'home' || view === 'agent-workspace' || view === 'client-reporting' || view === 'client-tools' || view === 'client-resources' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'approval-leave' || view === 'approval-disputes' || view === 'emp-chat' || view === 'notifications') return true;
+    if (view === 'home' || view === 'agent-workspace' || view === 'qa-pod' || view === 'client-reporting' || view === 'client-tools' || view === 'client-resources' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'approval-leave' || view === 'approval-disputes' || view === 'emp-chat' || view === 'notifications') return true;
     if (view === 'approval-timesheets') return Solari.Store.hasPermission('approve_timesheets') || Solari.Store.isSupervisorOrUp();
     if (view === 'emp-directory') return Solari.Store.hasPermission('view_employees');
     if (view === 'dash-headcount' || view === 'dash-absenteeism' || view === 'dash-scorecard') return Solari.Store.hasPermission('view_employees') || Solari.Store.isSupervisorOrUp() || (Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp());
@@ -496,6 +496,7 @@
       'dash-absenteeism': 'Absenteeism & Undertime',
       'dash-scorecard': 'Agent Scorecard',
       'agent-workspace': 'Operations Hub',
+      'qa-pod': 'QA Pod · AI Evaluation',
       'client-reporting': 'Client Reporting',
       'client-tools': 'Client Tools',
       'client-resources': 'Client Resources',
@@ -1281,7 +1282,7 @@
     renderPrevDayBanner(state);
 
     var main = document.getElementById('main-content');
-    if (document.body) document.body.classList.toggle('dash-wide-mode', String(currentView || '').indexOf('dash-') === 0);
+    if (document.body) document.body.classList.toggle('dash-wide-mode', String(currentView || '').indexOf('dash-') === 0 || currentView === 'qa-pod');
     if (!main) return;
     var isFiFullBleed = Boolean(
       currentView === 'agent-workspace' &&
@@ -1425,6 +1426,8 @@
       main.innerHTML = Solari.Views.Dashboards.renderAbsenteeism(state);
     } else if (currentView === 'dash-scorecard' && Solari.Views.Dashboards) {
       main.innerHTML = Solari.Views.Dashboards.renderScorecard(state);
+    } else if (currentView === 'qa-pod' && Solari.Views.QaPod) {
+      main.innerHTML = Solari.Views.QaPod.render(state);
     } else if (currentView === 'emp-directory') {
       main.innerHTML = Solari.Views.Employees.renderDirectory(state);
     } else if (currentView === 'emp-add') {
