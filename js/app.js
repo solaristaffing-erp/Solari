@@ -7335,14 +7335,10 @@
           'Message: ' + (cpJob.message || ''),
           cpDiag.filePath ? ('File: ' + cpDiag.filePath + (cpDiag.lineNumber ? (':' + cpDiag.lineNumber) : '')) : '',
           cpDiag.rootCause ? ('Root Cause: ' + cpDiag.rootCause) : '',
-          cpDiag.targetSnippet ? ('Replace:
-' + cpDiag.targetSnippet) : '',
-          cpDiag.replacementSnippet ? ('With:
-' + cpDiag.replacementSnippet) : '',
+          cpDiag.targetSnippet ? ('Replace:\n' + cpDiag.targetSnippet) : '',
+          cpDiag.replacementSnippet ? ('With:\n' + cpDiag.replacementSnippet) : '',
           cpDiag.verificationCommand ? ('Verify: ' + cpDiag.verificationCommand) : ''
-        ].filter(Boolean).join('
-
-') : '';
+        ].filter(Boolean).join('\n\n') : '';
         if (cpPrompt && navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(cpPrompt).then(function () { Solari.UI.showToast('Copied exact Fix Prompt to clipboard!'); });
         } else if (cpPrompt) {
