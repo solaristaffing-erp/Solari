@@ -255,7 +255,8 @@
       'customHolidays', 'deletedHolidayIds', 'executiveActivityLogs', 'invoicingTracker', 'fiOutboundQueue', 'eodEmailLogs',
       'timeclockModifications', 'payrollDisputes', 'payrollRuns', 'payslips', 'notifications',
       'invoiceArchive', 'deletedInvoiceArchiveIds',
-      'opexSubscriptions', 'deletedOpexIds'
+      'opexSubscriptions', 'deletedOpexIds',
+      'ledgerCorrectionRequests'
     ];
     arrayKeys.forEach(function (k) {
       if (!Array.isArray(parsed[k])) parsed[k] = seed[k] || [];
@@ -312,6 +313,13 @@
         id: 'ch-leadership', slug: 'leadership', name: 'leadership',
         description: 'Supervisors, Managers, HR, and Leadership coordination',
         topic: 'Supervisors & Managers+', isPrivate: true, leadOnly: true, source: 'solari', createdAt: nowMs()
+      });
+    }
+    if (!parsed.chatChannels.some(function (c) { return c && c.slug === 'jobcorrections'; })) {
+      parsed.chatChannels.push({
+        id: 'ch-jobcorrections', slug: 'jobcorrections', name: 'jobcorrections',
+        description: 'Operations Hub ledger correction requests (Supervisor, QA & up only)',
+        topic: 'Ledger Correction Alerts', isPrivate: true, leadOnly: true, source: 'solari', createdAt: nowMs()
       });
     }
     if (parsed.deletedShiftIds.length && Array.isArray(parsed.shifts)) {
@@ -1632,6 +1640,25 @@
     return roles.some(function (r) {
       return r === 'Supervisor' || r === 'Manager' || r === 'Director' || r === 'Executive' || r === 'HR' || r === 'Admin' || r === 'CEO';
     });
+  }
+
+  function isQaOrSupervisorOrUp(targetEmp) {
+    var allowed = ['QA', 'Supervisor', 'Manager', 'Director', 'Executive', 'HR', 'Admin', 'CEO'];
+    var roles = targetEmp
+      ? (Array.isArray(targetEmp.roles) ? targetEmp.roles : (targetEmp.role ? [targetEmp.role] : []))
+      : getEffectiveRoles();
+    if (roles.some(function (r) {
+      var low = String(r || '').trim().toLowerCase();
+      return allowed.some(function (a) { return a.toLowerCase() === low; });
+    })) {
+      return true;
+    }
+    var emp = targetEmp || getActiveEmployee();
+    if (!emp) return false;
+    var dept = String(emp.department || '').trim().toLowerCase();
+    if (dept === 'quality' || dept === 'qa') return true;
+    var title = String(emp.role || '').trim();
+    return /\b(qa|quality\s*assurance|supervisor|manager|director|executive|admin|ceo)\b/i.test(title);
   }
 
   function isHomeTeamExempt() {
@@ -4441,6 +4468,14 @@
     if (payload.assignedClient !== undefined) emp.assignedClient = String(payload.assignedClient || getDefaultClientName()).trim();
     if (payload.wiseAccount !== undefined) emp.wiseAccount = String(payload.wiseAccount || '').trim();
     if (payload.wiseAccountHolder !== undefined) emp.wiseAccountHolder = String(payload.wiseAccountHolder || '').trim();
+    if (payload.wisePayoutMode !== undefined) emp.wisePayoutMode = String(payload.wisePayoutMode || '').trim();
+    if (payload.wiseEmail !== undefined) emp.wiseEmail = String(payload.wiseEmail || '').trim();
+    if (payload.wiseTargetCurrency !== undefined) emp.wiseTargetCurrency = String(payload.wiseTargetCurrency || 'PHP').toUpperCase() === 'USD' ? 'USD' : 'PHP';
+    if (payload.wiseBankCode !== undefined) emp.wiseBankCode = String(payload.wiseBankCode || '').trim();
+    if (payload.wiseAccountNumber !== undefined) emp.wiseAccountNumber = String(payload.wiseAccountNumber || '').trim();
+    if (payload.wiseRecipientId !== undefined) emp.wiseRecipientId = String(payload.wiseRecipientId || '').trim();
+    if (payload.wiseRecipientStatus !== undefined) emp.wiseRecipientStatus = String(payload.wiseRecipientStatus || '').trim();
+    if (payload.wiseVerifiedAt !== undefined) emp.wiseVerifiedAt = payload.wiseVerifiedAt;
     if (payload.phone !== undefined) {
       var cleanPhone = String(payload.phone || '').trim();
       emp.phone = cleanPhone;
@@ -7221,6 +7256,9 @@
   }
 
   function deleteWorkspaceLog(logId) {
+    if (!isQaOrSupervisorOrUp()) {
+      return { ok: false, error: 'Only Supervisor, QA, or above can remove ledger entries. Submit a Correction Request instead.' };
+    }
     var s = getState();
     if (!logId) return { ok: false, error: 'Missing log ID.' };
     var beforeLen = (s.workspaceLogs || []).length;
@@ -7955,13 +7993,12 @@
   }
 
   function deleteInvoicingRecord(recordId) {
+    if (!isQaOrSupervisorOrUp()) {
+      return { ok: false, error: 'Only Supervisor, QA, or above can remove ledger entries. Submit a Correction Request instead.' };
+    }
     var s = getState();
-    var active = getActiveEmployee();
     var target = (s.invoicingTracker || []).find(function (r) { return r && r.id === recordId; });
     if (!target) return { ok: false, error: 'Record not found.' };
-    if (!isSupervisorOrUp() && active && target.agentId && target.agentId !== active.id) {
-      return { ok: false, error: 'Only Supervisors+ or the logging agent can delete this record.' };
-    }
     s.invoicingTracker = (s.invoicingTracker || []).filter(function (r) { return r && r.id !== recordId; });
     s.deletedInvoicingIds = s.deletedInvoicingIds || [];
     if (s.deletedInvoicingIds.indexOf(recordId) === -1) {
@@ -12828,6 +12865,444 @@
     });
   }
 
+  var WISE_PH_BANKS = [
+    { code: 'BDO', label: 'BDO Unibank' },
+    { code: 'BPI', label: 'Bank of the Philippine Islands (BPI)' },
+    { code: 'UBP', label: 'UnionBank of the Philippines' },
+    { code: 'MBTC', label: 'Metrobank' },
+    { code: 'LBP', label: 'LandBank' },
+    { code: 'SECB', label: 'Security Bank' },
+    { code: 'RCBC', label: 'RCBC' },
+    { code: 'PNB', label: 'PNB' },
+    { code: 'CBC', label: 'China Bank' },
+    { code: 'EWB', label: 'EastWest Bank' },
+    { code: 'GCASH', label: 'GCash (e-Wallet)' },
+    { code: 'MAYA', label: 'Maya / PayMaya (e-Wallet)' },
+    { code: 'SEABANK', label: 'SeaBank' },
+    { code: 'GOTYME', label: 'GoTyme Bank' }
+  ];
+
+  function updateEmployeeWiseProfile(empId, patch) {
+    var st = state;
+    var emp = (st.employees || []).find(function (e) { return e && e.id === empId; });
+    if (!emp) return null;
+    var p = patch || {};
+    if (p.wisePayoutMode !== undefined) emp.wisePayoutMode = String(p.wisePayoutMode || '').trim();
+    if (p.wiseEmail !== undefined) emp.wiseEmail = String(p.wiseEmail || '').trim();
+    if (p.wiseAccount !== undefined) emp.wiseAccount = String(p.wiseAccount || '').trim();
+    if (p.wiseAccountHolder !== undefined) emp.wiseAccountHolder = String(p.wiseAccountHolder || '').trim();
+    if (p.wiseTargetCurrency !== undefined) emp.wiseTargetCurrency = String(p.wiseTargetCurrency || 'PHP').toUpperCase() === 'USD' ? 'USD' : 'PHP';
+    if (p.wiseBankCode !== undefined) emp.wiseBankCode = String(p.wiseBankCode || '').trim();
+    if (p.wiseAccountNumber !== undefined) emp.wiseAccountNumber = String(p.wiseAccountNumber || '').trim();
+    if (p.wiseRecipientId !== undefined) emp.wiseRecipientId = String(p.wiseRecipientId || '').trim();
+    if (p.wiseRecipientStatus !== undefined) emp.wiseRecipientStatus = String(p.wiseRecipientStatus || '').trim();
+    if (p.wiseVerifiedAt !== undefined) emp.wiseVerifiedAt = p.wiseVerifiedAt;
+    if (p.wiseLastError !== undefined) emp.wiseLastError = String(p.wiseLastError || '').trim();
+    markFullSyncDirty();
+    persist();
+    return emp;
+  }
+
+  function getWiseReadinessSummary(targetState) {
+    var st = targetState || state;
+    var activeEmps = (st.employees || []).filter(function (e) {
+      return e && String(e.status || 'Active').toLowerCase() === 'active';
+    });
+    var emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    var verifiedCount = 0;
+    var readyToSyncCount = 0;
+    var missingCount = 0;
+    var excludedCount = 0;
+    var items = activeEmps.map(function (emp) {
+      var mode = String(emp.wisePayoutMode || '').trim().toLowerCase();
+      var wiseEmail = String(emp.wiseEmail || '').trim();
+      var legacyAcct = String(emp.wiseAccount || '').trim();
+      if (!wiseEmail && emailRe.test(legacyAcct)) wiseEmail = legacyAcct;
+      var bankCode = String(emp.wiseBankCode || '').trim();
+      var acctNum = String(emp.wiseAccountNumber || '').replace(/\D+/g, '');
+      var rcptId = String(emp.wiseRecipientId || '').trim();
+      var stKey = 'missing';
+      var reason = 'No Wise email or PH bank/e-wallet details yet';
+      if (mode === 'exclude' || emp.wiseRecipientStatus === 'excluded') {
+        stKey = 'excluded';
+        reason = 'Excluded from Wise payroll batch';
+        excludedCount++;
+      } else if (rcptId) {
+        stKey = 'verified';
+        reason = 'Recipient ID ' + rcptId;
+        verifiedCount++;
+      } else if (mode === 'ph_bank' && bankCode && acctNum.length >= 8) {
+        stKey = 'ready_to_sync';
+        reason = 'PH Bank ready to verify';
+        readyToSyncCount++;
+      } else if ((mode === 'wise_email' || !mode) && emailRe.test(wiseEmail)) {
+        stKey = 'ready_to_sync';
+        reason = 'Wise email ready to verify';
+        readyToSyncCount++;
+      } else if (legacyAcct && !emailRe.test(legacyAcct)) {
+        stKey = 'missing';
+        reason = 'Raw Wisetag (' + legacyAcct + ') — add email or PH bank';
+        missingCount++;
+      } else {
+        missingCount++;
+      }
+      return {
+        employeeId: emp.id,
+        name: emp.name || emp.id,
+        employeeCode: emp.employeeId || emp.id,
+        status: stKey,
+        reason: reason,
+        wiseRecipientId: rcptId,
+        wisePayoutMode: mode || (bankCode ? 'ph_bank' : 'wise_email'),
+        wiseEmail: wiseEmail,
+        wiseTargetCurrency: emp.wiseTargetCurrency || 'PHP',
+        wiseBankCode: bankCode,
+        wiseAccountNumber: emp.wiseAccountNumber || ''
+      };
+    });
+    return {
+      totalActive: activeEmps.length,
+      verifiedCount: verifiedCount,
+      readyToSyncCount: readyToSyncCount,
+      missingCount: missingCount,
+      excludedCount: excludedCount,
+      items: items
+    };
+  }
+
+  function fetchWiseRecipients() {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/payroll/wise/recipients', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to fetch Wise recipients.' };
+    });
+  }
+
+  var LEDGER_CORRECTION_FIELDS = {
+    'invoicing': ['jobId', 'date', 'company', 'qbInvoiceNumber', 'status', 'reviewNote', 'notes'],
+    'final-inspection': ['jobNumber', 'contractorCode', 'homeownerName', 'phoneNumber', 'address', 'preferredDate', 'permitNumber', 'ladder', 'disposition', 'notes'],
+    'ars-outbound': ['jobNumber', 'homeowner', 'assignedCity', 'queueStatus', 'lastDisposition', 'scheduledDate', 'numberOfCalls', 'callNote'],
+    'standard': ['caseNumber', 'municipality', 'status', 'notes']
+  };
+
+  function getLedgerRecordSnapshot(ledgerType, recordId) {
+    var s = getState();
+    var t = String(ledgerType || '').trim();
+    var rec = null;
+    var workflowId = '';
+    var refLabel = String(recordId || '');
+    if (t === 'invoicing') {
+      rec = (s.invoicingTracker || []).find(function (r) { return r && r.id === recordId; }) || null;
+      workflowId = 'ipermit-invoice';
+      if (rec) refLabel = 'INV #' + (rec.jobId || rec.qbInvoiceNumber || rec.id);
+    } else if (t === 'ars-outbound') {
+      rec = (s.fiOutboundQueue || []).find(function (j) { return j && j.id === recordId; }) || null;
+      workflowId = 'ipermit-final-inspection';
+      if (rec) refLabel = 'ARS #' + (rec.jobNumber || rec.id);
+    } else {
+      rec = (s.workspaceLogs || []).find(function (l) { return l && l.id === recordId; }) || null;
+      workflowId = rec ? (rec.workflowId || '') : (t === 'final-inspection' ? 'ipermit-final-inspection' : '');
+      if (rec) {
+        refLabel = (t === 'final-inspection' ? 'FI #' : '#') + (rec.jobNumber || rec.caseNumber || rec.id);
+      }
+    }
+    if (!rec) return null;
+    var allowed = LEDGER_CORRECTION_FIELDS[t] || LEDGER_CORRECTION_FIELDS['standard'];
+    var fields = {};
+    allowed.forEach(function (k) {
+      if (k === 'numberOfCalls') fields[k] = Math.max(0, parseInt(rec[k], 10) || 0);
+      else if (k === 'jobNumber' && t === 'final-inspection') fields[k] = String(rec.jobNumber || rec.caseNumber || '');
+      else if (k === 'caseNumber' && t === 'standard') fields[k] = String(rec.caseNumber || rec.jobNumber || '');
+      else if (k === 'disposition' && t === 'final-inspection') fields[k] = String(rec.disposition || rec.status || '');
+      else if (k === 'status' && t === 'invoicing') fields[k] = (!rec.status || rec.status === 'Completed') ? 'Invoiced' : String(rec.status);
+      else fields[k] = String(rec[k] == null ? '' : rec[k]);
+    });
+    return {
+      record: rec,
+      ledgerType: t,
+      workflowId: workflowId,
+      refLabel: refLabel,
+      fields: fields
+    };
+  }
+
+  function applyLedgerCorrection(ledgerType, recordId, patch, reason, opts) {
+    if (!isQaOrSupervisorOrUp()) {
+      return { ok: false, error: 'Only Supervisor, QA, or above can edit ledger entries directly.' };
+    }
+    var cleanReason = String(reason || '').trim();
+    if (cleanReason.length < 3) {
+      return { ok: false, error: 'Please provide a short reason for this correction (at least 3 characters).' };
+    }
+    var snap = getLedgerRecordSnapshot(ledgerType, recordId);
+    if (!snap || !snap.record) {
+      return { ok: false, error: 'Ledger record not found.' };
+    }
+    var s = getState();
+    var rec = snap.record;
+    var t = snap.ledgerType;
+    var allowed = LEDGER_CORRECTION_FIELDS[t] || LEDGER_CORRECTION_FIELDS['standard'];
+    var pt = patch || {};
+    var changes = [];
+
+    allowed.forEach(function (k) {
+      if (pt[k] === undefined) return;
+      var beforeVal = snap.fields[k];
+      var afterVal = k === 'numberOfCalls'
+        ? Math.max(0, parseInt(pt[k], 10) || 0)
+        : String(pt[k] == null ? '' : pt[k]).trim();
+      if (t === 'invoicing' && k === 'status' && afterVal === 'Completed') afterVal = 'Invoiced';
+      if (String(beforeVal) !== String(afterVal)) {
+        changes.push({ field: k, from: beforeVal, to: afterVal });
+        rec[k] = afterVal;
+        if (t === 'final-inspection' && k === 'jobNumber') rec.caseNumber = afterVal;
+        if (t === 'standard' && k === 'caseNumber') rec.jobNumber = afterVal;
+        if (t === 'final-inspection' && k === 'disposition') rec.status = afterVal;
+      }
+    });
+
+    if (!changes.length) {
+      return { ok: false, error: 'No field changes detected.' };
+    }
+
+    var actor = getActiveEmployee();
+    var actorRoles = getEffectiveRoles();
+    var now = nowMs();
+    rec.updatedAt = now;
+    if (!Array.isArray(rec.correctionHistory)) rec.correctionHistory = [];
+    rec.correctionHistory.unshift({
+      id: uid('lch'),
+      at: now,
+      byId: actor ? actor.id : '',
+      byName: actor ? actor.name : 'Supervisor/QA',
+      byRole: actorRoles.join(', ') || (actor && actor.role) || 'QA',
+      reason: cleanReason,
+      requestId: (opts && opts.requestId) || '',
+      changes: changes
+    });
+    if (rec.correctionHistory.length > 30) rec.correctionHistory = rec.correctionHistory.slice(0, 30);
+
+    if (t === 'invoicing') {
+      dirtyInvoicingIds[rec.id] = now;
+    } else if (t === 'ars-outbound') {
+      markFiOutboundDirty(rec);
+    } else {
+      dirtyWorkspaceLogIds[rec.id] = now;
+    }
+
+    s.auditTrail = Array.isArray(s.auditTrail) ? s.auditTrail : [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: actor ? actor.id : '',
+      action: 'Ledger Correction Applied',
+      detail: snap.refLabel + ' (' + t + '): ' + changes.map(function (c) { return c.field + ' "' + c.from + '" → "' + c.to + '"'; }).join('; ') + ' · Reason: ' + cleanReason,
+      actor: (actor && actor.name) || 'Supervisor/QA',
+      at: now
+    });
+    if (s.auditTrail.length > 250) s.auditTrail = s.auditTrail.slice(0, 250);
+    markFullSyncDirty();
+    emitAction('applyLedgerCorrection', snap.refLabel + ' (' + changes.length + ' field(s))');
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, record: rec, changes: changes };
+  }
+
+  function submitLedgerCorrectionRequest(payload) {
+    var pt = payload || {};
+    var t = String(pt.ledgerType || '').trim();
+    var recId = String(pt.recordId || '').trim();
+    var cleanReason = String(pt.reason || '').trim();
+    if (!t || !recId) return { ok: false, error: 'Missing ledger record reference.' };
+    if (cleanReason.length < 3) {
+      return { ok: false, error: 'Please explain why this correction is needed (at least 3 characters).' };
+    }
+    var snap = getLedgerRecordSnapshot(t, recId);
+    if (!snap || !snap.record) {
+      return { ok: false, error: 'Ledger record not found.' };
+    }
+    var allowed = LEDGER_CORRECTION_FIELDS[t] || LEDGER_CORRECTION_FIELDS['standard'];
+    var proposedRaw = pt.proposedChanges || {};
+    var proposed = {};
+    var changedCount = 0;
+    allowed.forEach(function (k) {
+      if (proposedRaw[k] === undefined) return;
+      var beforeVal = snap.fields[k];
+      var afterVal = k === 'numberOfCalls'
+        ? Math.max(0, parseInt(proposedRaw[k], 10) || 0)
+        : String(proposedRaw[k] == null ? '' : proposedRaw[k]).trim();
+      if (t === 'invoicing' && k === 'status' && afterVal === 'Completed') afterVal = 'Invoiced';
+      if (String(beforeVal) !== String(afterVal)) {
+        proposed[k] = afterVal;
+        changedCount++;
+      }
+    });
+    if (!changedCount) {
+      return { ok: false, error: 'Please change at least one field to submit a correction request.' };
+    }
+
+    var s = getState();
+    s.ledgerCorrectionRequests = Array.isArray(s.ledgerCorrectionRequests) ? s.ledgerCorrectionRequests : [];
+    var actor = getActiveEmployee();
+    var actorId = actor ? actor.id : '';
+    var actorName = actor ? actor.name : 'Agent';
+    var now = nowMs();
+
+    var existing = s.ledgerCorrectionRequests.find(function (r) {
+      return r && r.status === 'Pending' && r.ledgerType === t && r.recordId === recId && r.requestedById === actorId;
+    });
+    var reqObj;
+    if (existing) {
+      existing.proposedChanges = proposed;
+      existing.currentSnapshot = snap.fields;
+      existing.reason = cleanReason;
+      existing.updatedAt = now;
+      reqObj = existing;
+    } else {
+      reqObj = {
+        id: uid('lcr'),
+        ledgerType: t,
+        recordId: recId,
+        workflowId: snap.workflowId,
+        refLabel: snap.refLabel,
+        status: 'Pending',
+        requestedById: actorId,
+        requestedByName: actorName,
+        requestedAt: now,
+        updatedAt: now,
+        currentSnapshot: snap.fields,
+        proposedChanges: proposed,
+        reason: cleanReason,
+        reviewedById: '',
+        reviewedByName: '',
+        reviewedAt: 0,
+        reviewNote: ''
+      };
+      s.ledgerCorrectionRequests.unshift(reqObj);
+    }
+
+    s.notifications = Array.isArray(s.notifications) ? s.notifications : [];
+    s.notifications.unshift({
+      id: uid('notif'),
+      type: 'ledger_correction_request',
+      title: 'Ledger Correction Requested · ' + snap.refLabel,
+      message: actorName + ': ' + cleanReason + ' (' + changedCount + ' field(s))',
+      at: now,
+      read: false,
+      channel: 'Operations Hub'
+    });
+    s.auditTrail = Array.isArray(s.auditTrail) ? s.auditTrail : [];
+    s.auditTrail.unshift({
+      id: uid('aud'),
+      employeeId: actorId,
+      action: 'Ledger Correction Requested',
+      detail: snap.refLabel + ' (' + t + '): ' + Object.keys(proposed).map(function (k) { return k + ' → "' + proposed[k] + '"'; }).join('; ') + ' · Reason: ' + cleanReason,
+      actor: actorName,
+      at: now
+    });
+    markFullSyncDirty();
+    emitAction('submitLedgerCorrectionRequest', snap.refLabel);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, request: reqObj, updatedExisting: Boolean(existing) };
+  }
+
+  function resolveLedgerCorrectionRequest(reqId, decision, reviewNote, overridePatch) {
+    if (!isQaOrSupervisorOrUp()) {
+      return { ok: false, error: 'Only Supervisor, QA, or above can approve or reject correction requests.' };
+    }
+    var s = getState();
+    var req = (s.ledgerCorrectionRequests || []).find(function (r) { return r && r.id === reqId; });
+    if (!req) return { ok: false, error: 'Correction request not found.' };
+    if (req.status !== 'Pending') return { ok: false, error: 'This request has already been ' + req.status.toLowerCase() + '.' };
+    var cleanDecision = decision === 'Approved' ? 'Approved' : 'Rejected';
+    var cleanNote = String(reviewNote || '').trim();
+
+    if (cleanDecision === 'Approved') {
+      var patchToApply = overridePatch || req.proposedChanges || {};
+      var combinedReason = (req.reason || 'Agent correction request') + (cleanNote ? (' · Reviewer: ' + cleanNote) : '');
+      var applyRes = applyLedgerCorrection(req.ledgerType, req.recordId, patchToApply, combinedReason, { requestId: req.id });
+      if (!applyRes || !applyRes.ok) return applyRes || { ok: false, error: 'Failed to apply approved correction.' };
+    }
+
+    var actor = getActiveEmployee();
+    var now = nowMs();
+    req.status = cleanDecision;
+    req.reviewedById = actor ? actor.id : '';
+    req.reviewedByName = actor ? actor.name : 'Supervisor/QA';
+    req.reviewedAt = now;
+    req.reviewNote = cleanNote;
+    req.updatedAt = now;
+
+    s.notifications = Array.isArray(s.notifications) ? s.notifications : [];
+    s.notifications.unshift({
+      id: uid('notif'),
+      type: 'ledger_correction_' + cleanDecision.toLowerCase(),
+      employeeId: req.requestedById || '',
+      title: 'Ledger Correction ' + cleanDecision + ' · ' + (req.refLabel || req.recordId),
+      message: ((actor && actor.name) || 'Supervisor/QA') + (cleanNote ? (': ' + cleanNote) : ''),
+      at: now,
+      read: false,
+      channel: 'Operations Hub'
+    });
+
+    if (cleanDecision === 'Rejected') {
+      s.auditTrail = Array.isArray(s.auditTrail) ? s.auditTrail : [];
+      s.auditTrail.unshift({
+        id: uid('aud'),
+        employeeId: actor ? actor.id : '',
+        action: 'Ledger Correction Rejected',
+        detail: (req.refLabel || req.recordId) + ' (' + req.ledgerType + ') requested by ' + (req.requestedByName || 'Agent') + (cleanNote ? (' · Note: ' + cleanNote) : ''),
+        actor: (actor && actor.name) || 'Supervisor/QA',
+        at: now
+      });
+    }
+
+    markFullSyncDirty();
+    emitAction('resolveLedgerCorrectionRequest', (req.refLabel || req.id) + ' → ' + cleanDecision);
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, request: req };
+  }
+
+  function syncWiseRecipients(payload) {
+    if (!isCloudSyncEnabled()) {
+      return Promise.resolve({ ok: false, error: 'Cloud sync is not active.' });
+    }
+    return cloudFetchJson('/api/payroll/wise/recipients/sync', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to sync Wise recipients.' };
+    });
+  }
+
+  function getWisePayrollStatus() {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/payroll/wise/status', 'GET').catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to load Wise status.' };
+    });
+  }
+
+  function previewWisePayrollBatch(payload) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/payroll/wise/batch/preview', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to preview Wise payroll batch.' };
+    });
+  }
+
+  function executeWisePayrollBatch(payload) {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/payroll/wise/batch/execute', 'POST', payload || {}).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Failed to execute Wise payroll batch.' };
+    });
+  }
+
+  function getWisePayrollBatches() {
+    if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, batches: [], paidMap: {}, error: 'Cloud sync is not active.' });
+    return cloudFetchJson('/api/payroll/wise/batches', 'GET').catch(function (err) {
+      return { ok: false, batches: [], paidMap: {}, error: (err && err.message) || 'Failed to fetch Wise batches.' };
+    });
+  }
+
+
   function scanFiGuidebookWithAi(payload) {
     if (!isCloudSyncEnabled()) {
       return Promise.resolve({ ok: false, reason: 'disabled', usedGemini: false, alerts: [] });
@@ -13415,6 +13890,21 @@
     getLastClockOutSyncPromise: getLastClockOutSyncPromise,
     mergeBreaksMonotonic: mergeBreaksMonotonic,
     logFailedTimeclockAction: logFailedTimeclockAction,
-    isTimeclockOnlyPushForTest: isTimeclockOnlyPush
+    isTimeclockOnlyPushForTest: isTimeclockOnlyPush,
+    getWisePayrollStatus: getWisePayrollStatus,
+    previewWisePayrollBatch: previewWisePayrollBatch,
+    executeWisePayrollBatch: executeWisePayrollBatch,
+    getWisePayrollBatches: getWisePayrollBatches,
+    WISE_PH_BANKS: WISE_PH_BANKS,
+    updateEmployeeWiseProfile: updateEmployeeWiseProfile,
+    getWiseReadinessSummary: getWiseReadinessSummary,
+    fetchWiseRecipients: fetchWiseRecipients,
+    syncWiseRecipients: syncWiseRecipients,
+    isQaOrSupervisorOrUp: isQaOrSupervisorOrUp,
+    LEDGER_CORRECTION_FIELDS: LEDGER_CORRECTION_FIELDS,
+    getLedgerRecordSnapshot: getLedgerRecordSnapshot,
+    applyLedgerCorrection: applyLedgerCorrection,
+    submitLedgerCorrectionRequest: submitLedgerCorrectionRequest,
+    resolveLedgerCorrectionRequest: resolveLedgerCorrectionRequest
   };
 })(window);

@@ -455,6 +455,7 @@
     if (view === 'home' || view === 'agent-workspace' || view === 'client-reporting' || view === 'client-tools' || view === 'client-resources' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'approval-leave' || view === 'approval-disputes' || view === 'emp-chat' || view === 'notifications') return true;
     if (view === 'approval-timesheets') return Solari.Store.hasPermission('approve_timesheets') || Solari.Store.isSupervisorOrUp();
     if (view === 'emp-directory') return Solari.Store.hasPermission('view_employees');
+    if (view === 'dash-headcount') return Solari.Store.hasPermission('view_employees') || Solari.Store.isSupervisorOrUp();
     if (view === 'emp-add') return Solari.Store.hasPermission('add_users');
     if (view === 'emp-recruitment') return Solari.Store.hasPermission('view_recruitment');
     if (view === 'emp-payroll') return Solari.Store.hasPermission('view_employees') || Solari.Store.isManagerOrUp();
@@ -492,6 +493,7 @@
   function getTopbarPageTitle(view) {
     var titles = {
       'home': 'Home',
+      'dash-headcount': 'Headcount Dashboard',
       'agent-workspace': 'Operations Hub',
       'client-reporting': 'Client Reporting',
       'client-tools': 'Client Tools',
@@ -1461,6 +1463,8 @@
       main.innerHTML = Solari.Views.Approvals.renderLeaveAbsence(state);
     } else if (currentView === 'approval-disputes' && Solari.Views.Approvals) {
       main.innerHTML = Solari.Views.Approvals.renderDisputesCorrections(state);
+    } else if (currentView === 'dash-headcount' && Solari.Views.Dashboards) {
+      main.innerHTML = Solari.Views.Dashboards.renderHeadcount(state);
     } else if (currentView === 'emp-directory') {
       main.innerHTML = Solari.Views.Employees.renderDirectory(state);
     } else if (currentView === 'emp-add') {

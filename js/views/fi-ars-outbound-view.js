@@ -291,6 +291,7 @@
             '<option value="standard">Standard Final Inspection</option>' +
             '<option value="outbound" selected>📞 ARS Outbound (' + counts.zero + ')</option>' +
           '</select>' +
+          '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting" data-report-wf-id="' + esc((currentProj && currentProj.id) || 'ipermit-final-inspection') + '" data-report-client="iPermit">📊 Reporting</button>' +
         '</div>' +
         '<div class="ars-topbar-center">' +
           '<div class="ars-quota-pill' + (quotaMet ? ' is-met' : '') + '" title="Daily ARS Outbound Quota Target: ' + telemetry.dailyTarget + '+ jobs">' +
@@ -309,8 +310,15 @@
             '<span class="ars-rc-dot"></span>' +
             '<span class="tabular">' + (rcStale ? 'Ping RingCentral — JJ Monitoring' : ('RC Active · ' + (rcElapsedMin === 0 ? 'just now' : (rcElapsedMin + 'm ago')))) + '</span>' +
           '</button>' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-fi-open-followup-modal">📋 Ledger (' + counts.ledger + ')</button>' +
-          '<button type="button" class="btn btn-secondary btn-xs" data-view-jump="client-reporting" data-report-wf-id="' + esc((currentProj && currentProj.id) || 'ipermit-final-inspection') + '" data-report-client="iPermit">📊 Reporting</button>' +
+          (function () {
+            var canEdArs = Boolean(Solari.Store && Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp());
+            var pendArs = ((state && state.ledgerCorrectionRequests) || []).filter(function (r) {
+              return r && r.status === 'Pending' && r.ledgerType === 'ars-outbound' && (canEdArs || (emp && r.requestedById === emp.id));
+            }).length;
+            if (!canEdArs && pendArs === 0) return '';
+            return '<button type="button" class="btn ' + (pendArs > 0 ? 'btn-primary' : 'btn-secondary') + ' btn-xs" data-action="ws-open-correction-queue" data-ledger-type="ars-outbound">📝 Corrections (' + pendArs + ')</button>';
+          })() +
+          '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-ars-open-ledger-modal" title="Open ARS Outbound Queue &amp; Worked Ledger">📋 Ledger (' + counts.ledger + ')</button>' +
         '</div>' +
       '</header>';
 
@@ -654,6 +662,11 @@
                 (job.permitNumber ? '<button type="button" class="btn btn-secondary btn-xs tabular" data-action="ws-fi-ob-copy" data-copy-val="' + esc(job.permitNumber) + '">Permit #' + esc(job.permitNumber) + ' ⧉</button>' : '') +
               '</div>' +
               '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
+                ((isPreviouslyContacted(job) || Number(job.numberOfCalls || 0) > 0)
+                  ? ((Solari.Store && Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp())
+                      ? '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-ledger-edit" data-ledger-type="ars-outbound" data-record-id="' + esc(job.id) + '">✎ Edit Record</button>'
+                      : '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-ledger-request-edit" data-ledger-type="ars-outbound" data-record-id="' + esc(job.id) + '">📝 Request Correction</button>')
+                  : '') +
                 '<a href="https://ipermitpro.com" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs">Open in IPP ↗</a>' +
                 '<a href="https://airtable.com/app2IR5bEsg3r9FHh" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">Airtable ↗</a>' +
               '</div>' +

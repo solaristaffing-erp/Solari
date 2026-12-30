@@ -128,8 +128,22 @@
     return 'status-out';
   }
 
+  function isExecutiveEmployee(emp) {
+    if (!emp) return false;
+    var roles = Array.isArray(emp.roles)
+      ? emp.roles.map(function (r) { return String(r || '').trim().toLowerCase(); })
+      : [];
+    if (roles.indexOf('executive') !== -1 || roles.indexOf('ceo') !== -1) return true;
+    var deptLow = String(emp.department || '').trim().toLowerCase();
+    if (deptLow === 'executive' || deptLow === 'executives') return true;
+    var roleLow = String(emp.role || '').trim().toLowerCase();
+    if (/\b(ceo|chief|executive|founder|owner|president|coo|cfo)\b/i.test(roleLow)) return true;
+    return false;
+  }
+
   function isNonBillableEmployee(emp) {
     if (!emp || String(emp.status || 'Active').toLowerCase() !== 'active') return false;
+    if (isExecutiveEmployee(emp)) return false;
     var clientLow = String(emp.assignedClient || '').trim().toLowerCase();
     if (clientLow === 'solari staffing' || clientLow === 'solari management' || clientLow === 'internal') {
       return true;
@@ -409,7 +423,7 @@
         '<div class="card">' +
           '<div class="card-header">' +
             '<h2 class="card-title">Non-Billable Staff Payroll OpEx (' + nonBillableEmps.length + ')</h2>' +
-            '<span style="font-size:12px; color:var(--text-muted);">Internal / management staff only — billable client agents are excluded.</span>' +
+            '<span style="font-size:12px; color:var(--text-muted);">Internal non-executive staff only — billable agents &amp; executives are excluded.</span>' +
           '</div>' +
           '<div class="table-wrap">' +
             '<table>' +
@@ -510,12 +524,12 @@
         '<div class="card kpi-card">' +
           '<div class="kpi-label">Non-Billable Staff OpEx (Mo.)</div>' +
           '<div class="kpi-value tabular">' + esc(formatUsd(nonBillableUsd)) + '</div>' +
-          '<div class="kpi-meta tabular"><strong>' + esc(formatPhp(nonBillablePhp)) + '</strong> / mo · ' + nonBillableEmps.length + ' internal staff</div>' +
+          '<div class="kpi-meta tabular"><strong>' + esc(formatPhp(nonBillablePhp)) + '</strong> / mo · ' + nonBillableEmps.length + ' non-exec staff</div>' +
         '</div>' +
         '<div class="card kpi-card">' +
           '<div class="kpi-label">Total Monthly OpEx (Tech + Non-Billable)</div>' +
           '<div class="kpi-value tabular" style="color:var(--primary);">' + esc(formatUsd(combinedMonthlyUsd)) + '</div>' +
-          '<div class="kpi-meta tabular"><strong>' + esc(formatPhp(combinedMonthlyPhp)) + '</strong> / mo · excl. billable agents</div>' +
+          '<div class="kpi-meta tabular"><strong>' + esc(formatPhp(combinedMonthlyPhp)) + '</strong> / mo · excl. billable agents &amp; executives</div>' +
         '</div>' +
         '<div class="card kpi-card">' +
           '<div class="kpi-label">Due in ≤ ' + alertDays + ' Days</div>' +
