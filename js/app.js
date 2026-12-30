@@ -5603,6 +5603,33 @@
           Solari.UI.showToast((sRes && sRes.error) || 'Failed to sync Wise recipient.');
         }
       });
+    } else if (action === 'ws-ops-tab' && Solari.Views.Workspace) {
+      if (Solari.Views.Workspace.setOpsHubTab) Solari.Views.Workspace.setOpsHubTab(target.dataset.tab || 'workflows');
+      Solari.UI.renderAll();
+    } else if (action === 'ws-ops-corr-filter' && Solari.Views.Workspace) {
+      if (Solari.Views.Workspace.setOpsCorrFilter) Solari.Views.Workspace.setOpsCorrFilter(target.dataset.filter || 'all');
+      Solari.UI.renderAll();
+    } else if (action === 'dash-hc-tab' && Solari.Views.Dashboards) {
+      Solari.Views.Dashboards.setHcTab(target.dataset.tab || 'headcount');
+      Solari.UI.renderAll();
+    } else if (action === 'dash-abs-refresh' || action === 'dash-sc-refresh') {
+      if (Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
+        Solari.Store.fetchCloudState({ full: true, forceRender: true }).then(function () {
+          Solari.UI.renderAll();
+          Solari.UI.showToast('Dashboard metrics refreshed.');
+        });
+      } else {
+        Solari.UI.renderAll();
+        Solari.UI.showToast('Dashboard metrics refreshed.');
+      }
+    } else if (action === 'dash-abs-export-csv' && Solari.Views.Dashboards) {
+      Solari.Views.Dashboards.exportAbsenteeismCsv(Solari.Store.getState());
+      Solari.UI.showToast('Exported Absenteeism & Undertime CSV.');
+    } else if (action === 'dash-sc-export-csv' && Solari.Views.Dashboards) {
+      Solari.Views.Dashboards.exportScorecardCsv(Solari.Store.getState());
+      Solari.UI.showToast('Exported Agent Scorecard CSV.');
+    } else if (action === 'dash-sc-detail' && Solari.Views.Dashboards) {
+      Solari.Views.Dashboards.openScorecardDetailModal(Solari.Store.getState(), target.dataset.empId || '');
     } else if (action === 'dash-hc-refresh') {
       if (Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
         Solari.Store.fetchCloudState({ full: true, forceRender: true }).then(function () {
@@ -7345,11 +7372,11 @@
         return Solari.UI.showToast('Only Supervisor, QA, or above can approve correction requests.');
       }
       var appReqId = target.dataset.reqId || '';
-      var appNoteEl = document.getElementById('ws-corr-note-' + appReqId);
+      var appNoteEl = document.getElementById('ws-ops-corr-note-' + appReqId) || document.getElementById('ws-corr-note-' + appReqId);
       var appRes = Solari.Store.resolveLedgerCorrectionRequest(appReqId, 'Approved', appNoteEl ? appNoteEl.value : '');
       if (appRes && appRes.ok) {
         Solari.UI.showToast('Approved & applied correction for ' + ((appRes.request && appRes.request.refLabel) || 'record') + '.');
-        openCorrectionRequestsQueueModal(target.dataset.filterType || 'all');
+        if (target.dataset.inline !== '1') openCorrectionRequestsQueueModal(target.dataset.filterType || 'all');
         Solari.UI.renderAll();
       } else {
         Solari.UI.showToast((appRes && appRes.error) || 'Failed to approve correction.');
@@ -7366,11 +7393,11 @@
         return Solari.UI.showToast('Only Supervisor, QA, or above can reject correction requests.');
       }
       var rejReqId = target.dataset.reqId || '';
-      var rejNoteEl = document.getElementById('ws-corr-note-' + rejReqId);
+      var rejNoteEl = document.getElementById('ws-ops-corr-note-' + rejReqId) || document.getElementById('ws-corr-note-' + rejReqId);
       var rejRes = Solari.Store.resolveLedgerCorrectionRequest(rejReqId, 'Rejected', rejNoteEl ? rejNoteEl.value : '');
       if (rejRes && rejRes.ok) {
         Solari.UI.showToast('Rejected correction request for ' + ((rejRes.request && rejRes.request.refLabel) || 'record') + '.');
-        openCorrectionRequestsQueueModal(target.dataset.filterType || 'all');
+        if (target.dataset.inline !== '1') openCorrectionRequestsQueueModal(target.dataset.filterType || 'all');
         Solari.UI.renderAll();
       } else {
         Solari.UI.showToast((rejRes && rejRes.error) || 'Failed to reject correction.');
@@ -11105,6 +11132,24 @@
       } else if (t.id === 'emp-dir-active') {
         Solari.Views.Employees.setShowActiveOnly(t.checked);
         Solari.UI.renderAll();
+      } else if (t.id === 'dash-abs-period' && Solari.Views.Dashboards) {
+        Solari.Views.Dashboards.setAbsFilter('period', t.value); Solari.UI.renderAll();
+      } else if (t.id === 'dash-abs-client' && Solari.Views.Dashboards) {
+        Solari.Views.Dashboards.setAbsFilter('client', t.value); Solari.UI.renderAll();
+      } else if (t.id === 'dash-abs-workflow' && Solari.Views.Dashboards) {
+        Solari.Views.Dashboards.setAbsFilter('workflow', t.value); Solari.UI.renderAll();
+      } else if (t.id === 'dash-abs-dept' && Solari.Views.Dashboards) {
+        Solari.Views.Dashboards.setAbsFilter('dept', t.value); Solari.UI.renderAll();
+      } else if (t.id === 'dash-abs-emp' && Solari.Views.Dashboards) {
+        Solari.Views.Dashboards.setAbsFilter('emp', t.value); Solari.UI.renderAll();
+      } else if (t.id === 'dash-sc-period' && Solari.Views.Dashboards) {
+        Solari.Views.Dashboards.setScFilter('period', t.value); Solari.UI.renderAll();
+      } else if (t.id === 'dash-sc-client' && Solari.Views.Dashboards) {
+        Solari.Views.Dashboards.setScFilter('client', t.value); Solari.UI.renderAll();
+      } else if (t.id === 'dash-sc-workflow' && Solari.Views.Dashboards) {
+        Solari.Views.Dashboards.setScFilter('workflow', t.value); Solari.UI.renderAll();
+      } else if (t.id === 'dash-sc-sup' && Solari.Views.Dashboards) {
+        Solari.Views.Dashboards.setScFilter('supervisor', t.value); Solari.UI.renderAll();
       } else if (t.id === 'emp-dir-employee') {
         if (Solari.Views.Employees && Solari.Views.Employees.setDirDropdownFilter) {
           Solari.Views.Employees.setDirDropdownFilter('employee', t.value || 'All');

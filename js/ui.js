@@ -454,7 +454,7 @@
     if (view === 'home' || view === 'agent-workspace' || view === 'client-reporting' || view === 'client-tools' || view === 'client-resources' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'approval-leave' || view === 'approval-disputes' || view === 'emp-chat' || view === 'notifications') return true;
     if (view === 'approval-timesheets') return Solari.Store.hasPermission('approve_timesheets') || Solari.Store.isSupervisorOrUp();
     if (view === 'emp-directory') return Solari.Store.hasPermission('view_employees');
-    if (view === 'dash-headcount') return Solari.Store.hasPermission('view_employees') || Solari.Store.isSupervisorOrUp();
+    if (view === 'dash-headcount' || view === 'dash-absenteeism' || view === 'dash-scorecard') return Solari.Store.hasPermission('view_employees') || Solari.Store.isSupervisorOrUp() || (Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp());
     if (view === 'emp-add') return Solari.Store.hasPermission('add_users');
     if (view === 'emp-recruitment') return Solari.Store.hasPermission('view_recruitment');
     if (view === 'emp-payroll') return Solari.Store.hasPermission('view_employees') || Solari.Store.isManagerOrUp();
@@ -492,7 +492,9 @@
   function getTopbarPageTitle(view) {
     var titles = {
       'home': 'Home',
-      'dash-headcount': 'Headcount Dashboard',
+      'dash-headcount': 'Headcount & Attrition',
+      'dash-absenteeism': 'Absenteeism & Undertime',
+      'dash-scorecard': 'Agent Scorecard',
       'agent-workspace': 'Operations Hub',
       'client-reporting': 'Client Reporting',
       'client-tools': 'Client Tools',
@@ -1279,6 +1281,7 @@
     renderPrevDayBanner(state);
 
     var main = document.getElementById('main-content');
+    if (document.body) document.body.classList.toggle('dash-wide-mode', String(currentView || '').indexOf('dash-') === 0);
     if (!main) return;
     var isFiFullBleed = Boolean(
       currentView === 'agent-workspace' &&
@@ -1418,6 +1421,10 @@
       main.innerHTML = Solari.Views.Approvals.renderDisputesCorrections(state);
     } else if (currentView === 'dash-headcount' && Solari.Views.Dashboards) {
       main.innerHTML = Solari.Views.Dashboards.renderHeadcount(state);
+    } else if (currentView === 'dash-absenteeism' && Solari.Views.Dashboards) {
+      main.innerHTML = Solari.Views.Dashboards.renderAbsenteeism(state);
+    } else if (currentView === 'dash-scorecard' && Solari.Views.Dashboards) {
+      main.innerHTML = Solari.Views.Dashboards.renderScorecard(state);
     } else if (currentView === 'emp-directory') {
       main.innerHTML = Solari.Views.Employees.renderDirectory(state);
     } else if (currentView === 'emp-add') {
