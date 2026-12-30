@@ -5694,6 +5694,12 @@
           Solari.UI.showToast((sRes && sRes.error) || 'Failed to sync Wise recipient.');
         }
       });
+    } else if (action === 'ws-ops-tab' && Solari.Views.Workspace) {
+      if (Solari.Views.Workspace.setOpsHubTab) Solari.Views.Workspace.setOpsHubTab(target.dataset.tab || 'workflows');
+      Solari.UI.renderAll();
+    } else if (action === 'ws-ops-corr-filter' && Solari.Views.Workspace) {
+      if (Solari.Views.Workspace.setOpsCorrFilter) Solari.Views.Workspace.setOpsCorrFilter(target.dataset.filter || 'all');
+      Solari.UI.renderAll();
     } else if (action === 'dash-hc-refresh') {
       if (Solari.Store && typeof Solari.Store.fetchCloudState === 'function') {
         Solari.Store.fetchCloudState({ full: true, forceRender: true }).then(function () {
@@ -7606,11 +7612,11 @@
         return Solari.UI.showToast('Only Supervisor, QA, or above can approve correction requests.');
       }
       var appReqId = target.dataset.reqId || '';
-      var appNoteEl = document.getElementById('ws-corr-note-' + appReqId);
+      var appNoteEl = document.getElementById('ws-ops-corr-note-' + appReqId) || document.getElementById('ws-corr-note-' + appReqId);
       var appRes = Solari.Store.resolveLedgerCorrectionRequest(appReqId, 'Approved', appNoteEl ? appNoteEl.value : '');
       if (appRes && appRes.ok) {
         Solari.UI.showToast('Approved & applied correction for ' + ((appRes.request && appRes.request.refLabel) || 'record') + '.');
-        openCorrectionRequestsQueueModal(target.dataset.filterType || 'all');
+        if (target.dataset.inline !== '1') openCorrectionRequestsQueueModal(target.dataset.filterType || 'all');
         Solari.UI.renderAll();
       } else {
         Solari.UI.showToast((appRes && appRes.error) || 'Failed to approve correction.');
@@ -7627,11 +7633,11 @@
         return Solari.UI.showToast('Only Supervisor, QA, or above can reject correction requests.');
       }
       var rejReqId = target.dataset.reqId || '';
-      var rejNoteEl = document.getElementById('ws-corr-note-' + rejReqId);
+      var rejNoteEl = document.getElementById('ws-ops-corr-note-' + rejReqId) || document.getElementById('ws-corr-note-' + rejReqId);
       var rejRes = Solari.Store.resolveLedgerCorrectionRequest(rejReqId, 'Rejected', rejNoteEl ? rejNoteEl.value : '');
       if (rejRes && rejRes.ok) {
         Solari.UI.showToast('Rejected correction request for ' + ((rejRes.request && rejRes.request.refLabel) || 'record') + '.');
-        openCorrectionRequestsQueueModal(target.dataset.filterType || 'all');
+        if (target.dataset.inline !== '1') openCorrectionRequestsQueueModal(target.dataset.filterType || 'all');
         Solari.UI.renderAll();
       } else {
         Solari.UI.showToast((rejRes && rejRes.error) || 'Failed to reject correction.');

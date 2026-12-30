@@ -64,6 +64,8 @@
     fiDraftJobSource: 'Phone Call',
     fiDraftInspectionType: 'Electrical',
     opsSearch: '',
+    opsHubTab: 'workflows',
+    opsCorrFilter: 'all',
     opsFilter: 'all',
     opsLayout: 'list',
     fiDraftSchedulingChannel: 'Portal Scheduling',
@@ -729,6 +731,14 @@
             '<div class="ops-client-pills">' +
               '<span class="ops-pill ops-pill-green">100% Allocated</span>' +
               '<span class="ops-pill ops-pill-neutral">Side-by-Side Browser Recorder</span>' +
+              (function () {
+                var canEd = canEditLedger();
+                var meId = emp ? emp.id : '';
+                var pendCnt = ((state && state.ledgerCorrectionRequests) || []).filter(function (r) {
+                  return r && r.status === 'Pending' && (canEd || r.requestedById === meId);
+                }).length;
+                return '<button type="button" class="ops-pill ops-corr-pill-btn' + (pendCnt > 0 ? ' has-pending' : ' ops-pill-neutral') + '" data-action="ws-ops-tab" data-tab="corrections">📝 Correction Requests (' + pendCnt + ')</button>';
+              })() +
             '</div>' +
           '</div>' +
           '<span class="ops-client-count tabular">' + items.length + ' workflow' + (items.length === 1 ? '' : 's') + '</span>' +
@@ -755,6 +765,80 @@
           '</div>' +
         '</div>' +
 
+        (function () {
+          var canEd = canEditLedger();
+          var meId = emp ? emp.id : '';
+          var allR = ((state && state.ledgerCorrectionRequests) || []).filter(function (r) {
+            return r && (canEd || r.requestedById === meId);
+          });
+          var pendR = allR.filter(function (r) { return r.status === 'Pending'; }).length;
+          var curOpsTab = wsUi.opsHubTab === 'corrections' ? 'corrections' : 'workflows';
+          return '<div class="am-tabs" style="margin:0 0 12px 0;">' +
+            '<button type="button" class="am-tab' + (curOpsTab === 'workflows' ? ' active' : '') + '" data-action="ws-ops-tab" data-tab="workflows">⚡ Workflows &amp; Side-by-Side Browser</button>' +
+            '<button type="button" class="am-tab' + (curOpsTab === 'corrections' ? ' active' : '') + '" data-action="ws-ops-tab" data-tab="corrections">📝 Correction Requests (' + pendR + (canEd ? (' pending · ' + allR.length + ' total') : '') + ')</button>' +
+          '</div>';
+        })() +
+        (wsUi.opsHubTab === 'corrections'
+          ? (function () {
+              var canEd = canEditLedger();
+              var meId = emp ? emp.id : '';
+              var flt = wsUi.opsCorrFilter || 'all';
+              var rowsArr = ((state && state.ledgerCorrectionRequests) || []).filter(function (r) {
+                if (!r) return false;
+                if (!canEd && r.requestedById !== meId) return false;
+                if (flt !== 'all' && r.ledgerType !== flt) return false;
+                return true;
+              }).slice().sort(function (a, b) {
+                var aP = a.status === 'Pending' ? 0 : 1;
+                var bP = b.status === 'Pending' ? 0 : 1;
+                if (aP !== bP) return aP - bP;
+                return Number(b.requestedAt || 0) - Number(a.requestedAt || 0);
+              });
+              var typeLbl = function (t) {
+                return t === 'invoicing' ? 'Invoicing' : (t === 'final-inspection' ? 'FI Standard' : (t === 'ars-outbound' ? 'ARS Outbound' : 'Standard'));
+              };
+              var tabsHtml = [['all', 'All Workflows'], ['invoicing', 'Invoicing'], ['final-inspection', 'FI Standard'], ['ars-outbound', 'ARS Outbound'], ['standard', 'Standard']].map(function (pr) {
+                return '<button type="button" class="ops-filter-pill' + (flt === pr[0] ? ' active' : '') + '" data-action="ws-ops-corr-filter" data-filter="' + pr[0] + '">' + esc(pr[1]) + '</button>';
+              }).join('');
+              var trs = rowsArr.map(function (r) {
+                var stCls = r.status === 'Approved' ? 'status-in' : (r.status === 'Rejected' ? 'status-late' : 'status-break');
+                var diffs = Object.keys(r.proposedChanges || {}).map(function (k) {
+                  var oldV = (r.currentSnapshot && r.currentSnapshot[k] != null) ? r.currentSnapshot[k] : '';
+                  return '<div><code>' + esc(k) + '</code>: <span class="muted">"' + esc(oldV) + '"</span> → <strong>"' + esc(r.proposedChanges[k]) + '"</strong></div>';
+                }).join('');
+                var dt = r.requestedAt ? new Date(r.requestedAt).toLocaleString() : '';
+                var actHtml = (canEd && r.status === 'Pending')
+                  ? '<div style="display:flex; flex-direction:column; gap:5px; min-width:190px;">' +
+                      '<input id="ws-ops-corr-note-' + esc(r.id) + '" class="input" type="text" placeholder="Reviewer note (optional)" style="padding:4px 6px; font-size:11.5px;" />' +
+                      '<div style="display:flex; gap:5px; justify-content:flex-end; flex-wrap:wrap;">' +
+                        '<button type="button" class="btn btn-emerald btn-xs" data-action="ws-corr-approve" data-req-id="' + esc(r.id) + '" data-inline="1">✓ Approve &amp; Apply</button>' +
+                        '<button type="button" class="btn btn-secondary btn-xs" data-action="ws-corr-edit-approve" data-req-id="' + esc(r.id) + '">✎ Edit</button>' +
+                        '<button type="button" class="btn btn-ghost btn-xs danger-text" data-action="ws-corr-reject" data-req-id="' + esc(r.id) + '" data-inline="1">Reject</button>' +
+                      '</div>' +
+                    '</div>'
+                  : '<div><span class="status-pill ' + stCls + '" style="font-size:10.5px;">' + esc(r.status) + '</span>' +
+                      (r.reviewedByName ? '<div class="muted" style="font-size:10.5px; margin-top:3px;">by ' + esc(r.reviewedByName) + '</div>' : '') +
+                      (r.reviewNote ? '<div style="font-size:10.5px; margin-top:2px;">Note: ' + esc(r.reviewNote) + '</div>' : '') +
+                    '</div>';
+                return '<tr>' +
+                  '<td style="white-space:nowrap;"><strong>' + esc(r.refLabel || r.recordId) + '</strong><div class="muted" style="font-size:11px;">' + esc(typeLbl(r.ledgerType)) + '</div><div class="muted" style="font-size:10.5px;">' + esc(dt) + '</div></td>' +
+                  '<td><strong>' + esc(r.requestedByName || 'Agent') + '</strong><div class="muted" style="font-size:11.5px; margin-top:2px;">Reason: ' + esc(r.reason || '—') + '</div></td>' +
+                  '<td style="font-size:11.5px;">' + (diffs || '<span class="muted">—</span>') + '</td>' +
+                  '<td style="text-align:right; vertical-align:top;">' + actHtml + '</td>' +
+                '</tr>';
+              }).join('');
+              return '<div class="card" style="margin:0;">' +
+                '<div class="card-header" style="flex-wrap:wrap; gap:8px;">' +
+                  '<div><h2 class="card-title" style="margin:0;">' + (canEd ? '📝 Ledger Correction Requests Queue' : '📝 My Ledger Correction Requests') + '</h2>' +
+                  '<div class="muted" style="font-size:11.5px;">' + (canEd ? 'Review, edit &amp; apply, or reject agent correction requests. New requests also post to Rocket.Chat <code>#jobcorrections</code>.' : 'Track the approval status and reviewer notes for your submitted correction requests.') + '</div></div>' +
+                  '<div class="ops-filter-pills">' + tabsHtml + '</div>' +
+                '</div>' +
+                '<div class="table-wrap"><table><thead><tr><th>Record</th><th>Requester &amp; Reason</th><th>Proposed Changes</th><th style="text-align:right;">' + (canEd ? 'Review Action' : 'Status') + '</th></tr></thead><tbody>' +
+                  (trs || '<tr><td colspan="4" class="empty-state" style="padding:26px;">No ledger correction requests match this filter.</td></tr>') +
+                '</tbody></table></div>' +
+              '</div>';
+            })()
+          : (
         '<div class="ops-kpi-strip">' +
           '<div class="ops-kpi-card">' +
             '<div class="ops-kpi-lbl">Allocated Workflows</div>' +
@@ -796,7 +880,8 @@
           '</div>' +
         '</div>' +
 
-        (clientGroupsHtml || '<div class="ops-empty-card">No allocated workflows match "' + esc(wsUi.opsSearch || activeFilter) + '". <button type="button" class="btn btn-secondary btn-xs" style="margin-left:8px;" data-action="ws-ops-reset-filters">Reset Filters</button></div>') +
+        (clientGroupsHtml || '<div class="ops-empty-card">No allocated workflows match "' + esc(wsUi.opsSearch || activeFilter) + '". <button type="button" class="btn btn-secondary btn-xs" style="margin-left:8px;" data-action="ws-ops-reset-filters">Reset Filters</button></div>')
+          )) +
       '</div>' +
     '</div>';
   }
@@ -3840,6 +3925,8 @@
     renderFinalInspectionLedgerModal: function (state) {
       return renderFinalInspectionLedger(state || (Solari.Store && Solari.Store.getState ? Solari.Store.getState() : {}), Solari.Store.getActiveEmployee(), { isModal: true });
     },
+    setOpsHubTab: function (t) { wsUi.opsHubTab = t === 'corrections' ? 'corrections' : 'workflows'; },
+    setOpsCorrFilter: function (f) { wsUi.opsCorrFilter = f || 'all'; },
     renderFiOutboundLedgerModal: function (state) {
       return renderFiOutboundLedger(state || (Solari.Store && Solari.Store.getState ? Solari.Store.getState() : {}), Solari.Store.getActiveEmployee());
     },

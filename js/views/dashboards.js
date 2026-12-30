@@ -19,6 +19,73 @@
       .replace(/"/g, '&quot;');
   }
 
+  function isDummyEmployee(emp) {
+    if (!emp) return true;
+    if (emp.isDummy === true) return true;
+    if (emp.id === 'emp-mxe10j4y-9mrz') return true;
+    var nameLow = String(emp.name || '').trim().toLowerCase();
+    if (nameLow === 'solari staffing' || nameLow === 'dummy user' || nameLow === 'test user') return true;
+    var emailLow = String(emp.email || '').trim().toLowerCase();
+    if (emailLow === 'zapantajp@gmail.com') return true;
+    return false;
+  }
+
+  function isExecutiveEmployee(emp) {
+    if (!emp) return false;
+    var roles = Array.isArray(emp.roles)
+      ? emp.roles.map(function (r) { return String(r || '').trim().toLowerCase(); })
+      : [];
+    if (roles.indexOf('executive') !== -1 || roles.indexOf('ceo') !== -1) return true;
+    var deptLow = String(emp.department || '').trim().toLowerCase();
+    if (deptLow === 'executive' || deptLow === 'executives') return true;
+    var roleLow = String(emp.role || '').trim().toLowerCase();
+    return /\b(ceo|chief|executive|founder|owner|president|coo|cfo)\b/i.test(roleLow);
+  }
+
+  function isClientWorkflowId(wfId) {
+    if (!wfId) return false;
+    var idLow = String(wfId).trim().toLowerCase();
+    if (idLow.indexOf('solari-mgmt-') === 0 || idLow.indexOf('solari-') === 0 || idLow.indexOf('internal-') === 0) return false;
+    if (Solari.Store && typeof Solari.Store.isSolariManagementWorkflow === 'function' && Solari.Store.isSolariManagementWorkflow(wfId)) {
+      return false;
+    }
+    return true;
+  }
+
+  function normalizeClientLabel(rawClient) {
+    var c = String(rawClient || '').trim();
+    if (!c) return 'Unassigned';
+    var low = c.toLowerCase();
+    if (low === 'solari staffing' || low === 'solari management' || low === 'internal' || low === 'solari') {
+      return 'Solari';
+    }
+    return c;
+  }
+
+  function isSolariInternalEmployee(emp) {
+    if (!emp) return false;
+    if (normalizeClientLabel(emp.assignedClient) === 'Solari') return true;
+    var deptLow = String(emp.department || '').trim().toLowerCase();
+    if (deptLow === 'executive' || deptLow === 'executives') return true;
+    var wfs = Array.isArray(emp.assignedWorkflows) ? emp.assignedWorkflows.filter(Boolean) : [];
+    if (wfs.length > 0 && wfs.every(function (wfId) { return !isClientWorkflowId(wfId); })) return true;
+    return false;
+  }
+
+  function getSolariManagementBucket(emp) {
+    var roles = Array.isArray(emp && emp.roles)
+      ? emp.roles.map(function (r) { return String(r || '').trim().toLowerCase(); })
+      : [];
+    var titleLow = String((emp && emp.role) || '').trim().toLowerCase();
+    if (isExecutiveEmployee(emp) || roles.indexOf('admin') !== -1) {
+      return { key: 'solari-exec', label: 'Solari · Executive' };
+    }
+    if (roles.indexOf('director') !== -1 || roles.indexOf('manager') !== -1 || /\b(manager|director)\b/i.test(titleLow)) {
+      return { key: 'solari-mgr', label: 'Solari · Manager' };
+    }
+    return { key: 'solari-sup', label: 'Solari · Supervisor' };
+  }
+
   function isActiveLikeStatus(status) {
     var s = String(status || 'Active').trim().toLowerCase();
     return s === 'active' || s === 'training' || s === 'probationary' || s === 'hired' || s === 'suspended';
@@ -42,6 +109,7 @@
   function getSeparationDateKey(emp) {
     if (!emp || !isSeparatedStatus(emp.status)) return '';
     return parseDateKey(
+      emp.resignationDate ||
       emp.separationDate ||
       emp.terminationDate ||
       emp.endDate ||
@@ -98,7 +166,7 @@
   }
 
   function computeHeadcountMetrics(state) {
-    var employees = (state && Array.isArray(state.employees)) ? state.employees.filter(Boolean) : [];
+    var employees = (state && Array.isArray(state.employees)) ? state.employees.filter(function (e) { return e && !isDummyEmployee(e); }) : [];
     var tz = (state && state.selectedTimezone) || 'Asia/Manila';
     var wfMap = getWorkflowNameMap();
     var months = buildTrailing12Months(tz);
@@ -118,26 +186,33 @@
       deptBuckets[dept].count++;
       deptBuckets[dept].employees.push(e);
 
-      var client = String(e.assignedClient || 'Unassigned').trim() || 'Unassigned';
+      var client = normalizeClientLabel(e.assignedClient);
       if (!clientBuckets[client]) clientBuckets[client] = { key: client, label: client, count: 0, employees: [] };
       clientBuckets[client].count++;
       clientBuckets[client].employees.push(e);
 
-      var wfs = Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows.filter(Boolean) : [];
-      if (!wfs.length) {
-        if (!wfBuckets.__unassigned) wfBuckets.__unassigned = { key: '__unassigned', label: 'Unassigned', count: 0, employees: [] };
-        wfBuckets.__unassigned.count++;
-        wfBuckets.__unassigned.employees.push(e);
+      if (isSolariInternalEmployee(e)) {
+        var solBucket = getSolariManagementBucket(e);
+        if (!wfBuckets[solBucket.key]) wfBuckets[solBucket.key] = { key: solBucket.key, label: solBucket.label, count: 0, employees: [] };
+        wfBuckets[solBucket.key].count++;
+        wfBuckets[solBucket.key].employees.push(e);
       } else {
-        var seenWf = {};
-        wfs.forEach(function (wfId) {
-          if (seenWf[wfId]) return;
-          seenWf[wfId] = true;
-          var label = wfMap[wfId] || wfId;
-          if (!wfBuckets[wfId]) wfBuckets[wfId] = { key: wfId, label: label, count: 0, employees: [] };
-          wfBuckets[wfId].count++;
-          wfBuckets[wfId].employees.push(e);
-        });
+        var clientWfs = (Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : []).filter(isClientWorkflowId);
+        if (!clientWfs.length) {
+          if (!wfBuckets.__unassigned) wfBuckets.__unassigned = { key: '__unassigned', label: 'Unassigned Client Workflow', count: 0, employees: [] };
+          wfBuckets.__unassigned.count++;
+          wfBuckets.__unassigned.employees.push(e);
+        } else {
+          var seenWf = {};
+          clientWfs.forEach(function (wfId) {
+            if (seenWf[wfId]) return;
+            seenWf[wfId] = true;
+            var label = wfMap[wfId] || wfId;
+            if (!wfBuckets[wfId]) wfBuckets[wfId] = { key: wfId, label: label, count: 0, employees: [] };
+            wfBuckets[wfId].count++;
+            wfBuckets[wfId].employees.push(e);
+          });
+        }
       }
     });
 

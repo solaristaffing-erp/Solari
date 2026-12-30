@@ -1313,6 +1313,7 @@
     renderPrevDayBanner(state);
 
     var main = document.getElementById('main-content');
+    if (document.body) document.body.classList.toggle('dash-wide-mode', String(currentView || '').indexOf('dash-') === 0);
     if (!main) return;
     var isFiFullBleed = Boolean(
       currentView === 'agent-workspace' &&

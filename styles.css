@@ -13105,7 +13105,7 @@ html[data-theme="dark"] .hc-head-ico {
   color: #38bdf8;
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 1024px) {
   .hc-donut-grid {
     grid-template-columns: 1fr;
   }
@@ -13121,4 +13121,24 @@ html[data-theme="dark"] .hc-head-ico {
   .hc-donut-body {
     grid-template-columns: 1fr;
   }
+}
+
+body.dash-wide-mode .content {
+  max-width: 100% !important;
+  padding: 18px 24px;
+}
+
+.ops-corr-pill-btn {
+  cursor: pointer;
+  border: 1px solid var(--border);
+  transition: border-color 0.15s, background 0.15s;
+}
+.ops-corr-pill-btn.has-pending {
+  background: rgba(245, 158, 11, 0.15);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #b45309;
+  font-weight: 700;
+}
+html[data-theme="dark"] .ops-corr-pill-btn.has-pending {
+  color: #fbbf24;
 }
