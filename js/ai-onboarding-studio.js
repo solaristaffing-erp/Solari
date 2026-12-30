@@ -32,6 +32,7 @@
     reuploadKind: '',
     reuploadReason: '',
     confirmActivate: false,
+    modalError: '',
     showAdvancedJson: false,
     showAddTrackForm: false,
     loading: false,
@@ -75,6 +76,7 @@
     ui.reuploadKind = '';
     ui.reuploadReason = '';
     ui.confirmActivate = false;
+    ui.modalError = '';
   }
 
   function isProfileUpdateSession(s) {
@@ -176,7 +178,10 @@
       var isPu = isProfileUpdateSession(s);
       var tot = sessionTotalSteps(s);
       var req = s.requirements || {};
-      var reqReady = Boolean(req.idWithAddressKey && req.photo2x2Key && req.wiseAccount && req.wiseAccount.handle && req.address && req.address.street && req.activePhone);
+      var wiseValRow = req.wiseAccount ? (typeof req.wiseAccount === 'string' ? req.wiseAccount : req.wiseAccount.handle) : '';
+      var addrValRow = req.address ? (typeof req.address === 'string' ? req.address : (req.address.street || req.address.city)) : '';
+      var phoneValRow = req.activePhone || req.phone || '';
+      var reqReady = Boolean(req.idWithAddressKey && req.photo2x2Key && wiseValRow && addrValRow && phoneValRow);
       var anyReup = req.idWithAddressStatus === 'reupload_requested' || req.photo2x2Status === 'reupload_requested';
       var prov = s.provisioning || {};
       var provTxt = prov.erp && (prov.erp.status === 'provisioned' || prov.erp.status === 'synced')
@@ -435,20 +440,31 @@
     var m4 = sess.mod4 || {};
     var sp = sess.signedPosition || {};
     var prov = sess.provisioning || {};
-    var addr = req.address || {};
-    var fullAddr = [addr.street, addr.barangay, addr.city, addr.province, addr.postalCode].filter(Boolean).join(', ');
+    var addr = (req.address && typeof req.address === 'object') ? req.address : {};
+    var fullAddr = typeof req.address === 'string'
+      ? req.address.trim()
+      : [addr.street, addr.barangay, addr.city, addr.province, addr.postalCode].filter(Boolean).join(', ');
+    var wiseHandle = req.wiseAccount ? (typeof req.wiseAccount === 'string' ? req.wiseAccount : (req.wiseAccount.handle || '')) : '';
+    var wiseHolder = (req.wiseAccount && typeof req.wiseAccount === 'object') ? (req.wiseAccount.holderName || '') : '';
+    var activePhoneVal = req.activePhone || req.phone || '';
+    var backupIspVal = req.backupIspNote || req.backupIsp || '';
+    var apiBaseOb = (Solari.Store && Solari.Store.getApiBaseUrl ? Solari.Store.getApiBaseUrl() : '') || (global.SOLARI_API_BASE_URL || '');
+    var idDocUrl = docs.idWithAddressUrl || '';
+    var photoDocUrl = docs.photo2x2Url || (req.photo2x2Key ? ((apiBaseOb ? apiBaseOb.replace(/\/+$/, '') : '') + '/api/onboarding/assets/avatar/' + encodeURIComponent(sess.id)) : '');
+    var isIdPdf = /\.pdf(\?|$)/i.test(String(req.idWithAddressName || '') + ' ' + String(req.idWithAddressKey || ''));
     var rcPending = prov.rocketchat && prov.rocketchat.status === 'pending_retry';
     var idApproved = req.idWithAddressStatus === 'approved';
     var photoApproved = req.photo2x2Status === 'approved';
-    var isActivated = sess.status === 'activated' || sess.status === 'activated_rc_pending' || Boolean(sess.linkedEmployeeId);
-    var hasAnyUploadedDoc = Boolean(docs.idWithAddressUrl || docs.photo2x2Url || req.idWithAddressKey || req.photo2x2Key);
+    var isActivated = sess.status === 'activated' || sess.status === 'activated_rc_pending';
+    var hasAnyUploadedDoc = Boolean(idDocUrl || photoDocUrl || req.idWithAddressKey || req.photo2x2Key);
+    var bothDocsUploaded = Boolean(req.idWithAddressKey && req.photo2x2Key);
     var aiVer = req.aiVerification || null;
     var isPu = isProfileUpdateSession(sess);
     var totSteps = sessionTotalSteps(sess);
-    var canActivate = Number(sess.completedCount || 0) >= totSteps && idApproved && photoApproved;
+    var canActivate = Number(sess.completedCount || 0) >= totSteps && ((idApproved && photoApproved) || bothDocsUploaded);
     var actBlocker = Number(sess.completedCount || 0) < totSteps
       ? ('Requires ' + totSteps + '/' + totSteps + ' completed steps (currently ' + Number(sess.completedCount || 0) + '/' + totSteps + ')')
-      : (!idApproved || !photoApproved ? 'Approve both Valid ID & 2x2 Photo first' : '');
+      : ((!idApproved || !photoApproved) && !bothDocsUploaded ? 'Requires both Valid ID & 2x2 Photo uploaded' : '');
     var aiVerHtml = '';
     if (aiVer && Array.isArray(aiVer.checks) && aiVer.checks.length) {
       var avCls = aiVer.passed ? (aiVer.overallStatus === 'verified_with_warnings' ? 'is-warn' : 'is-pass') : 'is-fail';
@@ -514,8 +530,14 @@
         '</div>'
       : '';
 
+    var modalErrHtml = ui.modalError
+      ? '<div style="border:1.5px solid #ef4444; background:rgba(239,68,68,0.1); color:#b91c1c; border-radius:9px; padding:9px 12px; font-size:12px;"><strong>⚠ Action Error:</strong> ' + esc(ui.modalError) + '</div>'
+      : '';
+    var prefillNoteHtml = req.prefillSource
+      ? '<div style="border:1px solid rgba(59,130,246,0.28); background:rgba(59,130,246,0.06); border-radius:8px; padding:8px 10px; font-size:11.5px;"><strong>📎 Pre-fill Source:</strong> ' + esc(req.prefillSource) + '</div>'
+      : '';
     var bodyHtml = '<div style="display:flex; flex-direction:column; gap:14px;">' +
-      cloudWarnHtml +
+      cloudWarnHtml + modalErrHtml + prefillNoteHtml +
       '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 12px; border-radius:9px; background:var(--surface-subtle);">' +
         '<div><strong>' + esc(sess.candidateName) + '</strong> · ' + esc(sess.candidateEmail || '') + (isPu ? ' <span class="status-pill status-billable" style="font-size:10px;">🔄 Profile &amp; Policy Update (2-Step)</span>' : '') + '<div class="muted" style="font-size:11.5px;">' + esc(sp.positionTitle || sess.clientTrackName || sess.clientTrack) + ' · ' + esc(sp.client || sess.roleTrack || '') + (isPu ? (' · Employee ' + esc(sess.employeeCode || sess.linkedEmployeeId || 'Existing')) : (sess.startDate ? (' · Start: ' + esc(sess.startDate)) : '')) + '</div></div>' +
         statusBadge(sess.status, sess.completedCount, totSteps) +
@@ -538,38 +560,42 @@
       '<div class="grid-2">' +
         '<div style="border:1px solid var(--border); border-radius:10px; padding:10px;">' +
           '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;"><strong style="font-size:12.5px;">Valid ID with Address</strong><span class="status-pill ' + (idApproved ? 'status-in' : (req.idWithAddressStatus === 'reupload_requested' ? 'status-late' : (req.idWithAddressStatus === 'reverify_pending' ? 'status-break' : 'status-out'))) + '" style="font-size:10px;">' + esc(req.idWithAddressStatus || 'pending') + '</span></div>' +
-          (docs.idWithAddressUrl
-            ? (/\.pdf/i.test(req.idWithAddressName || '')
-                ? '<a href="' + esc(docs.idWithAddressUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">📄 Open Uploaded PDF ↗</a>'
-                : '<a href="' + esc(docs.idWithAddressUrl) + '" target="_blank" rel="noopener noreferrer"><img src="' + esc(docs.idWithAddressUrl) + '" class="ob-doc-thumb" alt="Government ID" /></a>')
-            : '<div class="muted" style="font-size:12px;">Not uploaded yet.</div>') +
-          ((docs.idWithAddressUrl || req.idWithAddressKey)
+          (idDocUrl
+            ? (isIdPdf
+                ? '<iframe src="' + esc(idDocUrl) + '" style="width:100%; height:240px; border:1px solid var(--border); border-radius:8px; margin-bottom:6px; background:#fff;" title="Uploaded Government ID PDF"></iframe><div style="display:flex; gap:6px; flex-wrap:wrap;"><a href="' + esc(idDocUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">📄 Open Full PDF ↗</a><button type="button" class="btn btn-ghost btn-xs" data-obs-action="reload-doc-url" data-sid="' + esc(sess.id) + '" data-kind="id_with_address" data-key="' + esc(req.idWithAddressKey || '') + '">↻ Reload Preview</button></div>'
+                : '<a href="' + esc(idDocUrl) + '" target="_blank" rel="noopener noreferrer"><img src="' + esc(idDocUrl) + '" class="ob-doc-thumb" alt="Government ID" onerror="this.style.display='none'; if(this.nextSibling) this.nextSibling.style.display='block';" /><div style="display:none; font-size:11.5px; color:#b45309; padding:8px; border:1px dashed #f59e0b; border-radius:6px;">Preview expired or failed to load — click Reload Preview below.</div></a>')
+            : (req.idWithAddressKey
+                ? '<div style="font-size:12px; color:#b45309; margin-bottom:6px;">File exists in R2 (<code>' + esc(req.idWithAddressName || 'document') + '</code>) — signed preview missing.</div><button type="button" class="btn btn-secondary btn-xs" data-obs-action="reload-doc-url" data-sid="' + esc(sess.id) + '" data-kind="id_with_address" data-key="' + esc(req.idWithAddressKey) + '">↻ Load Signed Preview</button>'
+                : '<div class="muted" style="font-size:12px;">Not uploaded yet.</div>')) +
+          ((idDocUrl || req.idWithAddressKey)
             ? '<div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">' +
                 '<button type="button" class="btn btn-emerald btn-xs" data-obs-action="verify-doc" data-sid="' + esc(sess.id) + '" data-kind="id_with_address" data-decision="approved">' + (idApproved ? '✓ Re-Approve ID' : '✓ Approve ID') + '</button>' +
                 '<button type="button" class="btn btn-danger btn-xs" data-obs-action="open-reup" data-kind="id_with_address">↺ Request Re-upload</button>' +
+                (!isIdPdf && req.idWithAddressKey ? '<button type="button" class="btn btn-ghost btn-xs" data-obs-action="reload-doc-url" data-sid="' + esc(sess.id) + '" data-kind="id_with_address" data-key="' + esc(req.idWithAddressKey) + '">↻ Reload</button>' : '') +
               '</div>' + inlineReupPanel('id_with_address')
             : '') +
         '</div>' +
 
         '<div style="border:1px solid var(--border); border-radius:10px; padding:10px;">' +
           '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;"><strong style="font-size:12.5px;">2x2 ID Picture</strong><span class="status-pill ' + (photoApproved ? 'status-in' : (req.photo2x2Status === 'reupload_requested' ? 'status-late' : (req.photo2x2Status === 'reverify_pending' ? 'status-break' : 'status-out'))) + '" style="font-size:10px;">' + esc(req.photo2x2Status || 'pending') + '</span></div>' +
-          (docs.photo2x2Url
-            ? '<a href="' + esc(docs.photo2x2Url) + '" target="_blank" rel="noopener noreferrer"><img src="' + esc(docs.photo2x2Url) + '" class="ob-doc-thumb" alt="2x2 Photo" /></a>'
+          (photoDocUrl
+            ? '<a href="' + esc(photoDocUrl) + '" target="_blank" rel="noopener noreferrer"><img src="' + esc(photoDocUrl) + '" class="ob-doc-thumb" alt="2x2 Photo" onerror="this.style.display='none'; if(this.nextSibling) this.nextSibling.style.display='block';" /><div style="display:none; font-size:11.5px; color:#b45309; padding:8px; border:1px dashed #f59e0b; border-radius:6px;">Photo preview failed — click Reload below.</div></a>'
             : '<div class="muted" style="font-size:12px;">Not uploaded yet.</div>') +
-          ((docs.photo2x2Url || req.photo2x2Key)
+          ((photoDocUrl || req.photo2x2Key)
             ? '<div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">' +
                 '<button type="button" class="btn btn-emerald btn-xs" data-obs-action="verify-doc" data-sid="' + esc(sess.id) + '" data-kind="photo_2x2" data-decision="approved">' + (photoApproved ? '✓ Re-Approve 2x2' : '✓ Approve 2x2') + '</button>' +
                 '<button type="button" class="btn btn-danger btn-xs" data-obs-action="open-reup" data-kind="photo_2x2">↺ Request Re-upload</button>' +
+                (req.photo2x2Key ? '<button type="button" class="btn btn-ghost btn-xs" data-obs-action="reload-doc-url" data-sid="' + esc(sess.id) + '" data-kind="photo_2x2" data-key="' + esc(req.photo2x2Key) + '">↻ Reload</button>' : '') +
               '</div>' + inlineReupPanel('photo_2x2')
             : '') +
         '</div>' +
       '</div>' +
 
       '<div style="border:1px solid var(--border); border-radius:10px; padding:11px; font-size:12.5px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px;">' +
-        '<div><strong>Wise Account:</strong> ' + esc((req.wiseAccount && req.wiseAccount.handle) || '—') + ' (' + esc((req.wiseAccount && req.wiseAccount.holderName) || '—') + ')</div>' +
-        '<div><strong>Active Phone:</strong> ' + esc(req.activePhone || '—') + '</div>' +
+        '<div><strong>Wise Account:</strong> ' + esc(wiseHandle || '—') + (wiseHolder ? (' (' + esc(wiseHolder) + ')') : '') + '</div>' +
+        '<div><strong>Active Phone:</strong> ' + esc(activePhoneVal || '—') + '</div>' +
         '<div style="grid-column:1 / -1;"><strong>Complete Address:</strong> ' + esc(fullAddr || '—') + '</div>' +
-        '<div><strong>Backup ISP / Power:</strong> ' + esc(req.backupIspNote || '—') + '</div>' +
+        '<div><strong>Backup ISP / Power:</strong> ' + esc(backupIspVal || '—') + '</div>' +
         '<div><strong>Emergency Contact:</strong> ' + esc(req.emergencyContact || '—') + '</div>' +
         '<div style="grid-column:1 / -1;"><strong>Policy &amp; RA 10173 Consent:</strong> ' + (m1.policyAcknowledged ? ('Signed by <strong>' + esc(m1.signedName) + '</strong> on ' + esc(m1.acknowledgedAt || '') + ' (v' + esc(m1.policyVersion || '2') + ')') : 'Pending') + '</div>' +
         '<div style="grid-column:1 / -1; color:var(--text-secondary);">' +
@@ -769,12 +795,43 @@
           showToast(res && res.ok ? 'Re-upload requested.' : ('Failed: ' + ((res && res.error) || 'Error')));
           loadAll();
         });
+      } else if (act === 'reload-doc-url') {
+        var rdSid = btn.dataset.sid;
+        var rdKind = btn.dataset.kind;
+        var rdKey = btn.dataset.key;
+        btn.disabled = true;
+        btn.textContent = '⏳ Loading…';
+        Solari.Store.getSignedOnboardingDocUrl(rdKey).then(function (res) {
+          var sObj = ui.sessions.find(function (x) { return x && x.id === rdSid; });
+          if (res && res.ok && res.url && sObj) {
+            sObj.signedDocs = sObj.signedDocs || {};
+            if (rdKind === 'id_with_address') sObj.signedDocs.idWithAddressUrl = res.url;
+            else sObj.signedDocs.photo2x2Url = res.url;
+            ui.modalError = '';
+            openReviewModal(sObj);
+            showToast('Signed preview refreshed!');
+          } else {
+            ui.modalError = (res && res.error) || 'Could not reload signed document preview.';
+            if (sObj) openReviewModal(sObj);
+            showToast(ui.modalError);
+          }
+        });
       } else if (act === 'verify-doc') {
         var sid = btn.dataset.sid;
         var kind = btn.dataset.kind;
         var dec = btn.dataset.decision;
+        ui.modalError = '';
         Solari.Store.verifyOnboardingDoc(sid, { kind: kind, decision: dec, note: '' }).then(function (res) {
-          showToast(res && res.ok ? (res.syncedEmployee ? 'Document approved & synced to Employee Profile!' : 'Document approved!') : ('Action failed: ' + ((res && res.error) || 'Error')));
+          if (res && res.ok) {
+            if (res.session) {
+              var sIdx = ui.sessions.findIndex(function (x) { return x && x.id === sid; });
+              if (sIdx !== -1) ui.sessions[sIdx] = Object.assign({}, ui.sessions[sIdx], res.session, { signedDocs: res.session.signedDocs || ui.sessions[sIdx].signedDocs });
+            }
+            showToast(res.syncedEmployee ? 'Document approved & synced to Employee Profile!' : 'Document approved!');
+          } else {
+            ui.modalError = (res && res.error) || 'Document approval failed.';
+            showToast('Action failed: ' + ui.modalError);
+          }
           loadAll();
         });
       } else if (act === 'reverify-ai') {
@@ -815,17 +872,24 @@
         if (fa2) openReviewModal(fa2);
       } else if (act === 'confirm-activate') {
         var aSid = btn.dataset.sid;
+        var aSess = ui.sessions.find(function (x) { return x && x.id === aSid; });
+        var aIsPu = isProfileUpdateSession(aSess);
+        ui.modalError = '';
         btn.disabled = true;
-        btn.textContent = '⏳ Activating…';
-        Solari.Store.activateOnboardingSession(aSid).then(function (res) {
+        btn.textContent = aIsPu ? '⏳ Syncing Profile…' : '⏳ Activating…';
+        Solari.Store.activateOnboardingSession(aSid, { autoApproveDocs: true }).then(function (res) {
           ui.confirmActivate = false;
           if (res && res.ok) {
-            showToast('Activated! Full ERP Employee created & Welcome Email dispatched.');
+            if (res.session) {
+              var aIdx = ui.sessions.findIndex(function (x) { return x && x.id === aSid; });
+              if (aIdx !== -1) ui.sessions[aIdx] = Object.assign({}, ui.sessions[aIdx], res.session, { signedDocs: res.session.signedDocs || ui.sessions[aIdx].signedDocs });
+            }
+            showToast(aIsPu ? 'Profile & Policy synced to Employee Directory!' : 'Activated! Full ERP Employee created & Welcome Email dispatched.');
             loadAll();
           } else {
-            btn.disabled = false;
-            btn.textContent = '✓ Yes, Activate Now';
-            showToast('Activation failed: ' + ((res && res.error) || 'Error'));
+            ui.modalError = (res && res.error) || 'Sync/Activation failed.';
+            if (aSess) openReviewModal(aSess);
+            showToast((aIsPu ? 'Sync failed: ' : 'Activation failed: ') + ui.modalError);
           }
         });
       } else if (act === 'retry-rc') {

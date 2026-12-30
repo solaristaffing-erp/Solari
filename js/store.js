@@ -12452,9 +12452,9 @@
     });
   }
 
-  function activateOnboardingSession(sessionId) {
+  function activateOnboardingSession(sessionId, opts) {
     if (!isCloudSyncEnabled()) return Promise.resolve({ ok: false, offline: true, error: 'Cloud sync is not active.' });
-    return cloudFetchJson('/api/onboarding/sessions/' + encodeURIComponent(String(sessionId || '')) + '/activate', 'POST', {}).then(function (res) {
+    return cloudFetchJson('/api/onboarding/sessions/' + encodeURIComponent(String(sessionId || '')) + '/activate', 'POST', opts || {}).then(function (res) {
       if (res && res.ok && typeof fetchCloudState === 'function') fetchCloudState({ full: true });
       return res;
     }).catch(function (err) {
