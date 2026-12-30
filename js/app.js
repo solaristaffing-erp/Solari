@@ -7323,6 +7323,33 @@
         Solari.Store.setEodReportConfig({ enabled: nextEodEnabled });
         Solari.UI.showToast('Automated Invoice EOD Dispatch turned ' + (nextEodEnabled ? 'ON.' : 'OFF.'));
         Solari.UI.renderAll();
+      } else if (action === 'sysctl-copy-fix-prompt') {
+        var cpJobId = target.dataset.jobId || '';
+        var cpSys = (Solari.Views.Admin && Solari.Views.Admin.getSystemControlState) ? Solari.Views.Admin.getSystemControlState() : {};
+        var cpJobs = (cpSys && cpSys.status && Array.isArray(cpSys.status.manualFixJobs)) ? cpSys.status.manualFixJobs : [];
+        var cpJob = cpJobs.find(function (x) { return x && x.id === cpJobId; });
+        var cpDiag = (cpJob && cpJob.aiDiagnosis) || {};
+        var cpPrompt = cpJob ? [
+          'Fix this real Solari ERP bug:',
+          'Title: ' + (cpJob.title || ''),
+          'Message: ' + (cpJob.message || ''),
+          cpDiag.filePath ? ('File: ' + cpDiag.filePath + (cpDiag.lineNumber ? (':' + cpDiag.lineNumber) : '')) : '',
+          cpDiag.rootCause ? ('Root Cause: ' + cpDiag.rootCause) : '',
+          cpDiag.targetSnippet ? ('Replace:
+' + cpDiag.targetSnippet) : '',
+          cpDiag.replacementSnippet ? ('With:
+' + cpDiag.replacementSnippet) : '',
+          cpDiag.verificationCommand ? ('Verify: ' + cpDiag.verificationCommand) : ''
+        ].filter(Boolean).join('
+
+') : '';
+        if (cpPrompt && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(cpPrompt).then(function () { Solari.UI.showToast('Copied exact Fix Prompt to clipboard!'); });
+        } else if (cpPrompt) {
+          global.prompt('Copy Fix Prompt:', cpPrompt);
+        } else {
+          Solari.UI.showToast('No diagnosis prompt available for this job yet.');
+        }
       } else if (action === 'sysctl-manual-fix' || action === 'sysctl-manual-fix-deep') {
         var fixNotifId = target.dataset.notifId || '';
         var isDeepCodeFix = action === 'sysctl-manual-fix-deep';
@@ -7364,14 +7391,18 @@
           if (res && res.ok) {
             var jStatus = res.job && res.job.status;
             if (jStatus === 'completed') {
-              Solari.UI.showToast('Antigravity Diagnostic completed inside Command Center — issue resolved.');
+              Solari.UI.showToast('Verified code fix committed & resolved (' + ((res.job && res.job.fixedCommitSha) ? String(res.job.fixedCommitSha).slice(0, 7) : 'ok') + ').');
               if (Solari.Store.fetchCloudState) Solari.Store.fetchCloudState({ full: true });
+            } else if (jStatus === 'diagnosed') {
+              Solari.UI.showToast('Root cause & proposed code patch ready in console! Bug stays OPEN until a verified commit is deployed.');
+            } else if (jStatus === 'needs_real_fix') {
+              Solari.UI.showToast('Verification rejected fake/stale fix — bug remains OPEN. Review patch diagnosis in console.');
             } else if (isDeepCodeFix) {
               Solari.UI.showToast(res.bridgeOnline
-                ? 'Headless Antigravity Code Fix running in background — live logs streaming in Command Center.'
-                : 'Deep Code Fix queued — will run headlessly once local Antigravity sidecar is online.');
+                ? 'Real Antigravity Code Fix queued — bridge will patch, syntax-check, commit & push.'
+                : 'Deep Code Fix queued — start scripts/solari-antigravity-fixer.mjs or copy the patch prompt from console.');
             } else {
-              Solari.UI.showToast('Antigravity Diagnostic started inside Command Center — streaming live status.');
+              Solari.UI.showToast('Diagnostic running — streaming live status.');
             }
             if (jStatus === 'queued' || jStatus === 'running') {
               if (global._solariManualFixPollTimer) global.clearInterval(global._solariManualFixPollTimer);

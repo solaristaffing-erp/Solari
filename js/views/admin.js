@@ -839,6 +839,10 @@
         fixBadgeHtml = '<span class="status-pill status-billable" style="font-size:10px; padding:1px 7px;">⚡ Antigravity Fixing…</span>';
       } else if (fixJob && fixJob.status === 'queued') {
         fixBadgeHtml = '<span class="status-pill status-break" style="font-size:10px; padding:1px 7px;">🤖 Queued for Antigravity</span>';
+      } else if (fixJob && fixJob.status === 'diagnosed') {
+        fixBadgeHtml = '<span class="status-pill status-break" style="font-size:10px; padding:1px 7px;">🔍 Root Cause Found — Needs Code Deploy</span>';
+      } else if (fixJob && fixJob.status === 'needs_real_fix') {
+        fixBadgeHtml = '<span class="status-pill status-late" style="font-size:10px; padding:1px 7px;">⚠ Verification Rejected — Still Open</span>';
       } else if (fixJob && fixJob.status === 'failed') {
         fixBadgeHtml = '<span class="status-pill status-late" style="font-size:10px; padding:1px 7px;">⚠ Fix Failed</span>';
       } else if (eligibleForManualFix) {
@@ -852,7 +856,7 @@
             ? '⚡ Antigravity Working…'
             : (fixJob && fixJob.status === 'queued' && jobActive
               ? '⏳ Running in Command Center…'
-              : (fixJob && fixJob.status === 'failed' ? '🛠 Retry Diagnostic & Fix' : '🛠 Manual Fix (Antigravity)')));
+              : (fixJob && (fixJob.status === 'failed' || fixJob.status === 'needs_real_fix') ? '🛠 Re-Diagnose &amp; Fix' : (fixJob && fixJob.status === 'diagnosed' ? '🧠 Queue Real Code Fix' : '🛠 Diagnose &amp; Fix (Real)'))));
         fixBtnHtml = '<button type="button" class="btn btn-primary btn-xs" data-action="sysctl-manual-fix" data-notif-id="' + esc(n.id) + '"' + ((isDispatching || jobActive) ? ' disabled' : '') + ' title="Run Antigravity live diagnostic & auto-fix right inside Command Center">' + esc(btnLabel) + '</button>';
       }
       var fixDetailHtml = '';
@@ -879,7 +883,7 @@
               '<div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">' +
                 '<span style="font-size:11.5px; font-weight:700; color:#f8fafc;">🤖 Antigravity Diagnostic Console</span>' +
                 '<span style="font-size:10px; padding:1px 6px; border-radius:999px; background:rgba(59,130,246,0.2); color:#93c5fd; font-weight:600;">' + esc(modeLabel) + '</span>' +
-                '<span style="font-size:10px; padding:1px 6px; border-radius:999px; background:' + (fixJob.status === 'completed' ? 'rgba(16,185,129,0.2); color:#6ee7b7;' : (fixJob.status === 'failed' ? 'rgba(244,63,94,0.2); color:#fda4af;' : 'rgba(245,158,11,0.2); color:#fcd34d;')) + ' font-weight:600; text-transform:uppercase;">' + esc(fixJob.status || 'running') + '</span>' +
+                '<span style="font-size:10px; padding:1px 6px; border-radius:999px; background:' + (fixJob.status === 'completed' ? 'rgba(16,185,129,0.2); color:#6ee7b7;' : ((fixJob.status === 'failed' || fixJob.status === 'needs_real_fix') ? 'rgba(244,63,94,0.2); color:#fda4af;' : 'rgba(245,158,11,0.2); color:#fcd34d;')) + ' font-weight:600; text-transform:uppercase;">' + esc(fixJob.status === 'diagnosed' ? 'ROOT CAUSE FOUND' : (fixJob.status === 'needs_real_fix' ? 'NEEDS REAL FIX' : (fixJob.status || 'running'))) + '</span>' +
               '</div>' +
               '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
                 (!isJobInFlight
@@ -890,6 +894,18 @@
             '</div>' +
             '<div style="padding:8px 10px;">' +
               (logRowsHtml || '<div style="font-family:monospace; font-size:11.5px; color:#94a3b8;">Initializing diagnostic probes…</div>') +
+              (fixJob.aiDiagnosis && (fixJob.aiDiagnosis.rootCause || fixJob.aiDiagnosis.targetSnippet)
+                ? '<div style="margin-top:8px; padding:8px 10px; border-radius:6px; background:rgba(30,41,59,0.85); border:1px solid rgba(96,165,250,0.3); font-size:11.5px; color:#e2e8f0;">' +
+                    '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:5px;">' +
+                      '<strong style="color:#93c5fd;">🧠 Gemini Source-Code Diagnosis' + (fixJob.aiDiagnosis.filePath ? (' · ' + esc(fixJob.aiDiagnosis.filePath) + (fixJob.aiDiagnosis.lineNumber ? (':' + esc(fixJob.aiDiagnosis.lineNumber)) : '')) : '') + '</strong>' +
+                      '<button type="button" class="btn btn-ghost btn-xs" style="color:#fde68a; border-color:rgba(253,230,138,0.3); font-size:10px; padding:1px 6px;" data-action="sysctl-copy-fix-prompt" data-job-id="' + esc(fixJob.id) + '">📋 Copy Fix Prompt</button>' +
+                    '</div>' +
+                    (fixJob.aiDiagnosis.rootCause ? '<div style="margin-bottom:5px;"><strong>Root Cause:</strong> ' + esc(fixJob.aiDiagnosis.rootCause) + '</div>' : '') +
+                    (fixJob.aiDiagnosis.targetSnippet ? '<pre style="margin:4px 0; padding:6px 8px; background:rgba(244,63,94,0.14); color:#fecdd3; border-radius:4px; overflow-x:auto; font-size:11px; white-space:pre-wrap;">- ' + esc(fixJob.aiDiagnosis.targetSnippet) + '</pre>' : '') +
+                    (fixJob.aiDiagnosis.replacementSnippet ? '<pre style="margin:4px 0; padding:6px 8px; background:rgba(16,185,129,0.14); color:#bbf7d0; border-radius:4px; overflow-x:auto; font-size:11px; white-space:pre-wrap;">+ ' + esc(fixJob.aiDiagnosis.replacementSnippet) + '</pre>' : '') +
+                    (fixJob.aiDiagnosis.verificationCommand ? '<div style="font-size:10.5px; color:#94a3b8; margin-top:4px;">Verify: <code>' + esc(fixJob.aiDiagnosis.verificationCommand) + '</code></div>' : '') +
+                  '</div>'
+                : '') +
               (fixJob.summary
                 ? '<div style="margin-top:7px; padding-top:7px; border-top:1px dashed rgba(148,163,184,0.2); font-size:12px; color:#f1f5f9;">' +
                     '<strong>Result:</strong> ' + esc(fixJob.summary) +
