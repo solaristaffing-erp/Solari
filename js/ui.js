@@ -122,6 +122,9 @@
       }
     }
     currentView = target;
+    if (target === 'agent-workspace' && Solari.RingCentral && typeof Solari.RingCentral.ensureActive === 'function') {
+      try { Solari.RingCentral.ensureActive(); } catch (_rcErr) {}
+    }
     document.querySelectorAll('.nav-item').forEach(function (btn) {
       btn.classList.toggle('active', btn.dataset.view === target);
     });
@@ -455,13 +458,13 @@
     if (view === 'home' || view === 'agent-workspace' || view === 'client-reporting' || view === 'client-tools' || view === 'client-resources' || view === 'wfm-timeclock' || view === 'wfm-schedules' || view === 'wfm-timesheets' || view === 'approval-leave' || view === 'approval-disputes' || view === 'emp-chat' || view === 'notifications') return true;
     if (view === 'approval-timesheets') return Solari.Store.hasPermission('approve_timesheets') || Solari.Store.isSupervisorOrUp();
     if (view === 'emp-directory') return Solari.Store.hasPermission('view_employees');
-    if (view === 'dash-headcount') return Solari.Store.hasPermission('view_employees') || Solari.Store.isSupervisorOrUp();
+    if (view === 'dash-headcount' || view === 'dash-absenteeism') return Solari.Store.isSupervisorOrUp() || (Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp()) || Solari.Store.hasPermission('view_employees');
     if (view === 'emp-add') return Solari.Store.hasPermission('add_users');
     if (view === 'emp-recruitment') return Solari.Store.hasPermission('view_recruitment');
     if (view === 'emp-payroll') return Solari.Store.hasPermission('view_employees') || Solari.Store.isManagerOrUp();
     if (view === 'client-profiles') return Solari.Store.hasPermission('view_crm') || Solari.Store.hasPermission('view_billables') || Solari.Store.hasPermission('view_workorders');
     if (view === 'crm-pipeline') return Solari.Store.hasPermission('view_crm');
-    if (view === 'client-billables') return Solari.Store.hasPermission('view_billables');
+    if (view === 'client-billables') return Solari.Store.hasPermission('view_billables') || Solari.Store.isManagerOrUp();
     if (view === 'client-workorders') return Solari.Store.hasPermission('view_workorders');
     if (view === 'finance-opex') return Solari.Store.hasPermission('view_billables') || Solari.Store.isManagerOrUp();
     if (view === 'access') return Solari.Store.hasPermission('view_access_management');
@@ -493,7 +496,8 @@
   function getTopbarPageTitle(view) {
     var titles = {
       'home': 'Home',
-      'dash-headcount': 'Headcount Dashboard',
+      'dash-headcount': 'Headcount & Attrition',
+      'dash-absenteeism': 'Absenteeism & Undertime',
       'agent-workspace': 'Operations Hub',
       'client-reporting': 'Client Reporting',
       'client-tools': 'Client Tools',
@@ -893,6 +897,27 @@
           '</div>' +
         '</div>'
       );
+    }
+
+    // 0a. Persistent Clocked-In Alert for Pending Job Correction Requests (Supervisor, QA, Manager, Exec, Admin)
+    if (!global.SOLARI_CHAT_POPOUT && Solari.Store && Solari.Store.isQaOrSupervisorOrUp && Solari.Store.isQaOrSupervisorOrUp() && Solari.Store.getOpenShift && Solari.Store.getOpenShift(emp.id)) {
+      var pendCorrBannerList = ((state && state.ledgerCorrectionRequests) || []).filter(function (r) { return r && r.status === 'Pending'; });
+      if (pendCorrBannerList.length > 0) {
+        blocks.push(
+          '<div class="prev-day-banner" id="pending-job-corr-top-banner" role="alert" style="background:#fef2f2; border-bottom:2px solid #dc2626;">' +
+            '<div class="prev-day-banner-left">' +
+              '<div class="banner-icon" style="background:#dc2626; color:#fff;">📝</div>' +
+              '<div>' +
+                '<div class="banner-title" style="color:#7f1d1d;"><strong>Action Required:</strong> ' + pendCorrBannerList.length + ' Pending Job Correction Request(s) awaiting review</div>' +
+                '<div class="banner-sub" style="color:#991b1b;">Latest: ' + esc(pendCorrBannerList[0].refLabel || pendCorrBannerList[0].recordId) + ' by ' + esc(pendCorrBannerList[0].requestedByName || 'Agent') + ' — stays active until all requests are cleared.</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="prev-day-banner-actions">' +
+              '<button type="button" class="btn btn-danger btn-xs" data-action="open-pending-corr-modal">Review Requests Now</button>' +
+            '</div>' +
+          '</div>'
+        );
+      }
     }
 
     // 0. Executive 5-Day OpEx Billing Due Alert Banner (Executive, Admin, CEO only)
@@ -1466,6 +1491,8 @@
       main.innerHTML = Solari.Views.Approvals.renderDisputesCorrections(state);
     } else if (currentView === 'dash-headcount' && Solari.Views.Dashboards) {
       main.innerHTML = Solari.Views.Dashboards.renderHeadcount(state);
+    } else if (currentView === 'dash-absenteeism' && Solari.Views.Dashboards) {
+      main.innerHTML = Solari.Views.Dashboards.renderAbsenteeism(state);
     } else if (currentView === 'emp-directory') {
       main.innerHTML = Solari.Views.Employees.renderDirectory(state);
     } else if (currentView === 'emp-add') {

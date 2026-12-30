@@ -731,6 +731,7 @@
             '<div class="ops-client-pills">' +
               '<span class="ops-pill ops-pill-green">100% Allocated</span>' +
               '<span class="ops-pill ops-pill-neutral">Side-by-Side Browser Recorder</span>' +
+              (Solari.RingCentral && Solari.RingCentral.renderTopPill ? Solari.RingCentral.renderTopPill() : '') +
               (function () {
                 var canEd = canEditLedger();
                 var meId = emp ? emp.id : '';
@@ -3434,6 +3435,7 @@
             '</div>' +
           '</div>' +
           '<div class="fi-top-right">' +
+            (Solari.RingCentral && Solari.RingCentral.renderTopPill ? Solari.RingCentral.renderTopPill() : '') +
             '<button type="button" id="ws-fi-top-fu-pill" class="fi-fu-pill ' + (fiFuTotalCount > 0 ? 'is-due' : 'is-clear') + '" data-action="ws-fi-jump-followups" title="Open Follow-Ups tab in right sidecar">' +
               '<span class="fi-fu-dot' + (fiFuTotalCount > 0 ? ' fi-fu-dot-pulse' : '') + '"></span>' +
               '<span class="tabular">' + (fiFuTotalCount > 0 ? ('Follow-Ups: ' + fiFuTotalCount + ' Due') : 'Follow-Ups (0)') + '</span>' +
@@ -3488,7 +3490,7 @@
                 '</div>' +
                 '<div class="form-group" style="margin:0;">' +
                   '<label class="form-label" for="ws-fi-phone">Phone # * <span class="fi-label-hint">(Starts SLA)</span></label>' +
-                  '<input id="ws-fi-phone" class="input tabular" type="text" inputmode="tel" value="' + esc(fiEditingLog ? (fiEditingLog.phoneNumber || '') : '') + '" placeholder="(XXX) XXX-XXXX (or NA)" />' +
+                  '<div style="display:flex; gap:4px; align-items:center;"><input id="ws-fi-phone" class="input tabular" type="text" inputmode="tel" style="flex:1;" value="' + esc(fiEditingLog ? (fiEditingLog.phoneNumber || '') : '') + '" placeholder="(XXX) XXX-XXXX (or NA)" /><button type="button" class="btn btn-secondary btn-xs" data-action="rc-dial-input" data-target-id="ws-fi-phone" title="Dial via RingCentral">📞</button></div>' +
                 '</div>' +
                 '<div class="form-group" style="margin:0;">' +
                   '<label class="form-label" for="ws-fi-contractor-code">Contractor Code <span class="fi-label-hint">(Auto-notes)</span></label>' +
@@ -3632,7 +3634,7 @@
               ? '<div class="grid-2" style="gap:8px; margin-top:2px;">' +
                   '<div class="form-group" style="margin:0;">' +
                     '<label class="form-label" for="ws-fi-phone">Phone number * (Starts SLA Timer)</label>' +
-                    '<input id="ws-fi-phone" class="input tabular" type="tel" value="' + esc(fiEditingLog ? (fiEditingLog.phoneNumber || '') : '') + '" placeholder="(XXX) XXX-XXXX" />' +
+                    '<div style="display:flex; gap:4px; align-items:center;"><input id="ws-fi-phone" class="input tabular" type="tel" style="flex:1;" value="' + esc(fiEditingLog ? (fiEditingLog.phoneNumber || '') : '') + '" placeholder="(XXX) XXX-XXXX" /><button type="button" class="btn btn-secondary btn-xs" data-action="rc-dial-input" data-target-id="ws-fi-phone" title="Dial via RingCentral">📞</button></div>' +
                   '</div>' +
                   '<div class="form-group" style="margin:0;">' +
                     '<label class="form-label" for="ws-fi-contractor-code">Contractor Code (Auto-Searches Notes)</label>' +

@@ -1019,23 +1019,35 @@
       if (p && p.id) wfNameMap[p.id] = p.name || p.id;
     });
 
-    var empOptsDir = '<option value="All"' + ((!dirState.employeeFilter || dirState.employeeFilter === 'All') ? ' selected' : '') + '>All Employees (' + allEmpsList.length + ')</option>' +
-      allEmpsList.slice().sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || '')); }).map(function (e) {
+    var cascDir = (Solari.Store.getCascadingFilterOptions)
+      ? Solari.Store.getCascadingFilterOptions(state, {
+          client: dirState.clientFilter || 'All',
+          workflow: dirState.workflowFilter || 'All',
+          employee: dirState.employeeFilter || 'All',
+          employees: allEmpsList,
+          projects: allProjsDir,
+          includeProjectsWithoutEmps: true
+        })
+      : { clients: [], workflows: [], employees: allEmpsList, resolvedClient: 'All', resolvedWorkflow: 'All', resolvedEmployee: 'All' };
+    dirState.clientFilter = cascDir.resolvedClient;
+    dirState.workflowFilter = cascDir.resolvedWorkflow;
+    dirState.employeeFilter = cascDir.resolvedEmployee;
+    filtered = getFilteredDirectoryEmployees(state);
+
+    var empOptsDir = '<option value="All"' + (dirState.employeeFilter === 'All' ? ' selected' : '') + '>All Employees (' + cascDir.employees.length + ')</option>' +
+      cascDir.employees.map(function (e) {
         return '<option value="' + esc(e.id) + '"' + (dirState.employeeFilter === e.id ? ' selected' : '') + '>' + esc(e.name || e.id) + (e.employeeId ? (' · ' + esc(e.employeeId)) : '') + '</option>';
       }).join('');
 
     var deptSet = {};
     var mgrSet = {};
-    var wfSet = {};
-    allEmpsList.forEach(function (e) {
+    cascDir.employees.forEach(function (e) {
       if (e.department) deptSet[String(e.department).trim()] = true;
       var mgrVal = String(e.manager || '—').trim();
       if (mgrVal) mgrSet[mgrVal] = true;
-      (Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : []).forEach(function (wfId) {
-        if (wfId) wfSet[wfId] = true;
-      });
     });
-    allProjsDir.forEach(function (p) { if (p && p.id) wfSet[p.id] = true; });
+    if (dirState.deptFilter && dirState.deptFilter !== 'All' && !deptSet[dirState.deptFilter]) dirState.deptFilter = 'All';
+    if (dirState.managerFilter && dirState.managerFilter !== 'All' && !mgrSet[dirState.managerFilter]) dirState.managerFilter = 'All';
 
     var deptOptsDir = '<option value="All"' + ((!dirState.deptFilter || dirState.deptFilter === 'All') ? ' selected' : '') + '>All Departments</option>' +
       Object.keys(deptSet).sort().map(function (d) {
@@ -1047,26 +1059,15 @@
         return '<option value="' + esc(m) + '"' + (dirState.managerFilter === m ? ' selected' : '') + '>' + esc(m) + '</option>';
       }).join('');
 
-    var wfOptsDir = '<option value="All"' + ((!dirState.workflowFilter || dirState.workflowFilter === 'All') ? ' selected' : '') + '>All Workflows</option>' +
-      Object.keys(wfSet).sort(function (a, b) {
-        return String(wfNameMap[a] || a).localeCompare(String(wfNameMap[b] || b));
-      }).map(function (wfId) {
-        return '<option value="' + esc(wfId) + '"' + (dirState.workflowFilter === wfId ? ' selected' : '') + '>' + esc(wfNameMap[wfId] || wfId) + '</option>';
+    var wfOptsDir = '<option value="All"' + (dirState.workflowFilter === 'All' ? ' selected' : '') + '>All Workflows (' + cascDir.workflows.length + ')</option>' +
+      cascDir.workflows.map(function (w) {
+        return '<option value="' + esc(w.id) + '"' + (dirState.workflowFilter === w.id ? ' selected' : '') + '>' + esc(w.label) + '</option>';
       }).join('');
 
-    var clientOptsDir = '<option value="All"' + ((!dirState.clientFilter || dirState.clientFilter === 'All') ? ' selected' : '') + '>All Clients</option>';
-    var seenClientDir = { All: true };
-    var dirClientsPool = (Solari.Store.getClients ? Solari.Store.getClients() : (Solari.Data.CLIENTS || [])).map(function (c) { return c.name; });
-    dirClientsPool.push('Solari Staffing');
-    allEmpsList.forEach(function (e) {
-      if (e && e.assignedClient) dirClientsPool.push(e.assignedClient);
-    });
-    dirClientsPool.forEach(function (cName) {
-      var clean = String(cName || '').trim();
-      if (!clean || seenClientDir[clean]) return;
-      seenClientDir[clean] = true;
-      clientOptsDir += '<option value="' + esc(clean) + '"' + (dirState.clientFilter === clean ? ' selected' : '') + '>' + esc(clean) + '</option>';
-    });
+    var clientOptsDir = '<option value="All"' + (dirState.clientFilter === 'All' ? ' selected' : '') + '>All Clients</option>' +
+      cascDir.clients.map(function (cName) {
+        return '<option value="' + esc(cName) + '"' + (dirState.clientFilter === cName ? ' selected' : '') + '>' + esc(cName) + '</option>';
+      }).join('');
 
     var statusPool = ['Active', 'Training', 'Probationary', 'Suspended', 'Resigned', 'Terminated', 'Inactive'];
     allEmpsList.forEach(function (e) {

@@ -2823,13 +2823,21 @@
     var allTx = getUnifiedTransactions(state).filter(function (tx) { return txMatchesEmployeeScope(tx, scope); });
     var agents = {};
     var wfCounts = { All: 0 };
+    if (repUi.selectedWfId !== 'All' && !workflows.some(function (w) { return w.id === repUi.selectedWfId; })) {
+      repUi.selectedWfId = 'All';
+    }
     allTx.forEach(function (t) {
-      if (t.agentName) agents[t.agentName] = true;
-      if (repUi.selectedClient === 'All' || t.clientName === repUi.selectedClient) {
+      var matchesCli = (repUi.selectedClient === 'All' || t.clientName === repUi.selectedClient);
+      var matchesWf = (repUi.selectedWfId === 'All' || t.workflowId === repUi.selectedWfId);
+      if (matchesCli) {
         wfCounts.All++;
         wfCounts[t.workflowId] = (wfCounts[t.workflowId] || 0) + 1;
       }
+      if (t.agentName && matchesCli && matchesWf) agents[t.agentName] = true;
     });
+    if (!scope.isAgentOnly && repUi.agent !== 'All' && !agents[repUi.agent]) {
+      repUi.agent = 'All';
+    }
 
     var isInvoiceWorkflow = String(repUi.selectedWfId || '').toLowerCase() === 'ipermit-invoice';
     var isFinalInspectionWorkflow = String(repUi.selectedWfId || '').toLowerCase() === 'ipermit-final-inspection';

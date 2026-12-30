@@ -338,10 +338,17 @@
           statusHtml = '<span class="status-pill ' + cls + '"><span class="dot"></span>' + esc(ls) + '</span>';
         }
       }
+      var rcTel = (Solari.Store.getRingCentralTelemetry ? Solari.Store.getRingCentralTelemetry(e.id) : null);
+      var rcFresh = rcTel && rcTel.connected && (now - Number(rcTel.updatedAt || rcTel.lastEventAt || 0) < 20 * 60 * 1000);
+      var rcBadgeHtml = rcFresh
+        ? (rcTel.onCall
+            ? ' <span class="status-pill status-late" style="font-size:9.5px; padding:1px 5px;" title="Active RingCentral Call">📞 On Call</span>'
+            : ' <span class="status-pill status-in" style="font-size:9.5px; padding:1px 5px;" title="RingCentral Embeddable Listener Connected">📞 RC Live</span>')
+        : '';
       var elapsedStr = sh ? Solari.Time.formatDuration(now - sh.clockInMs, false) : '—';
       return '<tr' + (isOverBrk ? ' class="row-overbreak"' : '') + ' data-home-emp-row="' + esc(e.id) + '">' +
         '<td><strong>' + esc(e.name) + '</strong>' + (isOverBrk ? ' <span class="status-pill status-late" style="font-size:10px; padding:1px 6px;">' + esc(brkOver.label.toUpperCase()) + '</span>' : '') + '<div style="font-size:11px; color:var(--text-muted);">' + esc(e.employeeId) + ' · ' + esc((e.roles || []).join(', ')) + '</div></td>' +
-        '<td data-home-emp-status="' + esc(e.id) + '">' + statusHtml + '</td>' +
+        '<td data-home-emp-status="' + esc(e.id) + '">' + statusHtml + rcBadgeHtml + '</td>' +
         '<td>' + (proj ? esc(proj.client + ' · ' + proj.name) : '<span style="color:var(--text-muted);">—</span>') + '</td>' +
         '<td class="tabular" data-home-emp-elapsed="' + esc(e.id) + '">' + esc(elapsedStr) + '</td>' +
       '</tr>';

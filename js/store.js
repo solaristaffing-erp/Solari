@@ -710,6 +710,18 @@
       customContractors: Array.isArray(rawAt.customContractors) ? rawAt.customContractors.filter(Boolean) : [],
       updatedAt: String(rawAt.updatedAt || '')
     };
+    var rawRcEmb = (parsed.integrations.ringCentral && typeof parsed.integrations.ringCentral === 'object')
+      ? parsed.integrations.ringCentral
+      : {};
+    parsed.integrations.ringCentral = {
+      enabled: rawRcEmb.enabled !== false,
+      autoActivateOnOpsHub: rawRcEmb.autoActivateOnOpsHub !== false,
+      clientId: String(rawRcEmb.clientId || '').trim(),
+      updatedAt: String(rawRcEmb.updatedAt || '')
+    };
+    if (!parsed.rcTelemetry || typeof parsed.rcTelemetry !== 'object' || Array.isArray(parsed.rcTelemetry)) {
+      parsed.rcTelemetry = {};
+    }
     parsed.customClients = (parsed.customClients || []).filter(function (c) {
       return c && c.name !== 'Wisconsin Vision Associates, Inc.' && c.name !== 'Solari';
     });
@@ -13203,8 +13215,251 @@
     markFullSyncDirty();
     emitAction('submitLedgerCorrectionRequest', snap.refLabel);
     notifyListeners();
-    if (isCloudSyncEnabled()) pushStateToCloud();
+    if (isCloudSyncEnabled()) {
+      var reqIdNotify = reqObj.id;
+      pushStateToCloud();
+      setTimeout(function () { notifyLedgerCorrectionRocketChat(reqIdNotify); }, 1800);
+    }
     return { ok: true, request: reqObj, updatedExisting: Boolean(existing) };
+  }
+
+
+  var _rcTelemetryTimer = null;
+  function recordRingCentralTelemetry(patch) {
+    var s = getState();
+    var emp = getActiveEmployee();
+    if (!emp || !emp.id) return { ok: false, error: 'No active employee' };
+    s.rcTelemetry = (s.rcTelemetry && typeof s.rcTelemetry === 'object' && !Array.isArray(s.rcTelemetry)) ? s.rcTelemetry : {};
+    var prev = (s.rcTelemetry[emp.id] && typeof s.rcTelemetry[emp.id] === 'object') ? s.rcTelemetry[emp.id] : {};
+    var p = patch || {};
+    var nextCalls = Array.isArray(prev.recentCalls) ? prev.recentCalls.slice() : [];
+    if (p.lastCall && p.lastCall.id && !nextCalls.some(function (c) { return c && c.id === p.lastCall.id; })) {
+      nextCalls.unshift(p.lastCall);
+      if (nextCalls.length > 25) nextCalls.length = 25;
+    }
+    s.rcTelemetry[emp.id] = {
+      employeeId: emp.id,
+      connected: Boolean(p.connected !== undefined ? p.connected : prev.connected),
+      onCall: Boolean(p.onCall !== undefined ? p.onCall : prev.onCall),
+      status: String(p.status != null ? p.status : (prev.status || 'Signed Out')).slice(0, 40),
+      loginNumber: String(p.loginNumber != null ? p.loginNumber : (prev.loginNumber || '')).slice(0, 40),
+      activeNumber: String(p.activeNumber != null ? p.activeNumber : (prev.activeNumber || '')).slice(0, 40),
+      direction: String(p.direction != null ? p.direction : (prev.direction || '')).slice(0, 20),
+      callStartedAt: Number(p.callStartedAt != null ? p.callStartedAt : (prev.callStartedAt || 0)),
+      lastEventAt: Number(p.lastEventAt || nowMs()),
+      updatedAt: nowMs(),
+      recentCalls: nextCalls
+    };
+    markFullSyncDirty();
+    if (isCloudSyncEnabled()) {
+      clearTimeout(_rcTelemetryTimer);
+      _rcTelemetryTimer = setTimeout(function () {
+        if (isCloudSyncEnabled()) pushStateToCloud();
+      }, 2500);
+    }
+    return { ok: true, telemetry: s.rcTelemetry[emp.id] };
+  }
+
+  function getRingCentralTelemetry(empId) {
+    var s = getState();
+    var map = (s.rcTelemetry && typeof s.rcTelemetry === 'object') ? s.rcTelemetry : {};
+    return map[empId] || null;
+  }
+
+  function setRingCentralConfig(patch) {
+    if (!isExecutiveOrUp()) {
+      return { ok: false, error: 'Executive or Admin role required to update RingCentral configuration.' };
+    }
+    var s = getState();
+    s.integrations = s.integrations || {};
+    var prev = (s.integrations.ringCentral && typeof s.integrations.ringCentral === 'object') ? s.integrations.ringCentral : {};
+    var p = patch || {};
+    s.integrations.ringCentral = {
+      enabled: p.enabled !== undefined ? Boolean(p.enabled) : (prev.enabled !== false),
+      autoActivateOnOpsHub: p.autoActivateOnOpsHub !== undefined ? Boolean(p.autoActivateOnOpsHub) : (prev.autoActivateOnOpsHub !== false),
+      clientId: p.clientId !== undefined ? String(p.clientId || '').trim().slice(0, 160) : String(prev.clientId || ''),
+      updatedAt: new Date().toISOString()
+    };
+    markFullSyncDirty();
+    notifyListeners();
+    if (isCloudSyncEnabled()) pushStateToCloud();
+    return { ok: true, config: s.integrations.ringCentral };
+  }
+
+  function isSolariDummyEmp(e) {
+    if (!e) return true;
+    var id = String(e.id || '').trim().toLowerCase();
+    var em = String(e.email || '').trim().toLowerCase();
+    var nm = String(e.name || '').trim().toLowerCase();
+    return id === 'emp-mxe10j4y-9mrz' || em === 'zapantajp@gmail.com' || nm === 'solari staffing';
+  }
+
+  function normalizeClientFilterLabel(raw) {
+    var c = String(raw || '').trim();
+    if (!c || /^all$/i.test(c) || /^solari$/i.test(c) || /solari staffing/i.test(c) || /solari management/i.test(c)) {
+      return 'Solari Staffing';
+    }
+    return c;
+  }
+
+  function isClientWorkflowIdGeneric(wfId) {
+    var id = String(wfId || '').trim().toLowerCase();
+    return Boolean(id && id.indexOf('solari-mgmt-') !== 0 && id.indexOf('solari-') !== 0);
+  }
+
+  function getSolariRoleBucketForEmp(emp) {
+    var roles = (emp && Array.isArray(emp.roles) ? emp.roles : [emp && emp.role]).map(function (r) { return String(r || '').toLowerCase(); });
+    var title = String((emp && emp.role) || '').toLowerCase();
+    if (roles.some(function (r) { return /ceo|executive|admin/.test(r); }) || /ceo|executive/.test(title)) {
+      return { key: 'solari-role:executive', label: 'Solari · Executive' };
+    }
+    if (roles.some(function (r) { return /manager|hr|finance/.test(r); }) || /manager|hr|payroll/.test(title)) {
+      return { key: 'solari-role:manager', label: 'Solari · Manager' };
+    }
+    return { key: 'solari-role:supervisor', label: 'Solari · Supervisor' };
+  }
+
+  function getCascadingFilterOptions(state, opts) {
+    var o = opts || {};
+    var st = state || getState();
+    var allProjs = Array.isArray(o.projects)
+      ? o.projects.slice()
+      : (getAllProjects ? getAllProjects() : ((Solari.Data && Solari.Data.PROJECTS) || [])).concat(
+          getSolariManagementWorkflows ? getSolariManagementWorkflows() : []
+        );
+    var projById = {};
+    allProjs.forEach(function (p) { if (p && p.id) projById[p.id] = p; });
+
+    var baseEmps = (Array.isArray(o.employees) ? o.employees : (st.employees || [])).filter(function (e) {
+      if (!e || isSolariDummyEmp(e)) return false;
+      if (o.activeOnly) {
+        var es = String(e.status || 'Active').trim().toLowerCase();
+        if (es !== 'active' && es !== 'training' && es !== 'probationary') return false;
+      }
+      return true;
+    });
+
+    var clientsMap = {};
+    baseEmps.forEach(function (e) {
+      var c = normalizeClientFilterLabel(e.assignedClient);
+      if (c) clientsMap[c] = true;
+    });
+    if (o.includeProjectsWithoutEmps !== false) {
+      allProjs.forEach(function (p) {
+        if (p && p.client) {
+          var pc = normalizeClientFilterLabel(p.client);
+          if (pc) clientsMap[pc] = true;
+        }
+      });
+    }
+    var clients = Object.keys(clientsMap).sort();
+
+    var resolvedClient = (o.client && o.client !== 'All' && clientsMap[o.client]) ? o.client : (o.client && o.client !== 'All' ? normalizeClientFilterLabel(o.client) : 'All');
+    if (resolvedClient !== 'All' && !clientsMap[resolvedClient]) resolvedClient = 'All';
+
+    var empMatchesClient = function (e, clientName) {
+      if (!clientName || clientName === 'All') return true;
+      var ec = normalizeClientFilterLabel(e.assignedClient);
+      if (ec === clientName) return true;
+      if (clientName === 'Solari Staffing') {
+        var rawC = String(e.assignedClient || '').trim().toLowerCase();
+        return rawC === 'solari staffing' || rawC === 'solari management' || rawC === 'solari' || rawC === 'all';
+      }
+      var wfs = Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : [];
+      var allocWfs = Array.isArray(e.allocations) ? e.allocations.map(function (a) { return a && a.projectId; }) : [];
+      return wfs.concat(allocWfs).some(function (wfId) {
+        var p = projById[wfId];
+        return p && normalizeClientFilterLabel(p.client) === clientName;
+      });
+    };
+
+    var clientEmps = resolvedClient === 'All' ? baseEmps : baseEmps.filter(function (e) { return empMatchesClient(e, resolvedClient); });
+
+    var wfMap = {};
+    var addWf = function (id, label, clientName) {
+      if (!id || wfMap[id]) return;
+      wfMap[id] = { id: id, label: label || id, client: clientName || '' };
+    };
+    if (resolvedClient === 'Solari Staffing' && o.includeSolariRoles) {
+      clientEmps.forEach(function (e) {
+        var b = getSolariRoleBucketForEmp(e);
+        addWf(b.key, b.label, 'Solari Staffing');
+      });
+    } else {
+      allProjs.forEach(function (p) {
+        if (!p || !p.id) return;
+        var pClient = normalizeClientFilterLabel(p.client);
+        if (resolvedClient !== 'All' && pClient !== resolvedClient) return;
+        if (o.clientWorkflowsOnly && !isClientWorkflowIdGeneric(p.id)) return;
+        if (o.includeSolariRoles && resolvedClient === 'All' && !isClientWorkflowIdGeneric(p.id)) return;
+        addWf(p.id, (resolvedClient === 'All' ? (pClient + ' · ') : '') + (p.name || p.id), pClient);
+      });
+      clientEmps.forEach(function (e) {
+        if (o.includeSolariRoles && normalizeClientFilterLabel(e.assignedClient) === 'Solari Staffing') {
+          var sb = getSolariRoleBucketForEmp(e);
+          addWf(sb.key, sb.label, 'Solari Staffing');
+        }
+        var eWfs = (Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : []).concat(
+          Array.isArray(e.allocations) ? e.allocations.map(function (a) { return a && a.projectId; }) : []
+        );
+        eWfs.forEach(function (wfId) {
+          if (!wfId) return;
+          if (o.clientWorkflowsOnly && !isClientWorkflowIdGeneric(wfId)) return;
+          var p = projById[wfId];
+          if (p) {
+            var pc = normalizeClientFilterLabel(p.client);
+            if (resolvedClient !== 'All' && pc !== resolvedClient) return;
+            if (o.includeSolariRoles && resolvedClient === 'All' && !isClientWorkflowIdGeneric(wfId)) return;
+            addWf(p.id, (resolvedClient === 'All' ? (pc + ' · ') : '') + (p.name || p.id), pc);
+          } else if (resolvedClient === 'All') {
+            addWf(wfId, wfId, '');
+          }
+        });
+      });
+    }
+
+    var workflows = Object.keys(wfMap).map(function (k) { return wfMap[k]; }).sort(function (a, b) {
+      return String(a.label || '').localeCompare(String(b.label || ''));
+    });
+
+    var resolvedWorkflow = (o.workflow && o.workflow !== 'All' && wfMap[o.workflow]) ? o.workflow : 'All';
+
+    var employees = resolvedWorkflow === 'All'
+      ? clientEmps.slice()
+      : clientEmps.filter(function (e) {
+          if (resolvedWorkflow.indexOf('solari-role:') === 0) {
+            return normalizeClientFilterLabel(e.assignedClient) === 'Solari Staffing' && getSolariRoleBucketForEmp(e).key === resolvedWorkflow;
+          }
+          var eWfs = (Array.isArray(e.assignedWorkflows) ? e.assignedWorkflows : []).concat(
+            Array.isArray(e.allocations) ? e.allocations.map(function (a) { return a && a.projectId; }) : []
+          );
+          if (eWfs.indexOf(resolvedWorkflow) !== -1) return true;
+          if (o.matchShiftWorkflows && Array.isArray(st.shifts)) {
+            return st.shifts.some(function (sh) {
+              return sh && sh.employeeId === e.id && (sh.segments || []).some(function (sg) { return sg && sg.projectId === resolvedWorkflow; });
+            });
+          }
+          return false;
+        });
+
+    employees.sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || '')); });
+    var resolvedEmployee = (o.employee && o.employee !== 'All' && employees.some(function (e) { return e.id === o.employee; })) ? o.employee : 'All';
+
+    return {
+      clients: clients,
+      workflows: workflows,
+      employees: employees,
+      resolvedClient: resolvedClient,
+      resolvedWorkflow: resolvedWorkflow,
+      resolvedEmployee: resolvedEmployee
+    };
+  }
+
+  function notifyLedgerCorrectionRocketChat(requestId) {
+    if (!isCloudSyncEnabled() || !requestId) return Promise.resolve({ ok: false });
+    return cloudFetchJson('/api/ledger-corrections/notify', 'POST', { requestId: String(requestId) }).catch(function (err) {
+      return { ok: false, error: (err && err.message) || 'Rocket.Chat notify failed' };
+    });
   }
 
   function resolveLedgerCorrectionRequest(reqId, decision, reviewNote, overridePatch) {
@@ -13905,6 +14160,11 @@
     getLedgerRecordSnapshot: getLedgerRecordSnapshot,
     applyLedgerCorrection: applyLedgerCorrection,
     submitLedgerCorrectionRequest: submitLedgerCorrectionRequest,
-    resolveLedgerCorrectionRequest: resolveLedgerCorrectionRequest
+    resolveLedgerCorrectionRequest: resolveLedgerCorrectionRequest,
+    recordRingCentralTelemetry: recordRingCentralTelemetry,
+    getRingCentralTelemetry: getRingCentralTelemetry,
+    setRingCentralConfig: setRingCentralConfig,
+    getCascadingFilterOptions: getCascadingFilterOptions,
+    notifyLedgerCorrectionRocketChat: notifyLedgerCorrectionRocketChat
   };
 })(window);
